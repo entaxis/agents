@@ -137,7 +137,7 @@ The inherited input tree stays read-only. Only `work/out/p7` is staged
 in the scenario. An out-of-scope read, a source write, a sibling write,
 a similar directory name and a parent traversal are refused. A provider
 failure leaves the previous staged result intact. No file is touched by
-the simulated calls. The [pinned compiler](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/docs/systems-n.md#L405-L423)
+the simulated calls. The [pinned compiler](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/systems-n.md#L405-L423)
 checks the declarations and simulates file refusals. It refuses to build
 a confined program pending host enforcement.
 

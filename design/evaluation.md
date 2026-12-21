@@ -46,7 +46,7 @@ policy, visible patch ID, expected tested patch ID and expected verified
 count. Run `task test`.
 To evaluate another team, reuse its real system as the subject, choose
 typed external observations, declare the measures and assert their
-values. [Spec samples each case independently](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/docs/measures.md#L1959-L2003).
+values. [Spec samples each case independently](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/measures.md#L1959-L2003).
 The [core session](../spec/measurements.spec) exposes `measurements()`
 as a typed query in the generated SDK. [Session evaluations](../evals/session.spec)
 sample that same state and count refused lookup replies. Refusals
@@ -63,9 +63,9 @@ preview](preview/deployment.spec) declares `List<agents::RunId>` because
 the compiler cannot infer the key type of a keyed part.
 
 The pinned
-[standard measurement catalog](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/spec/std/measure/measure.spec#L32-L74)
+[standard measurement catalog](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/spec/std/measure/measure.spec#L32-L74)
 uses seven general value fields for bands, references, windows, thresholds,
-times and gates. Spec's [importer](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/crates/model/src/v2/convert.rs#L1720-L1729)
+times and gates. Spec's [importer](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/crates/model/src/v2/convert.rs#L1720-L1729)
 maps their type to an untyped value. Keep those fields unused. Only
 the evaluation suite and design previews load this metadata. Every
 measure here names a checked read and reports a concrete count.
@@ -174,8 +174,8 @@ That earns a new candidate for validation.
 The current preview runs the paired comparison. Automated search,
 live grading, continuous KPI export and promotion remain proposals.
 [ADR-0018 and ADR-0019](https://github.com/entaxis/org/blob/b6409a12a5c549adc57807cb5a7268111a17e64a/decisions.spec#L657-L699) place general
-objectives and optimization in Spec. Its [objective design](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/docs/measures.md#L1087-L1134)
-covers ranges and constraints. The [command matrix](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/docs/systems-n-parity.md#L68-L73)
+objectives and optimization in Spec. Its [objective design](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/measures.md#L1087-L1134)
+covers ranges and constraints. The [command matrix](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/systems-n-parity.md#L68-L73)
 marks the optimizer as designed. Extend that owner for neighborhood
 search. Agents supplies team-specific dimensions, fixtures, guarded live
 trials and reports. The earlier [evaluation](https://github.com/entaxis/systems/blob/4aa6a05474d25062aafb386c33315ab476914438/specs/domains/agentic/agentic.spec#L544-L569)

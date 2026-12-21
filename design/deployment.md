@@ -80,7 +80,7 @@ flowchart LR
 
 ## Map to standard realization resources
 
-For an image target, use the standard [build resources](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/spec/std/build/2/build.spec#L265-L313).
+For an image target, use the standard [build resources](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/spec/std/build/2/build.spec#L265-L313).
 
 | Team requirement | Owner and representation |
 | --- | --- |
@@ -117,7 +117,7 @@ target-specific bindings, subject to each target's capabilities.
   on demand or at install. Sleep while idle. Replace a failed owner by
   claiming the lease, fencing its writes and resuming unfinished work.
   Hold a heartbeat independently of model turns.
-- **Scheduled.** Use Spec [`every` and `at`](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/docs/contracts.md#L2783-L2791)
+- **Scheduled.** Use Spec [`every` and `at`](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/contracts.md#L2798-L2806)
   for intervals and deadlines. For calendar schedules declare local
   time, zone, repeated and missing civil-time rules, lateness window and
   an overlap policy. A trusted scheduler resolves each occurrence to an
@@ -139,7 +139,7 @@ stable across attempts and check its receipt before every write.
 
 The [host record store](https://github.com/entaxis/entaxis-host/blob/12955fb6a1f860730797d373f7e4ac0ed35f44f5/docs/stores.md#L17-L52) supports due
 records, claim visibility and atomic versioned commits with one writer.
-The [served timer model](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/docs/run.md#L960-L985) uses persisted
+The [served timer model](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/run.md#L960-L985) uses persisted
 deadlines. Prove multi-writer fencing before allowing multiple scheduling
 owners. Use a single scheduling authority per occurrence.
 
@@ -165,12 +165,12 @@ listeners. Retention and deletion of data need independent policy.
   and the only declared deployment target is `LocalDocker`. The Agents
   [build](../.spec) produces libraries and an offline demo.
 - A `systems 2` manifest probe with the standard `ImageBuild` and
-  `Deployment` failed `spec check --phase deploy`. The [library conversion](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/crates/check/src/systems/config.rs#L1685-L1735)
-  rejects the [Docker execution requirement](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/crates/model/src/v2/convert.rs#L829-L832)
-  and nested host types. [`spec build`](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/crates/cli/src/build.rs#L507-L517)
-  skips those resources. The [local Docker creation path](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/docs/systems-n-parity.md#L98-L102)
+  `Deployment` failed `spec check --phase deploy`. The [library conversion](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/crates/check/src/systems/config.rs#L1685-L1735)
+  rejects the [Docker execution requirement](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/crates/model/src/v2/convert.rs#L829-L832)
+  and nested host types. [`spec build`](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/crates/cli/src/build.rs#L507-L517)
+  skips those resources. The [local Docker creation path](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/systems-n-parity.md#L98-L102)
   for the older format does not establish support here.
-- [Timed services](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/docs/build.md#L907-L915) have a separate
+- [Timed services](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/build.md#L907-L915) have a separate
   CIR/WASI path. A checked [realization plan](https://github.com/entaxis/org/blob/b6409a12a5c549adc57807cb5a7268111a17e64a/decisions.spec#L2260-L2275)
   does not execute. The [Kubernetes target](https://github.com/entaxis/org/blob/b6409a12a5c549adc57807cb5a7268111a17e64a/decisions.spec#L985-L998)
   and [deployment command](https://github.com/entaxis/org/blob/b6409a12a5c549adc57807cb5a7268111a17e64a/decisions.spec#L1110-L1125) belong in Spec.

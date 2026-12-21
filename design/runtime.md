@@ -66,9 +66,9 @@ name and revision. Client code needs no vendor switch.
 
 ### Harness contract
 
-Keep Spec's [`Harness<Out>`](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/spec/contracts/agentic/agentic.spec#L18-L74)
+Keep Spec's [`Harness<Out>`](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/spec/contracts/agentic/agentic.spec#L18-L74)
 for a bounded call with typed output and refusal reasons. The
-[existing Claude binding](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/spec/vendors/claude.spec#L60-L71)
+[existing Claude binding](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/spec/vendors/claude.spec#L60-L71)
 is an example. Long-lived sessions need the following companion contract,
 building on the [team harness](https://github.com/entaxis/systems/blob/4aa6a05474d25062aafb386c33315ab476914438/specs/domains/agentic/agentic-team.spec#L116-L135).
 

@@ -107,7 +107,7 @@ mkdir -p build/steps
 jq '.steps[0]' examples/lookup.json > build/steps/start.json
 task -s step EVENT=build/steps/start.json > build/steps/model.json
 jq '.state.session.lets.nextRequest' build/steps/model.json
-jq '.state | {session: (.session | {lifecycle, params, state})}' build/steps/model.json > build/steps/one.json
+jq '.state' build/steps/model.json > build/steps/one.json
 jq '.steps[2]' examples/lookup.json > build/steps/ask.json
 task -s step STATE=build/steps/one.json EVENT=build/steps/ask.json
 ```
@@ -119,9 +119,12 @@ Save the session with the original configuration and model revision.
 The [evaluation suite](evals/session.spec) samples the same state separately
 from the SDK and its checkpoints.
 Keep real session records outside build caches and protect them like the
-prompt. The CLI recomputes `lets` from the state. The pinned compiler rejects
-a full snapshot when a computed value differs from its initial value
-([restore implementation](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/crates/sim/src/v2/mod.rs#L1757-L1815)).
+prompt. Supply the entire `.state` snapshot. The CLI checks computed values
+against the restored state and [rejects inconsistent values or changed
+parameters](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/crates/sim/tests/v2_restore.rs#L53-L97).
+`task test:restore` runs each command and query in a new process. It checks
+every returned trace line against one uninterrupted run, including the
+refused duplicate, final answer and measurements.
 
 ### Embed the SDK
 
@@ -129,7 +132,7 @@ a full snapshot when a computed value differs from its initial value
 Use `build/sdk/go` as a local module named `spec.local/agents` or
 `build/sdk/rust` as a Cargo path dependency named `agents`.
 
-Both expose the [generated Spec library interface](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/docs/build.md#L1375-L1428).
+Both expose the [generated Spec library interface](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/build.md#L1375-L1428).
 The Go prefix is `Agents_AgentSession_`. Rust uses `agents_AgentSession_`.
 
 1. Create a standalone session with `New`, a parameter map, an empty state

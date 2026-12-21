@@ -228,7 +228,7 @@ queue and concurrency limit.
 ## Missing integration
 
 The [chat lifecycle](https://github.com/entaxis/systems/blob/4aa6a05474d25062aafb386c33315ab476914438/specs/domains/chat-sessions.spec#L17-L42) and Spec's
-[WebSocketClient contract](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/spec/contracts/messaging/messaging.spec#L148-L184)
+[WebSocketClient contract](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/spec/contracts/messaging/messaging.spec#L148-L184)
 describe connection behavior. The [current Slack catalog](https://github.com/entaxis/connectors/blob/a0df35c03f353805eecb867b45e67d282989261d/specs/vendors/slack/slack.spec#L30-L90)
 needs the app credential, socket exchange and managed subscription.
 Implement the provider-specific behavior there, with an enforced host

@@ -1,7 +1,7 @@
 version: '3'
 
 vars:
-  SPEC_REV: 'a8434c8718dc76b53e0e164e65d573495ac416df'
+  SPEC_REV: '2e2f98d63c45295bbc0026358c6a1c71a86751d0'
   SPEC_ROOT: '{{.TASKFILE_DIR}}/target/spec-tool/{{.SPEC_REV}}'
   SPEC: '{{.SPEC_ROOT}}/bin/spec'
 
@@ -45,7 +45,35 @@ tasks:
       - cp examples/refusals.json build/cases/refusals/scenario.json
       - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/refusals.json spec examples > build/cases/refusals/expected.v2.jsonl'
       - jq -se 'map(.refusal // .outcome) == ["moved", "shape", "shape", "moved", "shape", "moved"]' build/cases/refusals/expected.v2.jsonl
+      - task: test:restore
       - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --executor go --executor rust --opt both'
+
+  test:restore:
+    desc: Compare separate CLI processes with one uninterrupted run
+    deps: [spec:tool]
+    vars:
+      STEPS:
+        sh: jq -r '.steps | keys[]' examples/lookup.json
+    cmds:
+      - mkdir -p build/restore
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/lookup.json spec examples > build/restore/reference.jsonl'
+      - '{{.SPEC | shellQuote}} sim --v2 --step --initial spec examples > build/restore/response.json'
+      - for: {var: STEPS}
+        task: test:restore:step
+        vars:
+          INDEX: '{{.ITEM}}'
+
+  test:restore:step:
+    internal: true
+    cmds:
+      - jq -e '.state' build/restore/response.json > build/restore/checkpoint.json
+      - jq -e '.steps[{{.INDEX}}]' examples/lookup.json > build/restore/event.json
+      - task: step
+        vars:
+          STATE: build/restore/checkpoint.json
+          EVENT: build/restore/event.json
+          OUTPUT: build/restore/response.json
+      - jq -e --slurpfile ref build/restore/reference.jsonl '.line == ($ref[{{.INDEX}}] | .step = 1)' build/restore/response.json
 
   build:
     desc: Generate the Rust and Go SDKs
@@ -158,3 +186,4 @@ tasks:
         --event-file {{.EVENT | shellQuote}}
         {{if .STATE}}--state {{.STATE | shellQuote}}{{end}}
         spec examples
+        {{if .OUTPUT}}> {{.OUTPUT | shellQuote}}{{end}}
