@@ -11,9 +11,10 @@
   to the owning project. Keep the Taskfile limited to invoking the tools
   and moving build inputs and outputs.
 - Use a managed worktree based on `origin/main` and the Entaxis bot for
-  GitHub. Run builds and tests through Slot. Keep private records and
-  credentials out of the synced checkout.
-- Run `slot task check test build demo`. The source formatter takes
+  GitHub. Keep private records and credentials out of the checkout.
+- Document plain Task commands. Keep machine-specific build settings
+  outside the repository.
+- Run `task check test build demo`. The source formatter takes
   `spec examples`. Check the root manifest with `spec check`. The pinned
   formatter treats the manifest's version declaration as a source error.
 - When changing the compiler pin in `Taskfile.yml`, repeat the separate CLI

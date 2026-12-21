@@ -11,14 +11,13 @@ owns workflows. A workflow can use a session as one unit of work.
 
 ## Try it
 
-From a checkout with Task, Go, Rust and read access to the private Entaxis
-repositories, run the following on an Entaxis build node through Slot.
-The first task installs the [pinned Spec compiler](Taskfile.yml) into the
-checkout's build cache.
+You need Task, Go, Rust with Cargo and read access to the private Entaxis
+repositories. Run these commands from the repository root. The first task
+installs the [pinned Spec compiler](Taskfile.yml) in the checkout's build cache.
 
 ```sh
-slot task demo
-slot task check test build
+task demo
+task check test build
 ```
 
 `demo` compiles [nine input steps](examples/lookup.json) into
@@ -65,8 +64,8 @@ If the current request cannot be satisfied, submit `fail` with its phase.
 ### CLI
 
 `task -s step` takes one JSON event file and an optional checkpoint.
-Try two separate invocations with the fixture and `jq` on a build node.
-To run locally with the matching Spec revision already installed, pass
+Try two separate invocations with the fixture and `jq`.
+If you already have the matching Spec revision installed, pass
 `SPEC="$(command -v spec)"` to each `task -s step` invocation.
 
 ```sh

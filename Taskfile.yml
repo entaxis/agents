@@ -14,7 +14,6 @@ tasks:
     env:
       SPEC_COMMIT: '{{.SPEC_REV}}'
       SPEC_DIRTY: '0'
-      SLOT_ENV: SPEC_COMMIT,SPEC_DIRTY
     cmds:
       - cargo install --git https://github.com/entaxis/spec.git --rev {{.SPEC_REV}} --locked --bin spec --root {{.SPEC_ROOT | shellQuote}} spec-cli
 
