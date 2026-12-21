@@ -18,6 +18,12 @@ withdrawn run reaches the workflow. A [replacement desk](../cases/replacement.sp
 tries the same approved Jira intent. The second reservation is rejected.
 The owner withdraws the first before issue and neither can send.
 
+A separate run loses both receipts after issue. At instant 6 a different
+worker claims the original event, now at generation 2 with expiry 11.
+The new worker gets a current grant and review. The previous reservation
+still fences the same effect ID. The old worker cannot read either result.
+Both delayed original receipts are recorded, even after restart.
+
 The native fixtures verify that both read grants are closed. After
 restarting, `task support` also sends each desk the original
 [typed issue reference](../cases/withdrawn-reads.json) through
@@ -72,8 +78,8 @@ At capacity, new effects fail closed. No record is removed to admit one.
    A restart or a repeated call cannot authorize a second attempt.
 4. Use `Dispatch.inspect` for recovery. A missing return after commit
    leaves an unresolved effect even if no bytes were sent. Record an
-   unknown outcome and use a separately authorized read for confirmation.
-   Do not send again. Missing evidence cannot prove a failed write.
+   unknown outcome. Await an authenticated late return or use a separately
+   authorized read for confirmation. Do not send again. Missing evidence cannot prove a failed write.
 
 The journal limits attempts. It cannot prove a remote effect occurred.
 The [cases](../cases/effects.spec) include lost receipts, duplicate
@@ -92,11 +98,15 @@ approval, conflicting content, expiry and revocation.
 2. Forward the exact intent to Flow for review. Only the trusted workflow
    can supply a decision. A positive decision records one logical handoff
    for the current lease. The fixture injects this decision explicitly.
-3. The connector must project the matching receipt. An unknown outcome
-   stays unresolved until the separately granted read proves the exact
-   effect. Missing records cannot establish a failed write. A late receipt
-   can account for an existing handoff after revocation without restoring
-   worker access. Never expose the workflow port to an agent.
+3. Keep `Workflow`, `DispatchReturns` and `Readback` private. Give Flow
+   only the first port. The connector supplies `observed` on the second.
+   After an unknown return, `returned` can record a delayed original
+   result, including a definitive failure. It must refer to the issued
+   attempt. Retain the timeout and refuse conflicting evidence. This
+   passive path survives revocation without restoring worker access.
+4. Only a separate, authorized read can supply `Readback.reconciled`.
+   The owner must authenticate the evidence and ensure the read is still
+   permitted. A matching original and readback count once.
 
 The external Flow binding and the [live connector acceptance tests](../design/connectors.md#missing-integration)
 remain open. The local runtime continues to provide receive-only intake.

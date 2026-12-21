@@ -16,6 +16,7 @@ system Replacement {
         deliver first.Approved => outbox.reserve;
         deliver first.Restricted => outbox.restrict;
         deliver first.Recorded => outbox.record;
+        deliver first.Returned => outbox.returned;
         deliver first.Confirmed => outbox.confirm;
     };
 
@@ -24,6 +25,7 @@ system Replacement {
         deliver later.Approved => outbox.reserve;
         deliver later.Restricted => outbox.restrict;
         deliver later.Recorded => outbox.record;
+        deliver later.Returned => outbox.returned;
         deliver later.Confirmed => outbox.confirm;
     };
 

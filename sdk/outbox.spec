@@ -21,6 +21,7 @@ struct Entry {
     reservation: Reservation;
     attempt: Attempt?;
     receipt: Receipt?;
+    arrival: Receipt?;
     readback: Receipt?;
     withdrawn: Bool;
 }
@@ -97,6 +98,8 @@ system Outbox {
         #[persistent(true)]
         observations: List<Receipt> = [];
         #[persistent(true)]
+        arrivals: List<Receipt> = [];
+        #[persistent(true)]
         reconciled: List<Receipt> = [];
         #[persistent(true)]
         withdrawn: List<EffectId> = [];
@@ -108,13 +111,18 @@ system Outbox {
 
     let ids: List<EffectId> = map(state.reservations, |r| r.review.intent.id);
     let used: List<EffectId> = map(state.issued, |r| r.id);
-    let verified: Int = len(state.reconciled) + count(state.observations, |r| outcomeStage(r.outcome) == Stage.confirmed);
-    let failed: Int = count(state.observations, |r| r.outcome == Outcome.failed);
+    let verified: Int = len(state.reconciled) + count(state.observations, |r| outcomeStage(r.outcome) == Stage.confirmed)
+        + count(state.arrivals, |r| outcomeStage(r.outcome) == Stage.confirmed && receiptOf(state.reconciled, r.intent.id) == null);
+    let failed: Int = count(state.observations + state.arrivals, |r| r.outcome == Outcome.failed);
 
     invariant len(set(ids)) == len(ids) && (len(ids) == 0 || len(ids) <= params.capacity);
     invariant len(set(used)) == len(used) && all(used, |id| contains(ids, id));
     invariant len(set(state.withdrawn)) == len(state.withdrawn) && all(state.withdrawn, |id| contains(ids, id));
     invariant len(set(map(state.observations, |r| r.intent.id))) == len(state.observations);
+    invariant len(set(map(state.arrivals, |r| r.intent.id))) == len(state.arrivals);
+    invariant all(state.arrivals, |r| receiptOf(state.observations, r.intent.id).outcome == Outcome.unknown
+        && r.outcome != Outcome.unknown && agrees(r, reservationOf(state.reservations, r.intent.id).review.intent)
+        && (receiptOf(state.reconciled, r.intent.id) == null || receiptOf(state.reconciled, r.intent.id) == r));
     invariant len(set(map(state.reconciled, |r| r.intent.id))) == len(state.reconciled);
     invariant all(state.reservations, |r| r.review.allowed && permitted(r.review.intent)
         && r.at >= 0 && r.at < r.review.expires && r.at <= state.clock);
@@ -182,6 +190,19 @@ system Outbox {
         update { observations: if prior == null { append(state.observations, receipt) } else { state.observations } };
     }
 
+    /// A delayed authenticated return belongs to the original attempt.
+    /// It neither needs nor grants permission to contact the provider.
+    operation returned(receipt: Receipt) {
+        let id = receipt.intent.id;
+        let observation = receiptOf(state.observations, id);
+        require observation != null && observation.outcome == Outcome.unknown else unresolved;
+        require receipt.outcome != Outcome.unknown && agrees(receipt, observation.intent) else mismatch;
+        let prior = receiptOf(state.arrivals, id);
+        let read = receiptOf(state.reconciled, id);
+        require (prior == null || prior == receipt) && (read == null || read == receipt) else conflict;
+        update { arrivals: if prior == null { append(state.arrivals, receipt) } else { state.arrivals } };
+    }
+
     operation confirm(receipt: Receipt, binding: Binding, at: inbound::Instant) {
         let id = receipt.intent.id;
         let row = reservationOf(state.reservations, id);
@@ -191,6 +212,7 @@ system Outbox {
             && at >= state.clock && at < binding.expires && contains(binding.rights, readback(row.review.intent.action)) else denied;
         require agrees(receipt, row.review.intent) && outcomeStage(receipt.outcome) == Stage.confirmed else mismatch;
         let prior = receiptOf(state.reconciled, id);
+        require receiptOf(state.arrivals, id) == null || prior != null else unresolved;
         require prior == null || prior == receipt else conflict;
         update { reconciled: if prior == null { append(state.reconciled, receipt) } else { state.reconciled }, clock: at };
     }
@@ -203,7 +225,7 @@ system Outbox {
         require row != null else missing;
         Entry {
             reservation: row, attempt: attemptOf(state.issued, id), receipt: receiptOf(state.observations, id),
-            readback: receiptOf(state.reconciled, id), withdrawn: contains(state.withdrawn, id),
+            arrival: receiptOf(state.arrivals, id), readback: receiptOf(state.reconciled, id), withdrawn: contains(state.withdrawn, id),
         }
     }
 

@@ -189,33 +189,53 @@ contract IssueProposal {}
 })]
 contract ReplyProposal {}
 
-/// This port receives a normalized decision from Flow and projected evidence from the owner of the effect.
+/// Flow supplies a normalized decision. Receipt and readback authorities are separate.
 /// No operation on an agent port can supply a decision, originate a provider request or author a receipt.
-#[operations([reviewed, observed, reconciled])]
+#[operations([reviewed])]
 #[signatures({
     reviewed: {input: {review: Review, snapshot: inbound::Snapshot, binding: Binding, at: inbound::Instant}, refuses: [closed, stale, mismatch]},
-    observed: {input: {receipt: Receipt}, refuses: [closed, mismatch]},
-    reconciled: {input: {receipt: Receipt, binding: Binding, at: inbound::Instant}, refuses: [closed, denied, mismatch]},
 })]
 contract Workflow {
     guarantee state.handoffs >= 0 && state.handoffs <= 1;
     guarantee state.handoffs == 0 || state.review != null && state.review.allowed && state.review.intent == state.request;
 }
 
+/// The original sender may return evidence of an already authorized attempt.
+#[operations([observed, returned])]
+#[signatures({
+    observed: {input: {receipt: Receipt}, refuses: [closed, mismatch]},
+    returned: {input: {receipt: Receipt}, refuses: [closed, mismatch, conflict]},
+})]
+contract DispatchReturns {
+    guarantee state.receipt == null || state.handoffs == 1;
+    guarantee state.arrival == null || state.receipt.outcome == Outcome.unknown;
+}
+
+/// Independent read evidence needs its own live grant.
+#[operations([reconciled])]
+#[signatures({
+    reconciled: {input: {receipt: Receipt, binding: Binding, at: inbound::Instant}, refuses: [closed, denied, mismatch]},
+})]
+contract Readback {
+    guarantee state.reconciliation == null || state.receipt.outcome == Outcome.unknown;
+}
+
 /// Private atomic delivery from a reviewed desk to the owner's effect journal.
 /// An accepted proposal reserves its ID. Only the owner can release it for delivery.
-#[operations([reserve, restrict, record, confirm])]
+#[operations([reserve, restrict, record, returned, confirm])]
 #[signatures({
     restrict: {input: {id: EffectId, at: inbound::Instant, withdraw: Bool}},
     reserve: {input: {source: inbound::EventId, review: Review, snapshot: inbound::Snapshot, at: inbound::Instant},
         refuses: [denied, stale, duplicate, conflict, full]},
     record: {input: {receipt: Receipt}, refuses: [unissued, mismatch, conflict]},
+    returned: {input: {receipt: Receipt}, refuses: [unresolved, mismatch, conflict]},
     confirm: {input: {receipt: Receipt, binding: Binding, at: inbound::Instant}, refuses: [unresolved, denied, mismatch, conflict]},
 })]
 contract Reservations {
     guarantee len(state.issued) <= len(state.reservations);
     guarantee len(state.observations) <= len(state.issued);
     guarantee len(state.reconciled) <= len(state.observations);
+    guarantee len(state.arrivals) <= len(state.observations);
 }
 
 fn agrees(receipt: Receipt, request: Intent) -> Bool {
@@ -249,12 +269,15 @@ system Desk {
     port drafts: offers IssueProposal;
     port replies: offers ReplyProposal;
     port workflow: offers Workflow;
+    port responses: offers DispatchReturns;
+    port lookup: offers Readback;
     port leases: offers inbound::LeaseChanges;
     port journal: requires Reservations;
 
     event Approved { source: inbound::EventId; review: Review; snapshot: inbound::Snapshot; at: inbound::Instant; }
     event Restricted { id: EffectId; at: inbound::Instant; withdraw: Bool; }
     event Recorded { receipt: Receipt; }
+    event Returned { receipt: Receipt; }
     event Confirmed { receipt: Receipt; binding: Binding; at: inbound::Instant; }
 
     state {
@@ -269,6 +292,7 @@ system Desk {
         review: Review? = null;
         handoffs: Int = 0;
         receipt: Receipt? = null;
+        arrival: Receipt? = null;
         reconciliation: Receipt? = null;
     }
 
@@ -280,7 +304,9 @@ system Desk {
     let canReply: Bool = issueAccess && contains(scope.binding.rights, Right.replyDraft);
     let request: Intent? = state.request;
     let approved: Bool = state.review != null && state.review.allowed && request != null;
-    let resolution: Receipt? = if state.reconciliation != null { state.reconciliation } else { state.receipt };
+    let resolution: Receipt? = if state.arrival != null { state.arrival } else {
+        if state.reconciliation != null { state.reconciliation } else { state.receipt }
+    };
     let newIssue: IssueRef? = created(resolution);
     let sent: inbound::Timestamp? = timestamp(resolution);
 
@@ -288,6 +314,9 @@ system Desk {
     invariant request == null || request.scope == scope && request == intent(scope, request.action);
     invariant state.stage != Stage.confirmed || state.handoffs == 1 && (newIssue != null || sent != null);
     invariant state.receipt == null || agrees(state.receipt, request);
+    invariant state.arrival == null || agrees(state.arrival, request)
+        && state.receipt.outcome == Outcome.unknown && state.arrival.outcome != Outcome.unknown
+        && (state.reconciliation == null || state.arrival == state.reconciliation);
     invariant state.reconciliation == null || agrees(state.reconciliation, request)
         && state.receipt.outcome == Outcome.unknown && state.reconciliation.outcome != Outcome.unknown;
 
@@ -383,6 +412,17 @@ system Desk {
         require agrees(receipt, request) else mismatch;
         emit Recorded {receipt: receipt} when state.receipt == null;
         update { receipt: receipt, stage: if state.receipt == null { outcomeStage(receipt.outcome) } else { state.stage } };
+    }
+
+    /// Only the owner may supply the authenticated final return of the original request.
+    /// No new lookup is authorized. Keep the timeout and any earlier readback.
+    operation returned(receipt: Receipt) {
+        require state.receipt != null && state.receipt.outcome == Outcome.unknown else closed;
+        require receipt.outcome != Outcome.unknown && agrees(receipt, request) else mismatch;
+        require (state.arrival == null || state.arrival == receipt)
+            && (state.reconciliation == null || state.reconciliation == receipt) else conflict;
+        emit Returned {receipt: receipt} when state.arrival == null;
+        update { arrival: receipt, stage: outcomeStage(receipt.outcome) };
     }
 
     /// A trusted connector uses an independent, still enabled read on this exact effect.

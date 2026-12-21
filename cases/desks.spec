@@ -19,9 +19,9 @@ fn incoming() -> inbound::Mention {
 
 fn snapshot(generation: inbound::Epoch) -> inbound::Snapshot {
     let entry = inbound::Entry {message: incoming(), position: 1, run: inbound::runId(inbound::support(), incoming())};
-    let claim = inbound::Lease {event: "E1", worker: "triage", generation: generation, expires: 6};
+    let claim = inbound::Lease {event: "E1", worker: if generation == 1 { "triage" } else { "other" }, generation: generation, expires: 1 + generation * 5};
     inbound::Snapshot {
-        subscription: inbound::support(), entries: [entry], claims: [claim], results: [], clock: 1, expired: 0, revoked: false,
+        subscription: inbound::support(), entries: [entry], claims: [claim], results: [], clock: 1 + (generation - 1) * 5, expired: generation - 1, revoked: false,
     }
 }
 

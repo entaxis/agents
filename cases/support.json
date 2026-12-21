@@ -60,6 +60,25 @@
     {"instance":"replacement","event":"revoke"},
     {"instance":"replacement.outbox","event":"restart"},
     {"instance":"replacement","event":"issue","args":{"at":4}},
-    {"instance":"replacement.outbox","query":"totals"}
+    {"instance":"replacement.outbox","query":"totals"},
+    {"instance":"reclaimed","event":"receive"},
+    {"instance":"reclaimed","event":"bind"},
+    {"instance":"reclaimed","event":"propose"},
+    {"instance":"reclaimed","event":"review","args":{"allowed":true}},
+    {"instance":"reclaimed","event":"issue"},
+    {"instance":"reclaimed","event":"loseReceipts"},
+    {"instance":"reclaimed.inbox","event":"claim","args":{"event":"E1","root":"10.100","revision":7,"worker":"other","at":6}},
+    {"instance":"reclaimed.outbox","event":"restart"},
+    {"instance":"reclaimed.outbox","query":"totals"},
+    {"instance":"reclaimed","event":"reassign"},
+    {"instance":"reclaimed","event":"approveAgain"},
+    {"instance":"reclaimed","event":"reconcile"},
+    {"instance":"reclaimed","event":"lateReturns"},
+    {"instance":"reclaimed.outbox","event":"restart"},
+    {"instance":"reclaimed","event":"lateReturns"},
+    {"instance":"reclaimed.outbox","query":"totals"},
+    {"instance":"reclaimed.escalation","query":"created_issue"},
+    {"instance":"reclaimed.conversation","query":"posted"},
+    {"instance":"reclaimed","query":"reassignment"}
   ]
 }

@@ -21,6 +21,7 @@ system EscalationCase {
     part worker: desk::Client {};
     part escalation: desk::Desk {};
     part conversation: desk::Desk {};
+    part successor: desk::Desk {};
     part outbox: desk::Outbox { subscription: inbound::support() };
 
     #[atomic(true)]
@@ -28,6 +29,7 @@ system EscalationCase {
         deliver escalation.Approved => outbox.reserve;
         deliver escalation.Restricted => outbox.restrict;
         deliver escalation.Recorded => outbox.record;
+        deliver escalation.Returned => outbox.returned;
         deliver escalation.Confirmed => outbox.confirm;
     };
 
@@ -36,12 +38,22 @@ system EscalationCase {
         deliver conversation.Approved => outbox.reserve;
         deliver conversation.Restricted => outbox.restrict;
         deliver conversation.Recorded => outbox.record;
+        deliver conversation.Returned => outbox.returned;
         deliver conversation.Confirmed => outbox.confirm;
     };
 
-    #[atomic(true), affects([conversation, outbox])]
+    #[atomic(true)]
+    link successorReservations: successor.journal -> outbox.reservations {
+        deliver successor.Approved => outbox.reserve;
+        deliver successor.Restricted => outbox.restrict;
+        deliver successor.Recorded => outbox.record;
+        deliver successor.Returned => outbox.returned;
+        deliver successor.Confirmed => outbox.confirm;
+    };
+
+    #[atomic(true), affects([conversation, successor, outbox])]
     link authorities: inbox.changes -> escalation.leases {
-        deliver inbox.Changed => escalation.invalidate, conversation.invalidate, outbox.invalidate;
+        deliver inbox.Changed => escalation.invalidate, conversation.invalidate, successor.invalidate, outbox.invalidate;
     };
 
     #[atomic(true)]
@@ -73,6 +85,12 @@ system EscalationCase {
     event Issuing { id: desk::EffectId; snapshot: inbound::Snapshot; binding: desk::Binding; at: inbound::Instant; }
     event IssueLost { receipt: desk::Receipt; }
     event ReplyLost { receipt: desk::Receipt; }
+    event JiraReturned { receipt: desk::Receipt; }
+    event ReplyReturned { receipt: desk::Receipt; }
+    event ClaimedAgain { snapshot: inbound::Snapshot; event: inbound::EventId; worker: inbound::Worker; revision: inbound::Revision; binding: desk::Binding; at: inbound::Instant; }
+    event Reread { tenant: inbound::Tenant; revision: inbound::Revision; ticket: desk::Ticket; }
+    event Resubmit { draft: desk::Draft; }
+    event ApprovedAgain { review: desk::Review; snapshot: inbound::Snapshot; binding: desk::Binding; at: inbound::Instant; }
     event IssueFound { receipt: desk::Receipt; binding: desk::Binding; at: inbound::Instant; }
     event ReplyFound { receipt: desk::Receipt; binding: desk::Binding; at: inbound::Instant; }
 
@@ -91,6 +109,12 @@ system EscalationCase {
         Issuing: [outbox.issue];
         IssueLost: [escalation.observed];
         ReplyLost: [conversation.observed];
+        JiraReturned: [escalation.returned];
+        ReplyReturned: [conversation.returned];
+        ClaimedAgain: [successor.bind];
+        Reread: [successor.ticketRead];
+        Resubmit: [successor.create_issue];
+        ApprovedAgain: [successor.reviewed];
         IssueFound: [escalation.reconciled];
         ReplyFound: [conversation.reconciled];
     }
@@ -143,6 +167,38 @@ system EscalationCase {
         update {};
     }
 
+    operation lateReturns() {
+        emit JiraReturned {receipt: desk::result(issueRights, create, desk::Outcome.success(desk::Proof.created(desk::issue("OPS", 43))))};
+        emit ReplyReturned {receipt: desk::result(replyRights, response, desk::Outcome.success(desk::Proof.posted("10.300")))};
+        update {};
+    }
+
+    operation reassign() {
+        emit ClaimedAgain {snapshot: parts.inbox.let.snapshot, event: "E1", worker: "other", revision: 7, binding: issueRights, at: 6};
+        emit Reread {tenant: 8, revision: 9, ticket: desk::ticket(7)};
+        emit Resubmit {draft: desk::draft(desk::IssueKind.bug)};
+        update {};
+    }
+
+    operation approveAgain() {
+        let request: desk::Intent? = parts.successor.request;
+        require request != null && request.scope.generation == 2 && request.scope.expires == 11 else missing;
+        emit ApprovedAgain {
+            review: desk::Review {intent: request, allowed: true, expires: 10},
+            snapshot: parts.inbox.let.snapshot, binding: issueRights, at: 7,
+        };
+        update {};
+    }
+
+    query reassignment() -> Bool {
+        parts.escalation.revoked && parts.conversation.revoked && !parts.successor.revoked
+            && parts.successor.stage == desk::Stage.proposed && parts.successor.handoffs == 0
+            && parts.successor.request.id == parts.escalation.request.id
+            && parts.successor.request.scope.generation == 2
+            && parts.escalation.arrival != null && parts.conversation.arrival != null
+            && parts.escalation.reconciliation == null && parts.conversation.reconciliation == null
+    }
+
     query withdrawal() -> Bool {
         parts.escalation.revoked && parts.conversation.revoked && !parts.escalation.let.ticketAccess && !parts.conversation.let.issueAccess
             && parts.escalation.handoffs == 0
@@ -179,5 +235,9 @@ instance finished {
 }
 
 instance taken {
+    system: EscalationCase;
+}
+
+instance reclaimed {
     system: EscalationCase;
 }
