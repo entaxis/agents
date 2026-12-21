@@ -7,7 +7,7 @@ instance session {
     params: {
         model: "orders",
         instructions: "Use lookup to check the order status.",
-        tools: ["lookup"],
+        tools: [agents::Tool.lookup],
         maxTurns: 2,
     };
 }

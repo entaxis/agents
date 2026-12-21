@@ -4,11 +4,9 @@ package preview;
 
 use agents;
 
-enum IssueStatus { open, closed }
-
 #[operations([issue_status])]
 #[signatures({
-    issue_status: {input: {issue: Int}, returns: IssueStatus, refuses: [denied, unavailable]},
+    issue_status: {input: {issue: Int}, returns: agents::IssueStatus, refuses: [denied, unavailable]},
 })]
 contract IssueLookup {}
 
@@ -17,15 +15,15 @@ contract IssueLookup {}
 system NativeLoop {
     params { allowedIssue: Int = 42; }
 
-    part worker: agents::AgentSession { model: "code", tools: ["issue_status"], maxTurns: 2 };
+    part worker: agents::AgentSession { model: "code", tools: [agents::Tool.issueStatus], maxTurns: 2 };
 
     state { callId: String? = null; }
-    event Requested { run: String; turn: Int; tool: String; arguments: String; }
-    event Answered { run: String; turn: Int; tool: String; output: String; }
+    event Requested { run: String; turn: Int; issue: Int; }
+    event Answered { run: String; turn: Int; status: agents::IssueStatus; }
 
     deliver {
-        Requested: [worker.requestTool];
-        Answered: [worker.toolResult];
+        Requested: [worker.requestIssue];
+        Answered: [worker.reportIssue];
     }
 
     // Only the trusted gateway decoder can submit the model's normalized function call.
@@ -34,36 +32,32 @@ system NativeLoop {
         require run == parts.worker.run, turn == 1, state.callId == null else wrong-request;
         require trim(id) != "" else invalid-id;
         require name == "issue_status" else tool-denied;
-        require issue == params.allowedIssue else outside-grant;
-        emit Requested {run: run, turn: turn, tool: name, arguments: str(issue)};
+        require issue > 0, issue == params.allowedIssue else outside-grant;
+        emit Requested {run: run, turn: turn, issue: issue};
         update { callId: id };
     }
 
     // The connector projects the response to an enum. No free-form response enters tool history.
-    operation observed(run: String, id: String, status: IssueStatus) {
+    operation observed(run: String, id: String, status: agents::IssueStatus) {
         require parts.worker.phase == agents::Phase.waitingTool else not-waiting;
         require run == parts.worker.run, id == state.callId else wrong-request;
-        emit Answered {
-            run: run,
-            turn: 1,
-            tool: "issue_status",
-            output: if status == IssueStatus.open { "open" } else { "closed" },
-        };
+        emit Answered {run: run, turn: 1, status: status};
         update {};
     }
 
     query handoff() -> String {
         if parts.worker.phase == agents::Phase.waitingTool {
-            "Tool  /  " + parts.worker.pending.tool + "(" + parts.worker.pending.input + ")\n"
+            "Tool  /  issue_status(" + str(params.allowedIssue) + ")\n"
                 + "Connector input    issue number only\n"
         } else if parts.worker.phase == agents::Phase.waitingModel && len(parts.worker.history) == 1 {
             "Model  /  " + parts.worker.params.model + "  /  turn 2\n"
-                + "Tool reply    " + parts.worker.history[0].output + "\n"
+                + "Tool reply    " + (if parts.worker.history[0].reply == agents::ToolReply.issueStatus(agents::IssueStatus.open) { "open" } else { "closed" }) + "\n"
         } else if parts.worker.phase == agents::Phase.completed {
             "Answer  /  " + parts.worker.answer + "\n"
         } else {
-            "Model  /  " + parts.worker.params.model + "  /  turn 1\n"
-                + "Offered       " + parts.worker.params.tools[0] + "(issue)\n"
+            "OpenRouter  /  simulated\n"
+                + "Model  /  " + parts.worker.params.model + "  /  turn 1\n"
+                + "Offered       issue_status(issue)\n"
         }
     }
 
@@ -72,11 +66,12 @@ system NativeLoop {
         step handoff();
         step proposed("r", 1, "c1", "issue_status", 42);
         step handoff();
-        step observed("r", "c1", IssueStatus.open);
+        step observed("r", "c1", agents::IssueStatus.open);
         step handoff();
         step expect {
             state.callId == "c1";
-            parts.worker.history[0].output == "open";
+            parts.worker.history[0].call == agents::Call.issueStatus(42);
+            parts.worker.history[0].reply == agents::ToolReply.issueStatus(agents::IssueStatus.open);
             parts.worker.phase == agents::Phase.waitingModel;
         };
         step worker.finish(run: "r", turn: 2, text: "Issue 42 is open.");
@@ -91,10 +86,10 @@ system NativeLoop {
         step proposed("r", 1, "c1", "issue_status", 43) refused(outside-grant);
         step expect { state.callId == null; parts.worker.pending == null; };
         step proposed("r", 1, "c1", "issue_status", 42);
-        step observed("r", "wrong", IssueStatus.open) refused(wrong-request);
-        step observed("other", "c1", IssueStatus.open) refused(wrong-request);
-        step observed("r", "c1", IssueStatus.closed);
-        step observed("r", "c1", IssueStatus.open) refused(not-waiting);
-        expect { len(parts.worker.history) == 1; parts.worker.history[0].output == "closed"; }
+        step observed("r", "wrong", agents::IssueStatus.open) refused(wrong-request);
+        step observed("other", "c1", agents::IssueStatus.open) refused(wrong-request);
+        step observed("r", "c1", agents::IssueStatus.closed);
+        step observed("r", "c1", agents::IssueStatus.open) refused(not-waiting);
+        expect { len(parts.worker.history) == 1; parts.worker.history[0].reply == agents::ToolReply.issueStatus(agents::IssueStatus.closed); }
     }
 }

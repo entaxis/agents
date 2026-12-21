@@ -37,20 +37,34 @@ at both compiler optimization levels.
 ## Drive a session
 
 Use the [lookup instance](examples/lookup.spec) as a template. Configure a
-model name that the host understands, instructions, allowed tool names and
+model alias that the host understands, instructions, allowed `Tool` members and
 a positive turn limit. The reusable system defaults to four turns with no tools.
 
 - `start(run, prompt)` opens the first model turn. Give each run a unique ID.
 - Read `nextRequest` or call `dispatch()`. Both expose the same value.
 - For `model`, send the prompt, instructions, tools and ordered history to
-  the selected model. Submit either `finish(run, turn, text)` or
-  `requestTool(run, turn, tool, arguments)`.
-- For `tool`, provide only the requested call to the authorized tool.
-  Return `toolResult(run, turn, tool, output)`. The next model turn starts
-  when the matching result is accepted.
+  the selected model. Submit either `finish(run, turn, text)` or the
+  request operation for the proposed tool.
+- For `tool`, send the typed call to the authorized binding. Use its
+  matching report operation. An accepted result opens the next model turn.
 - Use `fail(run, turn, phase, reason)` for a failed model or tool call.
   Use `cancel(run)` to stop the session. A terminal session dispatches
   `none`. Read `phase`, `answer` and `error` for the outcome.
+
+The [catalog](spec/tools.spec) defines these operations and their payloads.
+
+| Tool | Request after run and turn | Result after run and turn |
+| --- | --- | --- |
+| `lookup` | `requestLookup(order: Int)` | `reportLookup(status: OrderStatus)` |
+| `proposePatch` | `requestPatch(change: Patch)` | `reportPatch(patch: PatchRef)` |
+| `retryMatrix` | `requestChecks(patch: PatchRef)` | `reportChecks(result: CheckResult)` |
+| `issueStatus` | `requestIssue(issue: Int)` | `reportIssue(status: IssueStatus)` |
+
+The session stores a tagged `Call` and `ToolReply` for each exchange.
+It rejects mismatched replies, nonpositive IDs and duplicate tool grants.
+`fail` accepts a `Failure` value. These operations replace the earlier
+text-based request and result pair. Restart old test runs with fresh
+checkpoints and regenerate clients for this revision.
 
 The host owns tool authorization, argument validation, credentials, I/O
 and storage. Serialize changes per run. A pending request can be read
@@ -85,7 +99,7 @@ Save trusted checkpoints with the original configuration and model revision.
 Keep real session records outside build caches and protect them like the
 prompt. The CLI recomputes `lets` from the state. The pinned compiler rejects
 a full snapshot when a computed value differs from its initial value
-([restore implementation](https://github.com/entaxis/spec/blob/0e7063a3b3729ce7b0e38ba80d1119dbf9b7d6c5/crates/sim/src/v2/mod.rs#L1723-L1781)).
+([restore implementation](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/crates/sim/src/v2/mod.rs#L1757-L1815)).
 
 ### Embed the SDK
 
@@ -93,7 +107,7 @@ a full snapshot when a computed value differs from its initial value
 Use `build/sdk/go` as a local module named `spec.local/agents` or
 `build/sdk/rust` as a Cargo path dependency named `agents`.
 
-Both expose the [generated Spec library interface](https://github.com/entaxis/spec/blob/0e7063a3b3729ce7b0e38ba80d1119dbf9b7d6c5/docs/build.md#L1364-L1417).
+Both expose the [generated Spec library interface](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/docs/build.md#L1375-L1428).
 The Go prefix is `Agents_AgentSession_`. Rust uses `agents_AgentSession_`.
 
 1. Create a standalone session with `New`, a parameter map, an empty state

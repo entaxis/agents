@@ -3,10 +3,10 @@
   "steps": [
     { "instance": "session", "event": "start", "args": { "run": "demo", "prompt": "Where is order 42?" } },
     { "instance": "session", "query": "dispatch" },
-    { "instance": "session", "event": "requestTool", "args": { "run": "demo", "turn": 1, "tool": "lookup", "arguments": "42" } },
+    { "instance": "session", "event": "requestLookup", "args": { "run": "demo", "turn": 1, "order": 42 } },
     { "instance": "session", "query": "dispatch" },
-    { "instance": "session", "event": "toolResult", "args": { "run": "demo", "turn": 1, "tool": "lookup", "output": "shipped" } },
-    { "instance": "session", "event": "toolResult", "args": { "run": "demo", "turn": 1, "tool": "lookup", "output": "duplicate" } },
+    { "instance": "session", "event": "reportLookup", "args": { "run": "demo", "turn": 1, "status": "shipped" } },
+    { "instance": "session", "event": "reportLookup", "args": { "run": "demo", "turn": 1, "status": "shipped" } },
     { "instance": "session", "query": "dispatch" },
     { "instance": "session", "event": "finish", "args": { "run": "demo", "turn": 2, "text": "Order 42 shipped." } },
     { "instance": "session", "query": "dispatch" }

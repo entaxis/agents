@@ -1,11 +1,21 @@
 # Entaxis Agents
 
 - Keep the agent protocol, policy, dispatch, invariants and scenarios in
-  `spec/session.spec`. Use `systems 2` in every Spec source and the project
-  manifest. Keep provider credentials and side effects in the caller.
+  `spec/session.spec` and `spec/tools.spec`. Use `systems 2` in every Spec source
+  and the project manifest. Keep credentials and side effects in the caller.
+- Use concrete types throughout. Declare each operation's parameters,
+  result and refusal set. Use enums for decisions and records for data.
+  Never introduce `Any`, arbitrary maps, untyped escape paths or encoded
+  records in strings. Keep text for prose, file contents and external names.
+  Test a wrong result, a foreign run and a repeated effect.
 - The SDK build reads `spec/`. The demo profile also reads `examples/`.
   The JSON fixture supplies external replies. Generate Go and Rust with
   Entaxis Spec. Leave generated products out of version control.
+- Keep proposed contracts and simulated inputs in `design/preview/`.
+  The project checks them. The SDK and demo exclude them. Never bypass a
+  refusal to compile `confine` or present simulation as host enforcement.
+  Keep both model and tool credentials, including their locations, outside
+  the model and all agent-visible data. Use synthetic inputs for previews.
 - Flow owns workflow execution and gating. Spec owns checking, simulation,
   lowering and the generated library interface. Report missing capabilities
   to the owning project. Keep the Taskfile limited to invoking the tools
@@ -14,8 +24,9 @@
   GitHub. Keep private records and credentials out of the checkout.
 - Document plain Task commands. Keep machine-specific build settings
   outside the repository.
-- Run `task check test build demo`. The source formatter takes
-  `spec examples`. Check the root manifest with `spec check`. The pinned
+- Run `task check test build demo`. For design changes also run
+  `task design design:eval design:openrouter design:confine`. The formatter takes
+  `spec examples design/preview`. Check the manifest with `spec check`. The pinned
   formatter treats the manifest's version declaration as a source error.
 - When changing the compiler pin in `Taskfile.yml`, repeat the separate CLI
   step and SDK consumer checks in [README.md](README.md). The SDK uses

@@ -4,12 +4,10 @@ package preview;
 
 use agents;
 
-enum CheckResult { pass, fail }
-
-/// The application-level contract of a tool. Wire schemas and implementation belong to the binding.
+/// The application contract. The binding owns its wire schema and implementation.
 #[operations([retry_matrix])]
 #[signatures({
-    retry_matrix: {input: {patchId: String}, returns: CheckResult, refuses: [unknown-patch, unavailable]},
+    retry_matrix: {input: {patch: agents::PatchRef}, returns: agents::CheckResult, refuses: [unknown-patch, unavailable]},
 })]
 contract RetryChecks {}
 
@@ -21,14 +19,34 @@ struct McpTool {
 }
 
 enum Verdict { pass, changes }
+enum Handoff { pinned, latest }
+
+struct ReviewTask {
+    id: String;
+}
 
 #[operations([assigned, reviewed])]
 #[signatures({
-    assigned: {input: {task: String, patchId: String}, refuses: [no-patch, wrong-patch, already-assigned, invalid-task]},
-    reviewed: {input: {task: String, patchId: String, verdict: Verdict}, refuses: [wrong-task, wrong-patch, already-reviewed]},
+    assigned: {input: {task: ReviewTask, target: agents::PatchRef}, refuses: [no-patch, wrong-patch, already-assigned, invalid-task]},
+    reviewed: {input: {task: ReviewTask, target: agents::PatchRef, verdict: Verdict}, refuses: [wrong-task, wrong-patch, already-reviewed]},
 })]
 contract ReviewEvents {
     guarantee state.verdict == null || state.task != null;
+}
+
+fn created(reply: agents::ToolReply) -> agents::PatchRef? {
+    match reply { agents::ToolReply.proposePatch(patch) => patch, _ => null }
+}
+
+fn targetOf(call: agents::Call) -> agents::PatchRef? {
+    match call { agents::Call.retryMatrix(patch) => patch, _ => null }
+}
+
+fn render(call: agents::Call) -> String {
+    match call {
+        agents::Call.proposePatch(change) => "  " + change.file + "\n- " + change.before + "\n+ " + change.after,
+        _ => "",
+    }
 }
 
 /// A terminal view over two sessions and one external review. All inputs are recorded examples.
@@ -40,62 +58,75 @@ system CodingDesk {
             operation: "retry_matrix",
         };
         reviewer: String = "policy.review";
+        handoff: Handoff = Handoff.pinned;
     }
 
-    part coder: agents::AgentSession { model: "code", tools: ["patch.propose"], maxTurns: 2 };
-    part tester: agents::AgentSession { model: "verify", tools: [params.check.name], maxTurns: 2 };
+    part coder: agents::AgentSession { model: "code", tools: [agents::Tool.proposePatch], maxTurns: 2 };
+    part tester: agents::AgentSession { model: "verify", tools: [agents::Tool.retryMatrix], maxTurns: 2 };
 
     state {
-        task: String? = null;
+        task: ReviewTask? = null;
         verdict: Verdict? = null;
     }
 
     // Only the recorded tool reply identifies a patch. An assistant's answer is just text.
     let proposed = parts.coder.phase == agents::Phase.completed && len(parts.coder.history) == 1;
-    let patch = if proposed { trim(parts.coder.history[0].output) } else { "" };
+    let patch = if proposed { created(parts.coder.history[0].reply) } else { null };
     let checked = parts.tester.phase == agents::Phase.completed && len(parts.tester.history) == 1;
-    let passed = if checked {
-        patch != "" && parts.tester.history[0].call.input == patch && parts.tester.history[0].output == "pass"
-    } else { false };
-    let ready = patch != "" && passed && state.verdict == Verdict.pass;
+    let testedPatch = if checked { targetOf(parts.tester.history[0].call) } else { null };
+    let passed = checked && patch != null && testedPatch == patch
+        && parts.tester.history[0].reply == agents::ToolReply.retryMatrix(agents::CheckResult.pass);
+    let ready = passed && state.verdict == Verdict.pass;
 
     port reviews: offers ReviewEvents;
-    invariant state.task == null || patch != "";
+    invariant state.task == null || patch != null;
     invariant !ready || checked && proposed;
 
     // Facts from an A2A client. Recording a peer's task and verdict grants no write permission.
-    operation assigned(task: String, patchId: String) {
-        require patch != "" else no-patch;
-        require patchId == patch else wrong-patch;
+    operation assigned(task: ReviewTask, target: agents::PatchRef) {
+        require patch != null else no-patch;
+        require target == patch else wrong-patch;
         require state.task == null else already-assigned;
-        require trim(task) != "" else invalid-task;
+        require trim(task.id) != "" else invalid-task;
         update { task: task };
     }
 
-    operation reviewed(task: String, patchId: String, verdict: Verdict) {
+    operation reviewed(task: ReviewTask, target: agents::PatchRef, verdict: Verdict) {
         require state.task != null, task == state.task else wrong-task;
-        require patchId == patch else wrong-patch;
+        require target == patch else wrong-patch;
         require state.verdict == null else already-reviewed;
         update { verdict: verdict };
     }
 
+    event CheckRequested { run: String; turn: Int; patch: agents::PatchRef; }
+    deliver { CheckRequested: [tester.requestChecks]; }
+
+    operation checkPatch(run: String, name: String, target: agents::PatchRef) {
+        require parts.tester.phase == agents::Phase.waitingModel, len(parts.tester.history) == 0 else not-waiting;
+        require run == parts.tester.run else wrong-run;
+        require name == params.check.name else tool-denied;
+        require trim(target.id) != "", trim(target.id) == target.id else invalid-call;
+        emit CheckRequested {run: run, turn: 1, patch: target};
+        update {};
+    }
+
     let stopped = parts.coder.phase == agents::Phase.cancelled || parts.tester.phase == agents::Phase.cancelled;
     let failed = parts.coder.phase == agents::Phase.failed || parts.tester.phase == agents::Phase.failed;
-    let missing = parts.coder.phase == agents::Phase.completed && patch == ""
+    let missing = parts.coder.phase == agents::Phase.completed && patch == null
         || parts.tester.phase == agents::Phase.completed && !passed;
-    let codeLine = if patch != "" { "proposed " + patch } else { "no patch" };
-    let testLine = if passed { "passed for " + patch } else if checked {
+    let codeLine = if patch != null { "proposed " + patch.id } else { "no patch" };
+    let testLine = if passed { "passed for " + patch.id } else if checked {
         "no matching pass"
-    } else if parts.tester.pending != null { parts.tester.pending.tool } else { "no result" };
-    let peerLine = if state.verdict == Verdict.pass { "passed for " + patch } else if state.verdict == Verdict.changes {
+    } else if parts.tester.pending != null { params.check.name } else { "no result" };
+    let peerLine = if state.verdict == Verdict.pass { "passed for " + patch.id } else if state.verdict == Verdict.changes {
         "changes requested"
-    } else if state.task != null { "waiting for " + state.task } else { "no task" };
+    } else if state.task != null { "waiting for " + state.task.id } else { "no task" };
     let status = if stopped { "Cancelled" } else if failed { "Session failed" } else if ready {
         "Ready for review"
     } else if state.verdict == Verdict.changes {
         "Revision requested"
     } else if missing { "Blocked" } else { "Waiting for evidence" };
-    let actions = if patch == "" { "" } else if parts.tester.pending != null {
+    let actions = if patch == null { "" } else if parts.tester.pending != null {
         "    [d] Diff    [i] Inspect"
     } else { "    [d] Diff" };
     let header = "ENTAXIS  /  code  /  " + default(parts.coder.run, "-") + "\n"
@@ -111,70 +142,73 @@ system CodingDesk {
 
     query inspect() -> String {
         require parts.tester.pending != null else no-call;
-        header + "  Tester   " + parts.tester.pending.tool + "\n"
+        header + "  Tester   " + params.check.name + "\n"
             + "  MCP      " + params.check.server + " / " + params.check.operation + "\n"
-            + "  Patch    " + parts.tester.pending.input + "\n\n"
+            + "  Patch    " + targetOf(parts.tester.pending).id + "\n\n"
             + "Waiting for result    [t] Team\n"
     }
 
     query diff() -> String {
-        require patch != "" else no-patch;
-        header + "  Patch " + patch + "\n" + parts.coder.history[0].call.input + "\n\n"
+        require patch != null else no-patch;
+        header + "  Patch " + patch.id + "\n" + render(parts.coder.history[0].call) + "\n\n"
             + status + "    No files changed    [t] Team\n"
     }
 
     scenario retry {
         step coder.start(run: "r42", prompt: "Retry a 503 once. Never retry a 404.");
         step team();
-        step coder.requestTool(run: "r42", turn: 1, tool: "patch.propose",
-            arguments: "  retry.go\n- return n == 0 && status >= 400\n+ return n == 0 && status == 503");
-        step coder.toolResult(run: "r42", turn: 1, tool: "patch.propose", output: "p7");
+        step coder.requestPatch(run: "r42", turn: 1, change: agents::Patch {
+            file: "retry.go", before: "return n == 0 && status >= 400", after: "return n == 0 && status == 503",
+        });
+        step coder.reportPatch(run: "r42", turn: 1, patch: agents::PatchRef {id: "p7"});
         step coder.finish(run: "r42", turn: 2, text: "Check p7.");
-        step assigned("t9", "p7");
+        step assigned(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"});
         step tester.start(run: "r43", prompt: "Check p7.");
-        step tester.requestTool(run: "r43", turn: 1, tool: "qa.retry_matrix", arguments: "p7");
+        step checkPatch("r43", "qa.retry_matrix", agents::PatchRef {id: "p7"});
         step team();
         step inspect();
-        step reviewed("t9", "p6", Verdict.pass) refused(wrong-patch);
-        step tester.toolResult(run: "r43", turn: 1, tool: "qa.retry_matrix", output: "pass");
+        step reviewed(ReviewTask {id: "t9"}, agents::PatchRef {id: "p6"}, Verdict.pass) refused(wrong-patch);
+        step tester.reportChecks(run: "r43", turn: 1, result: agents::CheckResult.pass);
         step tester.finish(run: "r43", turn: 2, text: "Checks complete.");
         step expect { passed; !ready; };
-        step reviewed("t9", "p7", Verdict.pass);
-        step reviewed("t9", "p7", Verdict.changes) refused(already-reviewed);
+        step reviewed(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"}, Verdict.pass);
+        step reviewed(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"}, Verdict.changes) refused(already-reviewed);
         step team();
         step diff();
-        expect { ready; patch == "p7"; }
+        expect { ready; patch == agents::PatchRef {id: "p7"}; }
     }
 
     scenario answers-are-not-evidence {
-        step assigned("t9", "p7") refused(no-patch);
+        step assigned(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"}) refused(no-patch);
         step coder.start(run: "r42", prompt: "Fix retry.");
-        step coder.requestTool(run: "r42", turn: 1, tool: "patch.apply", arguments: "file") refused(tool-denied);
+        step coder.requestLookup(run: "r42", turn: 1, order: 42) refused(tool-denied);
         step coder.finish(run: "r42", turn: 1, text: "Created p7.");
         step tester.start(run: "r43", prompt: "Check p7.");
         step tester.finish(run: "r43", turn: 1, text: "pass");
-        step reviewed("t9", "p7", Verdict.pass) refused(wrong-task);
+        step reviewed(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"}, Verdict.pass) refused(wrong-task);
         step team();
-        expect { !ready; !passed; patch == ""; }
+        expect { !ready; !passed; patch == null; }
     }
 
     scenario stale {
         given { params: {check: {name: "ci.retry", server: "ci", operation: "test_retry"}} }
         step coder.start(run: "r42", prompt: "Fix retry.");
-        step coder.requestTool(run: "r42", turn: 1, tool: "patch.propose", arguments: "retry.go");
-        step coder.toolResult(run: "r42", turn: 1, tool: "patch.propose", output: "p7");
+        step coder.requestPatch(run: "r42", turn: 1, change: agents::Patch {
+            file: "retry.go", before: "return n == 0 && status >= 400", after: "return n == 0 && status == 503",
+        });
+        step coder.reportPatch(run: "r42", turn: 1, patch: agents::PatchRef {id: "p7"});
         step coder.finish(run: "r42", turn: 2, text: "Check p7.");
-        step assigned("t9", "p7");
-        step reviewed("t8", "p7", Verdict.pass) refused(wrong-task);
-        step reviewed("t9", "p7", Verdict.pass);
+        step assigned(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"});
+        step reviewed(ReviewTask {id: "t8"}, agents::PatchRef {id: "p7"}, Verdict.pass) refused(wrong-task);
+        step reviewed(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"}, Verdict.pass);
         step tester.start(run: "r43", prompt: "Check p7.");
-        step tester.requestTool(run: "r43", turn: 1, tool: "qa.retry_matrix", arguments: "p7") refused(tool-denied);
-        step tester.requestTool(run: "r43", turn: 1, tool: "ci.retry", arguments: "p6");
+        step checkPatch("r43", "qa.retry_matrix", agents::PatchRef {id: "p7"}) refused(tool-denied);
+        step checkPatch("r43", "ci.retry", agents::PatchRef {id: "p6"});
         step inspect();
-        step tester.toolResult(run: "r43", turn: 1, tool: "ci.retry", output: "pass");
+        step tester.reportChecks(run: "r43", turn: 1, result: agents::CheckResult.pass);
         step tester.finish(run: "r43", turn: 2, text: "Checks complete.");
         step team();
-        expect { patch == "p7"; !ready; !passed; status == "Blocked"; }
+        expect { patch == agents::PatchRef {id: "p7"}; !ready; !passed; status == "Blocked"; }
     }
 
     scenario cancelled {
@@ -187,11 +221,13 @@ system CodingDesk {
 
     scenario changes {
         step coder.start(run: "r42", prompt: "Fix retry.");
-        step coder.requestTool(run: "r42", turn: 1, tool: "patch.propose", arguments: "retry.go");
-        step coder.toolResult(run: "r42", turn: 1, tool: "patch.propose", output: "p7");
+        step coder.requestPatch(run: "r42", turn: 1, change: agents::Patch {
+            file: "retry.go", before: "return n == 0 && status >= 400", after: "return n == 0 && status == 503",
+        });
+        step coder.reportPatch(run: "r42", turn: 1, patch: agents::PatchRef {id: "p7"});
         step coder.finish(run: "r42", turn: 2, text: "Check p7.");
-        step assigned("t9", "p7");
-        step reviewed("t9", "p7", Verdict.changes);
+        step assigned(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"});
+        step reviewed(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"}, Verdict.changes);
         step team();
         expect { !ready; status == "Revision requested"; }
     }

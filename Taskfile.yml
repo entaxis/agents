@@ -66,6 +66,14 @@ tasks:
           MEMBER: NativeLoop/openrouter
           TRACE: native
 
+  design:eval:
+    desc: Compare handoff policies on identical simulated board snapshots
+    cmds:
+      - task: design:show
+        vars:
+          MEMBER: CodingDesk/handoffs
+          TRACE: eval
+
   design:show:
     internal: true
     deps: [spec:tool]
