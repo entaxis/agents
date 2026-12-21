@@ -140,6 +140,7 @@ system Terminal {
         confirming: Bool = false;
         chat: Bool = false;
         draft: Draft = emptyDraft();
+        draftAt: runtime::Revision = 0;
         panel: Panel = Panel.conversation;
         replies: List<Row> = [];
         intent: Intent = Intent.idle;
@@ -174,12 +175,13 @@ system Terminal {
         keys: controls,
         revision: current,
         intent: state.intent,
-        busy: active && !paused && !state.confirming,
+        busy: active && !paused,
         prompt: runtime::codingSetup().prompt,
     };
 
     invariant valid;
     invariant state.draft.cursor >= 0 && state.draft.cursor <= len(state.draft.text) && len(state.draft.text) <= 256;
+    invariant state.draftAt <= current;
     invariant editing || state.draft == emptyDraft();
     invariant len(state.replies) <= 16;
     invariant state.snapshot == null || state.snapshot.run == params.run;
@@ -200,8 +202,10 @@ system Terminal {
 
     operation press(key: Key) {
         let submit = editing && key == Key.enter && !state.draft.invalid && trim(state.draft.text) != "";
-        let question = if submit { topic(state.draft.text) } else { Topic.unknown };
-        let move = question == Topic.run || question == Topic.step;
+        let asked = if submit { topic(state.draft.text) } else { Topic.unknown };
+        let command = asked == Topic.run || asked == Topic.step || asked == Topic.resume || asked == Topic.cancel;
+        let question = if command && state.draftAt != current { Topic.changed } else { asked };
+        let move = question == Topic.run || question == Topic.step || question == Topic.resume && paused;
         let panel = if question == Topic.diff { Panel.patch } else if question == Topic.proof { Panel.receipts } else { Panel.conversation };
         let confirmation = !state.confirming && active && (question == Topic.cancel || !state.chat && key == Key.cancel);
         let respond = submit && panel == Panel.conversation && !confirmation && (!move || !movable) && question != Topic.quit;
@@ -216,6 +220,7 @@ system Terminal {
             intent: next,
             chat: if state.confirming { state.chat } else if key == Key.chat { true } else { state.chat && key != Key.escape },
             panel: if submit || key == Key.escape { panel } else { state.panel },
+            draftAt: if state.draft.text == "" { current } else { state.draftAt },
             draft: if submit || !editing { emptyDraft() } else { editLine(state.draft, key) },
             replies: if respond { conversation(state.replies, state.draft.text, question, state.snapshot) } else { state.replies },
             details: if key == Key.inspect && !state.confirming { !state.details } else { state.details },

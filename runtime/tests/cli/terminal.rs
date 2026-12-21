@@ -433,3 +433,104 @@ fn chat_attaches_and_preserves_a_paused_revision() {
     chat.detach();
     assert_eq!(call(&dir, &["inspect", "attached"]), paused);
 }
+
+fn connected_chat(dir: &Path, run: &str) -> Terminal {
+    let mut cmd = client(dir, run);
+    cmd.arg("--chat");
+    let mut term = Terminal::launch(cmd);
+    term.read_through("[Ctrl+C] Quit");
+    term
+}
+
+#[test]
+fn a_chat_draft_does_not_authorize_an_unseen_revision() {
+    let dir = root("chat-race");
+    let _host = Server::open(&dir);
+    let mut a = connected_chat(&dir, "same");
+    let mut b = connected_chat(&dir, "same");
+    b.send(b"/run");
+    b.read_through("/run\x1b[");
+    a.send(b"/step\r");
+    a.read_through("Paused");
+    let paused = call(&dir, &["inspect", "same"]);
+    b.send(b"\r");
+    b.read_through("same   #1");
+    assert_eq!(call(&dir, &["inspect", "same"]), paused);
+    b.read_through("Run changed");
+    b.send(b"/step\r");
+    b.read_through("same   #3");
+    b.send(b"\x03");
+    b.finish();
+    a.send(b"\x03");
+    a.finish();
+}
+
+#[test]
+fn a_resume_request_never_creates_work() {
+    let dir = root("chat-resume");
+    let _host = Server::open(&dir);
+    let mut chat = connected_chat(&dir, "missing");
+    chat.send(b"/resume\r");
+    chat.read_through("/resume\x1b[");
+    chat.read_through("[Ctrl+C] Quit");
+    refusal(&dir, &["inspect", "missing"], "unknown run");
+    chat.send(b"\x03");
+    chat.finish();
+}
+
+#[test]
+fn a_review_paste_cannot_trigger_the_default_action() {
+    let dir = root("review-paste");
+    let _host = Server::open(&dir);
+    let mut term = Terminal::open(&dir, "paste");
+    term.read_through("[q] Detach");
+    term.send(b"\x1b[200~check this please\x1b[201~\r");
+    term.read_through("Coding agent");
+    term.send(b"\x03");
+    term.finish();
+    refusal(&dir, &["inspect", "paste"], "unknown run");
+}
+
+#[test]
+fn a_modified_key_must_not_confirm_cancellation() {
+    let dir = root("chat-modifiers");
+    let _host = Server::open(&dir);
+    let mut chat = connected_chat(&dir, "guard");
+    chat.send(b"/step\r");
+    chat.read_through("Paused");
+    let paused = call(&dir, &["inspect", "guard"]);
+    chat.send(b"/cancel\r");
+    chat.read_through("[Esc] Keep run");
+    chat.send(b"\x19\x1byn\x03");
+    chat.finish();
+    assert_eq!(call(&dir, &["inspect", "guard"]), paused);
+}
+
+#[test]
+fn a_standalone_writer_only_advances_its_selected_run() {
+    let home = root("isolated-demo");
+    let store = home.join(".local/share/entaxis/agents-demo");
+    let mut a = Terminal::launch(demo(&home));
+    a.read_through("[Ctrl+C] Quit");
+    a.send(b"/run\r\x03");
+    a.finish();
+    let snapshot = || {
+        let mut host = agents_runtime::Host::open(&store.join("data")).unwrap();
+        host.request(agents_runtime::Request {
+            run: "fix".into(),
+            command: agents_runtime::Command::Inspect {},
+        })
+        .unwrap()
+    };
+    let suspended = snapshot();
+    assert!(suspended.contains("\"revision\":1"));
+    let mut other = demo(&home);
+    other.arg("another");
+    let mut b = Terminal::launch(other);
+    b.read_through("[Ctrl+C] Quit");
+    b.send(b"/run\r");
+    b.read_through("Ready for review");
+    b.send(b"\x03");
+    b.finish();
+    assert_eq!(snapshot(), suspended);
+}

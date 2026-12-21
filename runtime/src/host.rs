@@ -195,6 +195,17 @@ impl Host {
         Ok(true)
     }
 
+    /// A standalone client advances its selected run only. Other runs can
+    /// be recovered separately or driven by a dedicated background writer.
+    pub fn drive_run(&mut self, run: &str) -> Result<bool> {
+        let Some(at) = self.ready.iter().position(|id| id == run) else {
+            return Ok(false);
+        };
+        let id = self.ready.remove(at).ok_or(Error::Model)?;
+        self.execute(id, Input::Advance)?;
+        Ok(true)
+    }
+
     fn execute(&mut self, id: String, input: Input) -> Result<String> {
         let mut current = match self.runs.remove(&id) {
             Some(run) => run,

@@ -7,12 +7,13 @@ use runtime;
 
 /// Only the recording's prompt starts a task. Follow-ups inspect its public status.
 /// Unrecognised input never leaves the terminal or enters its history.
-enum Topic { run, step, status, change, reason, checks, usage, diff, proof, cancel, quit, help, unknown }
+enum Topic { run, resume, changed, step, status, change, reason, checks, usage, diff, proof, cancel, quit, help, unknown }
 enum Panel { conversation, patch, receipts }
 
 fn topic(text: String) -> Topic {
     let line = lower(trim(text));
-    if line == lower(runtime::codingSetup().prompt) || line == "/run" || line == "run" || line == "/resume" { Topic.run }
+    if line == lower(runtime::codingSetup().prompt) || line == "/run" { Topic.run }
+    else if line == "/resume" { Topic.resume }
     else if line == "/step" { Topic.step }
     else if line == "/status" || line == "status" || line == "status?" { Topic.status }
     else if line == "what changed?" || line == "what changed" || line == "/changes" { Topic.change }
@@ -62,7 +63,8 @@ fn introduction(snapshot: runtime::Status?) -> List<Row> {
 }
 
 fn reply(question: Topic, snapshot: runtime::Status?) -> String {
-    if question == Topic.unknown { "This demo only knows the retry task. Type /help." }
+    if question == Topic.changed { "Run changed. Check the revision and send the command again." }
+    else if question == Topic.unknown { "This demo only knows the retry task. Type /help." }
     else if question == Topic.help {
         "/run  /step  /status  /cancel  /quit  /checks  /diff  /proof  /usage  What changed?  Why 404?"
     } else if snapshot == null { "No run yet. Type /run to begin." }

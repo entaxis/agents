@@ -29,7 +29,10 @@ answer from the saved run. Try the follow-ups below.
 Use the left and right arrows to edit and the up and down arrows to
 scroll. Ctrl+U clears the draft. The editor accepts a single line of
 up to 256 printable ASCII characters. A paste with a line break or
-unsupported characters is rejected as a whole. Press Esc to switch
+unsupported characters is rejected as a whole. Pasting in review opens
+the editor. If a run changes while you draft a command, review the new
+revision and submit a fresh command. Use `/resume` only for a paused
+run. Press Esc to switch
 to review and `i` to go back to chat.
 
 The demo answers a small vocabulary of questions from the current status.
@@ -39,7 +42,7 @@ The last eight follow-ups are kept only while the terminal is open.
 With no `--store`, the terminal owns one local writer for this process.
 It keeps the run named `fix` under `~/.local/share/entaxis/agents-demo/data`.
 Close and reopen the same command to recover the prompt, results and
-answer. A running task advances while the demo is open. Use
+answer. Only the selected run advances while the demo is open. Use
 `build/bin/coding-agent trial2` for a fresh run, or attach to a separate
 writer for background progress.
 

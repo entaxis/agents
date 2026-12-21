@@ -51,7 +51,31 @@ fn editLine(draft: Draft, key: Key) -> Draft {
 extend system Terminal {
     operation insert(text: String) {
         require editing else inactive;
-        update { draft: insertLine(state.draft, text), intent: Intent.idle };
+        update {
+            draft: insertLine(state.draft, text), intent: Intent.idle,
+            draftAt: if state.draft.text == "" { current } else { state.draftAt },
+        };
+    }
+
+    /// A paste cannot operate review controls or confirm a cancellation.
+    operation paste(text: String) {
+        update {
+            chat: true, confirming: false, panel: Panel.conversation,
+            draft: insertLine(state.draft, text), intent: Intent.idle,
+            draftAt: if state.draft.text == "" { current } else { state.draftAt },
+        };
+    }
+
+    scenario explicitStart {
+        step paste("/resume");
+        step press(Key.enter);
+        step expect { state.intent == Intent.idle; frame.chat; };
+        step insert("run");
+        step press(Key.enter);
+        step expect { state.intent == Intent.idle; };
+        step insert("/run");
+        step press(Key.enter);
+        expect { state.intent == Intent.start; }
     }
 
     scenario editingLine {

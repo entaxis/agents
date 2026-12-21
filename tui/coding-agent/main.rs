@@ -2,7 +2,7 @@
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agents::*;
 use agents_runtime::{Command, Error, Host, Request, Result, send};
@@ -151,8 +151,8 @@ impl View {
         serde_json::from_slice(&V2_ToJson(&frame, &Vec::new(), true)).map_err(|_| Error::Model)
     }
 
-    fn insert(&mut self, text: &str) -> Result<Frame> {
-        self.fire("insert", "text", ValText(&key(text)))?;
+    fn input(&mut self, op: &str, text: &str) -> Result<Frame> {
+        self.fire(op, "text", ValText(&key(text)))?;
         self.frame()
     }
 
@@ -424,21 +424,26 @@ fn run(options: Options) -> Result<()> {
 
     let _guard = Terminal::enter()?;
     let mut scroll: usize = 0;
+    let tick = Duration::from_millis(100);
+    let mut next = Instant::now() + tick;
     loop {
         draw(&frame, &mut scroll)?;
-        if frame.busy && !event::poll(Duration::from_millis(100))? {
+        let remaining = next.saturating_duration_since(Instant::now());
+        if frame.busy && (remaining.is_zero() || !event::poll(remaining)?) {
             if let Connection::Standalone(host) = &mut client.connection {
-                host.drive()?;
+                host.drive_run(&client.run)?;
             }
             frame = client.refresh(&mut view)?;
+            next = Instant::now() + tick;
             continue;
         }
+        let was_busy = frame.busy;
         let key = match event::read()? {
-            Event::Paste(text) if frame.editing => {
-                frame = view.insert(&text)?;
+            Event::Paste(text) => {
+                frame = view.input("paste", &text)?;
                 continue;
             }
-            Event::Key(key) if key.kind != KeyEventKind::Release => key,
+            Event::Key(key) if key.kind == KeyEventKind::Press => key,
             _ => continue,
         };
         match key.code {
@@ -450,21 +455,19 @@ fn run(options: Options) -> Result<()> {
                 scroll = scroll.saturating_add(1);
                 continue;
             }
-            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => {
                 frame = view.press("quit")?
             }
-            KeyCode::Char('u')
-                if frame.editing && key.modifiers.contains(KeyModifiers::CONTROL) =>
-            {
+            KeyCode::Char('u') if frame.editing && key.modifiers == KeyModifiers::CONTROL => {
                 frame = view.press("clear")?;
             }
+            KeyCode::Char(c) if frame.editing && key.modifiers == KeyModifiers::SHIFT => {
+                frame = view.input("insert", &c.to_string())?;
+                continue;
+            }
+            _ if !key.modifiers.is_empty() => continue,
             KeyCode::Char(c) if frame.editing => {
-                if !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                {
-                    frame = view.insert(&c.to_string())?;
-                }
+                frame = view.input("insert", &c.to_string())?;
                 continue;
             }
             KeyCode::Tab if frame.editing => frame = view.press("suggest")?,
@@ -498,6 +501,9 @@ fn run(options: Options) -> Result<()> {
                 }
                 frame = client.refresh(&mut view)?;
             }
+        }
+        if !was_busy && frame.busy {
+            next = Instant::now() + tick;
         }
         scroll = if frame.chat { usize::MAX } else { 0 };
     }
