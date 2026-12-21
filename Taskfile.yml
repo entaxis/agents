@@ -67,8 +67,8 @@ tasks:
       - >-
         jq -n --slurpfile l build/cases/refusals/expected.v2.jsonl --slurpfile r build/cases/checks/expected.v2.jsonl
         --slurpfile read build/cases/native/public.json
-        '{instance:"verification",event:"decoder",args:($read[0]+{lookup:[$l[].outcome],receipts:[$r[].outcome],
-        diagnostics:[($l+$r)[] | .refusal // empty]})}' > build/decoder.json
+        '{instance:"verification",event:"decoder",args:{issue:$read[0].issue,status:$read[0].status,documents:($read|map(keys)),
+        lookup:[$l[].outcome],receipts:[$r[].outcome],diagnostics:[($l+$r)[] | .refusal // empty]}}' > build/decoder.json
       - task: verify
         vars: {NAME: decoder}
       - '{{.SPEC | shellQuote}} test --profile native --command compare_sessions'
@@ -266,11 +266,11 @@ tasks:
         jq -n --slurpfile a {{.D}}/first.calls --slurpfile b {{.D}}/second.calls
         --slurpfile x {{.D}}/first.trace --slurpfile y {{.D}}/second.trace
         '[[$a,$x],[$b,$y]]|map(. as [$calls,$trace]|[
-          ($calls[]|select(.primitive=="rec_commit")|{event:"saved",args:.output}),
-          ($calls[]|select(.primitive=="rec_get")|{event:"loaded",args:{id:.input.id,found:.output.found}}),
+          ($calls[]|select(.primitive|IN("rec_commit","rec_get","rec_stage"))|{event:.primitive,
+            args:((.input+.output)|{collection,id,found,writes,conflict,failure,unknown,delete}|with_entries(select(.value!=null)))}),
           ($trace[] as $s|$s|{event:"observed",args:{step,instance,event,outcome,at:{kind:"number",value:(.t|tonumber)},
             run:(.set.run//"null"|fromjson//{kind:"null"}),version:(.set.deadlineVersion//"null"|fromjson//{kind:"null"})}},
-            (.emitted[]?|select(.data.run)|{event:"signalled",args:{event,cause:$s.event,run:(.data.run|fromjson)}}))])
+            (.emitted[]?|select(.data.run)|{event:"signalled",args:{event,step:$s.step,cause:$s.event,run:(.data.run|fromjson)}}))])
         | .[0] + [{event:"restart"}] + .[1] + [{event:"verify",args:{service:"{{.NAME}}"}}]
         | {name:"restart",steps:map(.instance="audit")}' > {{.D}}/restart.json
       - '{{.SPEC | shellQuote}} sim --v2 --scenario {{.D}}/restart.json spec cases/restart.spec > {{.D}}/restart.trace'

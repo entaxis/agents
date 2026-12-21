@@ -6,12 +6,15 @@ use agents;
 /// order number, a string instead of an order number or an incomplete receipt.
 enum DecodeOutcome { moved, answered, refused }
 
+enum ReadField { issue, status }
+
 type DiagnosticName = String;
 type TargetName = String;
 type PathName = String;
 
 system BoundaryChecks {
-    operation decoder(lookup: List<DecodeOutcome>, receipts: List<DecodeOutcome>, diagnostics: List<DiagnosticName>, issue: agents::IssueNumber, status: agents::IssueStatus) {
+    operation decoder(documents: List<List<ReadField>>, lookup: List<DecodeOutcome>, receipts: List<DecodeOutcome>, diagnostics: List<DiagnosticName>, issue: agents::IssueNumber, status: agents::IssueStatus) {
+        require documents == [[ReadField.issue, ReadField.status]] else wrong-fields;
         require lookup == [
             DecodeOutcome.moved, DecodeOutcome.refused, DecodeOutcome.refused, DecodeOutcome.moved, DecodeOutcome.refused, DecodeOutcome.moved,
         ] else wrong-input;
@@ -36,7 +39,8 @@ system BoundaryChecks {
 
     scenario rejectIncomplete {
         step coverage(["reportLookup accepted"], ["first"]) refused(incomplete);
-        step decoder([DecodeOutcome.moved], [], [], 42, agents::IssueStatus.open) refused(wrong-input);
+        step decoder([[ReadField.issue, ReadField.status], [ReadField.issue]], [], [], [], 42, agents::IssueStatus.open) refused(wrong-fields);
+        step decoder([[ReadField.issue, ReadField.status]], [DecodeOutcome.moved], [], [], 42, agents::IssueStatus.open) refused(wrong-input);
     }
 }
 
