@@ -31,7 +31,9 @@ build/bin/coding-agent --store "$HOME/.local/share/entaxis/agents" fix
    arrows in a short terminal. Press `d` to return.
 
 `c` followed by `y` cancels a pending action. Esc keeps the run.
-A stale confirmation from another revision cannot cancel the run.
+On a paused run, only that exact revision can be cancelled. A continuous
+run can advance on its own while you confirm. A later command from another
+client invalidates that confirmation. A completed run stays completed.
 Use `r` to reload an idle screen after a change from another client.
 `--print` or redirected output prints one plain view without starting
 or changing a run. The same run name works with `agents inspect`.
@@ -76,6 +78,12 @@ build/bin/agents --store "$HOME/.local/share/entaxis/agents" start r2 --paused "
 build/bin/agents --store "$HOME/.local/share/entaxis/agents" cancel r2 --request stop --expected 1
 ```
 
+For a continuous run, use `interrupt r1 --request stop --since 3` with the
+cursor you observed. The host can accept an interrupt after automatic
+progress. Another command, a lost receipt or a reconciliation after
+that cursor makes the interrupt stale. `cancel --expected` always requires
+an exact match.
+
 ## What the writer commits
 
 - The [setup](model/run.spec) fixes the role, model, tools, turn limit,
@@ -104,8 +112,11 @@ build/bin/agents --store "$HOME/.local/share/entaxis/agents" cancel r2 --request
   An interrupted run continues from its committed stage. The checksum
   detects accidental changes. The owner of the private directory is trusted.
 - Storage is local and unencrypted. Use only this synthetic example. The
-  model digest pins stored runs to their build. Preserve the old binary
-  and store if switching revisions. No automatic migration is provided.
+  model digest pins stored runs to their build. The host also recognizes
+  the immediately preceding journal from the recorded client before
+  `interrupt`. It must replay to identical checkpoint bytes. A new
+  command then saves the current digest. Preserve the old binary
+  and store when switching revisions. Other model digests are refused.
 
 ## Verification
 

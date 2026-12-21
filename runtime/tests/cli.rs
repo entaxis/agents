@@ -266,3 +266,63 @@ fn recover_an_active_check_after_process_death() {
 
 #[path = "cli/terminal.rs"]
 mod terminal;
+
+#[test]
+fn continuous_interrupt_accepts_only_private_progress_since_the_cursor() {
+    let dir = root("interrupt");
+    let host = Server::open(&dir);
+    call(&dir, &["start", "r", PROMPT, "--paused"]);
+    let handle = std::fs::File::open(&dir).unwrap();
+    let socket = format!("/proc/self/fd/{}/run.sock", handle.as_raw_fd());
+    // Queue both clients before releasing the first EOF. The writer will make
+    // one private advance after resume, even with no gap between clients.
+    let mut resume = UnixStream::connect(&socket).unwrap();
+    let mut stale = UnixStream::connect(&socket).unwrap();
+    let mut stop = UnixStream::connect(&socket).unwrap();
+    let resume_op = request(Op::Resume {
+        request: "run".into(),
+        expected: 1,
+        single: false,
+    });
+    let stop_op = request(Op::Interrupt {
+        request: "stop".into(),
+        since: 2,
+    });
+    let stale_op = request(Op::Interrupt {
+        request: "stale".into(),
+        since: 1,
+    });
+    serde_json::to_writer(&mut resume, &resume_op).unwrap();
+    serde_json::to_writer(&mut stale, &stale_op).unwrap();
+    serde_json::to_writer(&mut stop, &stop_op).unwrap();
+    stale.shutdown(Shutdown::Write).unwrap();
+    stop.shutdown(Shutdown::Write).unwrap();
+    resume.shutdown(Shutdown::Write).unwrap();
+    let mut receipt = String::new();
+    resume.read_to_string(&mut receipt).unwrap();
+    assert!(receipt.contains("\"cursor\":2"));
+    receipt.clear();
+    stale.read_to_string(&mut receipt).unwrap();
+    assert_eq!(receipt, r#"{"error":"stale"}"#);
+    receipt.clear();
+    stop.read_to_string(&mut receipt).unwrap();
+    assert!(
+        receipt.contains("\"cursor\":5") && receipt.contains("\"kind\":\"cancelled\""),
+        "{receipt:?}"
+    );
+    drop(host);
+    let _host = Server::open(&dir);
+    assert_eq!(
+        call(
+            &dir,
+            &["interrupt", "r", "--request", "stop", "--since", "2"]
+        )
+        .trim(),
+        receipt
+    );
+    assert_eq!(
+        call(&dir, &["watch", "r"]).matches("\"cursor\":").count(),
+        5
+    );
+    assert!(call(&dir, &["inspect", "r"]).contains("\"phase\":\"cancelled\""));
+}

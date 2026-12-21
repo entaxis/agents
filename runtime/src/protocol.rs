@@ -27,6 +27,10 @@ pub enum Command {
         expected: i64,
         single: bool,
     },
+    Interrupt {
+        request: String,
+        since: i64,
+    },
     Cancel {
         request: String,
         expected: i64,
@@ -38,6 +42,7 @@ impl Command {
         match self {
             Self::Start { request, .. }
             | Self::Resume { request, .. }
+            | Self::Interrupt { request, .. }
             | Self::Cancel { request, .. } => Some(request),
             Self::Inspect {} | Self::Snapshot {} | Self::Watch { .. } => None,
         }

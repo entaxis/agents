@@ -6,7 +6,7 @@ use agents;
 use runtime;
 
 enum Key { enter, step, inspect, cancel, confirm, escape, quit }
-enum Intent { idle, start, pauseAtStart, resume, step, cancel, detach }
+enum Intent { idle, start, pauseAtStart, resume, step, cancel, interrupt, detach }
 enum Tone { heading, plain, quiet, good, bad, pending }
 
 struct Row {
@@ -153,14 +153,15 @@ system Terminal {
         keys: controls,
         revision: current,
         intent: state.intent,
-        busy: active && !paused,
+        busy: active && !paused && !state.confirming,
         prompt: runtime::codingSetup().prompt,
     };
 
     invariant valid;
     invariant state.snapshot == null || state.snapshot.run == params.run;
     invariant !state.confirming || active;
-    invariant state.intent != Intent.cancel || active;
+    invariant state.intent != Intent.cancel || active && paused;
+    invariant state.intent != Intent.interrupt || active && !paused;
 
     operation attach(snapshot: runtime::Status) {
         require snapshot.run == params.run else foreign-run;
@@ -177,7 +178,7 @@ system Terminal {
         let next = if key == Key.quit {
             Intent.detach
         } else if state.confirming {
-            if key == Key.confirm { Intent.cancel } else { Intent.idle }
+            if key != Key.confirm { Intent.idle } else if paused { Intent.cancel } else { Intent.interrupt }
         } else if key == Key.enter && movable {
             if state.snapshot == null { Intent.start } else { Intent.resume }
         } else if key == Key.step && movable {

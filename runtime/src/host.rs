@@ -10,6 +10,10 @@ use crate::engine::Engine;
 use crate::storage::{Record, Store};
 use crate::{Command, Error, Request, Result};
 
+// Before interrupt was added, the journal format, events and checkpoint were identical.
+// Only this known predecessor can migrate, after byte-for-byte replay under its own header.
+const PRE_INTERRUPT: &str = "0a58d3f1679f2dc45de0a929d9b7fbbc2e462badafad713a78993a91961e4993";
+
 static MODEL: LazyLock<String> = LazyLock::new(|| {
     format!(
         "{:x}",
@@ -68,8 +72,13 @@ impl Run {
         }
         let (header, _) = body.split_once('\n').ok_or(Error::Incompatible)?;
         let log: Journal = serde_json::from_str(header).map_err(|_| Error::Incompatible)?;
+        let predecessor = log.model == PRE_INTERRUPT
+            && !log
+                .inputs
+                .iter()
+                .any(|entry| matches!(entry, Input::Client(Command::Interrupt { .. })));
         if log.format != 1
-            || log.model != *MODEL
+            || (log.model != *MODEL && !predecessor)
             || log.run != run
             || log.owner != owner
             || log.inputs.len() as i64 != record.version
@@ -78,12 +87,14 @@ impl Run {
             return Err(Error::Incompatible);
         }
         let mut current = Self::new(run, owner)?;
+        current.log.model = log.model;
         for input in log.inputs {
             current.apply(input).map_err(|_| Error::Incompatible)?;
         }
         if current.encode()? != record.text {
             return Err(Error::Incompatible);
         }
+        current.log.model = MODEL.clone();
         Ok(current)
     }
 
@@ -210,6 +221,59 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migrate_only_the_compatible_journal_after_exact_replay() {
+        let mut run = Run::new("r", 7).unwrap();
+        run.apply(Input::Client(Command::Start {
+            request: "one".into(),
+            expected: 0,
+            prompt: "Retry a 503 once. Never retry a 404.".into(),
+            paused: false,
+        }))
+        .unwrap();
+        run.apply(Input::Advance).unwrap();
+        run.log.model = PRE_INTERRUPT.into();
+        let before = Record {
+            text: run.encode().unwrap(),
+            version: 2,
+        };
+        let next = Run::recover("r", 7, &before).unwrap();
+        assert_eq!(next.log.model, *MODEL);
+        assert_eq!(
+            run.engine.checkpoint().unwrap(),
+            next.engine.checkpoint().unwrap()
+        );
+        run.log.model = "other".into();
+        assert!(
+            Run::recover(
+                "r",
+                7,
+                &Record {
+                    text: run.encode().unwrap(),
+                    version: 2
+                }
+            )
+            .is_err()
+        );
+        run.log.model = PRE_INTERRUPT.into();
+        run.apply(Input::Client(Command::Interrupt {
+            request: "stop".into(),
+            since: 1,
+        }))
+        .unwrap();
+        assert!(
+            Run::recover(
+                "r",
+                7,
+                &Record {
+                    text: run.encode().unwrap(),
+                    version: 3
+                }
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn lost_result_survives_restart_without_a_second_dispatch() {

@@ -37,6 +37,7 @@ enum Intent {
     Resume,
     Step,
     Cancel,
+    Interrupt,
     Detach,
 }
 
@@ -187,6 +188,10 @@ impl Client {
                 request,
                 expected,
                 single: matches!(frame.intent, Intent::Step),
+            },
+            Intent::Interrupt => Command::Interrupt {
+                request,
+                since: expected,
             },
             Intent::Cancel => Command::Cancel { request, expected },
             _ => return Ok(()),
@@ -340,7 +345,7 @@ fn run(client: Client) -> Result<()> {
                                     Err(Error::Refused(reason))
                                         if matches!(
                                             reason.as_str(),
-                                            "stale" | "already-started"
+                                            "stale" | "already-started" | "not-running"
                                         ) => {}
                                     Err(e) => return Err(e),
                                 }

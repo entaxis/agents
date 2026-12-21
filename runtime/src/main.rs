@@ -44,6 +44,14 @@ enum Action {
         #[arg(long)]
         single: bool,
     },
+    /// Stop continuous progress since a cursor unless another operator action intervened.
+    Interrupt {
+        run: String,
+        #[arg(long)]
+        request: String,
+        #[arg(long)]
+        since: i64,
+    },
     /// Cancel an active run at the revision you inspected.
     Cancel {
         run: String,
@@ -86,6 +94,11 @@ fn execute(cli: Cli) -> Result<()> {
                 single,
             },
         ),
+        Action::Interrupt {
+            run,
+            request,
+            since,
+        } => (run, Command::Interrupt { request, since }),
         Action::Cancel {
             run,
             request,

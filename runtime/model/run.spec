@@ -289,6 +289,37 @@ system RecordedRun {
         };
     }
 
+    // The operator can interrupt autonomous progress, but never a subsequent operator decision.
+    operation interrupt(owner: Principal, request: RequestId, since: Revision) {
+        require state.owner == owner else denied;
+        require validName(request) else invalid-request;
+        require all(state.events, |entry| entry.request != request) else used-request;
+        require since > 0, since <= revision else stale;
+        require all(state.events, |entry| entry.cursor <= since || entry.kind == EventKind.dispatched
+            || entry.kind == EventKind.received || entry.kind == EventKind.applied) else stale;
+        require active, state.mode == Mode.continuous else not-running;
+        emit Cancelled {run: parts.agent.run};
+        update {
+            mode: Mode.paused, stage: Stage.ready, observed: null,
+            events: append(state.events, RunEvent {cursor: revision + 1, kind: EventKind.cancelled, request: request, ticket: ticket}),
+        };
+    }
+
+    scenario interrupt {
+        step start(7, "begin", 0, "r", "Retry a 503 once. Never retry a 404.", true);
+        step interrupt(7, "early", 1) refused(not-running);
+        step resume(7, "run", 1, false);
+        step advance();
+        step advance();
+        step cancel(7, "strict", 2) refused(stale);
+        step interrupt(7, "prior", 1) refused(stale);
+        step interrupt(7, "future", 5) refused(stale);
+        step interrupt(8, "wrong", 2) refused(denied);
+        step interrupt(7, "end", 2);
+        step advance() refused(stopped);
+        expect { revision == 5; status.metrics.phase == agents::Phase.cancelled; state.observed == null; }
+    }
+
     // A missing result blocks dispatch even after restart. Cancellation preserves this obligation.
     operation lost(call: agents::CallId) {
         require active, state.stage == Stage.dispatched, state.unresolved == null else not-dispatched;

@@ -195,6 +195,14 @@ impl Engine {
                     ("single", ValBool(*single)),
                 ],
             ),
+            Command::Interrupt { request, since } => self.call(
+                "interrupt",
+                &[
+                    ("owner", owner),
+                    ("request", text(request)),
+                    ("since", V2_Int(*since)),
+                ],
+            ),
             Command::Cancel { request, expected } => self.call(
                 "cancel",
                 &[
