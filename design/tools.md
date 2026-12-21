@@ -37,7 +37,7 @@ description or any customer details. Start with the public operation in
 ```spec
 #[operations([issue_status])]
 #[signatures({
-    issue_status: {input: {issue: agents::IssueNumber}, returns: agents::IssueStatus, refuses: [denied, unavailable]},
+    issue_status: {kind: query, input: {issue: agents::IssueNumber}, returns: agents::IssueStatus, refuses: [denied, unavailable]},
 })]
 contract IssueLookup {}
 ```
@@ -68,9 +68,12 @@ grants, input shapes and the new exchange. A role can bind an existing
 signature by configuration. No role gets newly added tools by default.
 
 The target generator should derive those declarations, model function
-definitions, MCP schemas and validation from one signature. The preview
-checks the signature and drives normalized examples. Schema generation,
-connector registration and transport remain proposals.
+definitions, MCP schemas and validation from one signature. The previews
+offer the contracts on Spec ports. A query returns a typed projection of
+recorded evidence. The scenarios check the returned value, missing
+evidence and access outside the grant. Testing a real adapter also
+requires wire validation, authorization and provider conformance tests.
+Schema generation, connector registration and transport remain proposals.
 
 See [Connectors](connectors.md#bind-typed-operations) for a second
 domain with scoped ticket reads, a gated issue draft and a read-back

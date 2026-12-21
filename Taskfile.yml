@@ -126,7 +126,11 @@ tasks:
     cmds:
       - mkdir -p build/design
       - '{{.SPEC | shellQuote}} sim --member preview::{{.MEMBER | shellQuote}} spec design/preview > build/design/{{.TRACE | shellQuote}}.jsonl'
-      - jq -er 'select(.outcome == "answered") | .answer.returns | fromjson' build/design/{{.TRACE | shellQuote}}.jsonl
+      - >-
+        jq -ser '.[] | if .outcome == "unknown" then error(.event) else . end
+        | select(.outcome == "answered" and
+        (.event | IN("team","inspect","diff","handoff","board","usage","score","receipt","progress","status")))
+        | .answer.returns | fromjson' build/design/{{.TRACE | shellQuote}}.jsonl
 
   design:confine:
     desc: Show the file operations accepted and refused by the simulator

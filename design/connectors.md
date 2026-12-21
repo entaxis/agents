@@ -42,22 +42,35 @@ sequenceDiagram
 
 ```sh
 task design:slack
+task design:connectors SCENE=read-only
 task design:connectors
+task design:connectors SCENE=declined
 task design:connectors SCENE=timeout
 ```
 
 - [Slack](preview/slack.spec) delivers event `e1` on two sockets.
-  Both envelopes get acknowledged. Only one run starts and receives an
-  issue status. Posting to the child message instead of the parent is
-  refused. A lost receipt leaves the post unresolved.
+  Both envelopes get acknowledged. Only one run starts. The host reads
+  `OPS-42` through the [read-only Jira binding](preview/connectors.spec)
+  and returns only the `open` status to the worker. A result for the
+  same number in another project is refused. Posting to the wrong thread
+  fails. A lost receipt leaves the post unresolved. The tests reject a
+  change of sender or channel on redelivery and a result from a call
+  that bypassed the event's grant.
 - [Ticket escalation](preview/connectors.spec) reads ticket 7, reserves a
   reviewed issue draft once and reads back `OPS-42`. A changed project or
   wrong result is refused. A timeout blocks a second create even with a
-  different key.
+  different key. A definite refusal never returns a created issue. The
+  read-only case checks an existing issue and refuses the draft. The
+  default profile grants no operations.
 
 These are simulations over invented inputs. A trusted observation models
 the store, approval or transport outcome. The preview has no connection
 to a provider, no real database and no ability to grant a write.
+The host reads `MentionSource.committed(eventId)` for the installed
+subscription. A disconnect preserves that record. Disabling the source
+blocks access. Expose only selected domain operations to an agent.
+The source port, session internals, incoming observations, approvals and
+receipts belong to the trusted host. The scenarios exercise them directly.
 
 ## Bind typed operations
 
@@ -72,8 +85,14 @@ Expose only domain operations to the agent.
 | --- | --- | --- |
 | `read_ticket(TicketRef)` | [Zendesk `tickets.show`](https://github.com/entaxis/connectors/blob/a0df35c03f353805eecb867b45e67d282989261d/specs/vendors/zendesk/zendesk.spec#L99-L112) | Authorize account and ticket before the call. Return ticket number, mapped status and permitted subject. |
 | `read_issue(IssueRef)` | [Jira `issues.show`](https://github.com/entaxis/connectors/blob/a0df35c03f353805eecb867b45e67d282989261d/specs/vendors/jira/jira.spec#L80-L93) | Check project, construct issue key, select fields and map configured statuses. Reject unmapped states. |
-| `create_issue(IssueDraft)` | [Jira `issues.create`](https://github.com/entaxis/connectors/blob/a0df35c03f353805eecb867b45e67d282989261d/specs/vendors/jira/jira.spec#L110-L120) | Fix project and issue type mapping, review the title and source, return the created issue key. |
+| `create_issue(IssueDraft)` | [Jira `issues.create`](https://github.com/entaxis/connectors/blob/a0df35c03f353805eecb867b45e67d282989261d/specs/vendors/jira/jira.spec#L110-L120) | Fix project and issue type mapping. Submit the draft for review. Only an approved, reserved intent can be sent. |
 | Approved thread reply | [Slack `chat.postMessage`](https://github.com/entaxis/connectors/blob/a0df35c03f353805eecb867b45e67d282989261d/specs/vendors/slack/slack.spec#L215-L235) | Use the installed bot and recorded channel and parent. Return the message timestamp. |
+
+In this one-escalation example, `created_issue()` returns the typed
+reference only after a matching success receipt. Pending and unknown
+outcomes return `unresolved`. A refusal returns `denied`. Reading the
+issue requires a separate grant. Multiple concurrent escalations need
+separate intent identities bound to their runs.
 
 For the narrower `issue_status(issue: Int)` in the native loop the
 binding fixes the project as well. A request for `42` in the sample
@@ -127,8 +146,10 @@ selected instance. A catalog entry alone does not grant live access.
    and pending dispatch in the durable inbox. Use tenant, app installation
    and [`event_id`](https://docs.slack.dev/apis/events-api/) as the key.
    A retry of the same event reuses the saved decision even on another
-   connection. Quarantine conflicting data for a saved ID. Acknowledge
-   each delivery on its own socket with its `envelope_id`. Discard
+   connection. Quarantine conflicting data for a saved ID before applying
+   the ignore rules. The replay withholds the conflicting delivery's
+   acknowledgment. Acknowledge accepted deliveries on their own sockets
+   with their `envelope_id`. Discard
    deliberately ignored frames with a safe acknowledgment. Never wait for
    a model, tool or human before acknowledging. If storage is unavailable,
    withhold the acknowledgment for new work, report degraded health and

@@ -13,6 +13,10 @@ struct Subscription {
     channel: String;
 }
 
+fn validId(value: String) -> Bool {
+    trim(value) != "" && trim(value) == value
+}
+
 struct Mention {
     route: Subscription;
     eventId: String;
@@ -37,9 +41,17 @@ fn conversation(event: Mention) -> Thread {
     Thread {route: event.route, root: default(event.thread, event.timestamp)}
 }
 
+/// Host-only read by event ID on an already authenticated installation.
+#[operations([committed])]
+#[signatures({
+    committed: {kind: query, input: {eventId: String}, returns: Mention, refuses: [disabled, not-stored]},
+})]
+contract MentionSource {}
+
 /// One durable event key, one delivery at a time. The trusted connector owns these observations.
 /// No URL, token or raw frame crosses into this model.
 system SocketInbox {
+    port source: offers MentionSource;
     params {
         route: Subscription = Subscription {app: "A1", workspace: "T1", channel: "C1"};
         member: String = "U1";
@@ -63,18 +75,22 @@ system SocketInbox {
 
     operation hello() {
         require state.phase == SocketPhase.offline else unavailable;
+        require validId(params.member), validId(params.route.app), validId(params.route.workspace),
+            validId(params.route.channel) else invalid-subscription;
         update { phase: SocketPhase.open, generation: state.generation + 1 };
     }
 
     operation receive(delivery: Delivery, event: Mention) {
         require online, delivery.socket == state.generation else stale-socket;
         require state.pending == null else busy;
-        require trim(delivery.envelope) != "" else invalid-envelope;
+        require validId(delivery.envelope) else invalid-envelope;
+        let replay = state.stored != null && event.eventId == state.stored.eventId
+            && event.route.app == state.stored.route.app && event.route.workspace == state.stored.route.workspace;
+        require !replay || event == state.stored else conflict;
         let admitted = event.route == params.route && event.user == params.member && event.origin == Source.member
-            && trim(event.eventId) != "" && trim(event.timestamp) != "" && trim(event.text) != ""
-            && (event.thread == null || trim(event.thread) != "");
+            && validId(event.eventId) && validId(event.timestamp) && trim(event.text) != ""
+            && (event.thread == null || validId(event.thread));
         require !admitted || state.stored == null || event.eventId == state.stored.eventId else different-event;
-        require !admitted || state.stored == null || event == state.stored else conflict;
         update {
             pending: delivery,
             candidate: if admitted { event } else { null },
@@ -87,6 +103,12 @@ system SocketInbox {
         require state.pending == delivery, state.candidate != null else no-candidate;
         require state.stored == null else already-stored;
         update { stored: state.candidate };
+    }
+
+    query committed(eventId: String) -> Mention {
+        require state.phase != SocketPhase.disabled else disabled;
+        require state.stored != null, eventId == state.stored.eventId else not-stored;
+        state.stored
     }
 
     operation acknowledge(delivery: Delivery) {
@@ -110,6 +132,17 @@ system SocketInbox {
     }
 
     #[cases([
+        {name: "member", params: {member: ""}},
+        {name: "app", params: {route: {app: " ", workspace: "T1", channel: "C1"}}},
+        {name: "workspace", params: {route: {app: "A1", workspace: "", channel: "C1"}}},
+        {name: "channel", params: {route: {app: "A1", workspace: "T1", channel: " C1 "}}},
+    ])]
+    scenario invalid-subscription {
+        step hello() refused(invalid-subscription);
+        expect { state.phase == SocketPhase.offline; state.generation == 0; }
+    }
+
+    #[cases([
         {name: "bot", origin: Source.bot, user: "U1", workspace: "T1"},
         {name: "app", origin: Source.app, user: "U1", workspace: "T1"},
         {name: "external", origin: Source.external, user: "U1", workspace: "T1"},
@@ -129,18 +162,44 @@ system SocketInbox {
         expect { state.stored == null; state.acks == 1; state.ignored == 1; }
     }
 
-    scenario lost-ack {
+    #[cases([
+        {name: "sender", user: "U2", text: "Check issue 42.", channel: "C1"},
+        {name: "empty", user: "U1", text: "", channel: "C1"},
+        {name: "channel", user: "U1", text: "Check issue 42.", channel: "C2"},
+    ])]
+    scenario conflicting-delivery {
         step hello();
         step receive(Delivery {socket: 1, envelope: "d1"}, Mention {
             route: params.route, eventId: "e1", origin: Source.member, user: "U1",
             timestamp: "7.001", text: "Check issue 42.",
         });
         step persisted(Delivery {socket: 1, envelope: "d1"});
+        step acknowledge(Delivery {socket: 1, envelope: "d1"});
+        step receive(Delivery {socket: 1, envelope: "d2"}, Mention {
+            route: Subscription {app: "A1", workspace: "T1", channel: case.channel},
+            eventId: "e1", origin: Source.member, user: case.user, timestamp: "7.001", text: case.text,
+        }) refused(conflict);
+        step acknowledge(Delivery {socket: 1, envelope: "d2"}) refused(wrong-delivery);
+        expect { state.stored.user == "U1"; state.acks == 1; state.ignored == 0; state.pending == null; }
+    }
+
+    scenario lost-ack {
+        step hello();
+        step receive(Delivery {socket: 1, envelope: "d1"}, Mention {
+            route: params.route, eventId: "e1", origin: Source.member, user: "U1",
+            timestamp: "7.001", text: "Check issue 42.",
+        });
+        step committed("e1") refused(not-stored);
+        step persisted(Delivery {socket: 1, envelope: "d1"});
         step disconnect();
+        step committed("e2") refused(not-stored);
+        step committed("e1") expect { result.user == "U1"; result == state.stored; };
         step hello();
         step receive(Delivery {socket: 2, envelope: "d2"}, state.stored);
         step persisted(Delivery {socket: 2, envelope: "d2"}) refused(already-stored);
         step acknowledge(Delivery {socket: 2, envelope: "d2"});
+        step disable();
+        step committed("e1") refused(disabled);
         expect { state.stored.eventId == "e1"; state.acks == 1; }
     }
 
@@ -178,20 +237,37 @@ enum PostOutcome { applied, unknown, denied }
 
 /// The host routes the committed event to the scoped support agent. The connector owns the socket.
 system SupportDesk {
-    params { allowedIssue: agents::IssueNumber = 42; }
     part inbox: SocketInbox;
+    part jira: TicketDesk {
+        grants: [DeskGrant.readIssue],
+        existing: IssueRef {project: ProjectKey {key: "OPS"}, number: 42},
+    };
     part worker: agents::AgentSession { model: "support", tools: [agents::Tool.issueStatus], maxTurns: 2 };
-    state { post: Post = Post.none; }
+    state {
+        boundRun: agents::RunId? = null;
+        requested: IssueRef? = null;
+        result: agents::IssueStatus? = null;
+        post: Post = Post.none;
+    }
     event Started { run: agents::RunId; prompt: agents::Prompt; }
     event ReadIssue { run: agents::RunId; turn: agents::Turn; issue: agents::IssueNumber; }
+    event IssueRead { run: agents::RunId; turn: agents::Turn; status: agents::IssueStatus; }
 
     deliver {
         Started: [worker.start];
         ReadIssue: [worker.requestIssue];
+        IssueRead: [worker.reportIssue];
     }
 
+    let bound = state.boundRun != null && state.boundRun == parts.worker.run;
+    let verified = if state.requested == null { len(parts.worker.history) == 0 } else {
+        state.result != null && len(parts.worker.history) == 1
+            && parts.worker.history[0].call == agents::Call.issueStatus(state.requested.number)
+            && parts.worker.history[0].reply == agents::ToolReply.issueStatus(state.result)
+    };
     invariant state.post == Post.none || parts.worker.phase == agents::Phase.completed;
     invariant parts.worker.phase == agents::Phase.idle || parts.inbox.stored != null;
+    invariant state.post == Post.none || bound && verified;
 
     operation dispatch(run: agents::RunId) {
         require parts.inbox.stored != null else not-stored;
@@ -199,21 +275,35 @@ system SupportDesk {
         require parts.worker.phase == agents::Phase.idle else already-dispatched;
         require trim(run) != "" else invalid-run;
         emit Started {run: run, prompt: parts.inbox.stored.text};
-        update {};
+        update { boundRun: run };
     }
 
     operation lookup(run: agents::RunId, issue: agents::IssueNumber) {
         require parts.inbox.phase != SocketPhase.disabled else disabled;
-        require parts.worker.run == run, parts.worker.phase == agents::Phase.waitingModel else not-waiting;
+        require bound, parts.worker.run == run, parts.worker.phase == agents::Phase.waitingModel else not-waiting;
         require len(parts.worker.history) == 0 else turn-limit;
-        require issue > 0, issue == params.allowedIssue else outside-grant;
+        require parts.jira.let.canReadIssue, parts.jira.params.existing != null,
+            parts.jira.params.existing.project == parts.jira.params.project,
+            issue > 0, issue == parts.jira.params.existing.number else outside-grant;
+        require parts.jira.observed == null else stale-observation;
         emit ReadIssue {run: run, turn: 1, issue: issue};
-        update {};
+        update { requested: parts.jira.params.existing };
+    }
+
+    // Project the authorized connector result down to the enum the worker can see.
+    operation observed(run: agents::RunId) {
+        require parts.inbox.phase != SocketPhase.disabled else disabled;
+        require bound, parts.worker.run == run, parts.worker.phase == agents::Phase.waitingTool else not-waiting;
+        require state.requested != null, parts.worker.pending == agents::Call.issueStatus(state.requested.number) else wrong-issue;
+        require parts.jira.observed != null, parts.jira.observed.issue == state.requested else unavailable;
+        emit IssueRead {run: run, turn: 1, status: parts.jira.observed.status};
+        update { result: parts.jira.observed.status };
     }
 
     // A trusted grant must cover this exact event, destination and approved text.
     operation approved(eventId: String, destination: Thread, text: agents::Answer) {
         require parts.worker.phase == agents::Phase.completed else unfinished;
+        require bound, verified else untrusted-answer;
         require parts.inbox.phase != SocketPhase.disabled else disabled;
         require state.post == Post.none else already-reserved;
         require eventId == parts.inbox.stored.eventId else wrong-event;
@@ -249,10 +339,32 @@ system SupportDesk {
         "Slack  /  " + parts.inbox.stored.eventId + "  /  thread " + conversation(parts.inbox.stored).root
             + "\n  Acknowledgments  " + str(parts.inbox.acks)
             + "\n  Run              " + default(parts.worker.run, "queued")
+            + (if state.result != null {
+                "\n  Jira             " + state.requested.project.key + "-" + str(state.requested.number)
+                    + (if state.result == agents::IssueStatus.open { " open" } else { " closed" })
+            } else { "" })
             + "\n  Reply            " + (if state.post == Post.delivered { "delivered" }
                 else if state.post == Post.uncertain { "reconcile before retry" }
                 else if state.post == Post.refused { "refused" }
                 else if state.post == Post.reserved { "reserved" } else { "none" }) + "\n"
+    }
+
+    scenario untrusted-answer {
+        step inbox.hello();
+        step inbox.receive(delivery: Delivery {socket: 1, envelope: "d1"}, event: Mention {
+            route: Subscription {app: "A1", workspace: "T1", channel: "C1"},
+            eventId: "e1", origin: Source.member, user: "U1", timestamp: "7.001", text: "Check issue 42.",
+        });
+        step inbox.persisted(delivery: Delivery {socket: 1, envelope: "d1"});
+        step inbox.acknowledge(delivery: Delivery {socket: 1, envelope: "d1"});
+        step dispatch("r1");
+        step worker.requestIssue(run: "r1", turn: 1, issue: 43);
+        step observed("r1") refused(wrong-issue);
+        step worker.reportIssue(run: "r1", turn: 1, status: agents::IssueStatus.open);
+        step worker.finish(run: "r1", turn: 2, text: "Issue 43 is open.");
+        step approved("e1", conversation(parts.inbox.stored), "Issue 43 is open.") refused(untrusted-answer);
+        step pendingReply() refused(no-intent);
+        expect { state.post == Post.none; state.requested == null; }
     }
 
     scenario revoked {
@@ -306,7 +418,13 @@ system SupportDesk {
         step progress();
         step lookup("r1", 43) refused(outside-grant);
         step lookup("r1", 42);
-        step worker.reportIssue(run: "r1", turn: 1, status: agents::IssueStatus.open);
+        step observed("r1") refused(unavailable);
+        step jira.issueRead(summary: IssueSummary {
+            issue: IssueRef {project: ProjectKey {key: "OTHER"}, number: 42}, status: agents::IssueStatus.open,
+        }) refused(wrong-issue);
+        step jira.issueRead(summary: IssueSummary {issue: state.requested, status: agents::IssueStatus.open});
+        step observed("r1");
+        step observed("r1") refused(not-waiting);
         step worker.finish(run: "r1", turn: 2, text: "Issue 42 is open.");
         step approved("e1", Thread {route: parts.inbox.stored.route, root: "7.004"}, "Issue 42 is open.") refused(wrong-thread);
         step approved("e1", conversation(parts.inbox.stored), "Another answer.") refused(changed-answer);
@@ -320,6 +438,9 @@ system SupportDesk {
             parts.inbox.acks == 2;
             parts.worker.run == "r1";
             len(parts.worker.history) == 1;
+            verified && state.result == agents::IssueStatus.open;
+            parts.jira.observed.issue == IssueRef {project: ProjectKey {key: "OPS"}, number: 42};
+            parts.jira.intent == null;
             state.post == case.expected;
         }
     }

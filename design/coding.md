@@ -152,8 +152,8 @@ or publishes a change.
 ## Replay the design
 
 - `task design` shows the team, a pending check and the final diff.
-- `task design SCENE=stale` switches to `ci.retry`. Its pass for `p6`
-  cannot clear `p7`.
+- `task design SCENE=stale` switches to `ci.retry` and asks the tester
+  to read the latest board. Its pass for `p6` cannot clear `p7`.
 - `task design:eval` shows the four observations behind the comparison.
 - `task design SCENE=changes` shows a reviewer requesting a revision.
 - `task design SCENE=cancelled` shows a stopped native session.

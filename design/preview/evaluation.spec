@@ -21,10 +21,10 @@ extend system CodingDesk {
     }
 
     #[cases([
-        {name: "latest-current", params: {handoff: Handoff.latest}, visible: "p7", expected: 1},
-        {name: "latest-lagging", params: {handoff: Handoff.latest}, visible: "p6", expected: 0},
-        {name: "pinned-current", params: {handoff: Handoff.pinned}, visible: "p7", expected: 1},
-        {name: "pinned-lagging", params: {handoff: Handoff.pinned}, visible: "p6", expected: 1},
+        {name: "latest-current", params: {handoff: Handoff.latest}, visible: "p7", tested: "p7", expected: 1},
+        {name: "latest-lagging", params: {handoff: Handoff.latest}, visible: "p6", tested: "p6", expected: 0},
+        {name: "pinned-current", params: {handoff: Handoff.pinned}, visible: "p7", tested: "p7", expected: 1},
+        {name: "pinned-lagging", params: {handoff: Handoff.pinned}, visible: "p6", tested: "p7", expected: 1},
     ])]
     scenario handoffs {
         step coder.start(run: "r42", prompt: "Fix retry.");
@@ -36,12 +36,12 @@ extend system CodingDesk {
         step assigned(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"});
         step reviewed(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"}, Verdict.pass);
         step tester.start(run: "r43", prompt: "Check retry behavior.");
-        step checkPatch("r43", params.check.name,
-            if params.handoff == Handoff.pinned { patch } else { agents::PatchRef {id: case.visible} });
+        step checkPatch("r43", params.check.name, agents::PatchRef {id: case.visible});
         step tester.reportChecks(run: "r43", turn: 1, result: agents::CheckResult.pass);
         step tester.finish(run: "r43", turn: 2, text: "Checked.");
         step score(agents::PatchRef {id: case.visible});
         expect {
+            testedPatch == agents::PatchRef {id: case.tested};
             measures.verified == case.expected;
             measures.falseAccepts == 0;
             measures.toolResults == 1;

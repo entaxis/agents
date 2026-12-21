@@ -45,7 +45,7 @@ Use the [build prerequisites](../README.md#try-it) and `jq` from the repository 
 | [`task design:confine`](preview/confinement.spec) | Inherited filesystem restrictions deny a write to source. |
 | [`task design:swarm`](preview/swarm.spec) | An expired claim moves to another worker. A late result loses. |
 | [`task design:eval`](preview/evaluation.spec) | Compare two handoff policies with the same stale and current boards. |
-| [`task design:slack`](preview/slack.spec) | Two deliveries of one mention produce one run. |
+| [`task design:slack`](preview/slack.spec) | Two deliveries of one mention produce one run and one scoped Jira lookup. |
 | [`task design:connectors`](preview/connectors.spec) | Read a ticket, gate an issue draft and read back the created issue. |
 | [`task design:deployment`](preview/deployment.spec) | A resident agent and periodic job survive a simulated restart. |
 

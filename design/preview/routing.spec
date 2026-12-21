@@ -57,6 +57,7 @@ system ModelTurn {
     operation admit(offer: Offer) {
         require !state.completed else settled;
         require state.active == null else outstanding;
+        require trim(params.needs.alias) != "", trim(params.needs.alias) == params.needs.alias else invalid-alias;
         require contains(params.allowed, offer.route), offer.alias == params.needs.alias else wrong-route;
         require !contains(state.attempted, offer.route) else already-tried;
         require params.needs.tokens > 0, offer.capacity >= params.needs.tokens else insufficient-context;
@@ -104,6 +105,12 @@ system ModelTurn {
         step settle(2, Settlement.charged(5)) refused(wrong-attempt);
         step usage();
         expect { reserved == 0; state.spent == 5; state.completed; !state.uncertain; }
+    }
+
+    scenario invalid-alias {
+        given { params: {needs: {alias: " ", tokens: 2000, features: []}} }
+        step admit(Offer {route: RouteId.primary, alias: " ", capacity: 4000, features: [], ceiling: 1}) refused(invalid-alias);
+        expect { reserved == 0; len(state.attempted) == 0; }
     }
 
     scenario pinned {

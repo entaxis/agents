@@ -22,12 +22,19 @@ task design:deployment
 semantics. The support agent has a live turn in the simulation. A periodic
 triage activation becomes due at simulated second 60. Restarting clears
 the host's online state. The pending work and revision survive. A new
-owner attaches, the next tick skips the busy job and a completion from
-the former owner is refused. Pausing stops new work and allows the pending
-job to finish. By second 300 the counter shows three starts and one skip.
+owner attaches. The next tick skips the busy job. The host rejects both
+a job completion and an answer from the former owner. Pausing stops new
+work and allows the pending job to finish. By second 300 the counter shows
+three starts and one skip.
 
-The scenario also refuses a target missing confinement and private
-bindings. It exercises lifecycle rules with a simulated host and clock.
+The resident role uses a keyed session per run. `#[max(1)]` limits it
+to one active request. Finishing `s1` releases the session, preserves its
+ID across restarts and allows `s2`. A duplicate `s1` is refused. A real
+host needs a durable deduplication index with a retention policy for the
+delivery window. The preview keeps the two IDs in persistent state.
+
+The host also refuses nonpositive intervals and a target missing
+confinement or private bindings. The clock is simulated.
 The background job is a typed activation. No process, clock service,
 cloud account, scheduled automation or container is created.
 

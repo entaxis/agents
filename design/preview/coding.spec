@@ -7,7 +7,7 @@ use agents;
 /// The application contract. The binding owns its wire schema and implementation.
 #[operations([retry_matrix])]
 #[signatures({
-    retry_matrix: {input: {patch: agents::PatchRef}, returns: agents::CheckResult, refuses: [unknown-patch, unavailable]},
+    retry_matrix: {kind: query, input: {patch: agents::PatchRef}, returns: agents::CheckResult, refuses: [unknown-patch, unavailable]},
 })]
 contract RetryChecks {}
 
@@ -54,6 +54,10 @@ fn targetOf(call: agents::Call) -> agents::PatchRef? {
     match call { agents::Call.retryMatrix(patch) => patch, _ => null }
 }
 
+fn checkedResult(reply: agents::ToolReply) -> agents::CheckResult? {
+    match reply { agents::ToolReply.retryMatrix(result) => result, _ => null }
+}
+
 fn render(call: agents::Call) -> String {
     match call {
         agents::Call.proposePatch(change) => "  " + change.file + "\n- " + change.before + "\n+ " + change.after,
@@ -86,13 +90,21 @@ system CodingDesk {
     let patch = if proposed { created(parts.coder.history[0].reply) } else { null };
     let checked = parts.tester.phase == agents::Phase.completed && len(parts.tester.history) == 1;
     let testedPatch = if checked { targetOf(parts.tester.history[0].call) } else { null };
-    let passed = checked && patch != null && testedPatch == patch
-        && parts.tester.history[0].reply == agents::ToolReply.retryMatrix(agents::CheckResult.pass);
+    let testResult = if checked { checkedResult(parts.tester.history[0].reply) } else { null };
+    let passed = checked && patch != null && testedPatch == patch && testResult == agents::CheckResult.pass;
     let ready = passed && state.verdict == Verdict.pass;
 
     port reviews: offers ReviewEvents;
+    port matrix: offers RetryChecks;
     invariant state.task == null || patch != null;
     invariant !ready || checked && proposed;
+
+    // The local binding can only return recorded test evidence for the requested patch.
+    query retry_matrix(patch: agents::PatchRef) -> agents::CheckResult {
+        require testResult != null else unavailable;
+        require patch == testedPatch else unknown-patch;
+        testResult
+    }
 
     // Facts from an A2A client. Recording a peer's task and verdict grants no write permission.
     operation assigned(task: ReviewTask, target: agents::PatchRef) {
@@ -113,10 +125,13 @@ system CodingDesk {
     event CheckRequested { run: agents::RunId; turn: agents::Turn; patch: agents::PatchRef; }
     deliver { CheckRequested: [tester.requestChecks]; }
 
-    operation checkPatch(run: agents::RunId, name: String, target: agents::PatchRef) {
+    operation checkPatch(run: agents::RunId, name: String, visible: agents::PatchRef) {
         require parts.tester.phase == agents::Phase.waitingModel, len(parts.tester.history) == 0 else not-waiting;
         require run == parts.tester.run else wrong-run;
-        require name == params.check.name else tool-denied;
+        require trim(name) != "", name == params.check.name else tool-denied;
+        require trim(params.check.server) != "", trim(params.check.operation) != "" else invalid-binding;
+        require patch != null else no-patch;
+        let target = if params.handoff == Handoff.pinned { patch } else { visible };
         require trim(target.id) != "", trim(target.id) == target.id else invalid-call;
         emit CheckRequested {run: run, turn: 1, patch: target};
         update {};
@@ -177,11 +192,14 @@ system CodingDesk {
         step assigned(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"});
         step tester.start(run: "r43", prompt: "Check p7.");
         step checkPatch("r43", "qa.retry_matrix", agents::PatchRef {id: "p7"});
+        step retry_matrix(agents::PatchRef {id: "p7"}) refused(unavailable);
         step team();
         step inspect();
         step reviewed(ReviewTask {id: "t9"}, agents::PatchRef {id: "p6"}, Verdict.pass) refused(wrong-patch);
         step tester.reportChecks(run: "r43", turn: 1, result: agents::CheckResult.pass);
         step tester.finish(run: "r43", turn: 2, text: "Checks complete.");
+        step retry_matrix(agents::PatchRef {id: "p6"}) refused(unknown-patch);
+        step retry_matrix(agents::PatchRef {id: "p7"}) expect { result == agents::CheckResult.pass; };
         step expect { passed; !ready; };
         step reviewed(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"}, Verdict.pass);
         step reviewed(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"}, Verdict.changes) refused(already-reviewed);
@@ -203,7 +221,7 @@ system CodingDesk {
     }
 
     scenario stale {
-        given { params: {check: {name: "ci.retry", server: "ci", operation: "test_retry"}} }
+        given { params: {handoff: Handoff.latest, check: {name: "ci.retry", server: "ci", operation: "test_retry"}} }
         step coder.start(run: "r42", prompt: "Fix retry.");
         step coder.requestPatch(run: "r42", turn: 1, change: agents::Patch {
             file: "retry.go", before: "return n == 0 && status >= 400", after: "return n == 0 && status == 503",

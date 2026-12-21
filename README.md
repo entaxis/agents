@@ -14,8 +14,9 @@ The [build manifest](.spec), model and [example](examples/lookup.spec) all use
 
 With `jq` installed, `task design` replays the terminal. Try
 `task design:eval`, `task design:deployment` and `task design:slack`
-for simulated teams. These commands use recorded inputs. They open no
-provider connections, read no credentials and install no services.
+for simulated teams. After the [compiler installation](#try-it), the
+replays use recorded inputs and run offline. They read no provider
+credentials and install no services.
 
 The session tells a host which model or tool to call next. The host performs
 that call and returns the result. [Flow](https://github.com/entaxis/flow/blob/df2ad5dcd2029361ff5c1709089baec8722c25f5/README.md#L1-L12)

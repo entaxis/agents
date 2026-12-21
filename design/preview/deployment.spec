@@ -20,10 +20,13 @@ system TeamHost {
 
     let needs = [Capability.confinement, Capability.privateBindings, Capability.durableState, Capability.timer];
 
-    part support: agents::AgentSession { model: "support", tools: [agents::Tool.issueStatus], maxTurns: 2 };
+    #[end(finish), max(1)]
+    part support: agents::AgentSession[run] { model: "support", tools: [agents::Tool.issueStatus], maxTurns: 2 };
 
     state {
         online: Bool = false;
+        #[persistent(true)]
+        finished: List<agents::RunId> = [];
         #[persistent(true)]
         revision: Int = 0;
         #[persistent(true)]
@@ -39,7 +42,10 @@ system TeamHost {
     }
 
     let accepting = state.online && !state.paused;
-    let busy = parts.support.phase == agents::Phase.waitingModel || parts.support.phase == agents::Phase.waitingTool;
+    let runs = keys(parts.support.parts);
+    let busy = len(runs) == 1;
+    invariant len(runs) <= 1;
+    invariant all(runs, |id| !contains(state.finished, id));
 
     invariant !state.online || state.revision > 0 && state.epoch > 0;
     invariant state.job == null || state.job.revision == state.revision && state.job.role == Role.triage;
@@ -47,6 +53,7 @@ system TeamHost {
     // The target provides verified observations. Configuration alone proves no capability.
     operation attach(revision: Int, provides: List<Capability>) {
         require !state.online else already-attached;
+        require params.interval > 0 else invalid-interval;
         require revision > 0, revision >= state.revision else old-revision;
         require revision == state.revision || state.job == null && !busy else still-active;
         require all(needs, |need| contains(provides, need)) else missing-capability;
@@ -59,14 +66,28 @@ system TeamHost {
     }
 
     event Asked { run: agents::RunId; prompt: agents::Prompt; }
-    deliver { Asked: [support.start]; }
+    event AnsweredRun { run: agents::RunId; turn: agents::Turn; text: agents::Answer; }
+
+    deliver {
+        Asked: [support.start];
+        AnsweredRun: [support.finish];
+    }
 
     operation ask(run: agents::RunId, prompt: agents::Prompt) {
         require accepting else unavailable;
-        require parts.support.phase == agents::Phase.idle else already-started;
+        require !contains(state.finished, run) else already-finished;
+        require !busy else busy;
         require trim(run) != "", trim(prompt) != "" else invalid-start;
         emit Asked {run: run, prompt: prompt};
         update {};
+    }
+
+    operation answer(epoch: Int, run: agents::RunId, text: agents::Answer) {
+        require state.online, epoch == state.epoch else stale-owner;
+        require contains(runs, run) else wrong-run;
+        require trim(text) != "" else invalid-answer;
+        emit AnsweredRun {run: run, turn: 1, text: text};
+        update { finished: append(state.finished, run) };
     }
 
     // One background job at a time. Ticks during a running job count as skipped.
@@ -102,9 +123,28 @@ system TeamHost {
     query status() -> String {
         "Team  /  revision " + str(state.revision) + "  /  owner " + str(state.epoch)
             + (if !state.online { " offline" } else if state.paused { " paused" } else { " ready" }) + "\n"
-            + "  Support  " + default(parts.support.run, "idle") + "\n"
+            + "  Support  " + default(first(runs), "idle") + "\n"
             + "  Triage   " + (if state.job == null { "idle" } else { "running" })
             + "    starts " + str(state.starts) + "    skipped " + str(state.skips) + "\n"
+    }
+
+    scenario invalid-schedule {
+        given { params: {interval: 0} }
+        step attach(1, needs) refused(invalid-interval);
+        expect { !state.online; !accepting; state.revision == 0; }
+    }
+
+    scenario retained {
+        step attach(1, needs);
+        step ask("s1", "Received?");
+        step answer(1, "s1", "Received.");
+        step restart();
+        step attach(2, needs);
+        step ask("s1", "Replayed.") refused(already-finished);
+        step ask("s2", "Received?");
+        step answer(1, "s2", "Stale.") refused(stale-owner);
+        step answer(2, "s2", "Received.");
+        expect { state.revision == 2; state.finished == ["s1", "s2"]; !busy; }
     }
 
     scenario resident-and-scheduled {
@@ -116,14 +156,20 @@ system TeamHost {
         step at 60 expect { state.starts == 1; state.job != null; };
         step status();
         step restart() at 65;
-        step expect { !state.online; parts.support.run == "s1"; state.job != null; };
+        step expect { !state.online; runs == ["s1"]; state.job != null; };
         step attach(2, needs) refused(still-active);
         step attach(1, needs);
         step at 120 expect { state.starts == 1; state.skips == 1; };
         step complete(1, state.job) refused(stale-owner);
         step status();
         step complete(2, state.job);
-        step support.finish(run: "s1", turn: 1, text: "Received.");
+        step answer(1, "s1", "Late.") refused(stale-owner);
+        step answer(2, "other", "Wrong.") refused(wrong-run);
+        step answer(2, "s1", "Received.");
+        step ask("s1", "Replayed.") refused(already-finished);
+        step ask("s2", "Check the follow-up.");
+        step ask("s3", "Another question.") refused(busy);
+        step answer(2, "s2", "Received.");
         step at 180 expect { state.starts == 2; state.job != null; };
         step pause();
         step complete(2, state.job);
@@ -132,6 +178,6 @@ system TeamHost {
         step resume();
         step at 300 expect { state.starts == 3; state.job != null; };
         step status();
-        expect { state.epoch == 2; state.skips == 1; parts.support.phase == agents::Phase.completed; }
+        expect { state.epoch == 2; state.skips == 1; !busy; state.finished == ["s1", "s2"]; }
     }
 }

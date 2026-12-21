@@ -17,8 +17,9 @@ A coder proposes patch `p7`. A tester can read the latest patch on a
 shared board or receive the exact patch reference. The board may still
 show `p6`. The same reviewer and check respond in both runs. The
 [experiment](preview/evaluation.spec) varies only the handoff policy
-and board snapshot. The [team](preview/coding.spec) accepts evidence
-for the proposed patch only.
+and board snapshot. The [team](preview/coding.spec) selects the patch in
+`checkPatch`. Each case checks which patch the tester received and the
+resulting score. Only evidence for the proposed patch counts.
 
 | Handoff | Board current | Board lagging | Verified | Wrong patch accepted | Checks |
 | --- | --- | --- | --- | --- | --- |
@@ -41,7 +42,8 @@ Measure verified {
 ```
 
 To add another case, add an entry to `#[cases]` with a name, handoff
-policy, visible patch ID and expected verified count. Run `task test`.
+policy, visible patch ID, expected tested patch ID and expected verified
+count. Run `task test`.
 To evaluate another team, reuse its real system as the subject, choose
 typed external observations, declare the measures and assert their
 values. [Spec samples each case independently](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/docs/measures.md#L1959-L2003).
