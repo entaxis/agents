@@ -1,0 +1,11 @@
+[package]
+name = "agents-runtime"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+entaxis-host = { git = "https://github.com/entaxis/entaxis-host.git", rev = "12955fb6a1f860730797d373f7e4ac0ed35f44f5" }
+entaxis-host-local = { git = "https://github.com/entaxis/entaxis-host.git", rev = "12955fb6a1f860730797d373f7e4ac0ed35f44f5" }
+libc = "0.2"
+sha2 = "0.10"
