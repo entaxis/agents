@@ -7,6 +7,7 @@ use inbound;
 
 type ProjectKey = String;
 type TicketNumber = Int;
+type EffectId = String;
 
 enum Right { ticketRead, issueRead, issueDraft, replyDraft, issueReconcile, replyReconcile }
 enum TicketStatus { newTicket, open, pending, onHold, solved, closed }
@@ -77,7 +78,7 @@ enum Action { create(Creation), post(Reply) }
 
 /// A decision covers the exact projected fields, destination and fixed rendering template.
 struct Intent {
-    id: String;
+    id: EffectId;
     scope: Context;
     action: Action;
 }
@@ -201,6 +202,22 @@ contract Workflow {
     guarantee state.handoffs == 0 || state.review != null && state.review.allowed && state.review.intent == state.request;
 }
 
+/// Private atomic delivery from a reviewed desk to the owner's effect journal.
+/// An accepted proposal reserves its ID. Only the owner can release it for delivery.
+#[operations([reserve, restrict, record, confirm])]
+#[signatures({
+    restrict: {input: {id: EffectId, at: inbound::Instant, withdraw: Bool}},
+    reserve: {input: {source: inbound::EventId, review: Review, snapshot: inbound::Snapshot, at: inbound::Instant},
+        refuses: [denied, stale, duplicate, conflict, full]},
+    record: {input: {receipt: Receipt}, refuses: [unissued, mismatch, conflict]},
+    confirm: {input: {receipt: Receipt, binding: Binding, at: inbound::Instant}, refuses: [unresolved, denied, mismatch, conflict]},
+})]
+contract Reservations {
+    guarantee len(state.issued) <= len(state.reservations);
+    guarantee len(state.observations) <= len(state.issued);
+    guarantee len(state.reconciled) <= len(state.observations);
+}
+
 fn agrees(receipt: Receipt, request: Intent) -> Bool {
     receipt.intent == request && match receipt.outcome {
         Outcome.success(proof) => matchesProof(request.action, proof) && proof != Proof.created(request.scope.issue),
@@ -233,6 +250,12 @@ system Desk {
     port replies: offers ReplyProposal;
     port workflow: offers Workflow;
     port leases: offers inbound::LeaseChanges;
+    port journal: requires Reservations;
+
+    event Approved { source: inbound::EventId; review: Review; snapshot: inbound::Snapshot; at: inbound::Instant; }
+    event Restricted { id: EffectId; at: inbound::Instant; withdraw: Bool; }
+    event Recorded { receipt: Receipt; }
+    event Confirmed { receipt: Receipt; binding: Binding; at: inbound::Instant; }
 
     state {
         scope: Context? = null;
@@ -256,6 +279,7 @@ system Desk {
     let canCreate: Bool = ticketAccess && contains(scope.binding.rights, Right.issueDraft);
     let canReply: Bool = issueAccess && contains(scope.binding.rights, Right.replyDraft);
     let request: Intent? = state.request;
+    let approved: Bool = state.review != null && state.review.allowed && request != null;
     let resolution: Receipt? = if state.reconciliation != null { state.reconciliation } else { state.receipt };
     let newIssue: IssueRef? = created(resolution);
     let sent: inbound::Timestamp? = timestamp(resolution);
@@ -279,6 +303,7 @@ system Desk {
     /// and proposals. A later receipt can still account for an earlier handoff.
     operation invalidate(change: inbound::Change) {
         let lost = scope != null && change.released == state.source;
+        emit Restricted {id: request.id, at: change.at, withdraw: change.disabled || lost} when approved;
         update {
             clock: if change.at > state.clock { change.at } else { state.clock },
             revoked: state.revoked || change.disabled || lost,
@@ -287,11 +312,13 @@ system Desk {
 
     operation advance(at: inbound::Instant) {
         require at > state.clock else stale;
+        emit Restricted {id: request.id, at: at, withdraw: false} when approved;
         update { clock: at };
     }
 
     operation revoke() {
         require scope != null && !state.revoked else closed;
+        emit Restricted {id: request.id, at: state.clock, withdraw: true} when approved;
         update { revoked: true };
     }
 
@@ -343,6 +370,7 @@ system Desk {
         require active && at >= state.clock && at < review.expires
             && context(snapshot, state.source, scope.worker, scope.revision, at, binding) == scope else stale;
         require review.intent == request else mismatch;
+        emit Approved {source: state.source, review: review, snapshot: snapshot, at: at} when review.allowed;
         update {
             stage: if review.allowed { Stage.dispatched } else { Stage.declined },
             review: review, handoffs: if review.allowed { 1 } else { 0 }, clock: at,
@@ -353,6 +381,7 @@ system Desk {
     operation observed(receipt: Receipt) {
         require state.stage == Stage.dispatched || state.receipt == receipt else closed;
         require agrees(receipt, request) else mismatch;
+        emit Recorded {receipt: receipt} when state.receipt == null;
         update { receipt: receipt, stage: if state.receipt == null { outcomeStage(receipt.outcome) } else { state.stage } };
     }
 
@@ -362,6 +391,7 @@ system Desk {
         require scope != null && !state.revoked && binding == scope.binding && at >= state.clock && at < binding.expires
             && contains(binding.rights, readback(request.action)) else denied;
         require outcomeStage(receipt.outcome) == Stage.confirmed && agrees(receipt, request) else mismatch;
+        emit Confirmed {receipt: receipt, binding: binding, at: at} when state.reconciliation == null;
         update { reconciliation: receipt, stage: outcomeStage(receipt.outcome), clock: at };
     }
 

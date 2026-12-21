@@ -21,10 +21,27 @@ system EscalationCase {
     part worker: desk::Client {};
     part escalation: desk::Desk {};
     part conversation: desk::Desk {};
+    part outbox: desk::Outbox { subscription: inbound::support() };
 
-    #[atomic(true), affects([conversation])]
+    #[atomic(true)]
+    link escalationReservations: escalation.journal -> outbox.reservations {
+        deliver escalation.Approved => outbox.reserve;
+        deliver escalation.Restricted => outbox.restrict;
+        deliver escalation.Recorded => outbox.record;
+        deliver escalation.Confirmed => outbox.confirm;
+    };
+
+    #[atomic(true)]
+    link conversationReservations: conversation.journal -> outbox.reservations {
+        deliver conversation.Approved => outbox.reserve;
+        deliver conversation.Restricted => outbox.restrict;
+        deliver conversation.Recorded => outbox.record;
+        deliver conversation.Confirmed => outbox.confirm;
+    };
+
+    #[atomic(true), affects([conversation, outbox])]
     link authorities: inbox.changes -> escalation.leases {
-        deliver inbox.Changed => escalation.invalidate, conversation.invalidate;
+        deliver inbox.Changed => escalation.invalidate, conversation.invalidate, outbox.invalidate;
     };
 
     #[atomic(true)]
@@ -53,6 +70,7 @@ system EscalationCase {
     event Answer { issue: desk::Issue; }
     event IssueReview { review: desk::Review; snapshot: inbound::Snapshot; binding: desk::Binding; at: inbound::Instant; }
     event ReplyReview { review: desk::Review; snapshot: inbound::Snapshot; binding: desk::Binding; at: inbound::Instant; }
+    event Issuing { id: desk::EffectId; snapshot: inbound::Snapshot; binding: desk::Binding; at: inbound::Instant; }
     event IssueLost { receipt: desk::Receipt; }
     event ReplyLost { receipt: desk::Receipt; }
     event IssueFound { receipt: desk::Receipt; binding: desk::Binding; at: inbound::Instant; }
@@ -70,6 +88,7 @@ system EscalationCase {
         Answer: [worker.answer];
         IssueReview: [escalation.reviewed];
         ReplyReview: [conversation.reviewed];
+        Issuing: [outbox.issue];
         IssueLost: [escalation.observed];
         ReplyLost: [conversation.observed];
         IssueFound: [escalation.reconciled];
@@ -100,6 +119,15 @@ system EscalationCase {
     operation review(allowed: Bool) {
         emit IssueReview {review: desk::gate(issueRights, create, allowed), snapshot: parts.inbox.let.snapshot, binding: issueRights, at: 2};
         emit ReplyReview {review: desk::gate(replyRights, response, allowed), snapshot: parts.inbox.let.snapshot, binding: replyRights, at: 2};
+        update {};
+    }
+
+    operation issue() {
+        let issue: desk::Intent? = parts.escalation.request;
+        let reply: desk::Intent? = parts.conversation.request;
+        require issue != null && reply != null else missing;
+        emit Issuing {id: issue.id, snapshot: parts.inbox.let.snapshot, binding: issueRights, at: 2};
+        emit Issuing {id: reply.id, snapshot: parts.inbox.let.snapshot, binding: replyRights, at: 2};
         update {};
     }
 

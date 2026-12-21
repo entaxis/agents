@@ -4,8 +4,9 @@ Run `task support` in the [project root](../README.md#try-it).
 The [consumer](../cases/escalation.spec) receives a committed mention and
 a lease from the same `MentionInbox` as [the local reader](../runtime/inbox.md).
 It projects ticket 7 and issue `OPS-42`, proposes a Jira bug and a reply
-to the original Slack thread. Each proposal gets one simulated handoff.
-Both receipts are lost. Repeating the proposals makes no further handoff.
+to the original Slack thread. Both are approved. A shared
+[Outbox](outbox.spec) reserves both intents, restarts and issues exactly
+one command for each. The owner restarts again. Both receipts are lost. Repeating the proposals makes no further handoff.
 An independent lookup for each effect confirms `OPS-43` and timestamp
 `10.300`. A second conversation declines both drafts. A reply receipt
 must be later than both the thread root and the requesting message.
@@ -13,7 +14,9 @@ The comparison retains every fractional digit in the accepted format.
 
 Three more runs lose the claim by revocation, completion or reassignment.
 Each immediately refuses both cached reads and the proposals. No
-withdrawn run reaches the workflow.
+withdrawn run reaches the workflow. A [replacement desk](../cases/replacement.spec)
+tries the same approved Jira intent. The second reservation is rejected.
+The owner withdraws the first before issue and neither can send.
 
 The native fixtures verify that both read grants are closed. After
 restarting, `task support` also sends each desk the original
@@ -51,29 +54,49 @@ kind, altered status, expired decision, revoked grant or replaced worker
 prevents an authorized handoff. The reader must grant each additional
 resource separately. Observing a created issue confers no read access to it.
 
+## Commit an effect
+
+Use a single [Outbox](outbox.spec) per installation with all desks linked
+to its `Reservations` port. Run the entire composition under one writer.
+The effect ID depends on the run and the action, so a replacement worker
+cannot reserve a second send. A reused ID with different content fails.
+At capacity, new effects fail closed. No record is removed to admit one.
+
+1. An approval reserves the full intent and matching review in the same
+   transition as the desk handoff. The host must commit that transition.
+2. Before dispatch, read the current authenticated source state, policy
+   and time. Call `Dispatch.issue` under the same writer. It rechecks
+   scope, lease, binding, expiry and withdrawal and records one attempt.
+3. Commit the attempt **before** forwarding `Issued` to the connector.
+   That projection contains only the ID, bounded action and template.
+   A restart or a repeated call cannot authorize a second attempt.
+4. Use `Dispatch.inspect` for recovery. A missing return after commit
+   leaves an unresolved effect even if no bytes were sent. Record an
+   unknown outcome and use a separately authorized read for confirmation.
+   Do not send again. Missing evidence cannot prove a failed write.
+
+The journal limits attempts. It cannot prove a remote effect occurred.
+The [cases](../cases/effects.spec) include lost receipts, duplicate
+approval, conflicting content, expiry and revocation.
+
 ## Integrate the owners
 
 1. The host supplies the committed entry and active lease. Advance the clock
    before exposing an operation. For a composed owner set `notify: true`
-   on the inbox and bind its `changes` port to **each** affected desk.
-   The [link](../cases/escalation.spec) invalidates both desks atomically.
+   on the inbox and bind its `changes` port to **each** affected desk
+   and to the outbox. The [links](../cases/escalation.spec) invalidate
+   both desks and the reservation atomically.
    A separate store must recheck the committed snapshot on every call
    and propagate clock advances and revocation before exposing any read.
    Keep the ports that can supply observations private.
 2. Forward the exact intent to Flow for review. Only the trusted workflow
    can supply a decision. A positive decision records one logical handoff
    for the current lease. The fixture injects this decision explicitly.
-3. Before any real send, the owner must durably reserve that handoff under
-   the effect ID. The ID is stable across worker replacements and scope
-   changes for the same run and action. The owner must reject conflicting
-   content, keep the full intent and recover it on restart. A new Desk
-   alone cannot ensure uniqueness across processes.
-4. The connector must project the matching receipt. An unknown outcome
+3. The connector must project the matching receipt. An unknown outcome
    stays unresolved until the separately granted read proves the exact
    effect. Missing records cannot establish a failed write. A late receipt
    can account for an existing handoff after revocation without restoring
    worker access. Never expose the workflow port to an agent.
 
-The external Flow binding, durable effect reservation and the [live
-connector acceptance tests](../design/connectors.md#missing-integration)
+The external Flow binding and the [live connector acceptance tests](../design/connectors.md#missing-integration)
 remain open. The local runtime continues to provide receive-only intake.
