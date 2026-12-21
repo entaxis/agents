@@ -60,30 +60,38 @@ fn observed(id: AttemptId, call: FunctionId, grant: Grant, projection: Projectio
 }
 
 extend system NativeSession {
+    /// Interim recovery case for the issue lookup recorded in cases/native.json.
     scenario issue {
         given { params: {needs: testPolicy(), grants: [issueGrant(7), orderGrant()], maxTurns: 3} }
         step start("r", "Is issue 42 open?", 1);
         step reserve("r", 1, routes(), 2);
         step expect { state.reservation.route == Route.primary; reserved == 6; };
         step sendModel(attempt(1, 1), 7, 3);
+        step missingCharge(attempt(1, 1));
+        step usage() expect { result.reserved == 6; result.uncertain; };
+        step reserve("r", 1, routes(), 4) refused(outstanding);
         step settle(charge(attempt(1, 1), Route.primary, 5));
+        step receive(proposal(attempt(1, 1), "c1", Read.issue(43)), 7, 4) refused(tool-denied);
         step receive(proposal(attempt(1, 1), "c1", Read.issue(42)), 7, 4);
         step expect { phase == agents::Phase.waitingTool; state.pending.call.id == "c1"; reserved == 0; };
         step sendRead(attempt(1, 1), "c1", issueGrant(7), 5);
+        step observe(observed(attempt(1, 1), "wrong", issueGrant(7), Projection.accepted, Result.issue(agents::IssueStatus.open)), 6) refused(wrong-call);
+        step observe(observed(attempt(1, 1), "c1", issueGrant(8), Projection.accepted, Result.issue(agents::IssueStatus.open)), 6) refused(revoked);
         step observe(observed(attempt(1, 1), "c1", issueGrant(7), Projection.accepted, Result.issue(agents::IssueStatus.open)), 6);
+        step observe(observed(attempt(1, 1), "c1", issueGrant(7), Projection.accepted, Result.issue(agents::IssueStatus.closed)), 6) refused(not-sent);
         step reserve("r", 2, routes(), 7);
         step expect { state.reservation.route == Route.secondary; reserved == 4; };
         step sendModel(attempt(2, 2), 7, 8);
         step settle(charge(attempt(2, 2), Route.secondary, 3));
         step receive(answer(attempt(2, 2), "Issue 42 is open."), 7, 9);
-        step usage();
-        step measurements();
+        step usage() expect { result.spent == 8; result.reserved == 0; !result.uncertain; len(result.charges) == 2; };
+        step measurements() expect {
+            result == agents::RunMetrics {phase: agents::Phase.completed, modelTurns: 2, toolReplies: 1, waitingTools: 0};
+        };
         expect {
-            phase == agents::Phase.completed; parts.agent.answer == "Issue 42 is open.";
+            parts.agent.answer == "Issue 42 is open.";
             len(state.messages) == 1; state.messages[0].id == "c1";
             state.messages[0].value == Result.issue(agents::IssueStatus.open);
-            parts.agent.let.metrics.modelTurns == 2; parts.agent.let.metrics.toolReplies == 1;
-            state.spent == 8; accounting.reserved == 0; len(state.charges) == 2;
         }
     }
 

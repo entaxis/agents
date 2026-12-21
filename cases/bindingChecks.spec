@@ -128,16 +128,21 @@ extend system ReadBroker {
     }
 }
 
+/// Interim normalized exchanges from cases/egress.json. See sdk/bindings.md for provider sources.
 extend system NativeLoop {
     scenario stillAffordable {
         given { params: {needs: testPolicy(), grants: [issueGrant(7)], maxTurns: 2} }
         step begin();
         step offerRoutes();
         step allowModel(1);
+        step staleModel() refused(denied);
         step send(1);
+        step foreignBill() refused(mismatch);
+        step usage() expect { result.reserved == 6; result.spent == 0; !result.uncertain; };
         step bill(1, 4);
         step call(42);
         step allowRead();
+        step staleTool() refused(denied);
         step lookup();
         step observe(23, Projection.accepted);
         step resume();
@@ -146,10 +151,11 @@ extend system NativeLoop {
         step send(2);
         step bill(2, 4);
         step finish();
-        expect {
-            len(parts.chats.received) == 2 && parts.chats.received[1].provider.only == ["fixture/first"];
-            parts.session.answered; parts.session.spent == 8;
-        }
+        step transmitted() expect {
+            result == PublicSummary {requests: 2, issues: 1, orders: 0, matched: true, finalOnly: true, sameProvider: true};
+        };
+        step usage() expect { result.reserved == 0; result.spent == 8; !result.uncertain; };
+        expect { parts.session.answered; parts.chats.received[1].provider.only == ["fixture/first"]; }
     }
 
     scenario otherDomain {
@@ -189,15 +195,57 @@ extend system NativeLoop {
         step noCharge();
         step differentProvider() refused(mismatch);
         step bill(1, 7) refused(invalid-charge);
-        step expect { parts.session.let.accounting.uncertain; parts.router.billed == 0; };
+        step usage() expect { result.reserved == 6; result.spent == 0; result.uncertain; parts.router.billed == 0; };
         step bill(1, 5);
+        step bill(1, 5) refused(closed);
         step partial() refused(malformed);
         step multiple() refused(malformed);
         step call(43) refused(tool-denied);
         step call(42);
         step modelAsTool() refused(denied);
         step lookup() refused(unavailable);
-        expect { parts.session.spent == 5; parts.router.sent == 1; parts.router.billed == 1; len(parts.broker.calls) == 0; }
+        step expect { parts.session.spent == 5; parts.router.sent == 1; parts.router.billed == 1; len(parts.broker.calls) == 0; };
+        step allowRead();
+        step lookup();
+        step missing();
+        step observe(22, Projection.accepted) refused(revoked);
+        step observe(23, Projection.unsafe) refused(unsafe);
+        step observe(23, Projection.accepted);
+        step observe(23, Projection.accepted) refused(closed);
+        step resume();
+        step allowModel(2);
+        step send(2);
+        step bill(2, 3);
+        step finalCall() refused(tool-denied);
+        step finish();
+        step transmitted() expect {
+            result == PublicSummary {requests: 2, issues: 1, orders: 0, matched: true, finalOnly: true, sameProvider: false};
+        };
+        step usage() expect { result.reserved == 0; result.spent == 8; !result.uncertain; };
+        step session.measurements() expect {
+            result == agents::RunMetrics {phase: agents::Phase.completed, modelTurns: 2, toolReplies: 1, waitingTools: 0};
+        };
+        expect { parts.issues.issues == [42]; }
+    }
+
+    scenario cancelBeforeBill {
+        given { params: {needs: testPolicy(), grants: [issueGrant(7)], maxTurns: 2} }
+        step begin();
+        step offerRoutes();
+        step allowModel(1);
+        step send(1);
+        step cancel();
+        step usage() expect { result.reserved == 6; result.spent == 0; result.uncertain; };
+        step bill(1, 5);
+        step call(42) refused(closed);
+        step usage() expect { result.reserved == 0; result.spent == 5; !result.uncertain; };
+        step session.measurements() expect {
+            result == agents::RunMetrics {phase: agents::Phase.cancelled, modelTurns: 1, toolReplies: 0, waitingTools: 0};
+        };
+        step transmitted() expect {
+            result == PublicSummary {requests: 1, issues: 0, orders: 0, matched: false, finalOnly: false, sameProvider: false};
+        };
+        expect { parts.router.stopped; parts.broker.stopped; }
     }
 
     scenario revokedDuringCall {
