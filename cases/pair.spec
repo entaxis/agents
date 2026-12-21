@@ -56,6 +56,54 @@ system ToolPeers {
     query calls() -> Int {
         parts.provider.calls
     }
+
+    /// MCP 2025-06-18 Lifecycle, Cancellation and Tools. MCP 2026-07-28 Basic request IDs and Tools structured results.
+    #[cases([
+        {name: "stdio"}, {name: "stdioChecks", params: {tool: mcp::Signature.retryMatrix}},
+        {name: "http", params: {channel: mcp::Transport.streamable}},
+        {name: "httpChecks", params: {channel: mcp::Transport.streamable, tool: mcp::Signature.retryMatrix}},
+        {name: "discoverStdio", params: {version: mcp::Version.discover}},
+        {name: "discoverStdioChecks", params: {version: mcp::Version.discover, tool: mcp::Signature.retryMatrix}},
+        {name: "discoverHttp", params: {version: mcp::Version.discover, channel: mcp::Transport.streamable}},
+        {name: "discoverHttpChecks", params: {version: mcp::Version.discover, channel: mcp::Transport.streamable, tool: mcp::Signature.retryMatrix}},
+    ])]
+    scenario cancelAndRetry {
+        step open() bind { call: mcp::Request.call(mcp::arguments(mcp::subject(params.tool))) };
+        step caller.list();
+        step invoke();
+        step caller.cancel(token: 3);
+        step complete(3) refused(stale);
+        step caller.result() expect { result == mcp::denied(3, mcp::End.interrupted); };
+        step invoke();
+        step complete(4);
+        step caller.result() expect {
+            result.id == 4 && result.outcome == mcp::End.returned;
+            if params.tool == mcp::Signature.issueStatus {
+                result.answer == agents::ToolReply.issueStatus(agents::IssueStatus.open) && result.evidence == null
+            } else {
+                result.answer == agents::ToolReply.retryMatrix(agents::CheckResult.pass)
+                    && result.evidence == agents::runChecks(agents::retryInvocation("r", 1, agents::PatchRef {id: "p7"}, agents::RetryRule.first503))
+            };
+        };
+        step provider.revoke();
+        step invoke() refused(denied);
+        expect {
+            parts.provider.calls == 2 && parts.caller.last == 4;
+            map(filter(events, |e| e.event == "Cancelled"), |e| e.data.token) == [3];
+            map(filter(events, |e| e.event == "Requested"), |e| e.data.token) == [3, 4];
+            map(filter(events, |e| e.event == "Sent"), |e| e.data.message) == mcp::opening(params.version) + [
+                mcp::Message {id: 2, version: params.version, request: mcp::Request.list},
+                mcp::Message {id: 3, version: params.version, request: bound.call},
+                mcp::Message {id: null, version: params.version, request: mcp::Request.cancel(3)},
+                mcp::Message {id: 4, version: params.version, request: bound.call},
+            ];
+            map(filter(events, |e| e.event == "Answered"), |e| e.data.response) == [
+                mcp::status(1, params.version, mcp::Reply.ready),
+                mcp::status(2, params.version, mcp::Reply.tools(params.tool)),
+                mcp::status(4, params.version, if params.tool == mcp::Signature.issueStatus { mcp::issue() } else { mcp::verified(agents::RetryRule.first503) }),
+            ];
+        }
+    }
 }
 
 instance legacy {

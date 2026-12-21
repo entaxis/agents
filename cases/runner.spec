@@ -60,6 +60,34 @@ system HarnessConsumer {
         emit Reported {attachment: parts.session.attachment, report: harness::signal(2, 3, harness::Signal.canceled), at: 4};
         update {};
     }
+
+    /// sdk/harness.spec, Observations.attach and SessionControl.interrupt. Reconnect repeats the receipt, never the check.
+    #[cases([{name: "native"}, {name: "codex", params: {kind: harness::Kind.codex}}, {name: "claude", params: {kind: harness::Kind.claudeCode}}])]
+    scenario reconnectAndStop {
+        step open();
+        step request() * 2;
+        step disconnect();
+        step reconnect();
+        step reply() bind { receipt: parts.session.receipt };
+        step disconnect();
+        step reconnect();
+        step request();
+        step session.interrupt(run: "r1");
+        step complete();
+        step stopped() refused(closed);
+        step session.inspect(run: "r1") expect {
+            result == harness::Status {
+                run: "r1", used: 4, cursor: 2, pending: null, receipt: agents::runChecks(harness::check("r1")),
+                stopping: false, outcome: harness::Outcome.completed,
+            };
+        };
+        expect {
+            map(filter(events, |e| e.event == "Requested"), |e| e.data.check) == [harness::check("r1")];
+            map(filter(events, |e| e.event == "Returned"), |e| e.data.attachment) == [2, 3];
+            all(filter(events, |e| e.event == "Returned"), |e| e.data.receipt == bound.receipt);
+            map(filter(events, |e| e.event == "Interrupted"), |e| e.data.attachment) == [3];
+        }
+    }
 }
 
 instance localLoop {

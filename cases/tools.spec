@@ -37,6 +37,15 @@ fn status(id: Int, version: Version, reply: Reply) -> Response {
     Response {id: id, version: version, reply: reply}
 }
 
+/// MCP 2025-06-18 Lifecycle and 2026-07-28 Versioning. The host binding stays outside the message.
+fn opening(version: Version) -> List<Message> {
+    if version == Version.initialize {
+        [Message {id: 1, version: version, request: Request.initialize}, Message {id: null, version: version, request: Request.initialized}]
+    } else {
+        [Message {id: 1, version: version, request: Request.discover}]
+    }
+}
+
 extend system Client {
     /// MCP 2026-07-28 Basic, Requests. The host scopes request IDs to the original connection.
     scenario oldExchange {
