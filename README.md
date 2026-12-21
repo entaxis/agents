@@ -191,9 +191,10 @@ compiled or executed from the patch.
 [Native replay](examples/retry.spec) drives the same SDK through typed
 events. [Rejection cases](evals/receipts.spec) vary one binding at a time.
 The [CLI input fixture](examples/checks.json) includes a missing case,
-a forged result and a duplicate. At this pin the native conformance reader
-cannot ingest a tagged record from that fixture. Both generated targets
-receive records through [the replay](examples/retry.json).
+a forged result and a duplicate. `task test` passes the fixture's typed
+records unchanged to the simulator and the generated Go and Rust targets
+at O0 and O1. [The retry replay](examples/retry.json) also checks the
+failing original rule and the passing revision.
 
 ### CLI
 
@@ -221,7 +222,7 @@ from the SDK and its checkpoints.
 Keep real session records outside build caches and protect them like the
 prompt. Supply the entire `.state` snapshot. The CLI checks computed values
 against the restored state and [rejects inconsistent values or changed
-parameters](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/crates/sim/tests/v2_restore.rs#L53-L97).
+parameters](https://github.com/entaxis/spec/blob/a1aa694d0417bc062bd94b03fd1fbe40a28d7783/crates/sim/tests/v2_restore.rs#L53-L97).
 `task test:restore` runs each command and query in a new process. It checks
 every returned trace line against one uninterrupted run, including the
 refused duplicate, final answer and measurements.
@@ -234,7 +235,7 @@ grants stay outside the generated library.
 Use `build/sdk/go` as a local module named `spec.local/agents` or
 `build/sdk/rust` as a Cargo path dependency named `agents`.
 
-Both expose the [generated Spec library interface](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/build.md#L1375-L1428).
+Both expose the [generated Spec library interface](https://github.com/entaxis/spec/blob/a1aa694d0417bc062bd94b03fd1fbe40a28d7783/docs/build.md#L1408-L1479).
 The Go prefix is `Agents_AgentSession_`. Rust uses `agents_AgentSession_`.
 
 1. Create a standalone session with `New`, a parameter map, an empty state

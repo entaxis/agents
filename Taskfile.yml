@@ -1,7 +1,7 @@
 version: '3'
 
 vars:
-  SPEC_REV: '2e2f98d63c45295bbc0026358c6a1c71a86751d0'
+  SPEC_REV: 'a1aa694d0417bc062bd94b03fd1fbe40a28d7783'
   SPEC_ROOT: '{{.TASKFILE_DIR}}/target/spec-tool/{{.SPEC_REV}}'
   SPEC: '{{.SPEC_ROOT}}/bin/spec'
 
@@ -33,7 +33,7 @@ tasks:
     deps: [spec:tool]
     cmds:
       - '{{.SPEC | shellQuote}} test'
-      - mkdir -p build/cases/lookup build/cases/refusals build/cases/retry
+      - mkdir -p build/cases/lookup build/cases/refusals build/cases/retry build/cases/checks
       - '{{.SPEC | shellQuote}} explore spec > build/exploration.json'
       - '{{.SPEC | shellQuote}} model --v2 spec evals examples design/preview runtime/model runtime/control tui/coding-agent sdk cases > build/project.v2.json'
       - >-
@@ -50,10 +50,12 @@ tasks:
       - cp examples/refusals.json build/cases/refusals/scenario.json
       - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/refusals.json spec examples > build/cases/refusals/expected.v2.jsonl'
       - jq -se 'map(.refusal // .outcome) == ["moved", "shape", "shape", "moved", "shape", "moved"]' build/cases/refusals/expected.v2.jsonl
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/checks.json spec examples > build/checks.jsonl'
+      - cp build/cases/lookup/model.v2.json build/cases/checks/model.v2.json
+      - cp examples/checks.json build/cases/checks/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/checks.json spec examples > build/cases/checks/expected.v2.jsonl'
       - >-
         jq -se 'map(.refusal // .outcome) == ["moved", "moved", "answered", "shape", "invalid-evidence",
-        "moved", "moved", "answered", "answered"] and .[8].answer.toolReplies == "1"' build/checks.jsonl
+        "moved", "moved", "answered", "answered"] and .[8].answer.toolReplies == "1"' build/cases/checks/expected.v2.jsonl
       - cp build/cases/lookup/model.v2.json build/cases/retry/model.v2.json
       - cp examples/retry.json build/cases/retry/scenario.json
       - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/retry.json spec examples > build/cases/retry/expected.v2.jsonl'
@@ -77,7 +79,7 @@ tasks:
       - task: timer
       - task: residency
       - task: durability
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case egress --case mentions --case respond-intake --case respond-handoff --case mcp --case a2a --case harness --case messages --case benchmark --case support --case fleet --case timer --case residency --case durability --executor go --executor rust --opt both'
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case checks --case retry --case native --case egress --case mentions --case respond-intake --case respond-handoff --case mcp --case a2a --case harness --case messages --case benchmark --case support --case fleet --case timer --case residency --case durability --executor go --executor rust --opt both'
       - task: runtime:test
 
   native:
@@ -333,9 +335,10 @@ tasks:
         jq -se '[.[] | select(.event=="report") | .answer] as $summaries
         | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[
             [8,"unissued"],[12,"issued"],[18,"unresolved"],[19,"unresolved"],[31,"missing"],
-            [36,"denied"],[37,"denied"],[42,"denied"],[43,"denied"],[48,"denied"],[49,"denied"],
-            [54,"duplicate"],[56,"denied"],[59,"denied"],
-            [71,"conflict"],[72,"denied"],[77,"denied"],[78,"denied"]])
+            [37,"denied"],[38,"denied"],[44,"denied"],[45,"denied"],[51,"denied"],[52,"denied"],
+            [57,"duplicate"],[59,"denied"],[62,"denied"],
+            [74,"conflict"],[75,"denied"],[80,"denied"],[81,"denied"],
+            [83,"denied"],[84,"denied"],[85,"denied"]])
         | select([.[]|select(.event=="reassignment")|.answer.returns]==["true"])
         | [.[]|select(.event=="totals")|.answer] as $journal
         | [.[]|.emitted[]?|select(.event=="Issued")|.data] as $issued
@@ -353,6 +356,12 @@ tasks:
             ["desk::Stage.proposed","0","null","null"],["desk::Stage.uncertain","1","null","null"],
             ["desk::Stage.confirmed","1","43","\"10.300\""],["desk::Stage.declined","0","null","null"]])
         | select([.[]|select(.event=="read_ticket" and .outcome=="answered")|.answer.number]==["7"])
+        | select([.[]|select(.event=="read_issue" and .outcome=="answered")|[.step,.instance,.answer.reference,.answer.status]]==[
+            [35,"withdrawn.conversation","desk::IssueRef {project: \"OPS\", number: 42}","agents::IssueStatus.open"],
+            [42,"finished.conversation","desk::IssueRef {project: \"OPS\", number: 42}","agents::IssueStatus.open"],
+            [49,"taken.conversation","desk::IssueRef {project: \"OPS\", number: 42}","agents::IssueStatus.open"]])
+        | select([.[]|select(.event=="read_issue" and .refusal=="denied")|.instance]
+            ==["withdrawn.conversation","finished.conversation","taken.conversation"])
         | select([.[]|select(.event=="created_issue" and .outcome=="answered")|[(.answer.project|fromjson),.answer.number]]==[["OPS","43"]])
         | select([.[]|select(.event=="posted" and .outcome=="answered")|.answer.returns|fromjson]==["10.300"])
         | {recorded: $summaries, effects: $journal[3], withdrawn: $journal[5], arrived: $journal[-1]}' build/cases/support/expected.v2.jsonl
@@ -360,26 +369,6 @@ tasks:
         vars:
           NAME: support
           SOURCES: 'spec sdk/inbox.spec sdk/desk.spec sdk/outbox.spec cases/mentions.spec cases/desks.spec cases/escalation.spec cases/replacement.spec'
-
-      - jq -e '.state' build/restore/support/response.json > build/restore/support/final.json
-      - for: ['0','1','2']
-        task: support:read
-        vars:
-          INDEX: '{{.ITEM}}'
-
-  support:read:
-    internal: true
-    silent: true
-    cmds:
-      - jq -e '.[{{.INDEX}}]' cases/withdrawn-reads.json > build/restore/support/read.json
-      - >-
-        {{.SPEC | shellQuote}} sim --v2 --step
-        --state build/restore/support/final.json
-        --event-file build/restore/support/read.json
-        spec sdk/inbox.spec sdk/desk.spec sdk/outbox.spec cases/mentions.spec cases/desks.spec cases/escalation.spec cases/replacement.spec > build/restore/support/observed.json
-      - >-
-        jq -e '[.lines[] | [.event,.outcome,.refusal]] == [["read_issue","refused","denied"]]'
-        build/restore/support/observed.json > /dev/null
 
   conformance:group:
     internal: true

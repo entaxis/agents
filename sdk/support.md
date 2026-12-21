@@ -25,12 +25,11 @@ The new worker gets a current grant and review. The previous reservation
 still fences the same effect ID. The old worker cannot read either result.
 Both delayed original receipts are recorded, even after restart.
 
-The native fixtures verify that both read grants are closed. After
-restarting, `task support` also sends each desk the original
-[typed issue reference](../cases/withdrawn-reads.json) through
-`spec sim --v2 --step`. The pinned native conformance reader converts
-scenario arguments through `spec-model/1` and rejects records. These
-three additional calls are verified in the interpreter only.
+[The same recording](../cases/support.json) sends each desk a typed
+`IssueRef` before it loses authority and after recovery. All three
+first reads return `OPS-42` open. Revocation, completion and reassignment
+each close the read grant. The last three reads are denied. Go and Rust
+use the same inputs as the simulator, including the record fields.
 
 This is a recorded fixture with synthetic observations. It uses no account,
 network, token, ticket text or provider write. The task also loads a
