@@ -157,6 +157,7 @@ system NativeLoop {
     let active: Bool = parts.session.let.active;
     let phase: agents::Phase = parts.session.let.phase;
     let observedAt: Instant = parts.session.clock;
+    let readIntent: ToolIntent? = parts.session.pending;
     let toolReplies: Int = len(parts.session.messages);
     let charges: Accounting = parts.session.let.accounting;
     let result: Result? = if phase == agents::Phase.completed && len(parts.session.messages) == 1 {

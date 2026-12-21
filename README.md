@@ -39,6 +39,10 @@ remains payable if a client cancels.
 
 **[Receive one support task](runtime/inbox.md)**
 
+The [private binding owner](runtime/authority.md) checks model and tool
+references separately. `task access` exercises rotation, cancellation and
+exact path echoes using synthetic inputs.
+
 `task inbox` replays a mention on two connections, recovers a lost
 worker and drives a recorded issue lookup. The private inbox stores
 one task per event. [`task respond`](runtime/inbox.md#tie-the-native-loop-to-a-claim)

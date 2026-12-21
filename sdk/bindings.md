@@ -14,6 +14,12 @@ remaining budget for the second turn. The generated client selects it
 again. A charge from a different tenant using the same run and turn
 does not release the reservation.
 
+## Bind a private reference
+
+Run [`task access`](../runtime/authority.md) to check one model endpoint
+and one read grant against separate private references. `task authority:build`
+generates that owner outside the SDK. Connectors owns credential lookup.
+
 ## What crosses each boundary
 
 1. **Inside the host.** [`NativeLoop`](bindings.spec) binds a

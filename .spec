@@ -4,7 +4,7 @@ version = 2;
 
 Project project {
     name: "agents";
-    sources: ["spec", "evals", "examples", "design/preview", "runtime/model", "runtime/control", "tui/coding-agent", "sdk", "cases"];
+    sources: ["spec", "evals", "examples", "design/preview", "runtime/model", "runtime/control", "runtime/authority", "tui/coding-agent", "sdk", "cases"];
 }
 
 Build agents {
@@ -13,6 +13,12 @@ Build agents {
     platforms: [Platform.Host];
     opt: OptLevel.O0;
     out: "build/sdk";
+}
+
+#[context(build, authority)]
+amend agents {
+    sources: ["spec", "sdk/gateway.spec", "sdk/grants.spec", "sdk/native.spec", "sdk/bindings.spec", "sdk/router.spec", "sdk/broker.spec", "runtime/authority"];
+    out: "build/authority";
 }
 
 #[context(build, demo)]

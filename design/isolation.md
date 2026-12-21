@@ -47,6 +47,11 @@ The temporary socket URL stays with the trusted connector.
 
 ## Declare by reference
 
+The [private owner](../runtime/authority.md) binds two `Secret` references
+in a separate build profile. `task access` compares them with synthetic
+observations before each send and before accepting results. Its recorded
+responses exercise policy only. The connector owns storage and resolution.
+
 The deployment owner pairs a public operation with a **private** binding.
 Illustrative records follow. The paths are invented logical names. They
 are neither key values nor a proposed command line.

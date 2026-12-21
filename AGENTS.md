@@ -17,6 +17,9 @@
   the SDK. Keep inbox admission, ordering and lease authority in
   `sdk/inbox.spec`. The Rust binding persists one generated snapshot
   before returning an acknowledgment. Connectors owns the socket.
+  Keep private references in `runtime/authority/`. Generate that owner
+  with `task authority:build` and check synthetic inputs with `task access`.
+  Neither the public SDK nor the local service may load that profile.
   The demo profile reads `spec/` and `examples/`.
   The JSON fixtures supply external replies. Generate Go and Rust with
   Entaxis Spec. Leave generated products out of version control.

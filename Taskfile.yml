@@ -22,11 +22,12 @@ tasks:
     deps: [spec:tool]
     cmds:
       - '{{.SPEC | shellQuote}} check'
+      - '{{.SPEC | shellQuote}} check --phase build --profile authority .spec'
       - '{{.SPEC | shellQuote}} check --phase build --profile demo .spec'
       - '{{.SPEC | shellQuote}} check --phase build --profile local .spec'
       - '{{.SPEC | shellQuote}} check --phase build --profile resident .spec'
       - '{{.SPEC | shellQuote}} check --phase build --profile dispatch .spec'
-      - '{{.SPEC | shellQuote}} fmt --check spec evals examples design/preview runtime/model runtime/control tui/coding-agent sdk cases'
+      - '{{.SPEC | shellQuote}} fmt --check spec evals examples design/preview runtime/model runtime/control runtime/authority tui/coding-agent sdk cases'
 
   test:
     desc: Check scenarios, temporal properties, invariants and both native targets
@@ -35,7 +36,7 @@ tasks:
       - '{{.SPEC | shellQuote}} test'
       - mkdir -p build/cases/lookup build/cases/refusals build/cases/retry build/cases/checks
       - '{{.SPEC | shellQuote}} explore spec > build/exploration.json'
-      - '{{.SPEC | shellQuote}} model --v2 spec evals examples design/preview runtime/model runtime/control tui/coding-agent sdk cases > build/project.v2.json'
+      - '{{.SPEC | shellQuote}} model --v2 spec evals examples design/preview runtime/model runtime/control runtime/authority tui/coding-agent sdk cases > build/project.v2.json'
       - >-
         jq -e 'all((.systems[], .contracts[], .functions[], .instances[],
         (.types[] | select(.name | startswith("std::") | not)));
@@ -67,6 +68,7 @@ tasks:
       - task: test:restore
       - task: native
       - task: egress
+      - task: access
       - task: inbox
       - task: respond
       - task: mcp
@@ -79,7 +81,7 @@ tasks:
       - task: timer
       - task: residency
       - task: durability
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case checks --case retry --case native --case egress --case mentions --case respond-intake --case respond-handoff --case mcp --case a2a --case harness --case messages --case benchmark --case support --case fleet --case timer --case residency --case durability --executor go --executor rust --opt both'
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case checks --case retry --case native --case egress --case access-first --case access-second --case mentions --case respond-intake --case respond-handoff --case mcp --case a2a --case harness --case messages --case benchmark --case support --case fleet --case timer --case residency --case durability --executor go --executor rust --opt both'
       - task: runtime:test
 
   native:
@@ -154,7 +156,7 @@ tasks:
         and ($work|length) == 2 and $work[0].run == $work[1].run and $work[0].generation == "1"
         and $work[1].generation == "2" and .[-1].answer.completed == "1" and .[-1].answer.expired == "1")
         | {run: ($work[0].run | fromjson), progress: .[-1].answer}' build/cases/mentions/expected.v2.jsonl
-      - '{{.SPEC | shellQuote}} sim --member support::SupportConsumer/receive-only spec sdk cases > build/cases/mentions/support.jsonl'
+      - '{{.SPEC | shellQuote}} sim --member support::SupportConsumer/receive-only spec sdk runtime/authority cases > build/cases/mentions/support.jsonl'
       - >-
         jq -se '[.[] | select(.event == "sendModel") | .emitted[].data.request] as $requests
         | select(($requests|length) == 2 and all($requests[]; test("I1|U1|C1|T1|envelope|installation") | not)
@@ -271,7 +273,7 @@ tasks:
           - fleet::Fleet/sampleRecovery
           - desk::Outbox/sampleOutbox
         cmd: >-
-          {{.SPEC | shellQuote}} sim --member {{.ITEM | shellQuote}} spec sdk cases evals
+          {{.SPEC | shellQuote}} sim --member {{.ITEM | shellQuote}} spec sdk runtime/authority cases evals
           > build/kpi/{{.ITEM | base}}.jsonl
       - >-
         jq -en --slurpfile checks build/kpi/checks.json
@@ -752,6 +754,65 @@ tasks:
       - >-
         {{.SPEC | shellQuote}} sim --v2 --scenario build/derived/cases/{{.NAME}}/scenario.json spec examples/lookup.spec
         > build/derived/cases/{{.NAME}}/expected.v2.jsonl
+
+  access:
+    desc: Check private model and tool references on send and return
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/cases/access
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec runtime/authority cases/support.spec cases/authorizations.spec cases/access.spec cases/access > build/cases/access/model.v2.json'
+      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/access/model.v2.json > /dev/null
+      - cp cases/access.json build/cases/access/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/access.json spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec runtime/authority cases/support.spec cases/authorizations.spec cases/access.spec cases/access > build/cases/access/expected.v2.jsonl'
+      - >-
+        jq -se '[.[]|select(.event=="transmitted")|.answer] as $sent
+        | [.[]|select(.event=="usage")|.answer] as $usage
+        | [.[]|select(.event=="bind" and .outcome=="moved")|.set] as $bound
+        | [.[]|select(.set.closed=="true" and (.instance|endswith(".guard")))|.set] as $done
+        | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[
+            [4,"unavailable"],[5,"unavailable"],[6,"unsafe"],[7,"unsafe"],[9,"unsafe"],[10,"unsafe"],[11,"revoked"],
+            [30,"closed"],[41,"closed"],[53,"not-waiting"],[63,"closed"],[73,"closed"]])
+        | select([.[]|select(.event=="clean")|.answer.returns]==["false","false","true"])
+        | select(($bound|length)==10 and all($bound[];.modelPath=="<secret>" and .toolPath=="<secret>"))
+        | select(($done|length)==10 and all($done[];.modelPath=="null" and .toolPath=="null"))
+        | select([.[]|select(.event=="denials")|.answer.returns]==["0","1","1","1","1","0","1","1","1","1"])
+        | select([$usage[]|[.spent,.reserved]]==[
+            ["6","0"],["0","0"],["4","0"],["4","0"],["4","0"],["4","0"],["0","0"],["0","0"],["4","0"],["0","0"]])
+        | select([$sent[]|[.requests,.issues,.matched]]==[
+            ["2","1","true"],["0","0","false"],["1","0","false"],["1","1","false"],["1","0","false"],
+            ["1","0","false"],["0","0","false"],["0","0","false"],["1","0","false"],["0","0","false"]])
+        | {closed:($done|length), admitted:$sent[0], rotated:$sent[3], withdrawnSpend:$usage[5].spent}' build/cases/access/expected.v2.jsonl
+      - >-
+        jq -ne --slurpfile traces build/cases/access/expected.v2.jsonl
+        --slurpfile model build/cases/access/model.v2.json
+        '[$model[0].contracts[] | select(.name=="native::PrivateAccess").operations[]] as $ops
+        | all(($traces, $model) | .. | strings; contains("demo-only/") | not)
+        and ($ops|length)==6
+        and all($traces[]|select(.outcome=="refused" and (.instance|endswith(".guard")));
+          .event as $op | .refusal as $reason | any($ops[]; .name==$op and any(.refuses[]; .reason==$reason)))'
+      - for: [first, second]
+        task: conformance:group
+        vars:
+          NAME: access
+          GROUP: '{{.ITEM}}'
+          SOURCES: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec runtime/authority cases/support.spec cases/authorizations.spec cases/access.spec'
+      - >-
+        jq -se --slurpfile whole cases/access.json
+        'map(.steps) | add == $whole[0].steps'
+        build/cases/access-first/scenario.json
+        build/cases/access-second/scenario.json
+      - >-
+        jq -se --slurpfile whole build/cases/access/expected.v2.jsonl
+        'map(del(.step)) == ($whole | map(del(.step)))'
+        build/cases/access-first/expected.v2.jsonl
+        build/cases/access-second/expected.v2.jsonl
+
+  authority:build:
+    desc: Generate the private binding owner separately from the SDK
+    deps: [spec:tool]
+    cmds:
+      - '{{.SPEC | shellQuote}} build --profile authority --entry library'
 
   test:restore:
     desc: Compare separate CLI processes with one uninterrupted run
