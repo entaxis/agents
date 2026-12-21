@@ -18,6 +18,7 @@ pub enum Command {
         paused: bool,
     },
     Inspect {},
+    Snapshot {},
     Watch {
         after: i64,
     },
@@ -38,7 +39,7 @@ impl Command {
             Self::Start { request, .. }
             | Self::Resume { request, .. }
             | Self::Cancel { request, .. } => Some(request),
-            Self::Inspect {} | Self::Watch { .. } => None,
+            Self::Inspect {} | Self::Snapshot {} | Self::Watch { .. } => None,
         }
     }
 }

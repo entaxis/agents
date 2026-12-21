@@ -16,8 +16,35 @@ task runtime:build
 build/bin/agents --store "$HOME/.local/share/entaxis/agents" serve
 ```
 
-After `ready`, use a second terminal. The recorded model accepts this
-one prompt. Other prompts are refused before a run is stored.
+After `ready`, open this [terminal client](../tui/coding-agent/view.spec)
+in a second terminal. Use a fresh run name for a new task.
+
+```sh
+build/bin/coding-agent --store "$HOME/.local/share/entaxis/agents" fix
+```
+
+1. Press `s` to start paused. Press `s` again to save a dispatch.
+2. Press `q` to detach. Stop the host with Ctrl+C and restart `serve`.
+3. Reopen `fix`. Press Enter to resume. Compare the three rows in the
+   diff. The original incorrectly retries 404.
+4. Press `d` to see the receipt digests and suite. Use the up and down
+   arrows in a short terminal. Press `d` to return.
+
+`c` followed by `y` cancels a pending action. Esc keeps the run.
+A stale confirmation from another revision cannot cancel the run.
+Use `r` to reload an idle screen after a change from another client.
+`--print` or redirected output prints one plain view without starting
+or changing a run. The same run name works with `agents inspect`.
+
+The [Linux client](../tui/coding-agent/main.rs) binds the generated
+model to local terminal events. The [terminal tests](tests/cli/terminal.rs)
+open a controlling terminal, resize it and run both clients across a
+writer restart. The client cannot start an external program or apply a
+patch. It does not expose a terminal stream to the agent.
+
+### Use the CLI
+
+The recorded model accepts this one prompt. Other prompts are refused before a run is stored.
 
 ```sh
 build/bin/agents --store "$HOME/.local/share/entaxis/agents" start r1 --paused "Retry a 503 once. Never retry a 404."

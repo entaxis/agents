@@ -6,7 +6,7 @@ offer a skill to another application. Use the same setup to [compare
 configurations](evaluation.md), [deploy a team](deployment.md) and
 measure what changed.
 
-The first proposed consumer is a [terminal coding app](coding.md). Ask for a fix,
+The first consumer is a [terminal coding app](coding.md). Ask for a fix,
 inspect the patch while tests run, and see which reviewer checked which
 revision. Close the terminal. Come back to the same work.
 
@@ -35,7 +35,8 @@ keys, tool credentials and their locations out of the agent's reach.
 ## What runs today
 
 The [local coding host](../runtime/README.md) runs one recorded task with a
-durable store. The following previews exercise wider product designs.
+durable store. The [coding terminal](../tui/coding-agent/view.spec) and CLI
+attach to that same run. The following previews exercise wider product designs.
 
 Use the [build prerequisites](../README.md#try-it) and `jq` from the repository root.
 

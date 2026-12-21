@@ -24,7 +24,7 @@ tasks:
       - '{{.SPEC | shellQuote}} check'
       - '{{.SPEC | shellQuote}} check --phase build --profile demo .spec'
       - '{{.SPEC | shellQuote}} check --phase build --profile local .spec'
-      - '{{.SPEC | shellQuote}} fmt --check spec evals examples design/preview runtime/model'
+      - '{{.SPEC | shellQuote}} fmt --check spec evals examples design/preview runtime/model tui/coding-agent'
 
   test:
     desc: Check scenarios, temporal properties, invariants and both native targets
@@ -33,7 +33,7 @@ tasks:
       - '{{.SPEC | shellQuote}} test'
       - mkdir -p build/cases/lookup build/cases/refusals build/cases/retry
       - '{{.SPEC | shellQuote}} explore spec > build/exploration.json'
-      - '{{.SPEC | shellQuote}} model --v2 spec evals examples design/preview runtime/model > build/project.v2.json'
+      - '{{.SPEC | shellQuote}} model --v2 spec evals examples design/preview runtime/model tui/coding-agent > build/project.v2.json'
       - >-
         jq -e 'all((.systems[], .contracts[], .functions[], .instances[],
         (.types[] | select(.name | startswith("std::") | not)));
@@ -111,7 +111,7 @@ tasks:
     cmds:
       - cargo build --locked --manifest-path runtime/Cargo.toml --release --target-dir target
       - mkdir -p build/bin
-      - cp target/release/agents build/bin/agents
+      - cp target/release/agents target/release/coding-agent build/bin/
 
   runtime:test:
     desc: Check storage, process recovery and the client boundary

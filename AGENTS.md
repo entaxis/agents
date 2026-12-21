@@ -28,13 +28,15 @@
   limited to binding the generated world, storage, local I/O and tests.
   The public client must never accept a host observation. Use
   `task runtime:test` for recovery and `task runtime:build` for Linux clients.
+- Keep terminal behavior in `tui/coding-agent/view.spec`. Bind keys and
+  rendering in the Linux client. Test both clients on one host and run.
 - Use a managed worktree based on `origin/main` and the Entaxis bot for
   GitHub. Keep private records and credentials out of the checkout.
 - Document plain Task commands. Keep machine-specific build settings
   outside the repository.
 - Run `task check test build demo`. For design changes also run
   the replay commands listed in [the product design](design/README.md).
-  The formatter takes `spec evals examples design/preview runtime/model`. Check the manifest
+  The formatter takes `spec evals examples design/preview runtime/model tui/coding-agent`. Check the manifest
   with `spec check`. The pinned formatter treats the manifest's version
   declaration as a source error.
 - When changing the compiler pin or public operations, repeat the CLI

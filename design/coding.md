@@ -2,10 +2,12 @@
 
 [Product map](README.md) · [Inspect](#inspect-a-call) · [Patch](#review-a-patch) · [Recovery](#come-back-after-a-crash)
 
-The proposed `tui/coding-agent` application owns the terminal, key map,
-selection, scroll position and a draft prompt. A run can also be opened
-by an IDE or a headless client. A view can send the same commands as
-those clients. Closing a view only detaches it.
+[Run the terminal](../runtime/README.md#start-and-reattach) on Linux.
+The [view](../tui/coding-agent/view.spec) selects keys, actions, evidence
+and warnings. The [terminal binding](../tui/coding-agent/main.rs) handles
+I/O and scrolling. It shares a recorded task with the CLI. Closing a
+view only detaches it. The team, editable prompts, external review and
+workspace actions below describe the wider design.
 
 ## Start with one task
 

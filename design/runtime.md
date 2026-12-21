@@ -175,6 +175,6 @@ Describe state, types, transitions, refusals, policies, trace projections,
 examples and compatibility tests in `systems 2`. Generate SDKs and protocol
 shapes from those contracts wherever Spec supports it. Keep I/O in
 narrow host providers. The existing [host interfaces](https://github.com/entaxis/entaxis-host/blob/12955fb6a1f860730797d373f7e4ac0ed35f44f5/crates/entaxis-host/src/capability.rs#L21-L59)
-read stdin to its end and wait for an executed program. Live terminal
-events, duplex harness streams and interruption need explicit host
-support. A simulated screen cannot establish those capabilities.
+read stdin to its end and wait for an executed program. The [Linux terminal](../tui/coding-agent/main.rs)
+reads keys and resize events in the client process. General terminal
+streams, duplex harness I/O and interruption still need host support.

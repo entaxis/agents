@@ -204,6 +204,10 @@ impl Engine {
                 ],
             ),
             Command::Inspect {} => self.call("inspect", &[("owner", owner)]),
+            Command::Snapshot {} => {
+                self.call("inspect", &[("owner", owner)])?;
+                string(V2_Json(self.field("status"))).map(Some)
+            }
             Command::Watch { after } => {
                 self.call("watch", &[("owner", owner), ("after", V2_Int(*after))])
             }

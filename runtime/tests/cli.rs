@@ -259,3 +259,6 @@ fn recover_an_active_check_after_process_death() {
         earlier = Some(final_state);
     }
 }
+
+#[path = "cli/terminal.rs"]
+mod terminal;

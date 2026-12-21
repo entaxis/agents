@@ -5,12 +5,13 @@ Entaxis Spec checks the model, simulates it and generates the Go and Rust SDKs.
 The [build manifest](.spec), model and [example](examples/lookup.spec) all use
 `systems 2`.
 
-[Roadmap](https://github.com/entaxis/org/blob/main/.model/roadmap.spec#L154-L234) · [Gaps and closing tests](https://github.com/entaxis/org/blob/main/.model/gaps-agents.spec)
+[Roadmap](https://github.com/entaxis/org/blob/main/.model/roadmap.spec#L154-L235) · [Gaps and closing tests](https://github.com/entaxis/org/blob/main/.model/gaps-agents.spec)
 
 **[Run the local coding example](runtime/README.md)**
 
-Use `task runtime:build` on Linux. Start the host, pause after a dispatch,
-restart it and recover the same pending action. The recorded run checks a
+Use `task runtime:build` on Linux. Start the host and attach the
+[terminal](tui/coding-agent/view.spec) or CLI. Pause after a dispatch,
+restart the host and recover the same pending action. The recorded run checks a
 typed retry rule and displays a patch. It has no filesystem tool, provider
 call or credential access.
 
@@ -56,8 +57,8 @@ It needs no provider credentials.
 
 `test` runs the scenarios and temporal properties, explores the default
 session and compares the generated Go and Rust traces with the simulator
-at both compiler optimization levels. It also runs the Linux host tests and checks the complete SDK,
-demo and local host models for untyped values. It also checks the project's declarations
+at both compiler optimization levels. It runs the Linux host and keyboard tests and checks the SDK,
+demo and local host models for untyped values. This includes declarations
 and inferred types in the previews and evaluations. See the [standard
 measurement metadata](design/evaluation.md#measurement-metadata) for
 the distinction. The [refusal fixture](examples/refusals.json)
