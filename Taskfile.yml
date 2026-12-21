@@ -32,6 +32,11 @@ tasks:
       - '{{.SPEC | shellQuote}} test'
       - mkdir -p build/cases/lookup build/cases/refusals
       - '{{.SPEC | shellQuote}} explore spec > build/exploration.json'
+      - '{{.SPEC | shellQuote}} model --v2 spec evals examples design/preview > build/project.v2.json'
+      - >-
+        jq -e 'all((.systems[], .contracts[], .functions[], .instances[],
+        (.types[] | select(.name | startswith("std::") | not)));
+        all(.. | objects; .kind != "named" or .name != "Any"))' build/project.v2.json
       - '{{.SPEC | shellQuote}} model --v2 spec examples > build/cases/lookup/model.v2.json'
       - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/lookup/model.v2.json
       - cp examples/lookup.json build/cases/lookup/scenario.json

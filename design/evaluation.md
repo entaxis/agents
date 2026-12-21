@@ -52,7 +52,17 @@ as a typed query in the generated SDK. [Session evaluations](../evals/session.sp
 sample that same state and count refused lookup replies. Refusals
 leave the runtime's state intact.
 
-The SDK and demo models contain no untyped fields. The pinned
+### Measurement metadata
+
+The SDK and demo models contain no untyped fields. `task test` checks
+the entire generated model for those targets. For the project including
+evaluations it checks all systems, contracts, functions, instances and
+types defined outside the standard library, including inferred types.
+For example, the list of active runs in the [deployment
+preview](preview/deployment.spec) declares `List<agents::RunId>` because
+the compiler cannot infer the key type of a keyed part.
+
+The pinned
 [standard measurement catalog](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/spec/std/measure/measure.spec#L32-L74)
 uses seven general value fields for bands, references, windows, thresholds,
 times and gates. Spec's [importer](https://github.com/entaxis/spec/blob/a8434c8718dc76b53e0e164e65d573495ac416df/crates/model/src/v2/convert.rs#L1720-L1729)

@@ -42,7 +42,7 @@ system TeamHost {
     }
 
     let accepting = state.online && !state.paused;
-    let runs = keys(parts.support.parts);
+    let runs: List<agents::RunId> = keys(parts.support.parts);
     let busy = len(runs) == 1;
     invariant len(runs) <= 1;
     invariant all(runs, |id| !contains(state.finished, id));

@@ -47,8 +47,11 @@ It needs no provider credentials.
 
 `test` runs the scenarios and temporal properties, explores the default
 session and compares the generated Go and Rust traces with the simulator
-at both compiler optimization levels. The SDK and demo model must contain
-only concrete types. The [refusal fixture](examples/refusals.json)
+at both compiler optimization levels. It checks the complete SDK and
+demo model for untyped values. It also checks the project's declarations
+and inferred types in the previews and evaluations. See the [standard
+measurement metadata](design/evaluation.md#measurement-metadata) for
+the distinction. The [refusal fixture](examples/refusals.json)
 checks fractional and text order numbers and a reply from the wrong enum.
 
 ## Drive a session
