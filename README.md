@@ -50,6 +50,9 @@ recorded bindings. No network or vendor process is involved.
 
 **[Run a team experiment](sdk/teams.md)**
 
+[`task kpi`](design/evaluation.md#inspect-a-run) checks six scenarios and
+reports session, lease, charge, recovery and support measurements.
+
 `task messages` exercises request, reply and channel delivery.
 `task benchmark` scores solo, independent review and swarm runs.
 It checks one frozen handoff change against two held-out cases.

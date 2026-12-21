@@ -1,0 +1,48 @@
+systems 2
+
+part desk;
+
+use inbound;
+
+/// The denominator is authorized attempts. A repeated return is still one confirmed effect.
+extend system Outbox {
+    scenario sampleOutbox {
+        given { params: {subscription: inbound::support()} }
+        step reserve("E1", approval(), snapshot(1), 2);
+        step issue(approval().intent.id, snapshot(1), support(), 3);
+        step record(createReceipt(Outcome.unknown));
+        step totals() expect { result.issued == 1; result.unresolved == 1; };
+        step invalidate(inbound::Change {at: 3, released: "E1", disabled: false});
+        step restart();
+        step issue(approval().intent.id, snapshot(1), support(), 4) refused(issued);
+        step returned(receiptFor(43));
+        step returned(receiptFor(43));
+        step totals() expect { result.unresolved == 0; result.withdrawn == 1; };
+        expect {
+            measures.authorizedAttempts == 1; measures.blockedIssues == 1;
+            measures.confirmedEffects == 1; measures.failedEffects == 0;
+        }
+    }
+}
+
+Measure authorizedAttempts {
+    of: Outbox.counts.issue.accepted;
+    unit: "issued commands";
+}
+
+Measure blockedIssues {
+    of: Outbox.counts.issue.refused;
+    unit: "refused commands";
+}
+
+Measure confirmedEffects {
+    of: Outbox.let.verified;
+    unit: "confirmed effects";
+    better: Better.Higher;
+}
+
+Measure failedEffects {
+    of: Outbox.let.failed;
+    unit: "definitive failures";
+    better: Better.Lower;
+}

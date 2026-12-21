@@ -250,6 +250,43 @@ tasks:
           [["3","2","1","2","0","0"],["3","0","0","2","3","0"]])
         | {delivered: [$seen[].cursor], mailboxes: $totals}' build/cases/messages/expected.v2.jsonl
 
+  kpi:
+    desc: Check the recorded session, team, model, schedule and support measures
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/kpi
+      - >-
+        {{.SPEC | shellQuote}} test --json --case sample-replies --case sampleClaims
+        --case sampleCancellation --case sampleReleased --case sampleRecovery --case sampleOutbox
+        > build/kpi/checks.json
+      - for:
+          - agents::AgentSession/sample-replies
+          - team::Coordinator/sampleClaims
+          - native::NativeSession/sampleCancellation
+          - native::NativeSession/sampleReleased
+          - fleet::Fleet/sampleRecovery
+          - desk::Outbox/sampleOutbox
+        cmd: >-
+          {{.SPEC | shellQuote}} sim --member {{.ITEM | shellQuote}} spec sdk cases evals
+          > build/kpi/{{.ITEM | base}}.jsonl
+      - >-
+        jq -en --slurpfile checks build/kpi/checks.json
+        --slurpfile session build/kpi/sample-replies.jsonl --slurpfile team build/kpi/sampleClaims.jsonl
+        --slurpfile cancelled build/kpi/sampleCancellation.jsonl --slurpfile released build/kpi/sampleReleased.jsonl
+        --slurpfile fleet build/kpi/sampleRecovery.jsonl --slurpfile effects build/kpi/sampleOutbox.jsonl
+        'select($checks[0].pass==6 and $checks[0].fail==0 and $checks[0].waiting==0)
+        | {checked: [$checks[0].projects[].cases[].case],
+           session: [$session[]|select(.event=="measurements")|.answer],
+           team: [$team[]|select(.event=="measurements")|.answer|{attempts,expired,spent,held}],
+           cancelled: [$cancelled[]|select(.event=="usage")|.answer|{attempts,reserved,spent,uncertain}],
+           released: [$released[]|select(.event=="usage")|.answer|{attempts,reserved,spent,uncertain}],
+           fleet: [$fleet[]|select(.event=="status")|.answer|{started,completed,skipped,unresolved,recovered}],
+           effects: [$effects[]|select(.event=="totals")|.answer]}
+        | select([.session,.team,.cancelled,.released,.fleet,.effects]|map(length)==[1,2,2,1,2,2])
+        | select(all(..; .!=null))' > build/kpi/report.json
+      - cat build/kpi/report.json
+
   benchmark:
     desc: Compare four configurations and validate one frozen handoff change
     deps: [spec:tool]

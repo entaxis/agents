@@ -15,6 +15,36 @@ and a single held-out validation. [Define an evaluation](../sdk/teams.md#configu
 with setup, case and suite records. The shorter preview below demonstrates
 only the stale-board failure.
 
+## Inspect a run
+
+Use `task kpi` for six small experiments. Spec tests the
+[session](../evals/session.spec), [worker claims](../evals/team.spec),
+[model costs](../evals/costs.spec), [resident recovery](../evals/lifetimesMetrics.spec)
+and [support commands](../evals/effectsMetrics.spec) with standard
+`Measure` declarations. It then replays the same six scenarios and
+prints `build/kpi/report.json`. The report lists each checked scenario
+and the replies to its typed measurement queries in order. Query values
+use the simulator's display format. Each sample remains separate.
+
+- The session refuses two replies and accepts one. A stale claim holds
+  two units, then settles one after readback.
+- The model reserves six units. Cancelling after send holds those units
+  until settlement charges three. Releasing before send costs zero.
+  Both runs reach a peak reservation of six.
+- The fleet loses its owner with two workers outstanding. Recovery
+  finishes both. One overlap was skipped. A repeated receipt adds no
+  completion.
+- A lost return leaves one effect unresolved. An authenticated late
+  return closes it. A duplicate neither sends again nor increments the
+  confirmation count.
+
+To add a KPI, point `of` at a numeric field, a let or an operation
+counter. Choose the unit and use `over: Aggregate.Max` to capture a peak.
+The default reads the last sample. Assert both intermediate and final
+values with `measures` in the scenario. Keep any application-facing
+measurement query typed in the SDK. No live traffic contributes to these
+samples.
+
 ## Run a paired experiment
 
 ```sh
