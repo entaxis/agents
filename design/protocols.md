@@ -4,7 +4,8 @@
 
 The [generated SDK endpoints](../sdk/peers.md) exchange typed calls,
 responses, review tasks and artifacts in process. Run `task mcp` and
-`task a2a`. The wire bindings and live peers below remain open.
+`task a2a`. [`task imported`](../sdk/peers.md#import-an-issue-tool-into-a-native-run)
+uses the MCP pair from a native loop. The wire bindings and live peers below remain open.
 
 Choose A2A to **delegate an outcome** to a peer that may ask questions
 or produce artifacts over time. Choose MCP to **invoke an operation**

@@ -61,7 +61,9 @@ Both external effects are simulated.
 **[Exchange typed calls and delegate a review](sdk/peers.md)**
 
 `task mcp` and `task a2a` connect generated clients and servers in
-process. `task harness` replays the same coding task through three
+process. [`task imported`](sdk/peers.md#import-an-issue-tool-into-a-native-run)
+feeds an MCP result into a native agent's second model turn.
+`task harness` replays the same coding task through three
 recorded bindings. No network or vendor process is involved.
 
 **[Run a team experiment](sdk/teams.md)**
@@ -135,7 +137,7 @@ To run the same checks in smaller builds, invoke the following tasks
 separately. Each generates its inputs before checking both languages.
 Use `task test:sessions` for the session, types and gateway,
 `task test:private` for the private owner, `task test:inbound` for
-claims, `task test:peers` for protocols, `task test:teams` for
+claims, `task test:peers` for protocols, `task test:imports` for the MCP tool, `task test:teams` for
 team evaluations, `task test:support` for approvals and
 `task test:deployment` for schedules. The remaining two tasks are
 `task derive` and `task runtime:test`. The last one exercises Linux clients.

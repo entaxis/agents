@@ -39,7 +39,8 @@ generates that owner outside the SDK. Connectors owns credential lookup.
    The `IssueLookup` request contains only an issue number. The
    `OrderLookup` request contains only an order number. The provider
    receives no prompt or model credentials. Only the matching projected
-   status can enter the conversation.
+   status can enter the conversation. With an [imported MCP tool](peers.md#import-an-issue-tool-into-a-native-run),
+   the MCP client owns the only external delivery.
 4. **Back to the host.** The private observer checks the actual route,
    current permission, expiry, attempt, call ID and result schema. Bill
    separately from releasing an answer. Missing evidence keeps the charge

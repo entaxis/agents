@@ -169,6 +169,7 @@ system Client {
     let route: Grant? = state.grant;
     let stage: Stage = state.stage;
     let id: RequestId = state.last;
+    let nextId: RequestId = id + 1;
     let receipt: Receipt? = state.receipt;
     let waiting: Bool = stage == Stage.opening || stage == Stage.listing || stage == Stage.pending;
 
@@ -185,15 +186,15 @@ system Client {
 
     operation list() {
         require route != null && (stage == Stage.ready || stage == Stage.listed) else unexpected;
-        emit Sent {binding: route.binding, message: Message {id: id + 1, version: route.version, request: Request.list}};
-        update { last: id + 1, stage: Stage.listing };
+        emit Sent {binding: route.binding, message: Message {id: nextId, version: route.version, request: Request.list}};
+        update { last: nextId, stage: Stage.listing };
     }
 
     operation call(peer: Principal, paramsIn: Arguments) {
         require route != null && stage == Stage.listed && peer == route.peer else denied;
         require arguments(route.call) == paramsIn else scope;
-        emit Sent {binding: route.binding, message: Message {id: id + 1, version: route.version, request: Request.call(paramsIn)}};
-        update { last: id + 1, stage: Stage.pending, receipt: null };
+        emit Sent {binding: route.binding, message: Message {id: nextId, version: route.version, request: Request.call(paramsIn)}};
+        update { last: nextId, stage: Stage.pending, receipt: null };
     }
 
     /// A mismatch closes the binding. No negotiation retry or resubmission follows a failed call.

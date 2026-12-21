@@ -57,6 +57,56 @@ peer, check metadata and derive the signature match from the actual
 schemas. The current profiles omit multi-page discovery, additional
 input, extensions, prompts, resources and sampling.
 
+## Import an issue tool into a native run
+
+Run `task imported`. The [example](../cases/imported.spec) gives a
+two-turn [IssueLoop](imports.spec) one issue grant, a server identity
+and a version. The model asks for issue 42. A generated MCP client
+negotiates the version and lists the tool. A generated server receives
+the issue number and returns a status. The next model request contains
+that status and the original function call ID. The final turn offers
+no tools.
+
+To bind this in a trusted process, keep the `IssueImport` port, the
+children and the original transport metadata private.
+
+1. Drive the [native loop](bindings.md) until a proposed call passes
+   its grant check. Pin the server, revision, transport and version
+   outside the model. Reserve a fresh generation for this connection
+   within the run. Supply its current read binding to `attach`.
+2. Check the peer, schema and current permission before each delivery.
+   This includes a delayed initialization response that can trigger
+   a notification. When ready, call `list` and then `send`. Supply
+   the same authority and a fresh time at each step. The loop checks
+   the binding and read grant separately. The model's tool ID and
+   the MCP request ID have different owners. The loop retains both.
+3. Persist each transition before external delivery. Only the client's
+   `Sent.message` goes to the MCP peer. Keep the transport binding
+   private. The broker's `IssueLookup` is an internal projection here.
+   Never send it to a second connector.
+4. Deliver the reply on its original binding. Call `collect` with
+   fresh authority and time. Only the client can supply the result.
+   A stale authorization, a tool error or an incorrect issue cannot
+   release a status.
+5. For a live pending call, invoke `cancel`. It sends a notification
+   for that request ID, closes the client and stops the local run.
+   On revocation, rejection or disconnect use `withdraw` immediately.
+   Local shutdown requires no peer or renewed authority. Reconcile
+   the remote outcome independently.
+
+[Fourteen recordings](../cases/imported.json) cover 224 inputs. One uses
+the 2025-06-18 initialization and shutdown profile above. Thirteen use
+2026-07-28 discovery, request IDs, tool results and cancellation. The
+server sees eight calls. Only one status reaches a model. The cases
+exercise a clock moving backwards, a grant expiring before its binding,
+server revocation before and after a call, notification failure, late
+delivery and tool errors. The test checks each observed refusal against
+its declared operation. These interim cases use recorded responses
+and in-process delivery. Neither transport opens a connection.
+The four groups have independent entry points.
+The test checks their input sequence and complete trace against the
+single run. Only step numbering restarts.
+
 ## Delegation
 
 [Delegation and Observations](a2a.spec) connect `a2a::Client` to

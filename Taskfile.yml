@@ -36,6 +36,7 @@ tasks:
       - task: test:private
       - task: test:inbound
       - task: test:peers
+      - task: test:imports
       - task: test:teams
       - task: test:support
       - task: test:deployment
@@ -106,6 +107,13 @@ tasks:
       - task: a2a
       - task: harness
       - '{{.SPEC | shellQuote}} conformance --dir build/cases --case mcp --case a2a --case harness --executor go --executor rust --opt both'
+
+  test:imports:
+    desc: Check a scoped MCP read for a native worker
+    deps: [spec:tool]
+    cmds:
+      - task: imported
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case imported-delivery --case imported-expiry --case imported-shutdown --case imported-authority --executor go --executor rust --opt both'
 
   test:teams:
     desc: Check communication, scores and controlled tuning
@@ -875,6 +883,80 @@ tasks:
     deps: [spec:tool]
     cmds:
       - '{{.SPEC | shellQuote}} build --profile authority --entry library'
+
+  imported:
+    desc: Check a native issue read through the generated MCP client and server
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/cases/imported
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec sdk/mcp.spec sdk/imports.spec cases/support.spec cases/authorizations.spec cases/tools.spec cases/imported.spec cases/imported > build/cases/imported/model.v2.json'
+      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/imported/model.v2.json > /dev/null
+      - cp cases/imported.json build/cases/imported/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/imported.json spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec sdk/mcp.spec sdk/imports.spec cases/support.spec cases/authorizations.spec cases/tools.spec cases/imported.spec cases/imported > build/cases/imported/expected.v2.jsonl'
+      - >-
+        jq -se '[.[]|.emitted[]?|select(.event=="Sent" and .data.message)|.data.message] as $frames
+        | [$frames[]|select(contains("Request.call("))] as $calls
+        | [.[]|select(.event=="transmitted")|.answer] as $sent
+        | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[
+            [8,"denied"],[9,"stale"],[11,"unavailable"],[13,"stale"],[15,"closed"],[16,"pending"],
+            [17,"stale"],[18,"mismatch"],[20,"stale"],[22,"closed"],[42,"unexpected"],[43,"closed"],
+            [58,"invalid"],[73,"denied"],[89,"stale"],[102,"stale"],[116,"revoked"],
+            [132,"revoked"],[148,"stale"],[149,"closed"],[150,"closed"],[165,"denied"],[178,"stale"],
+            [180,"stale"],[193,"revoked"],[208,"revoked"],[220,"revoked"]])
+        | select(($frames|length)==34 and ($calls|length)==8 and
+            all($frames[]; (test("Binding|Principal|Grant|caller|provider|generation|epoch|tenant|c1|openrouter")|not)))
+        | select($calls==(["discover","initialize","discover","discover","discover","discover","discover","discover"]|map(
+            "mcp::Message {id: 3, version: mcp::Version."+.+", request: mcp::Request.call(mcp::Arguments.issue(42))}")))
+        | select([.[]|select(.event=="calls")|.answer.returns]==["1","1","1","0","1","0","0","1","1","1","0","0","1","0"])
+        | select([$frames[]|select(contains("Request.cancel"))]==[
+            "mcp::Message {id: null, version: mcp::Version.discover, request: mcp::Request.cancel(3)}"])
+        | select([.[]|.instance as $owner|.emitted[]?|select(.event=="Cancelled")|[$owner,.data.token]]
+            ==[["stoppedTool.server","3"],["unreachable.server","3"]])
+        | select([.[]|select(.event=="close" and .outcome=="moved")]|length==12)
+        | select([.[]|select(.event=="observe")|.instance]==["imported.app.bot.session"])
+        | select([.[]|select(.event=="usage")|[.answer.spent,.answer.reserved]]==([["6","0"]]+[range(13)|["4","0"]]))
+        | select([$sent[]|[.requests,.issues,.orders,.matched,.finalOnly]]==(
+            [["2","1","0","true","true"]]+(["1","1","0","1","0","0","1","1","1","0","0","1","0"]
+            | map(["1",.,"0","false","false"]))))
+        | {frames:($frames|length), calls:($calls|length), completed:$sent[0], afterRevocation:$sent[3]}' build/cases/imported/expected.v2.jsonl
+      - >-
+        jq -ne --slurpfile traces build/cases/imported/expected.v2.jsonl
+        --slurpfile model build/cases/imported/model.v2.json
+        '[$model[0].contracts[] | select(.name=="mcp::IssueImport").operations[]] as $owner
+        | [($model[0].systems[] | select(.name=="mcp::Server").operations[] | select(.name=="complete")),
+           ($model[0].contracts[] | select(.name=="mcp::Responses").operations[] | select(.name=="accept"))] as $peer
+        | ($owner | length)==6 and ($peer | length)==2
+        and all($traces[] | select(.outcome=="refused");
+          .event as $event | .refusal as $reason
+          | ({wrongGrant:"attach", changed:"send"}[$event] // $event) as $op
+          | if $op=="returnIssue" then any($peer[].refuses[]; .reason==$reason)
+            else any($owner[]; .name==$op and any(.refuses[]; .reason==$reason)) end)'
+
+      - task: replay
+        vars:
+          NAME: imported
+          SOURCES: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec sdk/mcp.spec sdk/imports.spec cases/support.spec cases/authorizations.spec cases/tools.spec cases/imported.spec cases/imported'
+      - for: [delivery, expiry, shutdown, authority]
+        task: conformance:group
+        vars:
+          NAME: imported
+          GROUP: '{{.ITEM}}'
+          SOURCES: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec sdk/mcp.spec sdk/imports.spec cases/support.spec cases/authorizations.spec cases/tools.spec cases/imported.spec'
+      - >-
+        jq -se --slurpfile whole cases/imported.json
+        'map(.steps) | add == $whole[0].steps'
+        build/cases/imported-delivery/scenario.json
+        build/cases/imported-expiry/scenario.json
+        build/cases/imported-shutdown/scenario.json
+        build/cases/imported-authority/scenario.json
+      - >-
+        jq -se --slurpfile whole build/cases/imported/expected.v2.jsonl
+        'map(del(.step)) == ($whole | map(del(.step)))'
+        build/cases/imported-delivery/expected.v2.jsonl
+        build/cases/imported-expiry/expected.v2.jsonl
+        build/cases/imported-shutdown/expected.v2.jsonl
+        build/cases/imported-authority/expected.v2.jsonl
 
   test:restore:
     desc: Compare separate CLI processes with one uninterrupted run
