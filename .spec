@@ -28,3 +28,10 @@ amend agents {
     languages: [Language.Rust];
     out: "build/local";
 }
+
+#[context(build, resident)]
+amend agents {
+    sources: ["spec", "sdk/inbox.spec", "sdk/fleet.spec", "sdk/timer.spec", "cases/mentions.spec", "cases/lifetimes.spec", "cases/resident.spec", "cases/service.spec"];
+    languages: [Language.Cir];
+    out: "build/resident";
+}

@@ -1,0 +1,12 @@
+{
+  "name": "residency",
+  "steps": [
+    {"at":0.25,"instance":"resident.schedule.fleet","query":"status"},
+    {"at":0.25,"instance":"resident.schedule.source","query":"counts"},
+    {"at":0.5,"instance":"resident.schedule.fleet","query":"status"},
+    {"at":0.75,"instance":"resident.schedule.fleet","query":"status"},
+    {"at":1,"instance":"resident.schedule.fleet","query":"status"},
+    {"at":1.25,"instance":"resident.schedule.fleet","query":"status"},
+    {"at":1.25,"instance":"resident.schedule.source","query":"counts"}
+  ]
+}

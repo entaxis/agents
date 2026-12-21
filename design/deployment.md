@@ -18,6 +18,9 @@ The [lifecycle contract](../sdk/fleet.md) connects a durable inbox and
 a timer to one fleet of keyed sessions. `task fleet` replays a takeover,
 a drained revision change and rollback across separate processes.
 `task timer` drives the generated schedule across downtime.
+[`task resident`](../sdk/fleet.md#run-the-generated-service) runs the
+generated service twice against one file-backed Host store. The second
+process reloads and finishes the first process's outstanding worker.
 These exercises supply placement receipts. Installing a resource
 requires the standard provider below.
 
@@ -172,7 +175,8 @@ listeners. Retention and deletion of data need independent policy.
 
 - At the pinned revision, the standard image path needs a Go HTTP service
   and the only declared deployment target is `LocalDocker`. The Agents
-  [build](../.spec) produces libraries and an offline demo.
+  [build](../.spec) produces libraries, an offline demo and a timed
+  CIR/WASI service.
 - A minimal `systems 2` project and Go `Build` passed `spec check
   --phase deploy` on `2e2f98d6` and `6523e354`. Appending the standard
   `ImageBuild` and `Deployment` [resources](#provider-probe) failed on both. The [library conversion](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/crates/check/src/systems/config.rs#L1685-L1735)

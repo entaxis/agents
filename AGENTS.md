@@ -61,3 +61,6 @@
   The observer owns metrics and evidence. Keep scenarios, seeds and
   synthetic safety observations in `cases/`. A selection or a review
   cannot authorize a live trial, a deployment or a provider effect.
+- Use `task residency` for the simulated service. Changes to its supervisor,
+  persistence or clock also need `task resident` with `entaxis-host-run`
+  on the path. Keep file-backed demonstrations bounded and synthetic.

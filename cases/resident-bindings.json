@@ -1,0 +1,46 @@
+{
+  "format": "entaxis-bindings/2",
+  "name": "agents",
+  "role": "run",
+  "args": [
+    "--for",
+    "1.25"
+  ],
+  "listen": "loopback",
+  "runner": {
+    "health": "127.0.0.1:0"
+  },
+  "capabilities": {
+    "stdio": {
+      "provider": "process"
+    },
+    "process": {
+      "provider": "runner",
+      "scope": {}
+    },
+    "clock": {
+      "provider": "system",
+      "scope": {}
+    },
+    "records": {
+      "provider": "file",
+      "scope": {
+        "collections": [
+          "instances"
+        ],
+        "mode": "ReadWrite"
+      },
+      "settings": {
+        "secret": false
+      }
+    },
+    "service": {
+      "provider": "runner",
+      "scope": {}
+    }
+  },
+  "owner": {
+    "id": "5841529471284957",
+    "deploy": "local-agents"
+  }
+}

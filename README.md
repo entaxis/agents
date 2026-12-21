@@ -56,7 +56,9 @@ These are simulated evaluations with synthetic safety records.
 
 `task fleet` restarts two active sessions and rolls back a release.
 `task timer` checks downtime and overlap on the simulated clock.
-Both use recorded placement receipts.
+With `entaxis-host-run` on the path, [`task resident`](sdk/fleet.md#run-the-generated-service)
+starts two bounded processes and checks the same worker survives
+a restart. All three use synthetic placement and worker receipts.
 
 **[Explore the product design](design/README.md)**
 

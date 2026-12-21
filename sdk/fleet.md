@@ -95,3 +95,36 @@ observations. The host must take a fresh snapshot, advance its clock,
 and finish the same claim only while it is still valid. See the
 [realization boundary](../design/deployment.md#what-remains-upstream)
 for the remaining deployment work.
+
+## Run the generated service
+
+With `entaxis-host-run` on the path, run `task resident`. The
+[resident build](../.spec) compiles [ResidentExample](../cases/service.spec)
+for CIR/WASI. It starts two consecutive Host processes with the same
+module digest, owner and fresh local record store. It prints a summary
+and the private directory under `$HOME/.cache` containing the bindings,
+store, call records and traces. Use a fresh directory for each experiment.
+Only synthetic data belongs in these records.
+
+The [fixture](../cases/resident.spec) observes placement once. A
+quarter-second clock drives the supervisor and scheduler. The same
+synthetic mention arrives on every check. It produces one claim, one
+worker and one settlement. Each scheduled occurrence produces a distinct
+worker. The second process must reload the in-flight worker by ID and
+finish it first. Deadline versions must be consecutive across both
+processes. Actual counts and gaps depend on elapsed time. The last
+assignment stays on disk for recovery.
+
+This exercises process restart with **the same logical owner**.
+`task fleet` separately covers owner replacement. `task residency` uses
+a simulated clock for the same supervisor. `task test` compares that
+trace with generated Go and Rust at both optimization levels. The
+hand-authored fixtures are interim.
+
+The [bindings](../cases/resident-bindings.json) limit record access to
+`instances`. Each process runs for 1.25 seconds with loopback health
+checks. The [Host service contract](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/build.md#L1810-L1900)
+owns instance recovery. The task checks both call records for successful
+commits. It also [replays](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/crates/build/tests/served.rs#L320-L331)
+both recordings against the module. Each replay must exit successfully
+without output. No real provider, subscription or model is involved.

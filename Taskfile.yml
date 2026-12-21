@@ -24,6 +24,7 @@ tasks:
       - '{{.SPEC | shellQuote}} check'
       - '{{.SPEC | shellQuote}} check --phase build --profile demo .spec'
       - '{{.SPEC | shellQuote}} check --phase build --profile local .spec'
+      - '{{.SPEC | shellQuote}} check --phase build --profile resident .spec'
       - '{{.SPEC | shellQuote}} fmt --check spec evals examples design/preview runtime/model runtime/control tui/coding-agent sdk cases'
 
   test:
@@ -72,7 +73,8 @@ tasks:
       - task: support
       - task: fleet
       - task: timer
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case egress --case mentions --case mcp --case a2a --case harness --case messages --case benchmark --case support --case fleet --case timer --executor go --executor rust --opt both'
+      - task: residency
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case egress --case mentions --case mcp --case a2a --case harness --case messages --case benchmark --case support --case fleet --case timer --case residency --executor go --executor rust --opt both'
       - task: runtime:test
 
   native:
@@ -408,6 +410,92 @@ tasks:
             ["true","1","0","0","0","120000ms"],["false","1","0","0","0","120000ms"],
             ["true","2","1","0","1","240000ms"],["true","2","1","1","1","300000ms"]])
         | {offline: $runs[1], latest: $runs[-1]}' build/cases/timer/expected.v2.jsonl
+
+  residency:
+    desc: Check the service on a fixed clock before using a host
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/cases/residency
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec sdk/fleet.spec sdk/timer.spec cases/mentions.spec cases/lifetimes.spec cases/resident.spec cases/service.spec > build/cases/residency/model.v2.json'
+      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/residency/model.v2.json > /dev/null
+      - cp cases/residency.json build/cases/residency/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/residency.json spec sdk/inbox.spec sdk/fleet.spec sdk/timer.spec cases/mentions.spec cases/lifetimes.spec cases/resident.spec cases/service.spec > build/cases/residency/expected.v2.jsonl'
+      - >-
+        jq -se '[.[]|select(.event=="status")|.answer] as $stats
+        | [.[]|.emitted[]?|select(.event=="Assigned")|.data.run] as $runs
+        | select(all(.[]; .outcome=="moved" or .outcome=="answered"))
+        | select([$stats[] | [.started,.running,.completed,.deadlineVersion,.next]] == [
+            ["0","0","0","1","500ms"],["2","2","0","2","750ms"],["3","1","2","3","1000ms"],
+            ["4","1","3","4","1250ms"],["5","1","4","5","1500ms"]])
+        | select([.[]|select(.event=="counts")|[.answer.claimed,.answer.completed]]==[["1","0"],["0","1"]])
+        | select(($runs|unique|length)==5 and ($runs|length)==5)
+        | select([.[]|.emitted[]?|select(.event=="Finished")|.data.run]==$runs[:-1])
+        | {started:$stats[-1].started, completed:$stats[-1].completed, resident:$runs[0]}' build/cases/residency/expected.v2.jsonl
+
+  resident:
+    desc: Restart a file-backed team under the Entaxis Host and replay both processes
+    deps: [spec:tool]
+    cmds:
+      - '{{.SPEC | shellQuote}} build --profile resident --entry service --target Cir/WasiWasm32'
+      - mkdir -p "$HOME/.cache"
+      - task: resident:run
+
+  resident:run:
+    internal: true
+    silent: true
+    vars:
+      MODULE: build/resident/cir/agents.wasm
+      DIGEST:
+        sh: sha256sum build/resident/cir/agents.wasm
+      STORE:
+        sh: mktemp -d "$HOME/.cache/agents-resident.XXXXXXXX"
+    cmds:
+      - mkdir -m 700 {{.STORE | shellQuote}}/store
+      - >-
+        jq --arg dir {{.STORE | shellQuote}} --arg digest {{.DIGEST | shellQuote}}
+        '.digest=("sha256:"+($digest|split(" ")[0])) | .owner.dir=$dir | .capabilities.records.settings.root=($dir+"/store")'
+        cases/resident-bindings.json > {{.STORE | shellQuote}}/bindings.json
+      - for: ['first', 'second']
+        cmd: >-
+          entaxis-host-run --bindings {{.STORE | shellQuote}}/bindings.json {{.MODULE}}
+          --record {{.STORE | shellQuote}}/{{.ITEM}}.calls > {{.STORE | shellQuote}}/{{.ITEM}}.trace
+      - for: ['first', 'second']
+        cmd: >-
+          entaxis-host-run --bindings {{.STORE | shellQuote}}/bindings.json {{.MODULE}}
+          --replay {{.STORE | shellQuote}}/{{.ITEM}}.calls > {{.STORE | shellQuote}}/{{.ITEM}}.replayed
+      - test ! -s {{.STORE | shellQuote}}/first.replayed
+      - test ! -s {{.STORE | shellQuote}}/second.replayed
+      - >-
+        jq -en --slurpfile first {{.STORE | shellQuote}}/first.trace --slurpfile second {{.STORE | shellQuote}}/second.trace
+        --slurpfile initial {{.STORE | shellQuote}}/first.calls --slurpfile reloaded {{.STORE | shellQuote}}/second.calls
+        '($first + $second) as $trace
+        | [$trace[] | .emitted[]? | select(.event=="Assigned") | .data.run | fromjson] as $runs
+        | [$trace[] | .emitted[]? | select(.event=="Finished") | .data.run | fromjson] as $done
+        | [$trace[] | select(.event=="due") | .t] as $times
+        | [$trace[] | select(.set.deadlineVersion!=null) | .set.deadlineVersion|tonumber] as $versions
+        | [$trace[] | select(.event=="missed")] as $missed
+        | [$first[]|select(.event=="start")|.set.run|fromjson] as $a
+        | [$second[]|.emitted[]?|select(.event=="Finished")|.data.run|fromjson] as $b
+        | select(all($trace[]; .outcome=="moved"))
+        | select(([$trace[]|select(.event=="activate")]|length)==1)
+        | select(([$trace[]|select(.event=="claim")]|length)==1)
+        | select(([$trace[]|select(.instance=="resident.schedule.source" and .event=="finish")]|length)==1)
+        | select(([$trace[]|select(.instance=="resident.schedule.source" and .event=="receive")]|length)>1)
+        | select(([$trace[]|select(.event=="receive")|.emitted[]?|select(.event=="Assigned")|.data.run|fromjson])==[$runs[0]])
+        | select([$trace[]|select(.event=="start")|.set.run|fromjson]==$runs)
+        | select(($runs|length)==($runs|unique|length) and $runs[:-1]==$done and ($done|length)>=3)
+        | select(($times|length)==($times|unique|length) and ($runs|length)==1+($times|length))
+        | select($versions==[range(1;1+($versions|length))])
+        | select(($versions|length)==1+($times|length)+($missed|length))
+        | select(($a|length)>=3 and ($b|length)>0 and $a[-1]==$b[0])
+        | select($first[-1].step < $second[0].step)
+        | select(any($reloaded[]; .primitive=="rec_get" and .output.found and .input.id==("resident.schedule.fleet.workers."+$a[-1])))
+        | select(any($reloaded[]; .primitive=="rec_get" and .output.found and .input.id=="resident.schedule.source"))
+        | select(all([$initial,$reloaded][]; any(.[]; .primitive=="rec_commit" and .output.writes>0)
+            and all(.[]|select(.primitive=="rec_commit"); .output.conflict=="" and .output.failure=="" and .output.unknown==false)))
+        | {starts:($runs|length), closed:($done|length), interrupted:$a[-1], scheduled:($times|length), gaps:($missed|length)}'
+      - echo {{.STORE | shellQuote}}
 
   test:restore:
     desc: Compare separate CLI processes with one uninterrupted run
