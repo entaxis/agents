@@ -1,0 +1,371 @@
+systems 2
+
+package desk;
+
+use agents;
+use inbound;
+
+type ProjectKey = String;
+type TicketNumber = Int;
+
+enum Right { ticketRead, issueRead, issueDraft, replyDraft, issueReconcile, replyReconcile }
+enum TicketStatus { newTicket, open, pending, onHold, solved, closed }
+enum Subject { delivery, refund, outage, access }
+enum IssueKind { bug, task }
+enum Stage { fresh, proposed, declined, dispatched, uncertain, refused, confirmed }
+
+struct Ticket {
+    number: TicketNumber;
+    status: TicketStatus;
+    subject: Subject;
+}
+
+struct IssueRef {
+    project: ProjectKey;
+    number: agents::IssueNumber;
+}
+
+struct Issue {
+    reference: IssueRef;
+    status: agents::IssueStatus;
+}
+
+struct Binding {
+    revision: inbound::Revision;
+    project: ProjectKey;
+    ticket: TicketNumber;
+    template: Int;
+    expires: inbound::Instant;
+    rights: List<Right>;
+}
+
+struct Thread {
+    workspace: String;
+    channel: String;
+    root: inbound::Timestamp;
+    source: inbound::Timestamp;
+}
+
+struct Context {
+    tenant: inbound::Tenant;
+    run: agents::RunId;
+    generation: inbound::Epoch;
+    revision: inbound::Revision;
+    binding: Binding;
+    worker: inbound::Worker;
+    expires: inbound::Instant;
+    issue: IssueRef;
+    thread: Thread;
+}
+
+struct Draft {
+    source: Ticket;
+    kind: IssueKind;
+}
+
+struct Creation {
+    project: ProjectKey;
+    draft: Draft;
+}
+
+struct Reply {
+    destination: Thread;
+    issue: Issue;
+}
+
+enum Action { create(Creation), post(Reply) }
+
+/// A decision covers the exact projected fields, destination and fixed rendering template.
+struct Intent {
+    id: String;
+    scope: Context;
+    action: Action;
+}
+
+/// All attempts for this run and action share an effect ID, even after worker replacement.
+fn intent(scope: Context, action: Action) -> Intent {
+    let kind = match action { Action.create(c) => "create", Action.post(p) => "reply" };
+    Intent {id: sha256("support\n" + scope.run + "\n" + kind), scope: scope, action: action}
+}
+
+struct Review {
+    intent: Intent;
+    allowed: Bool;
+    expires: inbound::Instant;
+}
+
+enum Proof { created(IssueRef), posted(inbound::Timestamp) }
+enum Outcome { success(Proof), failed, unknown }
+
+struct Receipt {
+    intent: Intent;
+    outcome: Outcome;
+}
+
+fn valid(binding: Binding) -> Bool {
+    binding.revision > 0 && binding.expires > 0 && binding.template > 0 && matches_regex(binding.project, "^[A-Z][A-Z0-9_]{1,14}$")
+        && binding.ticket > 0 && len(set(binding.rights)) == len(binding.rights)
+}
+
+/// Issue and reply context come from the current durable claim, never from model text.
+fn context(snapshot: inbound::Snapshot, event: inbound::EventId, worker: inbound::Worker, revision: inbound::Revision,
+    at: inbound::Instant, binding: Binding) -> Context? {
+    let claim = inbound::assignment(snapshot, event, worker, revision, at);
+    let route = snapshot.subscription;
+    let entry = inbound::saved(snapshot.entries, event);
+    if claim == null || route == null || entry == null || !valid(binding) || !inbound::valid(route)
+        || !inbound::matchesRoute(route, entry.message) || !inbound::allowed(route, entry.message)
+        || claim.run != inbound::runId(route, entry.message) || claim.generation < 1 || claim.generation > route.attempts
+        || !inbound::identity(worker) || at < 0 || at >= binding.expires { null } else {
+        Context {
+            tenant: route.tenant, run: claim.run, generation: claim.generation, revision: revision,
+            binding: binding, worker: worker, expires: claim.expires,
+            issue: IssueRef {project: binding.project, number: claim.issue},
+            thread: Thread {workspace: entry.message.workspace, channel: entry.message.channel, root: inbound::thread(entry.message), source: entry.message.timestamp},
+        }
+    }
+}
+
+fn matchesProof(action: Action, proof: Proof) -> Bool {
+    match action {
+        Action.create(c) => match proof {
+            Proof.created(reference) => reference.project == c.project && reference.number > 0,
+            _ => false,
+        },
+        Action.post(post) => match proof {
+            Proof.posted(stamp) => inbound::timestamp(stamp) && stamp != post.destination.root && stamp != post.destination.source,
+            _ => false,
+        },
+    }
+}
+
+fn readback(action: Action) -> Right {
+    match action { Action.create(c) => Right.issueReconcile, Action.post(r) => Right.replyReconcile }
+}
+
+fn outcomeStage(outcome: Outcome) -> Stage {
+    match outcome { Outcome.unknown => Stage.uncertain, Outcome.failed => Stage.refused, Outcome.success(proof) => Stage.confirmed }
+}
+
+#[operations([read_ticket])]
+#[signatures({
+    read_ticket: {kind: query, input: {ticket: TicketNumber}, returns: Ticket, refuses: [denied, unavailable]},
+})]
+contract TicketReader {}
+
+#[operations([read_issue])]
+#[signatures({
+    read_issue: {kind: query, input: {issue: IssueRef}, returns: Issue, refuses: [denied, unavailable]},
+})]
+contract IssueReader {}
+
+#[operations([create_issue, created_issue])]
+#[signatures({
+    create_issue: {input: {draft: Draft}, refuses: [denied, missing, conflict]},
+    created_issue: {kind: query, input: {}, returns: IssueRef, refuses: [denied, unresolved]},
+})]
+contract IssueProposal {}
+
+#[operations([reply, posted])]
+#[signatures({
+    reply: {input: {issue: Issue}, refuses: [denied, missing, conflict]},
+    posted: {kind: query, input: {}, returns: inbound::Timestamp, refuses: [denied, unresolved]},
+})]
+contract ReplyProposal {}
+
+/// This port receives a normalized decision from Flow and projected evidence from the owner of the effect.
+/// No operation on an agent port can supply a decision, originate a provider request or author a receipt.
+#[operations([reviewed, observed, reconciled])]
+#[signatures({
+    reviewed: {input: {review: Review, snapshot: inbound::Snapshot, binding: Binding, at: inbound::Instant}, refuses: [closed, stale, mismatch]},
+    observed: {input: {receipt: Receipt}, refuses: [closed, mismatch]},
+    reconciled: {input: {receipt: Receipt, binding: Binding, at: inbound::Instant}, refuses: [closed, denied, mismatch]},
+})]
+contract Workflow {
+    guarantee state.handoffs >= 0 && state.handoffs <= 1;
+    guarantee state.handoffs == 0 || state.review != null && state.review.allowed && state.review.intent == state.request;
+}
+
+fn agrees(receipt: Receipt, request: Intent) -> Bool {
+    receipt.intent == request && match receipt.outcome {
+        Outcome.success(proof) => matchesProof(request.action, proof) && proof != Proof.created(request.scope.issue),
+        _ => true,
+    }
+}
+
+fn created(receipt: Receipt?) -> IssueRef? {
+    if receipt == null { null } else {
+        match receipt.outcome {
+            Outcome.success(proof) => match proof { Proof.created(issue) => issue, _ => null },
+            _ => null,
+        }
+    }
+}
+
+fn timestamp(receipt: Receipt?) -> inbound::Timestamp? {
+    if receipt == null { null } else {
+        match receipt.outcome {
+            Outcome.success(proof) => match proof { Proof.posted(stamp) => stamp, _ => null },
+            _ => null,
+        }
+    }
+}
+
+system Desk {
+    port tickets: offers TicketReader;
+    port issues: offers IssueReader;
+    port drafts: offers IssueProposal;
+    port replies: offers ReplyProposal;
+    port workflow: offers Workflow;
+
+    state {
+        scope: Context? = null;
+        source: inbound::EventId? = null;
+        clock: inbound::Instant = 0;
+        revoked: Bool = false;
+        ticket: Ticket? = null;
+        issue: Issue? = null;
+        stage: Stage = Stage.fresh;
+        request: Intent? = null;
+        review: Review? = null;
+        handoffs: Int = 0;
+        receipt: Receipt? = null;
+        reconciliation: Receipt? = null;
+    }
+
+    let scope: Context? = state.scope;
+    let active: Bool = scope != null && !state.revoked && state.clock < scope.expires && state.clock < scope.binding.expires;
+    let ticketAccess: Bool = active && contains(scope.binding.rights, Right.ticketRead);
+    let issueAccess: Bool = active && contains(scope.binding.rights, Right.issueRead);
+    let canCreate: Bool = ticketAccess && contains(scope.binding.rights, Right.issueDraft);
+    let canReply: Bool = issueAccess && contains(scope.binding.rights, Right.replyDraft);
+    let request: Intent? = state.request;
+    let resolution: Receipt? = if state.reconciliation != null { state.reconciliation } else { state.receipt };
+    let newIssue: IssueRef? = created(resolution);
+    let sent: inbound::Timestamp? = timestamp(resolution);
+
+    invariant (state.stage == Stage.fresh) == (request == null);
+    invariant request == null || request.scope == scope && request == intent(scope, request.action);
+    invariant state.stage != Stage.confirmed || state.handoffs == 1 && (newIssue != null || sent != null);
+    invariant state.receipt == null || agrees(state.receipt, request);
+    invariant state.reconciliation == null || agrees(state.reconciliation, request)
+        && state.receipt.outcome == Outcome.unknown && state.reconciliation.outcome != Outcome.unknown;
+
+    operation bind(snapshot: inbound::Snapshot, event: inbound::EventId, worker: inbound::Worker,
+        revision: inbound::Revision, binding: Binding, at: inbound::Instant) {
+        require state.scope == null else closed;
+        let granted = context(snapshot, event, worker, revision, at, binding);
+        require at >= state.clock && granted != null else denied;
+        update { scope: granted, source: event, clock: at };
+    }
+
+    operation advance(at: inbound::Instant) {
+        require at > state.clock else stale;
+        update { clock: at };
+    }
+
+    operation revoke() {
+        require scope != null && !state.revoked else closed;
+        update { revoked: true };
+    }
+
+    operation ticketRead(tenant: inbound::Tenant, revision: inbound::Revision, ticket: Ticket) {
+        require ticketAccess && tenant == scope.tenant && revision == scope.binding.revision
+            && ticket.number == scope.binding.ticket else denied;
+        require state.ticket == null || state.ticket == ticket else conflict;
+        update { ticket: ticket };
+    }
+
+    operation issueRead(tenant: inbound::Tenant, revision: inbound::Revision, issue: Issue) {
+        require issueAccess && tenant == scope.tenant && revision == scope.binding.revision
+            && issue.reference == scope.issue else denied;
+        require state.issue == null || state.issue == issue else conflict;
+        update { issue: issue };
+    }
+
+    query read_ticket(ticket: TicketNumber) -> Ticket {
+        require ticketAccess && ticket == scope.binding.ticket else denied;
+        require state.ticket != null else unavailable;
+        state.ticket
+    }
+
+    query read_issue(issue: IssueRef) -> Issue {
+        require issueAccess && issue == scope.issue else denied;
+        require state.issue != null else unavailable;
+        state.issue
+    }
+
+    operation create_issue(draft: Draft) {
+        require canCreate else denied;
+        require state.ticket != null && state.ticket == draft.source else missing;
+        let proposal = intent(scope, Action.create(Creation {project: scope.binding.project, draft: draft}));
+        require request == null || request == proposal else conflict;
+        update { request: proposal, stage: if request == null { Stage.proposed } else { state.stage } };
+    }
+
+    operation reply(issue: Issue) {
+        require canReply else denied;
+        require state.issue != null && state.issue == issue else missing;
+        let proposal = intent(scope, Action.post(Reply {destination: scope.thread, issue: issue}));
+        require request == null || request == proposal else conflict;
+        update { request: proposal, stage: if request == null { Stage.proposed } else { state.stage } };
+    }
+
+    /// The workflow owner consumes this decision once under the original active claim.
+    operation reviewed(review: Review, snapshot: inbound::Snapshot, binding: Binding, at: inbound::Instant) {
+        require state.stage == Stage.proposed else closed;
+        require active && at >= state.clock && at < review.expires
+            && context(snapshot, state.source, scope.worker, scope.revision, at, binding) == scope else stale;
+        require review.intent == request else mismatch;
+        update {
+            stage: if review.allowed { Stage.dispatched } else { Stage.declined },
+            review: review, handoffs: if review.allowed { 1 } else { 0 }, clock: at,
+        };
+    }
+
+    /// A late receipt can still account for an existing handoff after revocation.
+    operation observed(receipt: Receipt) {
+        require state.stage == Stage.dispatched || state.receipt == receipt else closed;
+        require agrees(receipt, request) else mismatch;
+        update { receipt: receipt, stage: if state.receipt == null { outcomeStage(receipt.outcome) } else { state.stage } };
+    }
+
+    /// A trusted connector uses an independent, still enabled read on this exact effect.
+    operation reconciled(receipt: Receipt, binding: Binding, at: inbound::Instant) {
+        require state.stage == Stage.uncertain || state.reconciliation == receipt else closed;
+        require scope != null && !state.revoked && binding == scope.binding && at >= state.clock && at < binding.expires
+            && contains(binding.rights, readback(request.action)) else denied;
+        require outcomeStage(receipt.outcome) == Stage.confirmed && agrees(receipt, request) else mismatch;
+        update { reconciliation: receipt, stage: outcomeStage(receipt.outcome), clock: at };
+    }
+
+    query created_issue() -> IssueRef {
+        require canCreate && state.stage != Stage.declined && state.stage != Stage.refused else denied;
+        require newIssue != null else unresolved;
+        newIssue
+    }
+
+    query posted() -> inbound::Timestamp {
+        require canReply && state.stage != Stage.declined && state.stage != Stage.refused else denied;
+        require sent != null else unresolved;
+        sent
+    }
+}
+/// A caller can propose the projected ticket or issue. The recipient and credentials stay with the trusted binding.
+system Client {
+    port escalation: requires IssueProposal;
+    port conversation: requires ReplyProposal;
+
+    event Drafted { draft: Draft; }
+    event Answered { issue: Issue; }
+
+    operation escalate(source: Ticket, kind: IssueKind) {
+        emit Drafted {draft: Draft {source: source, kind: kind}};
+        update {};
+    }
+
+    operation answer(issue: Issue) {
+        emit Answered {issue: issue};
+        update {};
+    }
+}

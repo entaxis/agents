@@ -29,6 +29,12 @@ model or connector calls.
 worker and drives a recorded issue lookup. The private inbox stores
 one task per event. The live Slack connection belongs to Connectors.
 
+**[Check support proposals](sdk/support.md)**
+
+`task support` exercises one Jira draft and one thread reply from
+a committed mention, including declined approval and lost receipts.
+Both external effects are simulated.
+
 **[Exchange typed calls and delegate a review](sdk/peers.md)**
 
 `task mcp` and `task a2a` connect generated clients and servers in

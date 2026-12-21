@@ -1,0 +1,26 @@
+{
+  "name": "support",
+  "steps": [
+    {"instance":"escalation","event":"receive"},
+    {"instance":"escalation","event":"bind"},
+    {"instance":"escalation.escalation","query":"read_ticket","args":{"ticket":7}},
+    {"instance":"escalation","event":"propose"},
+    {"instance":"escalation","query":"report"},
+    {"instance":"escalation","event":"review","args":{"allowed":true}},
+    {"instance":"escalation","event":"loseReceipts"},
+    {"instance":"escalation","event":"propose"},
+    {"instance":"escalation","query":"report"},
+    {"instance":"escalation.escalation","query":"created_issue"},
+    {"instance":"escalation.conversation","query":"posted"},
+    {"instance":"escalation","event":"reconcile"},
+    {"instance":"escalation","event":"reconcile"},
+    {"instance":"escalation.escalation","query":"created_issue"},
+    {"instance":"escalation.conversation","query":"posted"},
+    {"instance":"escalation","query":"report"},
+    {"instance":"declined","event":"receive"},
+    {"instance":"declined","event":"bind"},
+    {"instance":"declined","event":"propose"},
+    {"instance":"declined","event":"review","args":{"allowed":false}},
+    {"instance":"declined","query":"report"}
+  ]
+}

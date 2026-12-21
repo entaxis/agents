@@ -68,7 +68,8 @@ tasks:
       - task: harness
       - task: messages
       - task: benchmark
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case mentions --case mcp --case a2a --case harness --case messages --case benchmark --executor go --executor rust --opt both'
+      - task: support
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case mentions --case mcp --case a2a --case harness --case messages --case benchmark --case support --executor go --executor rust --opt both'
       - task: runtime:test
 
   native:
@@ -231,6 +232,63 @@ tasks:
         | select($audit == [{"phase":"evaluation::Phase.reviewed","selected":"evaluation::Decision.better",
             "validated":"evaluation::Decision.better","trials":"14","spent":"16","elapsed":"48","original":"1","improved":"2"}])
         | {scores: [$scores[] | {setup: (.setup|fromjson), assigned,verified,spent,p50,p95}], candidate: $audit[0]}' build/cases/benchmark/expected.v2.jsonl
+
+  support:
+    desc: Exercise ticket and issue reads and reconcile two approved proposals
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/cases/support
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec sdk/desk.spec cases/mentions.spec cases/desks.spec cases/escalation.spec > build/cases/support/model.v2.json'
+      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/support/model.v2.json > /dev/null
+      - cp cases/support.json build/cases/support/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/support.json spec sdk/inbox.spec sdk/desk.spec cases/mentions.spec cases/desks.spec cases/escalation.spec > build/cases/support/expected.v2.jsonl'
+      - >-
+        jq -se '[.[] | select(.event=="report") | .answer] as $summaries
+        | select([.[]|select(.outcome=="refused")|.refusal]==["unresolved","unresolved"])
+        | select(all($summaries[]; .distinct=="true" and .creates==.posts and .issue==.reply))
+        | select([$summaries[]|[.issue,.creates,.created,.sent]]==[
+            ["desk::Stage.proposed","0","null","null"],["desk::Stage.uncertain","1","null","null"],
+            ["desk::Stage.confirmed","1","43","\"10.300\""],["desk::Stage.declined","0","null","null"]])
+        | select([.[]|select(.event=="read_ticket")|.answer.number]==["7"])
+        | select([.[]|select(.event=="created_issue" and .outcome=="answered")|[(.answer.project|fromjson),.answer.number]]==[["OPS","43"]])
+        | select([.[]|select(.event=="posted" and .outcome=="answered")|.answer.returns|fromjson]==["10.300"])
+        | {recorded: $summaries}' build/cases/support/expected.v2.jsonl
+      - task: replay
+        vars:
+          NAME: support
+          SOURCES: 'spec sdk/inbox.spec sdk/desk.spec cases/mentions.spec cases/desks.spec cases/escalation.spec'
+
+  replay:
+    internal: true
+    silent: true
+    vars:
+      STEPS:
+        sh: jq -r '.steps | keys[]' cases/{{.NAME}}.json
+    cmds:
+      - mkdir -p build/restore/{{.NAME}}
+      - '{{.SPEC | shellQuote}} sim --v2 --step --initial {{.SOURCES}} > build/restore/{{.NAME}}/response.json'
+      - for: {var: STEPS}
+        task: replay:step
+        vars:
+          NAME: '{{.NAME}}'
+          SOURCES: '{{.SOURCES}}'
+          INDEX: '{{.ITEM}}'
+
+  replay:step:
+    internal: true
+    silent: true
+    cmds:
+      - jq -e '.state' build/restore/{{.NAME}}/response.json > build/restore/{{.NAME}}/checkpoint.json
+      - jq -e '.steps[{{.INDEX}}]' cases/{{.NAME}}.json > build/restore/{{.NAME}}/event.json
+      - >-
+        {{.SPEC | shellQuote}} sim --v2 --step
+        --state build/restore/{{.NAME}}/checkpoint.json
+        --event-file build/restore/{{.NAME}}/event.json {{.SOURCES}} > build/restore/{{.NAME}}/response.json
+      - >-
+        jq -e --slurpfile ref build/cases/{{.NAME}}/expected.v2.jsonl
+        '.lines == ($ref | map(select(.step=={{.INDEX}}+1) | .step=1))'
+        build/restore/{{.NAME}}/response.json > /dev/null
 
   test:restore:
     desc: Compare separate CLI processes with one uninterrupted run

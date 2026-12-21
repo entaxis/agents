@@ -40,6 +40,11 @@ sequenceDiagram
 
 ## Try the paths offline
 
+Run `task support` for the [generated support client and desk](../sdk/support.md).
+This fixture keeps the two proposals separate, injects a decision for each
+and exercises readback through independently granted operations.
+The shorter examples below illustrate individual parts of the design.
+
 ```sh
 task design:slack
 task design:connectors SCENE=read-only
