@@ -20,6 +20,18 @@ struct McpTool {
 
 enum Verdict { pass, changes }
 enum Handoff { pinned, latest }
+enum DeskState { cancelled, failed, ready, changes, blocked, waiting }
+
+fn describe(status: DeskState) -> String {
+    match status {
+        DeskState.cancelled => "Cancelled",
+        DeskState.failed => "Session failed",
+        DeskState.ready => "Ready for review",
+        DeskState.changes => "Revision requested",
+        DeskState.blocked => "Blocked",
+        DeskState.waiting => "Waiting for evidence",
+    }
+}
 
 struct ReviewTask {
     id: String;
@@ -98,10 +110,10 @@ system CodingDesk {
         update { verdict: verdict };
     }
 
-    event CheckRequested { run: String; turn: Int; patch: agents::PatchRef; }
+    event CheckRequested { run: agents::RunId; turn: agents::Turn; patch: agents::PatchRef; }
     deliver { CheckRequested: [tester.requestChecks]; }
 
-    operation checkPatch(run: String, name: String, target: agents::PatchRef) {
+    operation checkPatch(run: agents::RunId, name: String, target: agents::PatchRef) {
         require parts.tester.phase == agents::Phase.waitingModel, len(parts.tester.history) == 0 else not-waiting;
         require run == parts.tester.run else wrong-run;
         require name == params.check.name else tool-denied;
@@ -121,11 +133,11 @@ system CodingDesk {
     let peerLine = if state.verdict == Verdict.pass { "passed for " + patch.id } else if state.verdict == Verdict.changes {
         "changes requested"
     } else if state.task != null { "waiting for " + state.task.id } else { "no task" };
-    let status = if stopped { "Cancelled" } else if failed { "Session failed" } else if ready {
-        "Ready for review"
+    let status = if stopped { DeskState.cancelled } else if failed { DeskState.failed } else if ready {
+        DeskState.ready
     } else if state.verdict == Verdict.changes {
-        "Revision requested"
-    } else if missing { "Blocked" } else { "Waiting for evidence" };
+        DeskState.changes
+    } else if missing { DeskState.blocked } else { DeskState.waiting };
     let actions = if patch == null { "" } else if parts.tester.pending != null {
         "    [d] Diff    [i] Inspect"
     } else { "    [d] Diff" };
@@ -137,7 +149,7 @@ system CodingDesk {
             + "  Coder    " + parts.coder.params.model + " / " + codeLine + "\n"
             + "  Tester   " + parts.tester.params.model + " / " + testLine + "\n"
             + "  Peer     " + params.reviewer + " / " + peerLine + "\n\n"
-            + status + actions + "\n"
+            + describe(status) + actions + "\n"
     }
 
     query inspect() -> String {
@@ -151,7 +163,7 @@ system CodingDesk {
     query diff() -> String {
         require patch != null else no-patch;
         header + "  Patch " + patch.id + "\n" + render(parts.coder.history[0].call) + "\n\n"
-            + status + "    No files changed    [t] Team\n"
+            + describe(status) + "    No files changed    [t] Team\n"
     }
 
     scenario retry {
@@ -208,7 +220,7 @@ system CodingDesk {
         step tester.reportChecks(run: "r43", turn: 1, result: agents::CheckResult.pass);
         step tester.finish(run: "r43", turn: 2, text: "Checks complete.");
         step team();
-        expect { patch == agents::PatchRef {id: "p7"}; !ready; !passed; status == "Blocked"; }
+        expect { patch == agents::PatchRef {id: "p7"}; !ready; !passed; status == DeskState.blocked; }
     }
 
     scenario cancelled {
@@ -216,7 +228,7 @@ system CodingDesk {
         step coder.cancel(run: "r42");
         step coder.finish(run: "r42", turn: 1, text: "Done.") refused(not-waiting-model);
         step team();
-        expect { !ready; status == "Cancelled"; }
+        expect { !ready; status == DeskState.cancelled; }
     }
 
     scenario changes {
@@ -229,6 +241,6 @@ system CodingDesk {
         step assigned(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"});
         step reviewed(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"}, Verdict.changes);
         step team();
-        expect { !ready; status == "Revision requested"; }
+        expect { !ready; status == DeskState.changes; }
     }
 }

@@ -1,15 +1,17 @@
 # Entaxis Agents
 
 - Keep the agent protocol, policy, dispatch, invariants and scenarios in
-  `spec/session.spec` and `spec/tools.spec`. Use `systems 2` in every Spec source
-  and the project manifest. Keep credentials and side effects in the caller.
+  `spec/session.spec` and `spec/tools.spec`. Session metrics belong in
+  `spec/measurements.spec`. Use `evals/` for the evaluation suite and its
+  standard measure declarations. Use `systems 2` in every Spec source and
+  the project manifest. Keep credentials and side effects in the caller.
 - Use concrete types throughout. Declare each operation's parameters,
   result and refusal set. Use enums for decisions and records for data.
-  Never introduce `Any`, arbitrary maps, untyped escape paths or encoded
-  records in strings. Keep text for prose, file contents and external names.
+  Reject untyped fields, arbitrary maps, encoded records in strings and
+  unvalidated input. Keep text for prose, file contents and external names.
   Test a wrong result, a foreign run and a repeated effect.
 - The SDK build reads `spec/`. The demo profile also reads `examples/`.
-  The JSON fixture supplies external replies. Generate Go and Rust with
+  The JSON fixtures supply external replies. Generate Go and Rust with
   Entaxis Spec. Leave generated products out of version control.
 - Keep proposed contracts and simulated inputs in `design/preview/`.
   The project checks them. The SDK and demo exclude them. Never bypass a
@@ -25,10 +27,11 @@
 - Document plain Task commands. Keep machine-specific build settings
   outside the repository.
 - Run `task check test build demo`. For design changes also run
-  `task design design:eval design:openrouter design:confine`. The formatter takes
-  `spec examples design/preview`. Check the manifest with `spec check`. The pinned
-  formatter treats the manifest's version declaration as a source error.
-- When changing the compiler pin in `Taskfile.yml`, repeat the separate CLI
-  step and SDK consumer checks in [README.md](README.md). The SDK uses
+  the replay commands listed in [the product design](design/README.md).
+  The formatter takes `spec evals examples design/preview`. Check the manifest
+  with `spec check`. The pinned formatter treats the manifest's version
+  declaration as a source error.
+- When changing the compiler pin or public operations, repeat the CLI
+  checkpoint and SDK consumer checks in [README.md](README.md). The SDK uses
   `OptLevel.O0` to retain the standalone world and handle constructors.
-  Both native executors must agree with the simulated example at O0 and O1.
+  Both native executors must agree with both fixtures at O0 and O1.

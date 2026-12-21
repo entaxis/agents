@@ -2,6 +2,8 @@ systems 2
 
 package preview;
 
+use agents;
+
 enum Feature { scopedTools, gateway, interrupt, reconnect, typedOutput }
 enum Signal { progress, completed, failed, cancelled }
 
@@ -12,7 +14,7 @@ struct Adapter {
 }
 
 struct Report {
-    run: String;
+    run: agents::RunId;
     handle: String;
     sequence: Int;
     signal: Signal;
@@ -35,7 +37,7 @@ system HarnessInbox {
     }
 
     state {
-        run: String? = null;
+        run: agents::RunId? = null;
         adapter: Adapter? = null;
         handle: String? = null;
         cursor: Int = 0;
@@ -50,21 +52,21 @@ system HarnessInbox {
     invariant state.handle == null || state.adapter != null;
     invariant !state.stopping || open;
 
-    operation select(run: String, adapter: Adapter) {
+    operation select(run: agents::RunId, adapter: Adapter) {
         require state.run == null else already-selected;
         require trim(run) != "", trim(adapter.name) != "", trim(adapter.revision) != "" else invalid-binding;
         require all(params.needs, |f| contains(adapter.features, f)) else missing-feature;
         update { run: run, adapter: adapter };
     }
 
-    operation attached(run: String, handle: String) {
+    operation attached(run: agents::RunId, handle: String) {
         require state.run != null, run == state.run else wrong-run;
         require state.handle == null else already-attached;
         require trim(handle) != "" else invalid-handle;
         update { handle: handle };
     }
 
-    operation interrupt(run: String) {
+    operation interrupt(run: agents::RunId) {
         require open else closed;
         require run == state.run else wrong-run;
         require contains(state.adapter.features, Feature.interrupt) else missing-feature;

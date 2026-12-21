@@ -23,19 +23,24 @@ tasks:
     cmds:
       - '{{.SPEC | shellQuote}} check'
       - '{{.SPEC | shellQuote}} check --phase build --profile demo .spec'
-      - '{{.SPEC | shellQuote}} fmt --check spec examples design/preview'
+      - '{{.SPEC | shellQuote}} fmt --check spec evals examples design/preview'
 
   test:
     desc: Check scenarios, temporal properties, invariants and both native targets
     deps: [spec:tool]
     cmds:
       - '{{.SPEC | shellQuote}} test'
-      - mkdir -p build/cases/lookup
+      - mkdir -p build/cases/lookup build/cases/refusals
       - '{{.SPEC | shellQuote}} explore spec > build/exploration.json'
       - '{{.SPEC | shellQuote}} model --v2 spec examples > build/cases/lookup/model.v2.json'
+      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/lookup/model.v2.json
       - cp examples/lookup.json build/cases/lookup/scenario.json
       - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/lookup.json spec examples > build/cases/lookup/expected.v2.jsonl'
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --executor go --executor rust --opt both'
+      - cp build/cases/lookup/model.v2.json build/cases/refusals/model.v2.json
+      - cp examples/refusals.json build/cases/refusals/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/refusals.json spec examples > build/cases/refusals/expected.v2.jsonl'
+      - jq -se 'map(.refusal // .outcome) == ["moved", "shape", "shape", "moved", "shape", "moved"]' build/cases/refusals/expected.v2.jsonl
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --executor go --executor rust --opt both'
 
   build:
     desc: Generate the Rust and Go SDKs
@@ -66,6 +71,22 @@ tasks:
           MEMBER: NativeLoop/openrouter
           TRACE: native
 
+  design:swarm:
+    desc: Replay bounded parallel review and reassignment of an expired claim
+    cmds:
+      - task: design:show
+        vars:
+          MEMBER: 'ReviewBoard/{{.SCENE | default "reassign"}}'
+          TRACE: swarm
+
+  design:routing:
+    desc: Replay route admission, fallback and settlement
+    cmds:
+      - task: design:show
+        vars:
+          MEMBER: ModelTurn/fallback
+          TRACE: routing
+
   design:eval:
     desc: Compare handoff policies on identical simulated board snapshots
     cmds:
@@ -73,6 +94,30 @@ tasks:
         vars:
           MEMBER: CodingDesk/handoffs
           TRACE: eval
+
+  design:connectors:
+    desc: Replay a scoped Zendesk read and a gated Jira create and read
+    cmds:
+      - task: design:show
+        vars:
+          MEMBER: 'TicketDesk/{{.SCENE | default "escalate"}}'
+          TRACE: tickets
+
+  design:slack:
+    desc: Replay a mention, a reconnect and a scoped thread reply
+    cmds:
+      - task: design:show
+        vars:
+          MEMBER: SupportDesk/mention
+          TRACE: slack
+
+  design:deployment:
+    desc: Simulate a resident agent and periodic work across a restart
+    cmds:
+      - task: design:show
+        vars:
+          MEMBER: TeamHost/resident-and-scheduled
+          TRACE: deployment
 
   design:show:
     internal: true

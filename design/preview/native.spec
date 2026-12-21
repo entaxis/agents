@@ -6,20 +6,20 @@ use agents;
 
 #[operations([issue_status])]
 #[signatures({
-    issue_status: {input: {issue: Int}, returns: agents::IssueStatus, refuses: [denied, unavailable]},
+    issue_status: {input: {issue: agents::IssueNumber}, returns: agents::IssueStatus, refuses: [denied, unavailable]},
 })]
 contract IssueLookup {}
 
 /// One native turn with one tool. These are normalized inputs after wire and schema validation.
 /// The gateway and connector supply observations. Neither binding's private settings enter this model.
 system NativeLoop {
-    params { allowedIssue: Int = 42; }
+    params { allowedIssue: agents::IssueNumber = 42; }
 
     part worker: agents::AgentSession { model: "code", tools: [agents::Tool.issueStatus], maxTurns: 2 };
 
     state { callId: String? = null; }
-    event Requested { run: String; turn: Int; issue: Int; }
-    event Answered { run: String; turn: Int; status: agents::IssueStatus; }
+    event Requested { run: agents::RunId; turn: agents::Turn; issue: agents::IssueNumber; }
+    event Answered { run: agents::RunId; turn: agents::Turn; status: agents::IssueStatus; }
 
     deliver {
         Requested: [worker.requestIssue];
@@ -27,7 +27,7 @@ system NativeLoop {
     }
 
     // Only the trusted gateway decoder can submit the model's normalized function call.
-    operation proposed(run: String, turn: Int, id: String, name: String, issue: Int) {
+    operation proposed(run: agents::RunId, turn: agents::Turn, id: String, name: String, issue: agents::IssueNumber) {
         require parts.worker.phase == agents::Phase.waitingModel else not-waiting;
         require run == parts.worker.run, turn == 1, state.callId == null else wrong-request;
         require trim(id) != "" else invalid-id;
@@ -38,7 +38,7 @@ system NativeLoop {
     }
 
     // The connector projects the response to an enum. No free-form response enters tool history.
-    operation observed(run: String, id: String, status: agents::IssueStatus) {
+    operation observed(run: agents::RunId, id: String, status: agents::IssueStatus) {
         require parts.worker.phase == agents::Phase.waitingTool else not-waiting;
         require run == parts.worker.run, id == state.callId else wrong-request;
         emit Answered {run: run, turn: 1, status: status};

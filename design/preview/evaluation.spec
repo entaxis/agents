@@ -11,6 +11,7 @@ extend system CodingDesk {
     let checks = len(parts.tester.history);
 
     query score(visible: agents::PatchRef) -> String {
+        require testedPatch != null, patch != null else no-comparison;
         (if params.handoff == Handoff.pinned { "Pinned" } else { "Latest" })
             + " / board " + visible.id + " / tested " + testedPatch.id + " for " + patch.id + "\n"
             + "  Verified " + str(measures.verified)

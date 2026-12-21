@@ -23,34 +23,16 @@ extend system AgentSession {
 
     scenario measured {
         given { params: {tools: [Tool.lookup], maxTurns: 2} }
-        step expect { measures.turnsStarted == 0; measures.resultsRecorded == 0; };
+        step measurements() expect { result.modelTurns == 0; result.waitingTools == 0; };
         step start("r", "Check my order.");
         step requestLookup("r", 1, 42);
-        step expect { measures.turnsStarted == 1; metrics.waitingTools == 1; };
+        step measurements() expect { result.modelTurns == 1; result.waitingTools == 1; };
         step reportLookup("r", 1, OrderStatus.shipped);
         step reportLookup("r", 1, OrderStatus.shipped) refused(not-waiting-tool);
         step finish("r", 2, "Shipped.");
-        step measurements();
-        expect {
-            measures.turnsStarted == 2;
-            measures.resultsRecorded == 1;
-            measures.lookupRepliesRefused == 1;
-            metrics == RunMetrics {phase: Phase.completed, modelTurns: 2, toolReplies: 1, waitingTools: 0};
-        }
+        step measurements() expect {
+            result == RunMetrics {phase: Phase.completed, modelTurns: 2, toolReplies: 1, waitingTools: 0};
+        };
+        expect { metrics.toolReplies == 1; }
     }
-}
-
-Measure turnsStarted {
-    of: AgentSession.let.metrics.modelTurns;
-    unit: "logical model turns";
-}
-
-Measure resultsRecorded {
-    of: AgentSession.let.metrics.toolReplies;
-    unit: "accepted tool results";
-}
-
-Measure lookupRepliesRefused {
-    of: AgentSession.counts.reportLookup.refused;
-    unit: "refused lookup results";
 }

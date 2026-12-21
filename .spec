@@ -4,7 +4,7 @@ version = 2;
 
 Project project {
     name: "agents";
-    sources: ["spec", "examples", "design/preview"];
+    sources: ["spec", "evals", "examples", "design/preview"];
 }
 
 Build agents {
