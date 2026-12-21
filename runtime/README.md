@@ -145,6 +145,8 @@ steps, and returns a committed receipt on a mutation. `inspect` and
 representation. `watch` returns the events after the supplied cursor.
 
 The [Linux binding](src/socket.rs) owns framing and peer credentials.
+It reads up to eight clients at once and gives each three seconds to
+send its request. The writer handles complete requests one at a time.
 The existing [closed input decoder](src/protocol.rs) still validates
 incoming bytes and the persisted journal in Rust. Spec does not yet
 generate that decoder. The control declarations add no stored fields or

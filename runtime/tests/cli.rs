@@ -1,10 +1,11 @@
-use agents_runtime::{Command as Op, Host, Request};
+use agents_runtime::{Command as Op, Error, Host, Request};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 const PROMPT: &str = "Retry a 503 once. Never retry a 404.";
 
@@ -272,42 +273,33 @@ mod terminal;
 #[test]
 fn continuous_interrupt_accepts_only_private_progress_since_the_cursor() {
     let dir = root("interrupt");
-    let host = Server::open(&dir);
-    call(&dir, &["start", "r", PROMPT, "--paused"]);
-    let handle = std::fs::File::open(&dir).unwrap();
-    let socket = format!("/proc/self/fd/{}/run.sock", handle.as_raw_fd());
-    // Queue both clients before releasing the first EOF. The writer will make
-    // one private advance after resume, even with no gap between clients.
-    let mut resume = UnixStream::connect(&socket).unwrap();
-    let mut stale = UnixStream::connect(&socket).unwrap();
-    let mut stop = UnixStream::connect(&socket).unwrap();
-    let resume_op = request(Op::Resume {
-        request: "run".into(),
-        expected: 1,
-        single: false,
-    });
-    let stop_op = request(Op::Interrupt {
-        request: "stop".into(),
-        since: 2,
-    });
-    let stale_op = request(Op::Interrupt {
-        request: "stale".into(),
-        since: 1,
-    });
-    serde_json::to_writer(&mut resume, &resume_op).unwrap();
-    serde_json::to_writer(&mut stale, &stale_op).unwrap();
-    serde_json::to_writer(&mut stop, &stop_op).unwrap();
-    stale.shutdown(Shutdown::Write).unwrap();
-    stop.shutdown(Shutdown::Write).unwrap();
-    resume.shutdown(Shutdown::Write).unwrap();
-    let mut receipt = String::new();
-    resume.read_to_string(&mut receipt).unwrap();
+    let mut host = Host::open(&dir.join("data")).unwrap();
+    let interrupt = |id: &str, since| {
+        request(Op::Interrupt {
+            request: id.into(),
+            since,
+        })
+    };
+    host.request(request(Op::Start {
+        request: "start".into(),
+        expected: 0,
+        prompt: PROMPT.into(),
+        paused: true,
+    }))
+    .unwrap();
+    let receipt = host
+        .request(request(Op::Resume {
+            request: "run".into(),
+            expected: 1,
+            single: false,
+        }))
+        .unwrap();
     assert!(receipt.contains("\"cursor\":2"));
-    receipt.clear();
-    stale.read_to_string(&mut receipt).unwrap();
-    assert_eq!(receipt, r#"{"error":"stale"}"#);
-    receipt.clear();
-    stop.read_to_string(&mut receipt).unwrap();
+    assert!(host.drive().unwrap());
+    let stale = host.request(interrupt("stale", 1));
+    assert!(matches!(stale, Err(Error::Refused(reason)) if reason == "stale"));
+    assert!(host.drive().unwrap());
+    let receipt = host.request(interrupt("stop", 2)).unwrap();
     assert!(
         receipt.contains("\"cursor\":5") && receipt.contains("\"kind\":\"cancelled\""),
         "{receipt:?}"
@@ -327,4 +319,48 @@ fn continuous_interrupt_accepts_only_private_progress_since_the_cursor() {
         5
     );
     assert!(call(&dir, &["inspect", "r"]).contains("\"phase\":\"cancelled\""));
+}
+
+#[test]
+fn slow_clients_do_not_hold_up_another_client() {
+    let dir = root("slow");
+    let _host = Server::open(&dir);
+    let handle = std::fs::File::open(&dir).unwrap();
+    let socket = format!("/proc/self/fd/{}/run.sock", handle.as_raw_fd());
+    // Both connect first. One stays silent and one has sent part of a request.
+    let silent = UnixStream::connect(&socket).unwrap();
+    let mut partial = UnixStream::connect(&socket).unwrap();
+    partial.write_all(b"{").unwrap();
+    let begin = Instant::now();
+    call(&dir, &["start", "r", PROMPT, "--paused"]);
+    call(&dir, &["inspect", "r"]);
+    let waited = begin.elapsed();
+    // Neither slow client has been answered or dropped yet.
+    for mut slow in [&silent, &partial] {
+        slow.set_nonblocking(true).unwrap();
+        let open = slow.read(&mut [0]).unwrap_err();
+        assert_eq!(open.kind(), std::io::ErrorKind::WouldBlock, "{waited:?}");
+    }
+}
+
+#[test]
+fn a_dripping_client_cannot_extend_its_limit() {
+    let dir = root("drip");
+    let _host = Server::open(&dir);
+    let handle = std::fs::File::open(&dir).unwrap();
+    let socket = format!("/proc/self/fd/{}/run.sock", handle.as_raw_fd());
+    let mut slow = UnixStream::connect(socket).unwrap();
+    slow.set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    let begin = Instant::now();
+    let mut reply = [0; 128];
+    let length = loop {
+        // Each byte arrives well inside the limit. Only the total is over it.
+        let _ = slow.write_all(b" ");
+        if let Ok(n) = slow.read(&mut reply) {
+            break n;
+        }
+        assert!(begin.elapsed() < Duration::from_secs(6), "limit extended");
+    };
+    assert_eq!(&reply[..length], br#"{"error":"local host unavailable"}"#);
 }
