@@ -30,13 +30,13 @@ extend system MentionInbox {
         step expect { len(state.entries) == 1; progress.queued == 1; };
         step claim("E1", "10.2", 7, "one", 1) refused(wrong-thread);
         step claim("E1", "10.200", 7, "one", 1);
-        step work("E1", "one", 7, 1);
+        step work("E1", "one", 7, 1) expect { result.generation == 1; result.expires == 6; result.issue == 42; };
         step work("E1", "two", 7, 1) refused(stale);
         step claim("E1", "10.200", 7, "two", 1) refused(already-claimed);
         step finish("E1", "one", 1, 7, 6, agents::IssueStatus.open) refused(expired);
         step work("E1", "one", 7, 6) refused(stale);
         step claim("E1", "10.200", 7, "two", 6);
-        step work("E1", "two", 7, 6);
+        step work("E1", "two", 7, 6) expect { result.generation == 2; result.expires == 11; result.issue == 42; };
         step finish("E1", "one", 1, 7, 7, agents::IssueStatus.open) refused(stale);
         step finish("E1", "two", 1, 7, 7, agents::IssueStatus.open) refused(stale);
         step finish("E1", "two", 2, 7, 7, agents::IssueStatus.open);

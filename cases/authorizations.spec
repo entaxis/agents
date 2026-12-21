@@ -96,6 +96,10 @@ extend system NativeLoop {
         deliver broker.OrderLookup => orders.lookup;
     };
 
+    query prompts() -> List<agents::Prompt> {
+        map(parts.chats.received, |chat| chat.prompt)
+    }
+
     query transmitted() -> PublicSummary {
         let history: List<Chat> = parts.chats.received;
         let matched = len(history) == 2 && history[0].history == [] && history[0].tools == [Function.issue_status]

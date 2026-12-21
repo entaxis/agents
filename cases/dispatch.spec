@@ -39,6 +39,7 @@ system DispatchExample {
 
     #[every(params.period)]
     operation advance() {
+        require state.phase < 9 else done;
         emit Receive when state.phase == 0;
         emit Grant when state.phase == 1;
         emit Draft when state.phase == 2;
@@ -48,7 +49,21 @@ system DispatchExample {
         emit Withdraw when state.phase == 6;
         emit Return when state.phase == 7;
         emit Audit when state.phase == 8;
-        update { phase: if state.phase < 9 { state.phase + 1 } else { state.phase } };
+        update { phase: state.phase + 1 };
+    }
+
+    scenario delayedEvidence {
+        step support.outbox.totals() at 0.75 expect { result.reserved == 0; result.issued == 0; };
+        step support.outbox.totals() at 1 expect { result.reserved == 2; result.issued == 0; };
+        step support.outbox.totals() at 1.25 expect { result.issued == 2; result.unresolved == 2; result.withdrawn == 0; };
+        step support.outbox.totals() at 1.5 expect { result.issued == 2; result.unresolved == 2; result.confirmed == 0; };
+        step support.outbox.totals() at 1.75 expect { result.issued == 2; result.unresolved == 2; result.withdrawn == 2; };
+        step support.outbox.totals() at 2 expect { result.unresolved == 0; result.confirmed == 2; result.withdrawn == 2; };
+        step support.outbox.totals() at 2.25 expect {
+            result.reserved == 2; result.issued == 2; result.unresolved == 0; result.confirmed == 2; result.withdrawn == 2;
+        };
+        step support.outbox.totals() at 2.5 expect { result.issued == 2; result.confirmed == 2; };
+        expect { state.phase == 9; len(filter(events, |e| e.event == "Audit")) == 1; }
     }
 }
 

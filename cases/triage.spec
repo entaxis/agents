@@ -229,8 +229,17 @@ system SupportConsumer {
         step close("two", 7, 5) refused(stale);
         step close("one", 7, 5);
         step close("one", 7, 5) refused(stale);
-        step inbox.counts();
-        step worker.progress();
+        step inbox.counts() expect {
+            result.completed == 1; result.claimed == 0; result.expired == 0; !result.revoked;
+        };
+        step worker.progress() expect {
+            result.generation == 1; result.closed; result.withdrawn; result.phase == agents::Phase.completed;
+            result.attempts == 2; result.spent == 5; result.reserved == 0; result.toolReplies == 1;
+        };
+        step worker.bot.transmitted() expect {
+            result.requests == 2; result.issues == 1; result.orders == 0; result.matched;
+        };
+        step worker.bot.prompts() expect { result == ["Is issue 42 open?", "Is issue 42 open?"]; };
         expect { parts.inbox.let.progress.completed == 1; len(parts.inbox.entries) == 1; parts.inbox.results[0].status == agents::IssueStatus.open; }
     }
 }
