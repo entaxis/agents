@@ -4,11 +4,11 @@ version = 2;
 
 Project project {
     name: "agents";
-    sources: ["spec", "evals", "examples", "design/preview", "runtime/model", "tui/coding-agent"];
+    sources: ["spec", "evals", "examples", "design/preview", "runtime/model", "tui/coding-agent", "sdk", "cases"];
 }
 
 Build agents {
-    sources: ["spec"];
+    sources: ["spec", "sdk"];
     languages: [Language.Rust, Language.Go];
     platforms: [Platform.Host];
     opt: OptLevel.O0;

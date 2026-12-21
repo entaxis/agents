@@ -102,6 +102,11 @@ which actions occurred. A vendor progress message cannot authorize a tool.
 
 ## Model routing
 
+The [SDK](../sdk/README.md) admits recorded offers, reserves and settles
+usage, checks read grants and correlates the next model turn. Try
+`task native` for a complete example with a lost charge receipt. The
+Cloudbase and OpenRouter bindings still require a provider.
+
 An agent asks for a logical model. The host resolves requirements, then
 the shared [model gateway](https://github.com/entaxis/systems/blob/4aa6a05474d25062aafb386c33315ab476914438/specs/domains/agentic/agentic-dev.spec#L390-L420)
 admits the request, selects an upstream and accounts for usage.

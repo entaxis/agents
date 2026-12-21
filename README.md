@@ -15,6 +15,14 @@ restart the host and recover the same pending action. The recorded run checks a
 typed retry rule and displays a patch. It has no filesystem tool, provider
 call or credential access.
 
+**[Run a routed model turn](sdk/README.md)**
+
+`task native` runs a recorded gateway and issue lookup through the native
+controller. Reconcile a lost charge, reject an out-of-scope issue, settle
+two attempts and finish on one accepted tool result. It uses synthetic
+charges and typed public inputs. A trusted provider is required for live
+model or connector calls.
+
 **[Explore the product design](design/README.md)**
 
 - [Coding terminal](design/coding.md) and [agent teams](design/teams.md)
@@ -57,7 +65,7 @@ It needs no provider credentials.
 
 `test` runs the scenarios and temporal properties, explores the default
 session and compares the generated Go and Rust traces with the simulator
-at both compiler optimization levels. It runs the Linux host and keyboard tests and checks the SDK,
+at both compiler optimization levels. It runs the Linux host, read decoder and keyboard tests and checks the SDK,
 demo and local host models for untyped values. This includes declarations
 and inferred types in the previews and evaluations. See the [standard
 measurement metadata](design/evaluation.md#measurement-metadata) for

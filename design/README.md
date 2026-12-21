@@ -36,7 +36,9 @@ keys, tool credentials and their locations out of the agent's reach.
 
 The [local coding host](../runtime/README.md) runs one recorded task with a
 durable store. The [coding terminal](../tui/coding-agent/view.spec) and CLI
-attach to that same run. The following previews exercise wider product designs.
+attach to that same run. The [native SDK](../sdk/README.md) separately
+runs `task native` with typed gateway offers and connector replies.
+The following previews exercise wider product designs.
 
 Use the [build prerequisites](../README.md#try-it) and `jq` from the repository root.
 

@@ -1,0 +1,25 @@
+{
+  "name": "native",
+  "steps": [
+    {"instance":"gateway.host","event":"start","args":{"run":"r","prompt":"Is issue 42 open?","at":1}},
+    {"instance":"gateway","event":"offer","args":{"turn":1,"at":2}},
+    {"instance":"gateway","event":"send","args":{"turn":1,"at":3}},
+    {"instance":"gateway","event":"missing"},
+    {"instance":"gateway.host","query":"usage"},
+    {"instance":"gateway","event":"offer","args":{"turn":1,"at":4}},
+    {"instance":"gateway","event":"billed","args":{"turn":1,"route":"primary","units":5}},
+    {"instance":"gateway","event":"propose","args":{"issue":43}},
+    {"instance":"gateway","event":"propose"},
+    {"instance":"gateway","event":"issue"},
+    {"instance":"gateway","event":"receive","args":{"call":"wrong","revision":7,"status":"open"}},
+    {"instance":"gateway","event":"receive","args":{"call":"c1","revision":8,"status":"open"}},
+    {"instance":"gateway","event":"receive","args":{"call":"c1","revision":7}},
+    {"instance":"gateway","event":"receive","args":{"call":"c1","revision":7,"status":"closed"}},
+    {"instance":"gateway","event":"offer","args":{"turn":2,"at":7}},
+    {"instance":"gateway","event":"send","args":{"turn":2,"at":8}},
+    {"instance":"gateway","event":"billed","args":{"turn":2,"route":"secondary","units":3}},
+    {"instance":"gateway","event":"answer"},
+    {"instance":"gateway.host","query":"usage"},
+    {"instance":"gateway.host","query":"measurements"}
+  ]
+}

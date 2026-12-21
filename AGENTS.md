@@ -11,7 +11,10 @@
   Reject untyped fields, arbitrary maps, encoded records in strings and
   unvalidated input. Keep text for prose, file contents and external names.
   Test a wrong result, a foreign run and a repeated effect.
-- The SDK build reads `spec/`. The demo profile also reads `examples/`.
+- The SDK build reads `spec/` and `sdk/`. The native controller composes
+  the session. Keep gateway admission, reservations, tool grants and
+  correlation in `sdk/`. Use `cases/` for conformance drivers, outside
+  the SDK. The demo profile reads `spec/` and `examples/`.
   The JSON fixtures supply external replies. Generate Go and Rust with
   Entaxis Spec. Leave generated products out of version control.
 - Keep proposed contracts and simulated inputs in `design/preview/`.
@@ -25,7 +28,8 @@
   and moving build inputs and outputs.
 - `runtime/model` owns the recorded coding setup, progress and host
   observations. The `local` build adds that model to the SDK. Keep Rust
-  limited to binding the generated world, storage, local I/O and tests.
+  limited to binding the generated world, storage, strict wire decoding,
+  local I/O and tests. Never give raw provider inputs to a generated call.
   The public client must never accept a host observation. Use
   `task runtime:test` for recovery and `task runtime:build` for Linux clients.
 - Keep terminal behavior in `tui/coding-agent/view.spec`. Bind keys and
@@ -36,10 +40,10 @@
   outside the repository.
 - Run `task check test build demo`. For design changes also run
   the replay commands listed in [the product design](design/README.md).
-  The formatter takes `spec evals examples design/preview runtime/model tui/coding-agent`. Check the manifest
+  The formatter takes `spec evals examples design/preview runtime/model tui/coding-agent sdk cases`. Check the manifest
   with `spec check`. The pinned formatter treats the manifest's version
   declaration as a source error.
 - When changing the compiler pin or public operations, repeat the CLI
   checkpoint and SDK consumer checks in [README.md](README.md). The SDK uses
   `OptLevel.O0` to retain the standalone world and handle constructors.
-  Both native executors must agree with the lookup, refusals and retry fixtures at O0 and O1.
+  Both native executors must agree with the lookup, refusals, retry and native fixtures at O0 and O1.

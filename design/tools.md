@@ -8,6 +8,12 @@ An operator can publish some of these operations through MCP independently.
 
 ## Bind an existing tool
 
+The [native controller](../sdk/native.spec) derives its public tool list
+from [read grants](../sdk/grants.spec). A host can grant issue 42 or
+order 9 by configuration. The [Linux decoder](../runtime/src/reads.rs)
+accepts exact argument and status objects. A provider must never forward
+raw inputs, unknown fields or parser errors to a generated call.
+
 The [checked terminal example](preview/coding.spec) has a binding parameter.
 Changing it changes the tester's public tool name and the inspector.
 

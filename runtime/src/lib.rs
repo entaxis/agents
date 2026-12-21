@@ -2,6 +2,7 @@
 mod engine;
 mod host;
 mod protocol;
+pub mod reads;
 mod socket;
 pub mod storage;
 
