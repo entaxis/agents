@@ -1,7 +1,7 @@
 version: '3'
 
 vars:
-  SPEC_REV: 'a1aa694d0417bc062bd94b03fd1fbe40a28d7783'
+  SPEC_REV: '78ca33163297f98a7ee4e9fc4546ed7cfbafa99e'
   SPEC_ROOT: '{{.TASKFILE_DIR}}/target/spec-tool/{{.SPEC_REV}}'
   SPEC: '{{.SPEC_ROOT}}/bin/spec'
 
@@ -167,7 +167,7 @@ tasks:
         {{range $g := splitList " " .GROUPS}}{{$.OUT}}-{{$g}}/expected.v2.jsonl {{end}} > /dev/null{{end}}
       - for: {var: REPLAY}
         task: replay
-        vars: {DIR: '{{.OUT}}', FILE: '{{.FILE}}', UNIT: '{{.SOURCES}} {{if .GROUPS}}cases/{{.ID}}{{end}}'}
+        vars: {DIR: '{{.OUT}}'}
       - jq -c 'select(.outcome=="answered")|.answer' {{.OUT}}/expected.v2.jsonl
 
   trace:
@@ -180,7 +180,7 @@ tasks:
           jq -e --slurpfile m {{.OUT}}/model.v2.json
           '.steps |= map(select((.instance|split(".")[0]) as $id | any($m[0].instances[];.name==$id))) | select(.steps|length>0)'
           {{.ITEM}} > {{.OUT}}/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario {{.OUT}}/scenario.json {{.UNIT}} > {{.OUT}}/expected.v2.jsonl'
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario {{.OUT}}/scenario.json {{.OUT}}/model.v2.json > {{.OUT}}/expected.v2.jsonl'
       - >-
         jq -se 'all(.[0]|..|objects; .kind!="named" or .name!="Any") and all(..|strings; contains("demo-only/")|not)'
         {{.OUT}}/model.v2.json {{.OUT}}/expected.v2.jsonl > /dev/null
@@ -188,12 +188,12 @@ tasks:
   replay:
     internal: true
     vars:
-      INDEX: {sh: "jq -r '.steps|keys[]' {{.FILE}}"}
+      INDEX: {sh: "jq -r '.steps|keys[]' {{.DIR}}/scenario.json"}
     cmds:
-      - '{{.SPEC | shellQuote}} sim --v2 --step --initial {{.UNIT}} > {{.DIR}}/response.json'
+      - '{{.SPEC | shellQuote}} sim --v2 --step --initial {{.DIR}}/model.v2.json > {{.DIR}}/response.json'
       - for: {var: INDEX}
         task: restore
-        vars: {DIR: '{{.DIR}}', I: '{{.ITEM}}', UNIT: '{{.UNIT}}'}
+        vars: {DIR: '{{.DIR}}', I: '{{.ITEM}}'}
 
   restore:
     internal: true
@@ -202,7 +202,7 @@ tasks:
       - jq -e '.steps[{{.I}}]' {{.DIR}}/scenario.json > {{.DIR}}/event.json
       - >-
         {{.SPEC | shellQuote}} sim --v2 --step --state {{.DIR}}/checkpoint.json
-        --event-file {{.DIR}}/event.json {{.UNIT}} > {{.DIR}}/response.json
+        --event-file {{.DIR}}/event.json {{.DIR}}/model.v2.json > {{.DIR}}/response.json
       - jq -e --slurpfile ref {{.DIR}}/expected.v2.jsonl '(.lines // [.line]) == ($ref|map(select(.step=={{.I}}+1)|.step=1))' {{.DIR}}/response.json > /dev/null
 
   build:
@@ -279,27 +279,14 @@ tasks:
       - echo {{.D}}
 
   kpi:
-    desc: Collect the observations checked by the six Spec measurement scenarios
+    desc: Evaluate the six recorded experiments and print the standard Spec report
     deps: [spec:tool]
-    vars:
-      SAMPLES:
-        map:
-          session: agents::AgentSession/sample-replies
-          team: team::Coordinator/sampleClaims
-          cancelled: native::NativeSession/sampleCancellation
-          released: native::NativeSession/sampleReleased
-          fleet: fleet::Fleet/sampleRecovery
-          effects: desk::Outbox/sampleOutbox
     cmds:
       - mkdir -p build/kpi
-      - '{{.SPEC | shellQuote}} test --json {{range .SAMPLES}} --case {{. | base}}{{end}} > build/kpi/checks.json'
-      - for: {var: SAMPLES}
-        cmd: '{{.SPEC | shellQuote}} sim --member {{.ITEM}} spec sdk runtime/authority cases evals > build/kpi/{{.ITEM | base}}.jsonl'
       - >-
-        jq -en --slurpfile checks build/kpi/checks.json
-        {{range $key,$name := .SAMPLES}} --slurpfile {{$key}} build/kpi/{{$name | base}}.jsonl{{end}}
-        '{checked: [$checks[0].projects[].cases[].case]{{range $key,$_ := .SAMPLES}},
-        {{$key}}: [${{$key}}[] | .answer? // empty]{{end}}}' > build/kpi/report.json
+        {{.SPEC | shellQuote}} measure --json --case sample-replies --case sampleClaims
+        --case sampleCancellation --case sampleReleased --case sampleRecovery --case sampleOutbox
+        > build/kpi/report.json
       - cat build/kpi/report.json
 
   derive:
@@ -337,7 +324,7 @@ tasks:
       - mkdir -p {{.OUT}}
       - cp build/derived/model.v2.json {{.OUT}}/model.v2.json
       - jq -e --arg name {{.ID | shellQuote}} '.scenarios[] | select(.name==$name)' build/derived/suite.json > {{.OUT}}/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario {{.OUT}}/scenario.json spec examples/lookup.spec > {{.OUT}}/expected.v2.jsonl'
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario {{.OUT}}/scenario.json {{.OUT}}/model.v2.json > {{.OUT}}/expected.v2.jsonl'
 
   demo:
     desc: Compile the offline example for both targets and print the Go trace

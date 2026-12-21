@@ -21,10 +21,17 @@ Use `task kpi` for six small experiments. Spec tests the
 [session](../evals/session.spec), [worker claims](../evals/team.spec),
 [model costs](../evals/costs.spec), [resident recovery](../evals/lifetimesMetrics.spec)
 and [support commands](../evals/effectsMetrics.spec) with standard
-`Measure` declarations. It then replays the same six scenarios and
-prints `build/kpi/report.json`. The report lists each checked scenario
-and the replies to its typed measurement queries in order. Query values
-use the simulator's display format. Each sample remains separate.
+`Measure` declarations. The [standard report](https://github.com/entaxis/spec/blob/78ca33163297f98a7ee4e9fc4546ed7cfbafa99e/docs/measures.md#L2041-L2058)
+in `build/kpi/report.json` contains 27 measures and 33 readings.
+Each measure names its unit. Its subjects identify the scenarios that
+produced the values. Both cost runs use the same six measures.
+
+For a step-by-step view of a particular run, use the same pinned
+compiler as the task. For example, replay the cancellation scenario.
+
+```sh
+spec sim --member native::NativeSession/sampleCancellation spec sdk runtime/authority cases evals
+```
 
 - The session refuses two replies and accepts one. A stale claim holds
   two units, then settles one after readback.

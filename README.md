@@ -73,7 +73,7 @@ recorded bindings. No network or vendor process is involved.
 **[Run a team experiment](sdk/teams.md)**
 
 [`task kpi`](design/evaluation.md#inspect-a-run) checks six scenarios and
-reports session, lease, charge, recovery and support measurements.
+writes a standard Spec report with 33 readings from 27 measures.
 
 `task messages` exercises request, reply and channel delivery.
 `task benchmark` scores solo, independent review and swarm runs.
@@ -276,7 +276,7 @@ from the SDK and its checkpoints.
 Keep real session records outside build caches and protect them like the
 prompt. Supply the entire `.state` snapshot. The CLI checks computed values
 against the restored state and [rejects inconsistent values or changed
-parameters](https://github.com/entaxis/spec/blob/a1aa694d0417bc062bd94b03fd1fbe40a28d7783/crates/sim/tests/v2_restore.rs#L53-L97).
+parameters](https://github.com/entaxis/spec/blob/78ca33163297f98a7ee4e9fc4546ed7cfbafa99e/crates/sim/tests/v2_restore.rs#L53-L97).
 `task test:restore` runs each command and query in a new process. It checks
 every returned trace line against one uninterrupted run, including the
 refused duplicate, final answer and measurements.
@@ -289,7 +289,7 @@ grants stay outside the generated library.
 Use `build/sdk/go` as a local module named `spec.local/agents` or
 `build/sdk/rust` as a Cargo path dependency named `agents`.
 
-Both expose the [generated Spec library interface](https://github.com/entaxis/spec/blob/a1aa694d0417bc062bd94b03fd1fbe40a28d7783/docs/build.md#L1408-L1479).
+Both expose the [generated Spec library interface](https://github.com/entaxis/spec/blob/78ca33163297f98a7ee4e9fc4546ed7cfbafa99e/docs/build.md#L1420-L1505).
 The Go prefix is `Agents_AgentSession_`. Rust uses `agents_AgentSession_`.
 
 1. Create a standalone session with `New`, a parameter map, an empty state

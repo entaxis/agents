@@ -23,7 +23,7 @@ extend system Coordinator {
             result.attempts == 1; result.expired == 1; result.unresolved == 0;
             result.held == measures.heldUnits; result.spent == measures.settledUnits;
         };
-        expect { measures.heldUnits == 0; measures.settledUnits == 1; }
+        expect { measures.heldUnits == 0; measures.peakHeld == 2; measures.settledUnits == 1; }
     }
 }
 
@@ -41,6 +41,13 @@ Measure expiredClaims {
 
 Measure heldUnits {
     of: Coordinator.let.held;
+    unit: "reserved units";
+    better: Better.Lower;
+}
+
+Measure peakHeld {
+    of: Coordinator.let.held;
+    over: Aggregate.Max;
     unit: "reserved units";
     better: Better.Lower;
 }

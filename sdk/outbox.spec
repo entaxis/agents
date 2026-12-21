@@ -114,6 +114,7 @@ system Outbox {
     let verified: Int = len(state.reconciled) + count(state.observations, |r| outcomeStage(r.outcome) == Stage.confirmed)
         + count(state.arrivals, |r| outcomeStage(r.outcome) == Stage.confirmed && receiptOf(state.reconciled, r.intent.id) == null);
     let failed: Int = count(state.observations + state.arrivals, |r| r.outcome == Outcome.failed);
+    let outstanding: Int = len(used) - verified - failed;
 
     invariant len(set(ids)) == len(ids) && (len(ids) == 0 || len(ids) <= params.capacity);
     invariant len(set(used)) == len(used) && all(used, |id| contains(ids, id));
@@ -231,7 +232,7 @@ system Outbox {
 
     query totals() -> Totals {
         Totals {
-            reserved: len(ids), issued: len(used), unresolved: len(used) - verified - failed,
+            reserved: len(ids), issued: len(used), unresolved: outstanding,
             confirmed: verified, failed: failed, withdrawn: len(state.withdrawn),
         }
     }

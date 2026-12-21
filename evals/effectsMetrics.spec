@@ -25,6 +25,7 @@ extend system Outbox {
         expect {
             measures.authorizedAttempts == 1; measures.blockedIssues == 1;
             measures.confirmedEffects == 1; measures.failedEffects == 0;
+            measures.peakOutstanding == 1; measures.unresolvedEffects == 0;
         }
     }
 }
@@ -37,6 +38,19 @@ Measure authorizedAttempts {
 Measure blockedIssues {
     of: Outbox.counts.issue.refused;
     unit: "refused commands";
+}
+
+Measure peakOutstanding {
+    of: Outbox.let.outstanding;
+    over: Aggregate.Max;
+    unit: "unresolved effects";
+    better: Better.Lower;
+}
+
+Measure unresolvedEffects {
+    of: Outbox.let.outstanding;
+    unit: "unresolved effects";
+    better: Better.Lower;
 }
 
 Measure confirmedEffects {
