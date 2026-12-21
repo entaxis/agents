@@ -29,6 +29,12 @@ model or connector calls.
 worker and drives a recorded issue lookup. The private inbox stores
 one task per event. The live Slack connection belongs to Connectors.
 
+**[Exchange typed calls and delegate a review](sdk/peers.md)**
+
+`task mcp` and `task a2a` connect generated clients and servers in
+process. `task harness` replays the same coding task through three
+recorded bindings. No network or vendor process is involved.
+
 **[Explore the product design](design/README.md)**
 
 - [Coding terminal](design/coding.md) and [agent teams](design/teams.md)

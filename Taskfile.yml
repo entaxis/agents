@@ -63,7 +63,10 @@ tasks:
       - task: test:restore
       - task: native
       - task: inbox
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case mentions --executor go --executor rust --opt both'
+      - task: mcp
+      - task: a2a
+      - task: harness
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case mentions --case mcp --case a2a --case harness --executor go --executor rust --opt both'
       - task: runtime:test
 
   native:
@@ -113,6 +116,75 @@ tasks:
         | select(($requests|length) == 2 and all($requests[]; test("I1|U1|C1|T1|envelope|installation") | not)
         and .[-2].answer.completed == "1" and .[-1].answer.phase == "agents::Phase.completed"
         and .[-1].answer.toolReplies == "1") | .[-1].answer' build/cases/mentions/support.jsonl
+
+  mcp:
+    desc: Exchange typed MCP calls over eight in-process bindings
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/cases/mcp
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/mcp.spec cases/tools.spec cases/pair.spec > build/cases/mcp/model.v2.json'
+      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/mcp/model.v2.json > /dev/null
+      - cp cases/mcp.json build/cases/mcp/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/mcp.json spec sdk/mcp.spec cases/tools.spec cases/pair.spec > build/cases/mcp/expected.v2.jsonl'
+      - >-
+        jq -se '[.[] | select(.event == "result") | .answer] as $receipts
+        | [.[] | select(.event == "calls") | .answer.returns] as $calls
+        | [.[] | .emitted[]? | select(.event == "Sent" or .event == "Answered") | .data[]] as $messages
+        | select(($calls|length) == 16 and all($calls[]; . == "2")
+        and ($receipts|length) == 16
+        and ([$receipts[]|select(.outcome == "mcp::End.interrupted" and .id == "3" and .answer == "null")]|length)==8
+        and ([$receipts[]|select(.answer=="agents::ToolReply.issueStatus(agents::IssueStatus.open)")]|length)==4
+        and ([$receipts[]|select(.answer=="agents::ToolReply.retryMatrix(agents::CheckResult.pass)" and .evidence!="null")]|length)==4
+        and ([.[] | .refusal // empty] == [range(8) | "stale","denied"])
+        and all($messages[]; test("Principal|Grant|caller|provider|revision|credential")|not))
+        | {pairs: 8, frames: ($messages|length), receipts: ($receipts|length)}' build/cases/mcp/expected.v2.jsonl
+
+  a2a:
+    desc: Delegate typed reviews, reconcile a lost stream and cancel
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/cases/a2a
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/a2a.spec cases/reviews.spec cases/delegation.spec > build/cases/a2a/model.v2.json'
+      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/a2a/model.v2.json > /dev/null
+      - cp cases/a2a.json build/cases/a2a/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/a2a.json spec sdk/a2a.spec cases/reviews.spec cases/delegation.spec > build/cases/a2a/expected.v2.jsonl'
+      - >-
+        jq -se '[.[] | select(.event == "result") | .answer.returns] as $seen
+        | [.[] | select(.event == "starts") | .answer.returns] as $starts
+        | [.[] | .emitted[]?] as $events
+        | select($starts == ["1","1","0"] and ([.[] | .refusal // empty]==["missing"])
+        and ($seen|length)==5 and ($seen[0]|contains("Phase.inputRequired")) and ($seen[1]|contains("Phase.working"))
+        and ($seen[2]|contains("Phase.completed") and contains("Verdict.changes"))
+        and ($seen[3]|contains("Phase.canceled")) and ($seen[4]|contains("Update.message"))
+        and ([$events[]|select(.event=="Assigned")]|length)==2
+        and ([$events[]|select(.event=="Clarified")]|length)==1
+        and ([$events[]|select(.event=="Stopped")]|length)==1
+        and all($events[]|select(.event=="Sent" or .event=="Replied")|.data[]; test("Grant|credential|token|alias|installation")|not))
+        | {review: "changes", canceled: 1, directReplies: 1, starts: $starts}' build/cases/a2a/expected.v2.jsonl
+
+  harness:
+    desc: Compare three recorded supervisors with a reconnect and stop race
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/cases/harness
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/harness.spec cases/harnesses.spec cases/runner.spec > build/cases/harness/model.v2.json'
+      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/harness/model.v2.json > /dev/null
+      - cp cases/harness.json build/cases/harness/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/harness.json spec sdk/harness.spec cases/harnesses.spec cases/runner.spec > build/cases/harness/expected.v2.jsonl'
+      - >-
+        jq -se '[.[]|select(.event=="inspect")|.answer] as $seen
+        | [.[]|.emitted[]?] as $events
+        | select(($seen|length)==3 and ($seen|unique|length)==1 and
+        all($seen[]; .used=="4" and .cursor=="2" and .outcome=="harness::Outcome.completed"
+        and .receipt!="null" and .pending=="null" and .stopping=="false" and (has("handle")|not))
+        and ([.[] | .refusal // empty]==["closed","closed","closed"])
+        and ([$events[]|select(.event=="Requested")]|length)==3
+        and ([$events[]|select(.event=="Returned")]|length)==3
+        and ([$events[]|select(.event=="Interrupted")]|length)==3)
+        | {recorded: ($seen|length), checks: 3, outcome: $seen[0].outcome, usage: $seen[0].used}' build/cases/harness/expected.v2.jsonl
 
   test:restore:
     desc: Compare separate CLI processes with one uninterrupted run

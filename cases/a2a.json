@@ -1,0 +1,28 @@
+{
+  "name": "a2a",
+  "steps": [
+    {"instance":"review","event":"open"},
+    {"instance":"review.caller","event":"submit","args":{"messageId":"m1","prompt":"review"}},
+    {"instance":"review.caller","event":"subscribe"},
+    {"instance":"review","event":"ask"},
+    {"instance":"review.caller","query":"result"},
+    {"instance":"review.caller","event":"clarify","args":{"messageId":"m2","value":"checkBaseline"}},
+    {"instance":"review","event":"lost"},
+    {"instance":"review","event":"complete"},
+    {"instance":"review.caller","query":"result"},
+    {"instance":"review.caller","event":"reconcile"},
+    {"instance":"review.caller","query":"result"},
+    {"instance":"review","query":"starts"},
+    {"instance":"stopReview","event":"open"},
+    {"instance":"stopReview.caller","event":"submit","args":{"messageId":"m1","prompt":"review"}},
+    {"instance":"stopReview.caller","event":"subscribe"},
+    {"instance":"stopReview.caller","event":"cancel"},
+    {"instance":"stopReview","event":"complete"},
+    {"instance":"stopReview.caller","query":"result"},
+    {"instance":"stopReview","query":"starts"},
+    {"instance":"answerQuestion","event":"open"},
+    {"instance":"answerQuestion.caller","event":"submit","args":{"messageId":"m1","prompt":"question"}},
+    {"instance":"answerQuestion.caller","query":"result"},
+    {"instance":"answerQuestion","query":"starts"}
+  ]
+}

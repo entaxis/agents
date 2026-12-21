@@ -1,5 +1,7 @@
 # Native sessions
 
+[Peer and harness contracts](peers.md) · [Durable inbox](../runtime/inbox.md)
+
 [Admission](gateway.spec) · [Grants](grants.spec) · [Controller](native.spec) · [Cases](../cases/support.spec)
 
 Use `native::NativeSession` for one agent under a host policy. It composes

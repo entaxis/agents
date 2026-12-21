@@ -1,0 +1,105 @@
+# Peer contracts
+
+`task build` generates both endpoints for Go and Rust from [the SDK](../.spec).
+A contract declares the operations, input records, refusals and guarantees.
+One system offers each port. Its peer requires it. Each [test
+composition](../cases/pair.spec) connects the ports with links and supplies
+identity separately from message content. Both peers run in process.
+
+Use `task mcp`, `task a2a` and `task harness` for the three conversations.
+`task test` also compiles and compares the same steps at O0 and O1 on
+both targets. The fixtures live under `cases/` and stay outside the SDK.
+To use the contracts, declare instances of the endpoint systems in the
+consuming project and bind only their public ports. The trusted owner
+supplies grants and dispatches the remaining events.
+
+## Tool calls
+
+[Requests and Responses](mcp.spec) connect `mcp::Client` to `mcp::Server`.
+Publish a grant for one local operation and bind a separate caller to
+that peer. The endpoint can read one issue or evaluate a named retry
+patch. The matrix reply must name the same patch and content digest.
+The client reconstructs the receipt and verifies all three decisions.
+Only the projected request and response travel over the two links.
+
+The binding fixes the principal, revision, transport, version and one
+allowed call. A publication cannot refer to an imported call.
+A server can revoke after listing. Cancellation fences the outstanding
+request ID, and a delayed response cannot settle the next call. The
+binding uses increasing positive integer IDs. Reconnect with a fresh
+binding after a version or signature mismatch.
+
+In the [eight conversations](../cases/mcp.json), both capabilities run
+under both lifecycles with each of the two declared transport profiles.
+Each conversation cancels one call, rejects its late reply, completes
+another and then attempts a call after revocation.
+
+- [2025-06-18 lifecycle](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle),
+  [tools](https://modelcontextprotocol.io/specification/2025-06-18/server/tools),
+  [cancellation](https://modelcontextprotocol.io/specification/2025-06-18/basic/utilities/cancellation)
+  and [transport shutdown](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports).
+  Four [scenarios](../cases/tools.spec) cover handshake, schema change,
+  tool error and disconnect. Four conversations exercise the initialized notification.
+- [2026-07-28 versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
+  and [structured results](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
+  Two scenarios reject an unsupported version and forged evidence.
+  Four conversations exercise discovery.
+
+These are typed protocol actions. A transport must still authenticate the
+peer, check metadata and derive the signature match from the actual
+schemas. The current profiles omit multi-page discovery, additional
+input, extensions, prompts, resources and sampling.
+
+## Delegation
+
+[Delegation and Observations](a2a.spec) connect `a2a::Client` to
+`a2a::Server`. A review names a patch, revision and digest. A grant
+fixes the authenticated tenant, caller, reviewer and depth limit. The
+host allocates a fresh task and context pair for the binding. A card
+advertises only the supported review skill. Required extensions, push
+delivery and unknown security requirements fail admission.
+
+One message can ask a question or start a review. A duplicate with the
+same content returns the recorded outcome. Reusing the ID for a different
+request fails. A blocked reviewer can request one clarification. A task
+can complete with a request for changes. The receiving peer verifies
+the issuer, task, context, target and digest. Authentication belongs to
+the transport. A digest alone establishes no authority.
+
+Losing the initial send leaves its outcome uncertain. Once a task is
+known, read that task to reconcile a lost stream or cancellation.
+Subscription returns a snapshot first and closes on a terminal result.
+An authentication request never accepts a credential in a message.
+
+The [six scenarios](../cases/reviews.spec) and [three paired
+conversations](../cases/a2a.json) exercise [A2A 1.0](https://a2a-protocol.org/v1.0.0/specification/)
+sections 3.1.1, 3.1.3, 3.1.5–6, 3.3.1, 3.3.4, 3.4.1 and 4.1.
+The profile covers one task per binding. Task listing, push callbacks,
+extended cards, attachments and subsequent authentication are outside
+this profile.
+
+## Supervised sessions
+
+[SessionControl and Observations](harness.spec) describe a long-lived
+binding. The [consumer](../cases/runner.spec) uses the same operations
+for the recorded native, Codex and Claude Code profiles. It submits a
+retry review, repeats a proposal, loses the connection, reattaches at
+the last cursor and races completion with a stop. A single checker
+receipt is required. Only the supervisor can deliver it.
+
+A supervisor must establish the binding revision, effective isolation,
+tool restrictions, model policy, budget, cancellation and reconnection
+controls before releasing a prompt. Usage must be monotone. Missing
+controls, a changed lease or a forged check fail closed. See the
+[four additional scenarios](../cases/harnesses.spec).
+
+## Transport boundary
+
+The generated systems do not open sockets or launch vendor processes.
+These cases exercise the typed actions above. They do not prove wire
+interoperability or enforcement by a vendor. The remaining
+[interoperability gates](../design/protocols.md#interoperability-gates)
+need Spec's strict typed wire decoding, schema projection, versioned
+transport bindings and Host's duplex streams and confinement. No
+protocol implementation package is linked. The supervised mode returns
+`unavailable` until the owner can prove those controls.

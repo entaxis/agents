@@ -2,6 +2,10 @@
 
 [Product map](README.md) · [Teams](teams.md) · [Tool catalog](tools.md)
 
+The [generated SDK endpoints](../sdk/peers.md) exchange typed calls,
+responses, review tasks and artifacts in process. Run `task mcp` and
+`task a2a`. The wire bindings and live peers below remain open.
+
 Choose A2A to **delegate an outcome** to a peer that may ask questions
 or produce artifacts over time. Choose MCP to **invoke an operation**
 with a known schema. One coding task can use both.
@@ -122,4 +126,4 @@ separate exports for tool and skill, caller isolation, revocation after
 listing, submission deduplication, context, evidence and cancellation.
 The host supplies the authenticated caller and allocates task IDs. A
 repeated submission resolves to its stored receipt before any new work.
-The transport gates above remain to be implemented.
+The transport gates above still require independent wire tests.

@@ -66,6 +66,10 @@ name and revision. Client code needs no vendor switch.
 
 ### Harness contract
 
+The [session contract](../sdk/harness.spec) and [recorded consumer](../cases/runner.spec)
+exercise admission, reconnect, scoped checks, bounded usage and cancellation.
+Run `task harness`. Process launches still require Host enforcement.
+
 Keep Spec's [`Harness<Out>`](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/spec/contracts/agentic/agentic.spec#L18-L74)
 for a bounded call with typed output and refusal reasons. The
 [existing Claude binding](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/spec/vendors/claude.spec#L60-L71)
