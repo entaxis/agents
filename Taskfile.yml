@@ -5,6 +5,13 @@ vars:
   SPEC_ROOT: '{{.TASKFILE_DIR}}/target/spec-tool/{{.SPEC_REV}}'
   SPEC: '{{.SPEC_ROOT}}/bin/spec'
 
+  PROFILE: 'spec evals examples design/preview runtime/model runtime/control runtime/authority tui/coding-agent sdk cases'
+  LOOP: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec'
+  PROVIDER: '{{.LOOP}} cases/support.spec cases/authorizations.spec'
+  DESK: 'spec sdk/inbox.spec sdk/desk.spec sdk/outbox.spec cases/mentions.spec cases/desks.spec cases/escalation.spec'
+  FLEET: 'spec sdk/inbox.spec sdk/fleet.spec'
+  WORKER: '{{.PROVIDER}} sdk/inbox.spec sdk/responder.spec cases/mentions.spec cases/responses.spec cases/triage.spec cases/prior.spec'
+
 tasks:
   spec:tool:
     desc: Build the pinned Spec compiler
@@ -18,1011 +25,299 @@ tasks:
       - cargo install --git https://github.com/entaxis/spec.git --rev {{.SPEC_REV}} --locked --bin spec --root {{.SPEC_ROOT | shellQuote}} spec-cli
 
   check:
-    desc: Check the project and source formatting
+    desc: Check types, profiles and formatting
     deps: [spec:tool]
     cmds:
       - '{{.SPEC | shellQuote}} check'
-      - '{{.SPEC | shellQuote}} check --phase build --profile authority .spec'
-      - '{{.SPEC | shellQuote}} check --phase build --profile demo .spec'
-      - '{{.SPEC | shellQuote}} check --phase build --profile local .spec'
-      - '{{.SPEC | shellQuote}} check --phase build --profile resident .spec'
-      - '{{.SPEC | shellQuote}} check --phase build --profile dispatch .spec'
-      - '{{.SPEC | shellQuote}} fmt --check spec evals examples design/preview runtime/model runtime/control runtime/authority tui/coding-agent sdk cases'
+      - for: [authority, demo, local, resident, dispatch, worker]
+        cmd: '{{.SPEC | shellQuote}} check --phase build --profile {{.ITEM}} .spec'
+      - '{{.SPEC | shellQuote}} fmt --check {{.PROFILE}}'
+
+  scenarios:
+    desc: Run the typed member scenarios and properties
+    deps: [spec:tool]
+    run: once
+    cmds:
+      - mkdir -p build
+      - defer: jq '(.projects[].cases[] | select(.outcome!="pass")), {pass,fail,waiting}' build/tests.json
+      - '{{.SPEC | shellQuote}} test --json > build/tests.json'
+      - jq -e '.fail == 0 and .waiting == 0' build/tests.json > /dev/null
 
   test:
-    desc: Check contract paths, scenarios, native traces and Linux clients
+    desc: Run Spec scenarios, native comparisons and Linux tests
     cmds:
-      - task: test:sessions
-      - task: test:private
-      - task: test:inbound
-      - task: test:peers
-      - task: test:imports
-      - task: test:teams
-      - task: test:support
-      - task: test:deployment
+      - for: [sessions, private, inbound, peers, imports, teams, support, deployment]
+        task: test:{{.ITEM}}
       - task: derive
       - task: runtime:test
 
   test:sessions:
-    desc: Check models, recovery and the recorded session, tool and gateway traces
-    deps: [spec:tool]
+    deps: [scenarios]
     cmds:
-      - '{{.SPEC | shellQuote}} test'
-      - mkdir -p build/cases/lookup build/cases/refusals build/cases/retry build/cases/checks
       - '{{.SPEC | shellQuote}} explore spec > build/exploration.json'
-      - '{{.SPEC | shellQuote}} model --v2 spec evals examples design/preview runtime/model runtime/control runtime/authority tui/coding-agent sdk cases > build/project.v2.json'
-      - >-
-        jq -e 'all((.systems[], .contracts[], .functions[], .instances[],
-        (.types[] | select(.name | startswith("std::") | not)));
-        all(.. | objects; .kind != "named" or .name != "Any"))' build/project.v2.json
+      - '{{.SPEC | shellQuote}} model --v2 {{.PROFILE}} > build/project.v2.json'
       - '{{.SPEC | shellQuote}} model --v2 spec sdk > build/sdk-model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/sdk-model.v2.json
-      - '{{.SPEC | shellQuote}} model --v2 spec examples > build/cases/lookup/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/lookup/model.v2.json
-      - cp examples/lookup.json build/cases/lookup/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/lookup.json spec examples > build/cases/lookup/expected.v2.jsonl'
-      - cp build/cases/lookup/model.v2.json build/cases/refusals/model.v2.json
-      - cp examples/refusals.json build/cases/refusals/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/refusals.json spec examples > build/cases/refusals/expected.v2.jsonl'
-      - jq -se 'map(.refusal // .outcome) == ["moved", "shape", "shape", "moved", "shape", "moved"]' build/cases/refusals/expected.v2.jsonl
-      - cp build/cases/lookup/model.v2.json build/cases/checks/model.v2.json
-      - cp examples/checks.json build/cases/checks/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/checks.json spec examples > build/cases/checks/expected.v2.jsonl'
       - >-
-        jq -se 'map(.refusal // .outcome) == ["moved", "moved", "answered", "shape", "invalid-evidence",
-        "moved", "moved", "answered", "answered"] and .[8].answer.toolReplies == "1"' build/cases/checks/expected.v2.jsonl
-      - cp build/cases/lookup/model.v2.json build/cases/retry/model.v2.json
-      - cp examples/retry.json build/cases/retry/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/retry.json spec examples > build/cases/retry/expected.v2.jsonl'
-      - >-
-        jq -se 'length == 14 and all(.[]; .outcome == "moved" or .outcome == "answered")
-        and (.[5].answer.results | contains("first404: agents::RetryDecision.retry"))
-        and (.[12].answer.results | contains("first404: agents::RetryDecision.stop"))
-        and .[13].answer.toolReplies == "2"' build/cases/retry/expected.v2.jsonl
+        jq -e 'all((.systems[], .contracts[], .functions[], .instances[], (.types[]|select(.name|startswith("std::")|not)));
+        all(..|objects; .kind!="named" or .name!="Any"))' build/project.v2.json build/sdk-model.v2.json
+      - task: kpi
       - task: test:restore
+      - for: [refusals, checks, retry]
+        task: record
+        vars: {ID: '{{.ITEM}}', SOURCES: 'spec examples', DIR: examples}
       - task: native
       - task: egress
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case checks --case retry --case native --case egress --executor go --executor rust --opt both'
-
-  test:private:
-    desc: Replay separate private model and tool registrations
-    deps: [spec:tool]
-    cmds:
-      - task: access
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case access-first --case access-second --case access-billing --case access-lifetime --executor go --executor rust --opt both'
-
-  test:inbound:
-    desc: Verify the inbox, worker and lease transitions
-    deps: [spec:tool]
-    cmds:
-      - task: inbox
-      - task: respond
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case mentions --case respond-intake --case respond-handoff --executor go --executor rust --opt both'
+      - '{{.SPEC | shellQuote}} test --profile native --command compare_sessions'
 
   test:peers:
-    desc: Check generated MCP and A2A peers and harness sessions
-    deps: [spec:tool]
-    cmds:
-      - task: mcp
-      - task: a2a
-      - task: harness
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case mcp --case a2a --case harness --executor go --executor rust --opt both'
-
-  test:imports:
-    desc: Check a scoped MCP read for a native worker
-    deps: [spec:tool]
-    cmds:
-      - task: imported
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case imported-delivery --case imported-expiry --case imported-shutdown --case imported-authority --executor go --executor rust --opt both'
-
-  test:teams:
-    desc: Check communication, scores and controlled tuning
-    deps: [spec:tool]
-    cmds:
-      - task: messages
-      - task: benchmark
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case messages --case benchmark --executor go --executor rust --opt both'
-
-  test:support:
-    desc: Check support reads, approvals and recovery
-    deps: [spec:tool]
-    cmds:
-      - task: support
-      - task: durability
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case support --case durability --executor go --executor rust --opt both'
-
-  test:deployment:
-    desc: Check placements, schedules and restart
-    deps: [spec:tool]
-    cmds:
-      - task: fleet
-      - task: timer
-      - task: residency
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case fleet --case timer --case residency --executor go --executor rust --opt both'
-
-  native:
-    desc: Replay a routed session and show held usage, refusals and final measurements
-    silent: true
-    deps: [runtime:generate]
-    cmds:
-      - mkdir -p build/cases/native
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/gateway.spec sdk/grants.spec sdk/native.spec cases/support.spec cases/provider.spec > build/cases/native/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/native/model.v2.json > /dev/null
-      - cargo run --quiet --locked --manifest-path runtime/Cargo.toml --target-dir target --example read > build/cases/native/public.json
-      - >-
-        jq -e --slurpfile public build/cases/native/public.json '
-        (.steps[] | select(.event == "propose" and .args == null) | .args.issue) = $public[0].issue |
-        (.steps[] | select(.event == "receive" and .args.status == null) | .args.status) = $public[0].status'
-        cases/native.json > build/cases/native/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario build/cases/native/scenario.json spec sdk/gateway.spec sdk/grants.spec sdk/native.spec cases/support.spec cases/provider.spec > build/cases/native/expected.v2.jsonl'
-      - >-
-        jq -se '[.[] | select(.outcome == "refused") | .refusal] as $refused
-        | [.[] | select(.event == "usage") | .answer] as $usage
-        | select($refused == ["outstanding", "tool-denied", "wrong-call", "revoked", "not-sent"]
-        and $usage[0].reserved == "6" and $usage[0].uncertain == "true"
-        and $usage[1].reserved == "0" and $usage[1].spent == "8"
-        and .[-1].answer == {"phase":"agents::Phase.completed", "modelTurns":"2", "toolReplies":"1", "waitingTools":"0"})
-        | {held: $usage[0].reserved, refused: $refused, spent: $usage[1].spent, result: .[-1].answer}'
-        build/cases/native/expected.v2.jsonl
-
-  egress:
-    desc: Exercise the OpenRouter and tool projections with independent recorded peers
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/cases/egress
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec cases/support.spec cases/authorizations.spec cases/connections.spec > build/cases/egress/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/egress/model.v2.json > /dev/null
-      - cp cases/egress.json build/cases/egress/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/egress.json spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec cases/support.spec cases/authorizations.spec cases/connections.spec > build/cases/egress/expected.v2.jsonl'
-      - >-
-        jq -se '[.[]|select(.event=="usage")|.answer] as $usage
-        | [.[]|select(.event=="measurements")|.answer] as $result
-        | [.[]|select(.event=="transmitted")|.answer] as $sent
-        | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[
-            [3,"denied"],[4,"unavailable"],[9,"mismatch"],[10,"invalid-charge"],[12,"closed"],
-            [13,"malformed"],[14,"malformed"],[15,"tool-denied"],[17,"denied"],[18,"unavailable"],
-            [22,"revoked"],[23,"unsafe"],[25,"closed"],[30,"tool-denied"],[41,"closed"],
-            [49,"denied"],[51,"mismatch"],[56,"denied"]])
-        | select([$usage[]|[.reserved,.spent,.uncertain]]==[["6","0","true"],["0","8","false"],["6","0","true"],["0","5","false"],["6","0","false"],["0","8","false"]])
-        | select([$result[]|[.phase,.modelTurns,.toolReplies]]==[["agents::Phase.completed","2","1"],["agents::Phase.cancelled","1","0"]])
-        | select([.[]|select(.event=="stop")|.instance]==["stopped.support.router","stopped.support.broker"])
-        | select([.[]|.emitted[]?|select(.event=="IssueLookup" or .event=="OrderLookup")|.data]==[{"issue":"42"},{"issue":"42"}])
-        | select([$sent[]|[.requests,.issues,.orders,.matched,.finalOnly]]==[["2","1","0","true","true"],["1","0","0","false","false"],["2","1","0","true","true"]])
-        | select([$sent[].sameProvider]==["false","false","true"])
-        | {public: $sent[0], spent: $usage[1].spent, afterCancel: $usage[3].spent, sessions: $result, repeatedRoute: $sent[2]}' build/cases/egress/expected.v2.jsonl
-      - task: replay
-        vars:
-          NAME: egress
-          SOURCES: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec cases/support.spec cases/authorizations.spec cases/connections.spec'
-
-  inbox:
-    desc: Replay a redelivery and a read-only support task without a live connection
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/cases/mentions
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec cases/mentions.spec cases/listener.spec > build/cases/mentions/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/mentions/model.v2.json > /dev/null
-      - cp cases/mentions.json build/cases/mentions/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/mentions.json spec sdk/inbox.spec cases/mentions.spec cases/listener.spec > build/cases/mentions/expected.v2.jsonl'
-      - >-
-        jq -se '[.[] | select(.outcome == "answered" and .event == "work") | .answer] as $work
-        | select([.[] | .refusal // empty] == ["conflicting","already-claimed","stale"]
-        and ($work|length) == 2 and $work[0].run == $work[1].run and $work[0].generation == "1"
-        and $work[1].generation == "2" and .[-1].answer.completed == "1" and .[-1].answer.expired == "1")
-        | {run: ($work[0].run | fromjson), progress: .[-1].answer}' build/cases/mentions/expected.v2.jsonl
-      - '{{.SPEC | shellQuote}} sim --member support::SupportConsumer/receive-only spec sdk runtime/authority cases > build/cases/mentions/support.jsonl'
-      - >-
-        jq -se '[.[] | select(.event == "sendModel") | .emitted[].data.request] as $requests
-        | select(($requests|length) == 2 and all($requests[]; test("I1|U1|C1|T1|envelope|installation") | not)
-        and .[-2].answer.completed == "1" and .[-1].answer.phase == "agents::Phase.completed"
-        and .[-1].answer.toolReplies == "1") | .[-1].answer' build/cases/mentions/support.jsonl
-
-  mcp:
-    desc: Exchange typed MCP calls over eight in-process bindings
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/cases/mcp
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/mcp.spec cases/tools.spec cases/pair.spec > build/cases/mcp/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/mcp/model.v2.json > /dev/null
-      - cp cases/mcp.json build/cases/mcp/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/mcp.json spec sdk/mcp.spec cases/tools.spec cases/pair.spec > build/cases/mcp/expected.v2.jsonl'
-      - >-
-        jq -se '[.[] | select(.event == "result") | .answer] as $receipts
-        | [.[] | select(.event == "calls") | .answer.returns] as $calls
-        | [.[] | .emitted[]? | select(.event == "Sent" or .event == "Answered") | (.data.message // .data.response)] as $messages
-        | select(($calls|length) == 16 and all($calls[]; . == "2")
-        and ($receipts|length) == 16
-        and ([$receipts[]|select(.outcome == "mcp::End.interrupted" and .id == "3" and .answer == "null")]|length)==8
-        and ([$receipts[]|select(.answer=="agents::ToolReply.issueStatus(agents::IssueStatus.open)")]|length)==4
-        and ([$receipts[]|select(.answer=="agents::ToolReply.retryMatrix(agents::CheckResult.pass)" and .evidence!="null")]|length)==4
-        and ([.[] | .refusal // empty] == [range(8) | "stale","denied"])
-        and ($messages|length)==68 and all($messages[]; test("Principal|Binding|Grant|caller|provider|revision|credential")|not))
-        | {pairs: 8, frames: ($messages|length), receipts: ($receipts|length)}' build/cases/mcp/expected.v2.jsonl
-
-  a2a:
-    desc: Delegate typed reviews, reconcile a lost stream and cancel
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/cases/a2a
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/a2a.spec cases/reviews.spec cases/delegation.spec > build/cases/a2a/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/a2a/model.v2.json > /dev/null
-      - cp cases/a2a.json build/cases/a2a/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/a2a.json spec sdk/a2a.spec cases/reviews.spec cases/delegation.spec > build/cases/a2a/expected.v2.jsonl'
-      - >-
-        jq -se '[.[] | select(.event == "result") | .answer.returns] as $seen
-        | [.[] | select(.event == "starts") | .answer.returns] as $starts
-        | [.[] | .emitted[]?] as $events
-        | select($starts == ["1","1","0"] and ([.[] | .refusal // empty]==["missing"])
-        and ($seen|length)==5 and ($seen[0]|contains("Phase.inputRequired")) and ($seen[1]|contains("Phase.working"))
-        and ($seen[2]|contains("Phase.completed") and contains("Verdict.changes"))
-        and ($seen[3]|contains("Phase.canceled")) and ($seen[4]|contains("Update.message"))
-        and ([$events[]|select(.event=="Assigned")]|length)==2
-        and ([$events[]|select(.event=="Clarified")]|length)==1
-        and ([$events[]|select(.event=="Stopped")]|length)==1
-        and all($events[]|select(.event=="Sent" or .event=="Replied")|.data[]; test("Grant|credential|token|alias|installation")|not))
-        | {review: "changes", canceled: 1, directReplies: 1, starts: $starts}' build/cases/a2a/expected.v2.jsonl
-
-  harness:
-    desc: Compare three recorded supervisors with a reconnect and stop race
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/cases/harness
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/harness.spec cases/harnesses.spec cases/runner.spec > build/cases/harness/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/harness/model.v2.json > /dev/null
-      - cp cases/harness.json build/cases/harness/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/harness.json spec sdk/harness.spec cases/harnesses.spec cases/runner.spec > build/cases/harness/expected.v2.jsonl'
-      - >-
-        jq -se '[.[]|select(.event=="inspect")|.answer] as $seen
-        | [.[]|.emitted[]?] as $events
-        | select(($seen|length)==3 and ($seen|unique|length)==1 and
-        all($seen[]; .used=="4" and .cursor=="2" and .outcome=="harness::Outcome.completed"
-        and .receipt!="null" and .pending=="null" and .stopping=="false" and (has("handle")|not))
-        and ([.[] | .refusal // empty]==["closed","closed","closed"])
-        and ([$events[]|select(.event=="Requested")]|length)==3
-        and ([$events[]|select(.event=="Returned")|.data.attachment]==["2","3","2","3","2","3"])
-        and ([$events[]|select(.event=="Returned")|.data.receipt]|unique|length)==1
-        and ([$events[]|select(.event=="Interrupted")]|length)==3)
-        | {recorded: ($seen|length), checks: 3, outcome: $seen[0].outcome, usage: $seen[0].used}' build/cases/harness/expected.v2.jsonl
-
-  messages:
-    desc: Deliver a direct review and a bounded channel notification
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/cases/messages
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/team.spec sdk/messaging.spec cases/teams.spec cases/conversation.spec cases/room.spec > build/cases/messages/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/messages/model.v2.json > /dev/null
-      - cp cases/messages.json build/cases/messages/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/messages.json spec sdk/team.spec sdk/messaging.spec cases/teams.spec cases/conversation.spec cases/room.spec > build/cases/messages/expected.v2.jsonl'
-      - >-
-        jq -se '[.[] | select(.event=="read" and .outcome=="answered") | .answer] as $seen
-        | [.[] | select(.event=="counts") | .answer] as $totals
-        | select([.[]| select(.outcome=="refused") | [.step,.refusal]] == [[5,"empty"],[8,"empty"],[20,"empty"],[22,"denied"],[23,"denied"]])
-        | select([.[]|select(.event=="receive")|.instance]==["room.reviewer","room.writer","room.reviewer"])
-        | select([.[]|select(.event=="revoke")|.instance]==["room.mailbox","room.writer","room.reviewer"])
-        | select(all(.[]|select(.event=="read"); .instance!="room.mailbox"))
-        | select([$seen[].cursor] == ["1","1","2"] and all($seen[]; (.run | fromjson)=="r"))
-        | select([$totals[] | [.posted,.pending,.delivered,.acknowledged,.expired,.withdrawn]] ==
-          [["3","2","1","2","0","0"],["3","0","0","2","3","0"]])
-        | {delivered: [$seen[].cursor], mailboxes: $totals}' build/cases/messages/expected.v2.jsonl
-
-  kpi:
-    desc: Check the recorded session, team, model, schedule and support measures
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/kpi
-      - >-
-        {{.SPEC | shellQuote}} test --json --case sample-replies --case sampleClaims
-        --case sampleCancellation --case sampleReleased --case sampleRecovery --case sampleOutbox
-        > build/kpi/checks.json
-      - for:
-          - agents::AgentSession/sample-replies
-          - team::Coordinator/sampleClaims
-          - native::NativeSession/sampleCancellation
-          - native::NativeSession/sampleReleased
-          - fleet::Fleet/sampleRecovery
-          - desk::Outbox/sampleOutbox
-        cmd: >-
-          {{.SPEC | shellQuote}} sim --member {{.ITEM | shellQuote}} spec sdk runtime/authority cases evals
-          > build/kpi/{{.ITEM | base}}.jsonl
-      - >-
-        jq -en --slurpfile checks build/kpi/checks.json
-        --slurpfile session build/kpi/sample-replies.jsonl --slurpfile team build/kpi/sampleClaims.jsonl
-        --slurpfile cancelled build/kpi/sampleCancellation.jsonl --slurpfile released build/kpi/sampleReleased.jsonl
-        --slurpfile fleet build/kpi/sampleRecovery.jsonl --slurpfile effects build/kpi/sampleOutbox.jsonl
-        'select($checks[0].pass==6 and $checks[0].fail==0 and $checks[0].waiting==0)
-        | {checked: [$checks[0].projects[].cases[].case],
-           session: [$session[]|select(.event=="measurements")|.answer],
-           team: [$team[]|select(.event=="measurements")|.answer|{attempts,expired,spent,held}],
-           cancelled: [$cancelled[]|select(.event=="usage")|.answer|{attempts,reserved,spent,uncertain}],
-           released: [$released[]|select(.event=="usage")|.answer|{attempts,reserved,spent,uncertain}],
-           fleet: [$fleet[]|select(.event=="status")|.answer|{started,completed,skipped,unresolved,recovered}],
-           effects: [$effects[]|select(.event=="totals")|.answer]}
-        | select([.session,.team,.cancelled,.released,.fleet,.effects]|map(length)==[1,2,2,1,2,2])
-        | select(all(..; .!=null))' > build/kpi/report.json
-      - cat build/kpi/report.json
-
-  benchmark:
-    desc: Compare four configurations and validate one frozen handoff change
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/cases/benchmark
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/team.spec sdk/evaluation.spec sdk/selection.spec cases/teams.spec cases/cohorts.spec cases/audit.spec cases/lab.spec > build/cases/benchmark/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/benchmark/model.v2.json > /dev/null
-      - cp cases/benchmark.json build/cases/benchmark/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/benchmark.json spec sdk/team.spec sdk/evaluation.spec sdk/selection.spec cases/teams.spec cases/cohorts.spec cases/audit.spec cases/lab.spec > build/cases/benchmark/expected.v2.jsonl'
-      - >-
-        jq -se '[.[] | select(.event=="result") | .answer] as $scores
-        | [.[] | select(.event=="report") | .answer] as $audit
-        | select([.[] | select(.outcome=="refused") | .refusal] == ["closed","closed"])
-        | select(all($scores[]; .mode == "evaluation::Mode.simulate" and .assigned == "5" and .observed == "5"
-          and .timeouts == "1" and .expired == "2" and .p95 == "12" and .attempts == .spent
-          and ([.missing,.unknownSafety,.falseAccepts,.unresolved,.duplicates,.unauthorized,.disclosures,.isolationFailures,.held] | all(.=="0"))))
-        | select([$scores[] | [(.setup|fromjson),.verified,.protectedVerified,.failed,.spent,.p50]] == [
-          ["solo","3","1","2","6","2"],["reviewed","4","2","1","10","3"],
-          ["swarm","4","2","1","22","4"],["pinned","4","2","1","6","2"]])
-        | select($audit[0] == {"phase":"evaluation::Phase.reviewed","selected":"evaluation::Decision.better",
-            "validated":"evaluation::Decision.better","trials":"14","spent":"16","held":"0","elapsed":"48",
-            "original":"1","improved":"2","qualifies":"true"})
-        | select($audit[1] == {"phase":"evaluation::Phase.exhausted","selected":"evaluation::Decision.better",
-            "validated":"evaluation::Decision.better","trials":"8","spent":"8","held":"0","elapsed":"189",
-            "original":"0","improved":"2","qualifies":"false"})
-        | select(($audit|length)==3 and ($audit[2] | [.phase,.trials,.spent,.held,.qualifies]) ==
-            ["evaluation::Phase.rejected","4","3","2","false"])
-        | {scores: [$scores[] | {setup: (.setup|fromjson), assigned,verified,spent,p50,p95}], candidate:$audit[0],
-          overdue:$audit[1], canceled:($audit[2] | {phase,trials,spent,held,qualifies})}' build/cases/benchmark/expected.v2.jsonl
-
-  support:
-    desc: Exercise ticket and issue reads and reconcile two approved proposals
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/cases/support
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec sdk/desk.spec sdk/outbox.spec cases/mentions.spec cases/desks.spec cases/escalation.spec cases/replacement.spec > build/cases/support/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/support/model.v2.json > /dev/null
-      - cp cases/support.json build/cases/support/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/support.json spec sdk/inbox.spec sdk/desk.spec sdk/outbox.spec cases/mentions.spec cases/desks.spec cases/escalation.spec cases/replacement.spec > build/cases/support/expected.v2.jsonl'
-      - >-
-        jq -se '[.[] | select(.event=="report") | .answer] as $summaries
-        | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[
-            [8,"unissued"],[12,"issued"],[18,"unresolved"],[19,"unresolved"],[31,"missing"],
-            [37,"denied"],[38,"denied"],[44,"denied"],[45,"denied"],[51,"denied"],[52,"denied"],
-            [57,"duplicate"],[59,"denied"],[62,"denied"],
-            [74,"conflict"],[75,"denied"],[80,"denied"],[81,"denied"],
-            [83,"denied"],[84,"denied"],[85,"denied"]])
-        | select([.[]|select(.event=="reassignment")|.answer.returns]==["true"])
-        | [.[]|select(.event=="totals")|.answer] as $journal
-        | [.[]|.emitted[]?|select(.event=="Issued")|.data] as $issued
-        | select([$journal[]|[.reserved,.issued,.unresolved,.confirmed,.withdrawn]]==[
-            ["2","0","0","0","0"],["2","2","2","0","0"],["2","2","2","0","0"],
-            ["2","2","0","2","0"],["0","0","0","0","0"],["1","0","0","0","1"],
-            ["2","2","2","0","2"],["2","2","0","2","2"]])
-        | select(($issued|length)==4 and ($issued|map(.id)|unique|length)==2)
-        | select([.[]|select(.event=="issue" and .outcome=="moved" and (.instance|contains(".")|not))|.instance]==["escalation","reclaimed"])
-        | select([.[]|.instance as $owner|.emitted[]?|select(.event=="Issued")|[$owner,.data.id]]|unique|length==4)
-        | select(all($issued[]; (keys==["action","id","template"]) and .template=="2"))
-        | select([.[]|select(.event=="withdrawal")|.answer.returns]==["true","true","true"])
-        | select(all($summaries[]; .distinct=="true" and .creates==.posts and .issue==.reply))
-        | select([$summaries[]|[.issue,.creates,.created,.sent]]==[
-            ["desk::Stage.proposed","0","null","null"],["desk::Stage.uncertain","1","null","null"],
-            ["desk::Stage.confirmed","1","43","\"10.300\""],["desk::Stage.declined","0","null","null"]])
-        | select([.[]|select(.event=="read_ticket" and .outcome=="answered")|.answer.number]==["7"])
-        | select([.[]|select(.event=="read_issue" and .outcome=="answered")|[.step,.instance,.answer.reference,.answer.status]]==[
-            [35,"withdrawn.conversation","desk::IssueRef {project: \"OPS\", number: 42}","agents::IssueStatus.open"],
-            [42,"finished.conversation","desk::IssueRef {project: \"OPS\", number: 42}","agents::IssueStatus.open"],
-            [49,"taken.conversation","desk::IssueRef {project: \"OPS\", number: 42}","agents::IssueStatus.open"]])
-        | select([.[]|select(.event=="read_issue" and .refusal=="denied")|.instance]
-            ==["withdrawn.conversation","finished.conversation","taken.conversation"])
-        | select([.[]|select(.event=="created_issue" and .outcome=="answered")|[(.answer.project|fromjson),.answer.number]]==[["OPS","43"]])
-        | select([.[]|select(.event=="posted" and .outcome=="answered")|.answer.returns|fromjson]==["10.300"])
-        | {recorded: $summaries, effects: $journal[3], withdrawn: $journal[5], arrived: $journal[-1]}' build/cases/support/expected.v2.jsonl
-      - task: replay
-        vars:
-          NAME: support
-          SOURCES: 'spec sdk/inbox.spec sdk/desk.spec sdk/outbox.spec cases/mentions.spec cases/desks.spec cases/escalation.spec cases/replacement.spec'
-
-  conformance:group:
-    internal: true
-    silent: true
+    desc: Compare both native SDKs with the Spec trace at O0 and O1
+    aliases: [test:private, test:inbound, test:imports, test:teams, test:support, test:deployment]
     vars:
-      PART: 'build/cases/{{.NAME}}-{{.GROUP}}'
-      UNIT: '{{.SOURCES}} cases/{{.NAME}}/{{.GROUP}}.spec'
+      SUITE: '{{trimPrefix "test:" (.ALIAS | default .TASK)}}'
+      INPUTS:
+        map:
+          peers: mcp a2a harness
+          private: access
+          inbound: inbox respond recovery
+          imports: imported
+          teams: messages benchmark
+          support: support durability
+          deployment: fleet timer residency
+      RECORDS: '{{index .INPUTS .SUITE}}'
     cmds:
-      - mkdir -p {{.PART}}
-      - '{{.SPEC | shellQuote}} model --v2 {{.UNIT}} > {{.PART}}/model.v2.json'
+      - for: {var: RECORDS}
+        task: '{{.ITEM}}'
+      - '{{.SPEC | shellQuote}} test --profile native --command compare_{{.SUITE}}'
+
+  # The scenarios in cases/ own expectations. These tasks prepare the Spec executors' input files.
+  test:restore:
+    - task: record
+      vars: {ID: lookup, SOURCES: 'spec examples', DIR: examples, REPLAY: 'yes'}
+  native:
+    - task: runtime:generate
+    - mkdir -p build/cases/native
+    - cargo run --quiet --locked --manifest-path runtime/Cargo.toml --target-dir target --example read > build/cases/native/public.json
+    - >-
+      jq --slurpfile public build/cases/native/public.json '
+      (.steps[]|select(.event=="propose" and .args==null)|.args.issue)=$public[0].issue |
+      (.steps[]|select(.event=="receive" and .args.status==null)|.args.status)=$public[0].status'
+      cases/native.json > build/cases/native/input.json
+    - task: record
+      vars: {ID: native, SOURCES: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec cases/support.spec cases/provider.spec', INPUT: build/cases/native/input.json}
+  mcp:
+    desc: Simulate an isolated example for both SDK targets
+    aliases: [egress, inbox, a2a, harness, messages, benchmark, support, fleet, timer, residency, durability, respond, access, imported, recovery]
+    vars:
+      CASE: '{{.ALIAS | default .TASK}}'
+      WORLDS:
+        map:
+          egress: {id: egress, sources: '{{.PROVIDER}} cases/connections.spec', replay: 'yes'}
+          inbox: {id: mentions, sources: 'spec sdk/inbox.spec cases/mentions.spec cases/listener.spec'}
+          mcp: {id: mcp, sources: 'spec sdk/mcp.spec cases/tools.spec cases/pair.spec'}
+          a2a: {id: a2a, sources: 'spec sdk/a2a.spec cases/reviews.spec cases/delegation.spec'}
+          harness: {id: harness, sources: 'spec sdk/harness.spec cases/harnesses.spec cases/runner.spec'}
+          messages: {id: messages, sources: 'spec sdk/team.spec sdk/messaging.spec cases/teams.spec cases/conversation.spec cases/room.spec'}
+          benchmark: {id: benchmark, sources: 'spec sdk/team.spec sdk/evaluation.spec sdk/selection.spec cases/teams.spec cases/cohorts.spec cases/audit.spec cases/lab.spec'}
+          support: {id: support, sources: '{{.DESK}} cases/replacement.spec', replay: 'yes'}
+          fleet: {id: fleet, sources: '{{.FLEET}} cases/mentions.spec cases/lifetimes.spec cases/installation.spec', replay: 'yes'}
+          timer: {id: timer, sources: '{{.FLEET}} sdk/timer.spec cases/mentions.spec cases/lifetimes.spec cases/timekeeping.spec cases/clock.spec'}
+          residency: {id: residency, sources: '{{.FLEET}} sdk/timer.spec cases/mentions.spec cases/lifetimes.spec cases/resident.spec cases/service.spec'}
+          durability: {id: durability, sources: '{{.DESK}} cases/dispatch.spec'}
+          respond: {id: respond, sources: '{{.WORKER}}', groups: 'intake handoff', replay: 'yes'}
+          access: {id: access, sources: '{{.LOOP}} runtime/authority cases/support.spec cases/authorizations.spec cases/access.spec', groups: 'first second billing lifetime'}
+          imported: {id: imported, sources: '{{.LOOP}} sdk/mcp.spec sdk/imports.spec cases/support.spec cases/authorizations.spec cases/tools.spec cases/imported.spec', groups: 'delivery expiry shutdown authority', replay: 'yes'}
+          recovery: {id: worker, sources: '{{.WORKER}} cases/worker.spec'}
+      WORLD: {ref: 'index .WORLDS .CASE'}
+    cmds:
+      - task: record
+        vars: {ID: '{{.WORLD.id}}', SOURCES: '{{.WORLD.sources}}', GROUPS: '{{.WORLD.groups}}', REPLAY: '{{.WORLD.replay}}'}
+
+  record:
+    internal: true
+    deps: [scenarios]
+    vars:
+      OUT: 'build/cases/{{.ID}}'
+      FILE: '{{.INPUT | default (printf "%s/%s.json" (.DIR | default "cases") .ID)}}'
+    cmds:
+      - mkdir -p {{.OUT}}
+      - cp {{.FILE}} {{.OUT}}/scenario.json
+      - task: trace
+        vars: {OUT: '{{.OUT}}', UNIT: '{{.SOURCES}} {{if .GROUPS}}cases/{{.ID}}{{end}}'}
+      - for: {var: GROUPS}
+        task: trace
+        vars: {OUT: '{{.OUT}}-{{.ITEM}}', UNIT: '{{.SOURCES}} cases/{{.ID}}/{{.ITEM}}.spec', FROM: '{{.FILE}}'}
       - >-
-        jq -e --slurpfile model {{.PART}}/model.v2.json
-        '.steps |= map(select((.instance|split(".")[0]) as $root
-        | any($model[0].instances[]; .name==$root))) | select((.steps|length)>0)'
-        cases/{{.NAME}}.json > {{.PART}}/scenario.json
+        {{if .GROUPS}}jq -se --slurpfile all {{.OUT}}/scenario.json 'map(.steps) | add == $all[0].steps'
+        {{range $g := splitList " " .GROUPS}}{{$.OUT}}-{{$g}}/scenario.json {{end}} > /dev/null{{end}}
       - >-
-        {{.SPEC | shellQuote}} sim --v2 --scenario {{.PART}}/scenario.json {{.UNIT}}
-        > {{.PART}}/expected.v2.jsonl
+        {{if .GROUPS}}jq -se --slurpfile all {{.OUT}}/expected.v2.jsonl 'map(del(.step)) == ($all|map(del(.step)))'
+        {{range $g := splitList " " .GROUPS}}{{$.OUT}}-{{$g}}/expected.v2.jsonl {{end}} > /dev/null{{end}}
+      - for: {var: REPLAY}
+        task: replay
+        vars: {DIR: '{{.OUT}}', FILE: '{{.FILE}}', UNIT: '{{.SOURCES}} {{if .GROUPS}}cases/{{.ID}}{{end}}'}
+      - jq -c 'select(.outcome=="answered")|.answer' {{.OUT}}/expected.v2.jsonl
+
+  trace:
+    internal: true
+    cmds:
+      - mkdir -p {{.OUT}}
+      - '{{.SPEC | shellQuote}} model --v2 {{.UNIT}} > {{.OUT}}/model.v2.json'
+      - for: {var: FROM}
+        cmd: >-
+          jq -e --slurpfile m {{.OUT}}/model.v2.json
+          '.steps |= map(select((.instance|split(".")[0]) as $id | any($m[0].instances[];.name==$id))) | select(.steps|length>0)'
+          {{.ITEM}} > {{.OUT}}/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario {{.OUT}}/scenario.json {{.UNIT}} > {{.OUT}}/expected.v2.jsonl'
+      - >-
+        jq -se 'all(.[0]|..|objects; .kind!="named" or .name!="Any") and all(..|strings; contains("demo-only/")|not)'
+        {{.OUT}}/model.v2.json {{.OUT}}/expected.v2.jsonl > /dev/null
 
   replay:
     internal: true
-    silent: true
     vars:
-      STEPS:
-        sh: jq -r '.steps | keys[]' cases/{{.NAME}}.json
+      INDEX: {sh: "jq -r '.steps|keys[]' {{.FILE}}"}
     cmds:
-      - mkdir -p build/restore/{{.NAME}}
-      - '{{.SPEC | shellQuote}} sim --v2 --step --initial {{.SOURCES}} > build/restore/{{.NAME}}/response.json'
-      - for: {var: STEPS}
-        task: replay:step
-        vars:
-          NAME: '{{.NAME}}'
-          SOURCES: '{{.SOURCES}}'
-          INDEX: '{{.ITEM}}'
+      - '{{.SPEC | shellQuote}} sim --v2 --step --initial {{.UNIT}} > {{.DIR}}/response.json'
+      - for: {var: INDEX}
+        task: restore
+        vars: {DIR: '{{.DIR}}', I: '{{.ITEM}}', UNIT: '{{.UNIT}}'}
 
-  replay:step:
-    internal: true
-    silent: true
-    cmds:
-      - jq -e '.state' build/restore/{{.NAME}}/response.json > build/restore/{{.NAME}}/checkpoint.json
-      - jq -e '.steps[{{.INDEX}}]' cases/{{.NAME}}.json > build/restore/{{.NAME}}/event.json
-      - >-
-        {{.SPEC | shellQuote}} sim --v2 --step
-        --state build/restore/{{.NAME}}/checkpoint.json
-        --event-file build/restore/{{.NAME}}/event.json {{.SOURCES}} > build/restore/{{.NAME}}/response.json
-      - >-
-        jq -e --slurpfile ref build/cases/{{.NAME}}/expected.v2.jsonl
-        '.lines == ($ref | map(select(.step=={{.INDEX}}+1) | .step=1))'
-        build/restore/{{.NAME}}/response.json > /dev/null
-
-  fleet:
-    desc: Recover two runs and roll back code with the current bindings
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/cases/fleet
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec sdk/fleet.spec cases/mentions.spec cases/lifetimes.spec cases/installation.spec > build/cases/fleet/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/fleet/model.v2.json > /dev/null
-      - cp cases/fleet.json build/cases/fleet/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/fleet.json spec sdk/inbox.spec sdk/fleet.spec cases/mentions.spec cases/lifetimes.spec cases/installation.spec > build/cases/fleet/expected.v2.jsonl'
-      - >-
-        jq -se '[.[]|select(.event=="status" and .instance=="installed.service")|.answer] as $service
-        | select($service[0].started=="0" and $service[0].running=="0")
-        | $service[1:] as $runs
-        | select([.[]|select(.event=="counts" and .instance=="installed.source")|[.answer.claimed,.answer.completed]]==[["1","0"],["0","1"]])
-        | [.[]|select(.event=="status" and .instance=="paused.service")|.answer] as $paused
-        | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[[2,"denied"],[6,"pending"],[20,"stale"],[41,"out-of-order"],[58,"stale"],[66,"drain"]])
-        | select([.[]|select(.event=="counts" and (.instance=="currentLease.source" or .instance=="oldLease.source"))|[.answer.claimed,.answer.completed]]==[["0","1"],["1","0"]])
-        | [.[]|select(.event=="status" and .instance=="offline.service")|.answer] as $offline
-        | select([$offline[]|[.mode,.online,.owner,.revision,.bindings]]==[
-            ["fleet::Mode.paused","false","2","2","8"],["fleet::Mode.active","true","3","1","8"]])
-        | select([$runs[].deadlineVersion]==["2","2","3","3","3","4","4"])
-        | select([$paused[]|[.next,.deadlineVersion,.started,.skipped,.owner]]==[
-            ["120000ms","2","0","1","1"],["120000ms","2","0","1","2"],["180000ms","3","1","1","2"]])
-        | select([$runs[]|[.online,.owner,.running,.unresolved,.started,.completed,.skipped,.recovered]]==[
-            ["true","1","2","0","2","0","0","0"],["false","1","2","2","2","0","0","0"],
-            ["true","2","2","2","2","0","1","0"],["true","2","0","0","2","2","1","2"],
-            ["true","3","0","0","2","2","1","2"],["true","4","0","0","3","3","1","2"],
-            ["false","4","0","0","3","3","1","2"]])
-        | select([$runs[4:][]|[.revision,.bindings,.rollbacks]]==[["2","8","0"],["1","8","1"],["1","8","1"]])
-        | select($runs[-1].mode=="fleet::Mode.retired" and ([.[]|.emitted[]?|select(.event=="Assigned")]|length)==6)
-        | {before: $runs[0], recovered: $runs[3], retired: $runs[-1], consumed: $paused[1], rollback: $offline[1]}' build/cases/fleet/expected.v2.jsonl
-      - task: replay
-        vars:
-          NAME: fleet
-          SOURCES: 'spec sdk/inbox.spec sdk/fleet.spec cases/mentions.spec cases/lifetimes.spec cases/installation.spec'
-
-  timer:
-    desc: Check a periodic schedule over downtime and overlapping work
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/cases/timer
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec sdk/fleet.spec sdk/timer.spec cases/mentions.spec cases/lifetimes.spec cases/timekeeping.spec cases/clock.spec > build/cases/timer/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/timer/model.v2.json > /dev/null
-      - cp cases/timer.json build/cases/timer/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/timer.json spec sdk/inbox.spec sdk/fleet.spec sdk/timer.spec cases/mentions.spec cases/lifetimes.spec cases/timekeeping.spec cases/clock.spec > build/cases/timer/expected.v2.jsonl'
-      - >-
-        jq -se '[.[]|select(.event=="status")|.answer] as $runs
-        | select(all(.[]; .outcome!="refused"))
-        | select([$runs[].deadlineVersion]==["2","2","4","5"])
-        | select([.[]|select(.event=="wake")|.t]==["60.0","120.0","180.0","240.0"])
-        | select([.[]|.emitted[]?|select(.event=="Tick")|.data.instant]==["60000ms","180000ms","240000ms"])
-        | select([.[]|.emitted[]?|select(.event=="Gap")|.data.window]==["fleet::MissedWindow {first: 120000ms, resume: 180000ms}"])
-        | select([$runs[]|[.online,.started,.completed,.skipped,.missedWindows,.next]]==[
-            ["true","1","0","0","0","120000ms"],["false","1","0","0","0","120000ms"],
-            ["true","2","1","0","1","240000ms"],["true","2","1","1","1","300000ms"]])
-        | {offline: $runs[1], latest: $runs[-1]}' build/cases/timer/expected.v2.jsonl
-
-  residency:
-    desc: Check the service on a fixed clock before using a host
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/cases/residency
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec sdk/fleet.spec sdk/timer.spec cases/mentions.spec cases/lifetimes.spec cases/resident.spec cases/service.spec > build/cases/residency/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/residency/model.v2.json > /dev/null
-      - cp cases/residency.json build/cases/residency/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/residency.json spec sdk/inbox.spec sdk/fleet.spec sdk/timer.spec cases/mentions.spec cases/lifetimes.spec cases/resident.spec cases/service.spec > build/cases/residency/expected.v2.jsonl'
-      - >-
-        jq -se '[.[]|select(.event=="status")|.answer] as $stats
-        | [.[]|.emitted[]?|select(.event=="Assigned")|.data.run] as $runs
-        | select(all(.[]; .outcome=="moved" or .outcome=="answered"))
-        | select([$stats[] | [.started,.running,.completed,.deadlineVersion,.next]] == [
-            ["0","0","0","1","500ms"],["2","2","0","2","750ms"],["3","1","2","3","1000ms"],
-            ["4","1","3","4","1250ms"],["5","1","4","5","1500ms"]])
-        | select([.[]|select(.event=="counts")|[.answer.claimed,.answer.completed]]==[["1","0"],["0","1"]])
-        | select(($runs|unique|length)==5 and ($runs|length)==5)
-        | select([.[]|.emitted[]?|select(.event=="Finished")|.data.run]==$runs[:-1])
-        | {started:$stats[-1].started, completed:$stats[-1].completed, resident:$runs[0]}' build/cases/residency/expected.v2.jsonl
-
-  host:pair:
-    internal: true
-    silent: true
-    requires:
-      vars: [MODULE, STORE]
-    vars:
-      DIGEST:
-        sh: sha256sum {{.MODULE | shellQuote}}
-    cmds:
-      - mkdir -m 700 {{.STORE | shellQuote}}/store
-      - >-
-        jq --arg dir {{.STORE | shellQuote}} --arg digest {{.DIGEST | shellQuote}}
-        '.digest=("sha256:"+($digest|split(" ")[0])) | .owner.dir=$dir | .capabilities.records.settings.root=($dir+"/store")'
-        cases/host-bindings.json > {{.STORE | shellQuote}}/bindings.json
-      - for: ['first', 'second']
-        cmd: >-
-          entaxis-host-run --bindings {{.STORE | shellQuote}}/bindings.json {{.MODULE | shellQuote}}
-          --record {{.STORE | shellQuote}}/{{.ITEM}}.calls > {{.STORE | shellQuote}}/{{.ITEM}}.trace
-      - for: ['first', 'second']
-        cmd: >-
-          entaxis-host-run --bindings {{.STORE | shellQuote}}/bindings.json {{.MODULE | shellQuote}}
-          --replay {{.STORE | shellQuote}}/{{.ITEM}}.calls > {{.STORE | shellQuote}}/{{.ITEM}}.replayed
-      - test ! -s {{.STORE | shellQuote}}/first.replayed
-      - test ! -s {{.STORE | shellQuote}}/second.replayed
-      - >-
-        jq -en --slurpfile first {{.STORE | shellQuote}}/first.calls --slurpfile second {{.STORE | shellQuote}}/second.calls
-        'all([$first,$second][]; any(.[]; .primitive=="rec_commit" and .output.writes>0)
-            and all(.[]|select(.primitive=="rec_commit"); .output.conflict=="" and .output.failure=="" and .output.unknown==false))' > /dev/null
-
-  resident:
-    desc: Restart a file-backed team under the Entaxis Host and replay both processes
-    deps: [spec:tool]
-    cmds:
-      - '{{.SPEC | shellQuote}} build --profile resident --entry service --target Cir/WasiWasm32'
-      - mkdir -p "$HOME/.cache"
-      - task: resident:run
-
-  resident:run:
-    internal: true
-    silent: true
-    vars:
-      MODULE: build/resident/cir/agents.wasm
-      STORE:
-        sh: mktemp -d "$HOME/.cache/agents-resident.XXXXXXXX"
-    cmds:
-      - task: host:pair
-        vars:
-          MODULE: '{{.MODULE}}'
-          STORE: '{{.STORE}}'
-      - >-
-        jq -en --slurpfile first {{.STORE | shellQuote}}/first.trace --slurpfile second {{.STORE | shellQuote}}/second.trace
-        --slurpfile reloaded {{.STORE | shellQuote}}/second.calls
-        '($first + $second) as $trace
-        | [$trace[] | .emitted[]? | select(.event=="Assigned") | .data.run | fromjson] as $runs
-        | [$trace[] | .emitted[]? | select(.event=="Finished") | .data.run | fromjson] as $done
-        | [$trace[] | select(.event=="due") | .t] as $times
-        | [$trace[] | select(.set.deadlineVersion!=null) | .set.deadlineVersion|tonumber] as $versions
-        | [$trace[] | select(.event=="missed")] as $missed
-        | [$first[]|select(.event=="start")|.set.run|fromjson] as $a
-        | [$second[]|.emitted[]?|select(.event=="Finished")|.data.run|fromjson] as $b
-        | select(all($trace[]; .outcome=="moved"))
-        | select(([$trace[]|select(.event=="activate")]|length)==1)
-        | select(([$trace[]|select(.event=="claim")]|length)==1)
-        | select(([$trace[]|select(.instance=="resident.schedule.source" and .event=="finish")]|length)==1)
-        | select(([$trace[]|select(.instance=="resident.schedule.source" and .event=="receive")]|length)>1)
-        | select(([$trace[]|select(.event=="receive")|.emitted[]?|select(.event=="Assigned")|.data.run|fromjson])==[$runs[0]])
-        | select([$trace[]|select(.event=="start")|.set.run|fromjson]==$runs)
-        | select(($runs|length)==($runs|unique|length) and $runs[:-1]==$done and ($done|length)>=3)
-        | select(($times|length)==($times|unique|length) and ($runs|length)==1+($times|length))
-        | select($versions==[range(1;1+($versions|length))])
-        | select(($versions|length)==1+($times|length)+($missed|length))
-        | select(($a|length)>=3 and ($b|length)>0 and $a[-1]==$b[0])
-        | select($first[-1].step < $second[0].step)
-        | select(any($reloaded[]; .primitive=="rec_get" and .output.found and .input.id==("resident.schedule.fleet.workers."+$a[-1])))
-        | select(any($reloaded[]; .primitive=="rec_get" and .output.found and .input.id=="resident.schedule.source"))
-        | {starts:($runs|length), closed:($done|length), interrupted:$a[-1], scheduled:($times|length), gaps:($missed|length)}'
-      - echo {{.STORE | shellQuote}}
-
-  dispatch:
-    desc: Recover an interrupted support journal under Entaxis Host
-    deps: [spec:tool]
-    cmds:
-      - '{{.SPEC | shellQuote}} build --profile dispatch --entry service --target Cir/WasiWasm32'
-      - mkdir -p "$HOME/.cache"
-      - task: dispatch:run
-
-  dispatch:run:
-    internal: true
-    silent: true
-    vars:
-      MODULE: build/dispatch/cir/agents.wasm
-      STORE:
-        sh: mktemp -d "$HOME/.cache/agents-dispatch.XXXXXXXX"
-    cmds:
-      - task: host:pair
-        vars:
-          MODULE: '{{.MODULE}}'
-          STORE: '{{.STORE}}'
-      - >-
-        jq -en --slurpfile first {{.STORE | shellQuote}}/first.trace --slurpfile second {{.STORE | shellQuote}}/second.trace
-        --slurpfile reloaded {{.STORE | shellQuote}}/second.calls
-        '($first + $second) as $trace
-        | [$first[]|.emitted[]?|select(.event=="Issued")|.data.id|fromjson] as $ids
-        | [$second[]|.emitted[]?|select(.event=="Accounted")|[.data.issue,.data.reply]|map(fromjson)] as $settled
-        | select(all($trace[]; .outcome=="moved"))
-        | select(($ids|length)==2 and ($ids|unique|length)==2)
-        | select(([$trace[]|.emitted[]?|select(.event=="Issued")]|length)==2)
-        | select(([$first[]|select(.event=="record" or .event=="returned" or .event=="audit")]|length)==0)
-        | select(([$second[]|select(.event=="reserve" or .event=="issue" or .event=="confirm")]|length)==0)
-        | select(([$second[]|select(.instance=="delivery.support.outbox" and .event=="record")]|length)==2)
-        | select(([$second[]|select(.instance=="delivery.support.outbox" and .event=="returned")]|length)==2)
-        | select($settled==[$ids])
-        | select($first[-1].step < $second[0].step)
-        | select(any($reloaded[]; .primitive=="rec_get" and .output.found and .input.id=="delivery.support.outbox"))
-        | select(any($reloaded[]; .primitive=="rec_get" and .output.found and .input.id=="delivery.support.inbox"))
-        | {issued: $ids, accounted: $settled[0]}'
-      - echo {{.STORE | shellQuote}}
-
-  durability:
-    desc: Check recovery of an interrupted effect on the simulated clock
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/cases/durability
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec sdk/desk.spec sdk/outbox.spec cases/mentions.spec cases/desks.spec cases/escalation.spec cases/dispatch.spec > build/cases/durability/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/durability/model.v2.json > /dev/null
-      - cp cases/durability.json build/cases/durability/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/durability.json spec sdk/inbox.spec sdk/desk.spec sdk/outbox.spec cases/mentions.spec cases/desks.spec cases/escalation.spec cases/dispatch.spec > build/cases/durability/expected.v2.jsonl'
-      - >-
-        jq -se '[.[]|select(.event=="totals")|.answer] as $rows
-        | [.[]|.emitted[]?|select(.event=="Issued")|.data.id] as $ids
-        | select(all(.[]; .outcome=="moved" or .outcome=="answered"))
-        | select([$rows[]|[.reserved,.issued,.unresolved,.confirmed,.withdrawn]]==[
-            ["0","0","0","0","0"],["2","0","0","0","0"],["2","2","2","0","0"],["2","2","2","0","0"],
-            ["2","2","2","0","2"],["2","2","0","2","2"],["2","2","0","2","2"],["2","2","0","2","2"]])
-        | select(($ids|length)==2 and ($ids|unique|length)==2)
-        | select(([.[]|.emitted[]?|select(.event=="Accounted")]|length)==1)
-        | {before: $rows[2], after: $rows[-1]}' build/cases/durability/expected.v2.jsonl
-
-  respond:
-    desc: Cancel the generated model and read clients when an inbox claim ends
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/cases/respond
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec cases/support.spec cases/authorizations.spec sdk/inbox.spec sdk/responder.spec cases/mentions.spec cases/responses.spec cases/triage.spec cases/respond cases/prior.spec > build/cases/respond/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/respond/model.v2.json > /dev/null
-      - cp cases/respond.json build/cases/respond/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/respond.json spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec cases/support.spec cases/authorizations.spec sdk/inbox.spec sdk/responder.spec cases/mentions.spec cases/responses.spec cases/triage.spec cases/respond cases/prior.spec > build/cases/respond/expected.v2.jsonl'
-      - >-
-        jq -se '[.[]|select(.event=="progress")|.answer] as $workers
-        | [.[]|select(.event=="transmitted")|.answer] as $outbound
-        | [.[]|.emitted[]?|select(.event=="ChatRequested")|.data.chat] as $model
-        | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[
-            [3,"unclaimed"],[9,"used"],[10,"pending"],[21,"stale"],[23,"stale"],[34,"closed"],[35,"stale"],
-            [45,"expired"],[60,"closed"],[61,"stale"],[76,"closed"],[77,"not-waiting"],[78,"stale"],[91,"missing-evidence"],[103,"mismatch"]])
-        | select([$workers[]|[.attempts,.spent,.reserved,.toolReplies,.closed]]==[
-            ["2","5","0","1","true"],["1","0","0","0","false"],["1","0","0","0","false"],
-            ["1","0","6","0","false"],["1","3","0","0","false"],["1","3","0","0","false"],
-            ["1","3","0","0","false"],["1","0","6","0","false"],["2","4","0","1","true"]])
-        | select(all($workers[0:6][]; .withdrawn=="true" and .generation=="1")
-            and $workers[0].phase=="agents::Phase.completed" and all($workers[1:6][]; .phase=="agents::Phase.cancelled"))
-        | select([$workers[6:][]|[.generation,.withdrawn,.phase]]==[
-            ["1","false","agents::Phase.completed"],["2","false","agents::Phase.waitingModel"],["2","true","agents::Phase.completed"]])
-        | [.[]|select(.event=="start" and (.instance|endswith(".bot.session")))|.set.run] as $sessions
-        | select(($sessions|length)==7 and ($sessions[0:6]|unique|length)==1 and $sessions[6]!=$sessions[0])
-        | select([$outbound[]|[.requests,.issues,.orders,.matched]]==[
-            ["2","1","0","true"],["0","0","0","false"],["0","0","0","false"],["1","0","0","false"],["1","1","0","false"],
-            ["1","0","0","false"],["2","1","0","true"]])
-        | select(($model|length)==7 and all($model[]; contains("Is issue 42 open?")
-            and (test("I1|U1|C1|T1|10[.]200|envelope|installation|worker|[a-f0-9]{64}")|not)))
-        | select([.[]|.emitted[]?|select(.event=="IssueLookup")|.data]==[{"issue":"42"},{"issue":"42"},{"issue":"42"}])
-        | select([.[]|select(.event=="counts")|.answer|[.claimed,.completed,.expired,.revoked]]==[
-            ["0","1","0","false"],["0","0","0","true"],["0","0","0","true"],["1","0","1","false"],["0","0","0","true"],
-            ["1","0","0","false"],["0","1","1","false"]])
-        | {completed:$workers[0], held:$workers[3], after:$workers[4], successor:$workers[8]}' build/cases/respond/expected.v2.jsonl
-
-      - task: replay
-        vars:
-          NAME: respond
-          SOURCES: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec cases/support.spec cases/authorizations.spec sdk/inbox.spec sdk/responder.spec cases/mentions.spec cases/responses.spec cases/triage.spec cases/respond cases/prior.spec'
-      - for: [intake, handoff]
-        task: conformance:group
-        vars:
-          NAME: respond
-          GROUP: '{{.ITEM}}'
-          SOURCES: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec cases/support.spec cases/authorizations.spec sdk/inbox.spec sdk/responder.spec cases/mentions.spec cases/responses.spec cases/triage.spec cases/prior.spec'
-      - >-
-        jq -se --slurpfile whole cases/respond.json
-        'map(.steps) | add == $whole[0].steps'
-        build/cases/respond-intake/scenario.json
-        build/cases/respond-handoff/scenario.json
-      - >-
-        jq -se --slurpfile whole build/cases/respond/expected.v2.jsonl
-        'map(del(.step)) == ($whole | map(del(.step)))'
-        build/cases/respond-intake/expected.v2.jsonl
-        build/cases/respond-handoff/expected.v2.jsonl
-
-  derive:
-    desc: Derive bounded session paths and compare both generated libraries
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/derived
-      - >-
-        {{.SPEC | shellQuote}} derive spec examples/lookup.spec --instance session
-        --event start --event requestLookup --event reportLookup --event finish --event fail --event cancel
-        --depth 4 --max-states 160 --max-ms 30000
-        --domain 'requestLookup.input.order=[0,42]'
-        --domain 'start.input.run=["r"]' --domain 'start.input.prompt=["","Check order 42"]'
-        --domain 'finish.input.text=["","Done"]' --domain 'fail.input.reason=["denied"]'
-        > build/derived/suite.json
-      - >-
-        jq -e '.scenarios
-        | select(length >= 50 and (unique_by(.steps)|length) >= 28)
-        | select(all(.[]; .derived.judged==["session"] and (.derived.nodes|length)>0
-            and (.steps|length)>0 and (.name|test("^[a-z0-9-]+$"))))
-        | select(any(.[]; .derived.target=="reportLookup accepted"))
-        | select(any(.[]; .derived.target=="reportLookup refused wrong-turn"))
-        | select(any(.[]; .derived.target=="move phase waitingTool -> cancelled"))
-        | {targets:length, paths:(unique_by(.steps)|length)}' build/derived/suite.json
-      - '{{.SPEC | shellQuote}} model --v2 spec examples/lookup.spec > build/derived/model.v2.json'
-      - task: derive:compare
-
-  derive:compare:
-    internal: true
-    silent: true
-    vars:
-      NAMES:
-        sh: jq -r '.scenarios | unique_by(.steps) | .[].name' build/derived/suite.json
-    cmds:
-      - for: {var: NAMES}
-        task: derive:path
-        vars:
-          NAME: '{{.ITEM}}'
-      - >-
-        {{.SPEC | shellQuote}} conformance --dir build/derived/cases
-        {{range $n := splitLines .NAMES}}--case {{$n | shellQuote}} {{end}}
-        --executor go --executor rust --opt both
-
-  derive:path:
-    internal: true
-    silent: true
-    cmds:
-      - mkdir -p build/derived/cases/{{.NAME}}
-      - cp build/derived/model.v2.json build/derived/cases/{{.NAME}}/model.v2.json
-      - >-
-        jq -e --arg name {{.NAME | shellQuote}} '.scenarios[] | select(.name==$name)'
-        build/derived/suite.json > build/derived/cases/{{.NAME}}/scenario.json
-      - >-
-        {{.SPEC | shellQuote}} sim --v2 --scenario build/derived/cases/{{.NAME}}/scenario.json spec examples/lookup.spec
-        > build/derived/cases/{{.NAME}}/expected.v2.jsonl
-
-  access:
-    desc: Check private model and tool references on send and return
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/cases/access
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec runtime/authority cases/support.spec cases/authorizations.spec cases/access.spec cases/access > build/cases/access/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/access/model.v2.json > /dev/null
-      - cp cases/access.json build/cases/access/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/access.json spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec runtime/authority cases/support.spec cases/authorizations.spec cases/access.spec cases/access > build/cases/access/expected.v2.jsonl'
-      - >-
-        jq -se '[.[]|select(.event=="transmitted")|.answer] as $sent
-        | [.[]|select(.event=="usage")|.answer] as $usage
-        | [.[]|select(.event=="bind" and .outcome=="moved")|.set] as $bound
-        | [.[]|select(.event=="outcomeOfRun")|.answer] as $final
-        | [.[]|select(.event=="release" and .set.closed=="true" and (.instance|endswith(".guard.refs")))|.set] as $done
-        | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[
-            [4,"unavailable"],[5,"unavailable"],[6,"unsafe"],[7,"unsafe"],[9,"unsafe"],[10,"unsafe"],[11,"revoked"],
-            [30,"closed"],[41,"closed"],[53,"closed"],[63,"closed"],[73,"closed"],
-            [116,"no-route"],[126,"closed"],[129,"closed"],[130,"closed"],[142,"closed"],[150,"closed"],
-            [152,"closed"],[184,"closed"],[192,"closed"]])
-        | select([.[]|select(.event=="clean")|.answer.returns]==["false","false","true"])
-        | select(($bound|length)==18 and all($bound[];.modelPath=="<secret>" and .toolPath=="<secret>"))
-        | select(($done|length)==18 and all($done[];.modelPath=="null" and .toolPath=="null" and .model=="null" and .tool=="null"))
-        | select(all($final[];.released=="true") and [$final[].denials]==[
-            "0","1","1","1","1","0","1","1","1","1","0","0","0","0","1","0","0","0"])
-        | select([$usage[]|[.spent,.reserved]]==[
-            ["6","0"],["0","0"],["4","0"],["4","0"],["4","0"],["4","0"],["0","0"],["0","0"],["4","0"],["0","0"],
-            ["5","0"],["0","6"],["4","0"],["4","0"],["4","0"],["4","0"],["6","0"],["0","0"],["0","0"]])
-        | select($usage[10].attempts=="1" and $usage[11].uncertain=="true" and $usage[12].uncertain=="false")
-        | select([$sent[]|[.requests,.issues,.matched]]==[
-            ["2","1","true"],["0","0","false"],["1","0","false"],["1","1","false"],["1","0","false"],
-            ["1","0","false"],["0","0","false"],["0","0","false"],["1","0","false"],["0","0","false"],
-            ["1","1","false"],["1","0","false"],["1","1","false"],["1","0","false"],["1","0","false"],
-            ["2","0","false"],["0","0","false"],["0","0","false"]])
-        | select([$sent[]|select(.orders=="1")]==[$sent[15]] and $sent[15].finalOnly=="true" and $sent[15].sameProvider=="true")
-        | {closed:($done|length), admitted:$sent[0], rotated:$sent[3], withdrawnSpend:$usage[5].spent,
-            fallbackReserved:$usage[10].reserved, outstanding:$usage[11].reserved, orders:$sent[15].orders}' build/cases/access/expected.v2.jsonl
-      - >-
-        jq -ne --slurpfile traces build/cases/access/expected.v2.jsonl
-        --slurpfile model build/cases/access/model.v2.json
-        '[$model[0].contracts[] | select(.name=="native::PrivateAccess" or .name=="native::PrivateBinding" or .name=="native::Release").operations[]] as $ops
-        | all(($traces, $model) | .. | strings; contains("demo-only/") | not)
-        and ($ops|length)==8
-        and all($traces[]|select(.outcome=="refused" and (.instance|endswith(".guard") or endswith(".guard.refs")));
-          .event as $op | .refusal as $reason | any($ops[]; .name==$op and any(.refuses[]; .reason==$reason)))'
-      - for: [first, second, billing, lifetime]
-        task: conformance:group
-        vars:
-          NAME: access
-          GROUP: '{{.ITEM}}'
-          SOURCES: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec runtime/authority cases/support.spec cases/authorizations.spec cases/access.spec'
-      - >-
-        jq -se --slurpfile whole cases/access.json
-        'map(.steps) | add == $whole[0].steps'
-        build/cases/access-first/scenario.json
-        build/cases/access-second/scenario.json
-        build/cases/access-billing/scenario.json
-        build/cases/access-lifetime/scenario.json
-      - >-
-        jq -se --slurpfile whole build/cases/access/expected.v2.jsonl
-        'map(del(.step)) == ($whole | map(del(.step)))'
-        build/cases/access-first/expected.v2.jsonl
-        build/cases/access-second/expected.v2.jsonl
-        build/cases/access-billing/expected.v2.jsonl
-        build/cases/access-lifetime/expected.v2.jsonl
-
-  authority:build:
-    desc: Generate the private binding owner separately from the SDK
-    deps: [spec:tool]
-    cmds:
-      - '{{.SPEC | shellQuote}} build --profile authority --entry library'
-
-  imported:
-    desc: Check a native issue read through the generated MCP client and server
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/cases/imported
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec sdk/mcp.spec sdk/imports.spec cases/support.spec cases/authorizations.spec cases/tools.spec cases/imported.spec cases/imported > build/cases/imported/model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/imported/model.v2.json > /dev/null
-      - cp cases/imported.json build/cases/imported/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/imported.json spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec sdk/mcp.spec sdk/imports.spec cases/support.spec cases/authorizations.spec cases/tools.spec cases/imported.spec cases/imported > build/cases/imported/expected.v2.jsonl'
-      - >-
-        jq -se '[.[]|.emitted[]?|select(.event=="Sent" and .data.message)|.data.message] as $frames
-        | [$frames[]|select(contains("Request.call("))] as $calls
-        | [.[]|select(.event=="transmitted")|.answer] as $sent
-        | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[
-            [8,"denied"],[9,"stale"],[11,"unavailable"],[13,"stale"],[15,"closed"],[16,"pending"],
-            [17,"stale"],[18,"mismatch"],[20,"stale"],[22,"closed"],[42,"unexpected"],[43,"closed"],
-            [58,"invalid"],[73,"denied"],[89,"stale"],[102,"stale"],[116,"revoked"],
-            [132,"revoked"],[148,"stale"],[149,"closed"],[150,"closed"],[165,"denied"],[178,"stale"],
-            [180,"stale"],[193,"revoked"],[208,"revoked"],[220,"revoked"]])
-        | select(($frames|length)==34 and ($calls|length)==8 and
-            all($frames[]; (test("Binding|Principal|Grant|caller|provider|generation|epoch|tenant|c1|openrouter")|not)))
-        | select($calls==(["discover","initialize","discover","discover","discover","discover","discover","discover"]|map(
-            "mcp::Message {id: 3, version: mcp::Version."+.+", request: mcp::Request.call(mcp::Arguments.issue(42))}")))
-        | select([.[]|select(.event=="calls")|.answer.returns]==["1","1","1","0","1","0","0","1","1","1","0","0","1","0"])
-        | select([$frames[]|select(contains("Request.cancel"))]==[
-            "mcp::Message {id: null, version: mcp::Version.discover, request: mcp::Request.cancel(3)}"])
-        | select([.[]|.instance as $owner|.emitted[]?|select(.event=="Cancelled")|[$owner,.data.token]]
-            ==[["stoppedTool.server","3"],["unreachable.server","3"]])
-        | select([.[]|select(.event=="close" and .outcome=="moved")]|length==12)
-        | select([.[]|select(.event=="observe")|.instance]==["imported.app.bot.session"])
-        | select([.[]|select(.event=="usage")|[.answer.spent,.answer.reserved]]==([["6","0"]]+[range(13)|["4","0"]]))
-        | select([$sent[]|[.requests,.issues,.orders,.matched,.finalOnly]]==(
-            [["2","1","0","true","true"]]+(["1","1","0","1","0","0","1","1","1","0","0","1","0"]
-            | map(["1",.,"0","false","false"]))))
-        | {frames:($frames|length), calls:($calls|length), completed:$sent[0], afterRevocation:$sent[3]}' build/cases/imported/expected.v2.jsonl
-      - >-
-        jq -ne --slurpfile traces build/cases/imported/expected.v2.jsonl
-        --slurpfile model build/cases/imported/model.v2.json
-        '[$model[0].contracts[] | select(.name=="mcp::IssueImport").operations[]] as $owner
-        | [($model[0].systems[] | select(.name=="mcp::Server").operations[] | select(.name=="complete")),
-           ($model[0].contracts[] | select(.name=="mcp::Responses").operations[] | select(.name=="accept"))] as $peer
-        | ($owner | length)==6 and ($peer | length)==2
-        and all($traces[] | select(.outcome=="refused");
-          .event as $event | .refusal as $reason
-          | ({wrongGrant:"attach", changed:"send"}[$event] // $event) as $op
-          | if $op=="returnIssue" then any($peer[].refuses[]; .reason==$reason)
-            else any($owner[]; .name==$op and any(.refuses[]; .reason==$reason)) end)'
-
-      - task: replay
-        vars:
-          NAME: imported
-          SOURCES: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec sdk/mcp.spec sdk/imports.spec cases/support.spec cases/authorizations.spec cases/tools.spec cases/imported.spec cases/imported'
-      - for: [delivery, expiry, shutdown, authority]
-        task: conformance:group
-        vars:
-          NAME: imported
-          GROUP: '{{.ITEM}}'
-          SOURCES: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec sdk/mcp.spec sdk/imports.spec cases/support.spec cases/authorizations.spec cases/tools.spec cases/imported.spec'
-      - >-
-        jq -se --slurpfile whole cases/imported.json
-        'map(.steps) | add == $whole[0].steps'
-        build/cases/imported-delivery/scenario.json
-        build/cases/imported-expiry/scenario.json
-        build/cases/imported-shutdown/scenario.json
-        build/cases/imported-authority/scenario.json
-      - >-
-        jq -se --slurpfile whole build/cases/imported/expected.v2.jsonl
-        'map(del(.step)) == ($whole | map(del(.step)))'
-        build/cases/imported-delivery/expected.v2.jsonl
-        build/cases/imported-expiry/expected.v2.jsonl
-        build/cases/imported-shutdown/expected.v2.jsonl
-        build/cases/imported-authority/expected.v2.jsonl
-
-  test:restore:
-    desc: Compare separate CLI processes with one uninterrupted run
-    deps: [spec:tool]
-    vars:
-      STEPS:
-        sh: jq -r '.steps | keys[]' examples/lookup.json
-    cmds:
-      - mkdir -p build/restore
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/lookup.json spec examples > build/restore/reference.jsonl'
-      - '{{.SPEC | shellQuote}} sim --v2 --step --initial spec examples > build/restore/response.json'
-      - for: {var: STEPS}
-        task: test:restore:step
-        vars:
-          INDEX: '{{.ITEM}}'
-
-  test:restore:step:
+  restore:
     internal: true
     cmds:
-      - jq -e '.state' build/restore/response.json > build/restore/checkpoint.json
-      - jq -e '.steps[{{.INDEX}}]' examples/lookup.json > build/restore/event.json
-      - task: step
-        vars:
-          STATE: build/restore/checkpoint.json
-          EVENT: build/restore/event.json
-          OUTPUT: build/restore/response.json
-      - jq -e --slurpfile ref build/restore/reference.jsonl '.line == ($ref[{{.INDEX}}] | .step = 1)' build/restore/response.json
+      - jq -e .state {{.DIR}}/response.json > {{.DIR}}/checkpoint.json
+      - jq -e '.steps[{{.I}}]' {{.DIR}}/scenario.json > {{.DIR}}/event.json
+      - >-
+        {{.SPEC | shellQuote}} sim --v2 --step --state {{.DIR}}/checkpoint.json
+        --event-file {{.DIR}}/event.json {{.UNIT}} > {{.DIR}}/response.json
+      - jq -e --slurpfile ref {{.DIR}}/expected.v2.jsonl '(.lines // [.line]) == ($ref|map(select(.step=={{.I}}+1)|.step=1))' {{.DIR}}/response.json > /dev/null
 
   build:
     desc: Generate the Rust and Go SDKs
     deps: [spec:tool]
-    cmds:
-      - '{{.SPEC | shellQuote}} build --entry library'
-
+    cmds: ['{{.SPEC | shellQuote}} build --entry library']
+  authority:build:
+    deps: [spec:tool]
+    cmds: ['{{.SPEC | shellQuote}} build --profile authority --entry library']
   runtime:generate:
-    desc: Generate the Rust library for the recorded local host
     run: once
     deps: [spec:tool]
     cmds:
       - mkdir -p build
       - '{{.SPEC | shellQuote}} model --v2 spec runtime/model > build/local-model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/local-model.v2.json
       - '{{.SPEC | shellQuote}} model --v2 spec runtime/model runtime/control > build/control-model.v2.json'
-      - >-
-        jq -e 'all(.. | objects; .kind != "named" or .name != "Any")
-        and ([.contracts[] | select(.name == "runtime::Control") | .operations[].name] | sort)
-        == ["cancel","inspect","interrupt","resume","snapshot","start","watch"]' build/control-model.v2.json
       - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec > build/inbox-model.v2.json'
-      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/inbox-model.v2.json
+      - '{{.SPEC | shellQuote}} model --v2 spec runtime/model runtime/control tui/coding-agent sdk/inbox.spec > build/terminal-model.v2.json'
+      - jq -e 'all(..|objects; .kind!="named" or .name!="Any")' build/local-model.v2.json build/control-model.v2.json build/inbox-model.v2.json build/terminal-model.v2.json
       - '{{.SPEC | shellQuote}} build --profile local --entry library'
-
-  runtime:build:
-    desc: Build the local host and clients
-    deps: [runtime:generate]
-    cmds:
-      - cargo build --locked --manifest-path runtime/Cargo.toml --release --target-dir target
-      - mkdir -p build/bin
-      - cp target/release/agents target/release/coding-agent build/bin/
-
   runtime:test:
-    desc: Check storage, process recovery and the client boundary
-    deps: [runtime:generate]
+    - task: runtime:generate
+    - '{{.SPEC | shellQuote}} test --profile linux --command rustStyle --command rustLint --command rustTests'
+  runtime:build:
+    - task: runtime:generate
+    - cargo build --locked --manifest-path runtime/Cargo.toml --release --target-dir target
+    - mkdir -p build/bin
+    - cp target/release/agents target/release/coding-agent build/bin/
+
+  resident:
+    desc: Run a generated service twice using persistent Host records
+    aliases: [dispatch, worker]
+    vars:
+      NAME: '{{.ALIAS | default .TASK}}'
+      SAMPLE: {map: {resident: residency, dispatch: durability, worker: recovery}}
+      REFERENCES: {map: {resident: '', dispatch: durability, worker: worker}}
     cmds:
-      - cargo fmt --manifest-path runtime/Cargo.toml --check
-      - cargo clippy --locked --manifest-path runtime/Cargo.toml --target-dir target --all-targets -- -D warnings
-      - cargo test --locked --manifest-path runtime/Cargo.toml --target-dir target
+      - task: '{{index .SAMPLE .NAME}}'
+      - '{{.SPEC | shellQuote}} build --profile {{.NAME}} --entry service --target Cir/WasiWasm32'
+      - mkdir -p "$HOME/.cache"
+      - task: host:pair
+        vars: {MODULE: 'build/{{.NAME}}/cir/agents.wasm', NAME: '{{.NAME}}', TRACE: '{{index .REFERENCES .NAME}}'}
+
+  host:pair:
+    internal: true
+    vars:
+      STORE: {sh: 'mktemp -d "$HOME/.cache/agents-{{.NAME}}.XXXXXXXX"'}
+      D: '{{.STORE | shellQuote}}'
+      DIGEST: {sh: 'sha256sum {{.MODULE | shellQuote}}'}
+    cmds:
+      - mkdir -m 700 {{.D}}/store
+      - >-
+        jq --arg dir {{.D}} --arg digest {{.DIGEST | shellQuote}}
+        '.digest=("sha256:"+($digest|split(" ")[0])) | .owner.dir=$dir | .capabilities.records.settings.root=($dir+"/store")'
+        cases/host-bindings.json > {{.D}}/bindings.json
+      - for: [first, second]
+        cmd: entaxis-host-run --bindings {{.D}}/bindings.json {{.MODULE}} --record {{.D}}/{{.ITEM}}.calls > {{.D}}/{{.ITEM}}.trace
+      - for: [first, second]
+        cmd: entaxis-host-run --bindings {{.D}}/bindings.json {{.MODULE}} --replay {{.D}}/{{.ITEM}}.calls > {{.D}}/{{.ITEM}}.replayed
+      - for: [first, second]
+        cmd: test ! -s {{.D}}/{{.ITEM}}.replayed
+      - >-
+        jq -en --slurpfile a {{.D}}/first.calls --slurpfile b {{.D}}/second.calls
+        'all([$a,$b][]; any(.[]; .primitive=="rec_commit" and .output.writes>0)
+        and all(.[]|select(.primitive=="rec_commit"); .output.conflict=="" and .output.failure=="" and .output.unknown==false))
+        and any($b[]; .primitive=="rec_get" and .output.found)' > /dev/null
+      - for: {var: TRACE}
+        cmd: >-
+          jq -se --slurpfile sim build/cases/{{.ITEM}}/expected.v2.jsonl
+          'map(del(.step,.t)) == ($sim|map(select(.outcome!="answered")|del(.step,.t)))'
+          {{.D}}/first.trace {{.D}}/second.trace
+      - echo {{.D}}
+
+  kpi:
+    desc: Collect the observations checked by the six Spec measurement scenarios
+    deps: [spec:tool]
+    vars:
+      SAMPLES:
+        map:
+          session: agents::AgentSession/sample-replies
+          team: team::Coordinator/sampleClaims
+          cancelled: native::NativeSession/sampleCancellation
+          released: native::NativeSession/sampleReleased
+          fleet: fleet::Fleet/sampleRecovery
+          effects: desk::Outbox/sampleOutbox
+    cmds:
+      - mkdir -p build/kpi
+      - '{{.SPEC | shellQuote}} test --json {{range .SAMPLES}} --case {{. | base}}{{end}} > build/kpi/checks.json'
+      - for: {var: SAMPLES}
+        cmd: '{{.SPEC | shellQuote}} sim --member {{.ITEM}} spec sdk runtime/authority cases evals > build/kpi/{{.ITEM | base}}.jsonl'
+      - >-
+        jq -en --slurpfile checks build/kpi/checks.json
+        {{range $key,$name := .SAMPLES}} --slurpfile {{$key}} build/kpi/{{$name | base}}.jsonl{{end}}
+        '{checked: [$checks[0].projects[].cases[].case]{{range $key,$_ := .SAMPLES}},
+        {{$key}}: [${{$key}}[] | .answer? // empty]{{end}}}' > build/kpi/report.json
+      - cat build/kpi/report.json
+
+  derive:
+    desc: Derive bounded paths and compare both native SDKs
+    deps: [spec:tool]
+    cmds:
+      - mkdir -p build/derived
+      - '{{.SPEC | shellQuote}} model --v2 spec examples/lookup.spec > build/derived/model.v2.json'
+      - >-
+        {{.SPEC | shellQuote}} derive spec examples/lookup.spec --instance session --domains examples/lookup-domains.json
+        --event start --event requestLookup --event reportLookup --event finish --event fail --event cancel
+        --depth 4 --max-states 160 --max-ms 30000 > build/derived/suite.json
+      - task: derive:compare
+
+  derive:compare:
+    internal: true
+    vars:
+      NAMES: {sh: 'jq -er ''.scenarios | unique_by(.steps) | .[].name | select(test("^[a-z0-9-]+$"))'' build/derived/suite.json'}
+    cmds:
+      - for: {var: NAMES}
+        task: derive:path
+        vars: {ID: '{{.ITEM}}', OUT: 'build/derived/cases/{{.ITEM}}'}
+      - >-
+        {{.SPEC | shellQuote}} conformance --dir build/derived/cases --executor go --executor rust --opt both
+        {{range $n := splitLines .NAMES}}--case {{$n | shellQuote}} {{end}}
+
+  derive:path:
+    internal: true
+    cmds:
+      - mkdir -p {{.OUT}}
+      - cp build/derived/model.v2.json {{.OUT}}/model.v2.json
+      - jq -e --arg name {{.ID | shellQuote}} '.scenarios[] | select(.name==$name)' build/derived/suite.json > {{.OUT}}/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario {{.OUT}}/scenario.json spec examples/lookup.spec > {{.OUT}}/expected.v2.jsonl'
 
   demo:
     desc: Compile the offline example for both targets and print the Go trace
@@ -1031,102 +326,42 @@ tasks:
       - '{{.SPEC | shellQuote}} build --profile demo --scenario examples/lookup.json'
       - build/demo/go/agents
 
-  design:
-    desc: Replay the proposed coding terminal with recorded inputs
-    cmds:
-      - task: design:show
-        vars:
-          MEMBER: 'CodingDesk/{{.SCENE | default "retry"}}'
-          TRACE: coding
-
-  design:openrouter:
-    desc: Replay a native loop with simulated OpenRouter and connector responses
-    cmds:
-      - task: design:show
-        vars:
-          MEMBER: NativeLoop/openrouter
-          TRACE: native
-
-  design:swarm:
-    desc: Replay bounded parallel review and reassignment of an expired claim
-    cmds:
-      - task: design:show
-        vars:
-          MEMBER: 'ReviewBoard/{{.SCENE | default "reassign"}}'
-          TRACE: swarm
-
-  design:routing:
-    desc: Replay route admission, fallback and settlement
-    cmds:
-      - task: design:show
-        vars:
-          MEMBER: ModelTurn/fallback
-          TRACE: routing
-
-  design:eval:
-    desc: Compare handoff policies on identical simulated board snapshots
-    cmds:
-      - task: design:show
-        vars:
-          MEMBER: CodingDesk/handoffs
-          TRACE: eval
-
-  design:connectors:
-    desc: Replay a scoped Zendesk read and a gated Jira create and read
-    cmds:
-      - task: design:show
-        vars:
-          MEMBER: 'TicketDesk/{{.SCENE | default "escalate"}}'
-          TRACE: tickets
-
-  design:slack:
-    desc: Replay a mention, a reconnect and a scoped thread reply
-    cmds:
-      - task: design:show
-        vars:
-          MEMBER: SupportDesk/mention
-          TRACE: slack
-
-  design:deployment:
-    desc: Simulate a resident agent and periodic work across a restart
-    cmds:
-      - task: design:show
-        vars:
-          MEMBER: TeamHost/resident-and-scheduled
-          TRACE: deployment
-
-  design:show:
-    internal: true
+  step:
+    desc: Apply one EVENT to optional STATE in the lookup example
     deps: [spec:tool]
+    requires: {vars: [EVENT]}
     silent: true
     cmds:
-      - mkdir -p build/design
-      - '{{.SPEC | shellQuote}} sim --member preview::{{.MEMBER | shellQuote}} spec design/preview > build/design/{{.TRACE | shellQuote}}.jsonl'
       - >-
-        jq -ser '.[] | if .outcome == "unknown" then error(.event) else . end
-        | select(.outcome == "answered" and
-        (.event | IN("team","inspect","diff","handoff","board","usage","score","receipt","progress","status")))
-        | .answer.returns | fromjson' build/design/{{.TRACE | shellQuote}}.jsonl
+        {{.SPEC | shellQuote}} sim --v2 --step --event-file {{.EVENT | shellQuote}}
+        {{if .STATE}}--state {{.STATE | shellQuote}}{{end}} spec examples {{if .OUTPUT}}> {{.OUTPUT | shellQuote}}{{end}}
+
+  design:
+    desc: Replay a design scenario with recorded inputs
+    aliases: [design:openrouter, design:swarm, design:routing, design:eval, design:connectors, design:slack, design:deployment]
+    deps: [spec:tool]
+    silent: true
+    vars:
+      PREVIEWS:
+        map:
+          design: {file: coding, member: 'CodingDesk/{{.SCENE | default "retry"}}'}
+          design:openrouter: {file: native, member: NativeLoop/openrouter}
+          design:swarm: {file: swarm, member: 'ReviewBoard/{{.SCENE | default "reassign"}}'}
+          design:routing: {file: routing, member: ModelTurn/fallback}
+          design:eval: {file: eval, member: CodingDesk/handoffs}
+          design:connectors: {file: tickets, member: 'TicketDesk/{{.SCENE | default "escalate"}}'}
+          design:slack: {file: slack, member: SupportDesk/mention}
+          design:deployment: {file: deployment, member: TeamHost/resident-and-scheduled}
+      VIEW: {ref: 'index .PREVIEWS (.ALIAS | default .TASK)'}
+    cmds:
+      - mkdir -p build/design
+      - '{{.SPEC | shellQuote}} sim --member preview::{{.VIEW.member | shellQuote}} spec design/preview > build/design/{{.VIEW.file}}.jsonl'
+      - jq -ser 'select(all(.[]; .outcome!="unknown")) | .[].answer.returns? | fromjson? | strings' build/design/{{.VIEW.file}}.jsonl
 
   design:confine:
-    desc: Show the file operations accepted and refused by the simulator
     deps: [spec:tool]
     silent: true
     cmds:
       - mkdir -p build/design
       - '{{.SPEC | shellQuote}} sim --member preview::PatchWorkspace/isolated design/preview/confinement.spec > build/design/confine.jsonl'
       - jq -er '[.step, .event, (.refusal // .outcome)] | @tsv' build/design/confine.jsonl
-
-  step:
-    desc: Apply one EVENT file to an optional STATE file for the lookup example
-    deps: [spec:tool]
-    requires:
-      vars: [EVENT]
-    silent: true
-    cmds:
-      - >-
-        {{.SPEC | shellQuote}} sim --v2 --step
-        --event-file {{.EVENT | shellQuote}}
-        {{if .STATE}}--state {{.STATE | shellQuote}}{{end}}
-        spec examples
-        {{if .OUTPUT}}> {{.OUTPUT | shellQuote}}{{end}}

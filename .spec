@@ -55,3 +55,78 @@ amend agents {
     languages: [Language.Cir];
     out: "build/worker";
 }
+
+// Spec checks the scenarios in cases/ before the separate native comparisons.
+#[context(test, native)]
+TestCommand compare_sessions {
+    run: ["{spec}", "conformance", "--dir", "build/cases", "--executor", "go", "--executor", "rust", "--opt", "both",
+        "--case", "lookup", "--case", "refusals", "--case", "checks", "--case", "retry", "--case", "native", "--case", "egress"];
+    direct: true;
+}
+
+#[context(test, native)]
+TestCommand compare_private {
+    run: ["{spec}", "conformance", "--dir", "build/cases", "--executor", "go", "--executor", "rust", "--opt", "both",
+        "--case", "access-first", "--case", "access-second", "--case", "access-billing", "--case", "access-lifetime"];
+    direct: true;
+}
+
+#[context(test, native)]
+TestCommand compare_inbound {
+    run: ["{spec}", "conformance", "--dir", "build/cases", "--executor", "go", "--executor", "rust", "--opt", "both",
+        "--case", "mentions", "--case", "respond-intake", "--case", "respond-handoff", "--case", "worker"];
+    direct: true;
+}
+
+#[context(test, native)]
+TestCommand compare_peers {
+    run: ["{spec}", "conformance", "--dir", "build/cases", "--executor", "go", "--executor", "rust", "--opt", "both",
+        "--case", "mcp", "--case", "a2a", "--case", "harness"];
+    direct: true;
+}
+
+#[context(test, native)]
+TestCommand compare_imports {
+    run: ["{spec}", "conformance", "--dir", "build/cases", "--executor", "go", "--executor", "rust", "--opt", "both",
+        "--case", "imported-delivery", "--case", "imported-expiry", "--case", "imported-shutdown", "--case", "imported-authority"];
+    direct: true;
+}
+
+#[context(test, native)]
+TestCommand compare_teams {
+    run: ["{spec}", "conformance", "--dir", "build/cases", "--executor", "go", "--executor", "rust", "--opt", "both",
+        "--case", "messages", "--case", "benchmark"];
+    direct: true;
+}
+
+#[context(test, native)]
+TestCommand compare_support {
+    run: ["{spec}", "conformance", "--dir", "build/cases", "--executor", "go", "--executor", "rust", "--opt", "both",
+        "--case", "support", "--case", "durability"];
+    direct: true;
+}
+
+#[context(test, native)]
+TestCommand compare_deployment {
+    run: ["{spec}", "conformance", "--dir", "build/cases", "--executor", "go", "--executor", "rust", "--opt", "both",
+        "--case", "fleet", "--case", "timer", "--case", "residency"];
+    direct: true;
+}
+
+#[context(test, linux)]
+TestCommand rustStyle {
+    run: ["cargo", "fmt", "--manifest-path", "runtime/Cargo.toml", "--check"];
+    direct: true;
+}
+
+#[context(test, linux)]
+TestCommand rustLint {
+    run: ["cargo", "clippy", "--locked", "--manifest-path", "runtime/Cargo.toml", "--target-dir", "target", "--all-targets", "--", "-D", "warnings"];
+    direct: true;
+}
+
+#[context(test, linux)]
+TestCommand rustTests {
+    run: ["cargo", "test", "--locked", "--manifest-path", "runtime/Cargo.toml", "--target-dir", "target"];
+    direct: true;
+}

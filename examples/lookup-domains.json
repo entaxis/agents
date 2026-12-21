@@ -1,0 +1,7 @@
+{
+  "requestLookup.input.order": [0, 42],
+  "start.input.run": ["r"],
+  "start.input.prompt": ["", "Check order 42"],
+  "finish.input.text": ["", "Done"],
+  "fail.input.reason": ["denied"]
+}
