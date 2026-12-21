@@ -165,6 +165,37 @@ system RestartAudit {
         update {};
     }
 
+    scenario originalReads {
+        step rec_get("instances", "before", true, "");
+        step rec_get("instances", "absent", false, "");
+        step rec_stage("instances", "pending", false);
+        step rec_get("instances", "pending", true, "");
+        step rec_commit(1, "", "", false);
+        step rec_get("instances", "written", true, "");
+        step observed(1, "responder", "advance", MoveResult.moved, 0, null, null);
+        step restart();
+        step expect { state.first.loaded == ["before"]; state.found == []; };
+        step rec_get("instances", "resumed", true, "");
+        step rec_stage("instances", "replacement", false);
+        step rec_commit(1, "", "", false);
+        step rec_get("instances", "replacement", true, "");
+        expect { state.found == ["resumed"]; }
+    }
+
+    scenario workerCompletion {
+        step signalled(1, "Assigned", "due", "job");
+        step observed(1, "resident.schedule.fleet.workers", "start", MoveResult.moved, 0, "job", null);
+        step rec_stage("instances", "resident.schedule.fleet.workers.job", false);
+        step rec_commit(1, "", "", false);
+        step expect { workerLifecycle(trace); };
+        step signalled(2, "Finished", "complete", "job");
+        step rec_stage("instances", "resident.schedule.fleet.workers.job", true);
+        step rec_commit(1, "", "", false);
+        step expect { !workerLifecycle(trace); };
+        step observed(2, "resident.schedule.fleet.workers", "finish", MoveResult.moved, 1, null, null);
+        expect { workerLifecycle(trace); }
+    }
+
     scenario incompleteProcess {
         step rec_commit(1, "", "", true) refused(uncertain);
         step rec_commit(1, "", "", false) refused(wrong-count);
