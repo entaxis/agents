@@ -287,11 +287,11 @@ tasks:
     deps: [spec:tool]
     cmds:
       - mkdir -p build/kpi
+      - defer: cat build/kpi/report.json
       - >-
         {{.SPEC | shellQuote}} measure --json --case sample-replies --case sampleClaims
         --case sampleCancellation --case sampleReleased --case sampleRecovery --case sampleOutbox
         > build/kpi/report.json
-      - cat build/kpi/report.json
 
   derive:
     desc: Derive bounded paths and compare both native SDKs
