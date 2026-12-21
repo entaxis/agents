@@ -60,6 +60,11 @@ struct Receipt {
     status: agents::IssueStatus;
 }
 
+struct Exhaustion {
+    claim: Lease;
+    at: Instant;
+}
+
 struct Work {
     run: agents::RunId;
     role: Role;
@@ -71,6 +76,8 @@ struct Work {
 struct Progress {
     queued: Int;
     claimed: Int;
+    awaiting: Int;
+    exhausted: Int;
     completed: Int;
     ignored: Int;
     expired: Int;
@@ -85,6 +92,11 @@ struct Snapshot {
     clock: Instant;
     expired: Int;
     revoked: Bool;
+}
+
+struct Checkpoint {
+    history: Snapshot;
+    exhausted: List<Exhaustion>;
 }
 
 fn identity(value: String) -> Bool {
@@ -130,6 +142,10 @@ fn held(claims: List<Lease>, event: EventId) -> Lease? {
     if len(found) == 1 { found[0] } else { null }
 }
 
+fn expiredFinal(claims: List<Lease>, route: Subscription?, at: Instant) -> List<Lease> {
+    filter(claims, |c| route != null && c.expires <= at && c.generation == route.attempts)
+}
+
 fn assignment(snapshot: Snapshot, event: EventId, worker: Worker, revision: Revision, at: Instant) -> Work? {
     let claim = held(snapshot.claims, event);
     let entry = saved(snapshot.entries, event);
@@ -151,6 +167,7 @@ system MentionInbox {
         entries: List<Entry> = [];
         claims: List<Lease> = [];
         results: List<Receipt> = [];
+        exhausted: List<Exhaustion> = [];
         clock: Instant = 0;
         expired: Int = 0;
         revoked: Bool = false;
@@ -160,17 +177,27 @@ system MentionInbox {
     let enabled: Bool = route != null && !state.revoked;
     let tasks: List<Entry> = filter(state.entries, |e| e.run != null);
     let completed: List<EventId> = map(state.results, |r| r.claim.event);
-    let remaining: List<Entry> = filter(tasks, |e| !contains(completed, e.message.event));
-    let snapshot: Snapshot = Snapshot {
+    let failed: List<EventId> = map(state.exhausted, |x| x.claim.event);
+    let terminal: List<EventId> = completed + failed;
+    let remaining: List<Entry> = filter(tasks, |e| !contains(terminal, e.message.event));
+    let active: List<Lease> = filter(state.claims, |c| c.expires > state.clock);
+    let awaiting: List<Lease> = expiredFinal(state.claims, route, state.clock);
+    let history: Snapshot = Snapshot {
         subscription: route, entries: state.entries, claims: state.claims, results: state.results,
         clock: state.clock, expired: state.expired, revoked: state.revoked,
     };
+    let checkpoint: Checkpoint = Checkpoint {history: history, exhausted: state.exhausted};
     let progress: Progress = Progress {
-        queued: len(remaining) - len(state.claims), claimed: len(state.claims), completed: len(state.results),
-        ignored: len(state.entries) - len(tasks), expired: state.expired, revoked: state.revoked,
+        queued: len(remaining) - len(active) - len(awaiting), claimed: len(active),
+        awaiting: len(awaiting), exhausted: len(failed), completed: len(state.results),
+        ignored: len(state.entries) - len(tasks), expired: state.expired + len(state.claims) - len(active), revoked: state.revoked,
+    };
+    let snapshot: Snapshot = Snapshot {
+        subscription: route, entries: filter(state.entries, |e| !contains(failed, e.message.event)),
+        claims: active, results: state.results, clock: state.clock, expired: progress.expired, revoked: state.revoked,
     };
 
-    invariant type_problems(snapshot, Snapshot) == [];
+    invariant type_problems(checkpoint, Checkpoint) == [];
     invariant route != null || len(state.entries) == 0 && !state.revoked;
     invariant route == null || valid(route) && len(state.entries) <= route.capacity;
     invariant len(set(map(state.entries, |e| e.message.event))) == len(state.entries);
@@ -178,12 +205,14 @@ system MentionInbox {
     invariant all(state.entries, |e| matchesRoute(route, e.message)
         && e.position > 0 && e.position <= len(state.entries) && state.entries[e.position - 1] == e
         && e.run == (if allowed(route, e.message) { runId(route, e.message) } else { null }));
-    invariant len(set(completed)) == len(completed);
-    invariant all(completed, |id| contains(map(tasks, |e| e.message.event), id));
+    invariant len(set(terminal)) == len(terminal);
+    invariant all(terminal, |id| contains(map(tasks, |e| e.message.event), id));
+    invariant all(state.exhausted, |x| identity(x.claim.worker) && x.claim.generation == route.attempts
+        && x.claim.expires > 0 && x.claim.expires <= x.at && x.at <= state.clock);
     invariant len(set(map(state.claims, |c| c.event))) == len(state.claims);
     invariant all(state.claims, |c| contains(map(remaining, |e| e.message.event), c.event)
         && identity(c.worker) && c.generation > 0 && c.generation <= route.attempts);
-    invariant progress.queued >= 0 && state.expired >= 0 && state.clock >= 0;
+    invariant progress.queued >= 0 && state.expired >= len(failed) && state.clock >= 0;
     invariant !state.revoked || len(state.claims) == 0;
 
     operation install(subscription: Subscription) {
@@ -216,8 +245,8 @@ system MentionInbox {
     operation claim(event: EventId, root: Timestamp, revision: Revision, worker: Worker, at: Instant) {
         require enabled, revision == route.revision else disabled;
         require identity(worker), at >= state.clock else invalid-claim;
-        let entry = saved(tasks, event);
-        require entry != null, !contains(completed, event) else unavailable;
+        let entry = saved(remaining, event);
+        require entry != null else unavailable;
         require thread(entry.message) == root else wrong-thread;
         require all(remaining, |e| e.position >= entry.position || thread(e.message) != root) else earlier-work;
         let prior = held(state.claims, event);
@@ -249,9 +278,31 @@ system MentionInbox {
         };
     }
 
+    /// Recover the final expired leases even if no later operation has advanced the clock.
+    #[callers([owner])]
+    query pending(revision: Revision, at: Instant) -> List<Lease> {
+        require enabled, revision == route.revision else disabled;
+        require at >= state.clock else stale;
+        expiredFinal(state.claims, route, at)
+    }
+
+    /// Only the inbox owner can retire a final expired lease. No issue status is inferred.
+    #[callers([owner])]
+    operation exhaust(event: EventId, worker: Worker, generation: Epoch, revision: Revision, at: Instant) {
+        require enabled, revision == route.revision else disabled;
+        let claim = held(state.claims, event);
+        require claim != null, claim.worker == worker, claim.generation == generation, at >= state.clock else stale;
+        require at >= claim.expires else active-lease;
+        require claim.generation == route.attempts else retryable;
+        update {
+            clock: at, claims: filter(state.claims, |c| c.event != event), expired: state.expired + 1,
+            exhausted: append(state.exhausted, Exhaustion {claim: claim, at: at}),
+        };
+    }
+
     operation revoke(revision: Revision) {
         require enabled, revision == route.revision else disabled;
-        update { revoked: true, claims: [] };
+        update { revoked: true, claims: [], expired: progress.expired };
     }
 
     query counts() -> Progress { progress }

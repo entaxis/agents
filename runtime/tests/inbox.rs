@@ -1,3 +1,4 @@
+use agents::{V2_Json, V2_Of, V2_RecField};
 use agents_runtime::{
     Error,
     inbox::{Decision, Envelope, Inbox, Mention, Origin, Role, Subscription},
@@ -53,6 +54,129 @@ fn delivery(connection: u64, envelope: &str) -> Envelope {
 
 fn refused<T>(result: agents_runtime::Result<T>, expected: &str) {
     assert!(matches!(result,Err(Error::Refused(reason)) if reason==expected));
+}
+
+#[test]
+fn release_exhausted_thread_after_restart() {
+    let path = root("exhausted");
+    let route = Subscription {
+        capacity: 3,
+        ..policy()
+    };
+    let mut inbox = Inbox::open(&path, &route).unwrap();
+    let mut second = delivery(1, "second");
+    second.message.event = "E2".into();
+    second.message.timestamp = "11.001".into();
+    second.message.thread = Some("10.200".into());
+    let mut third = delivery(1, "third");
+    third.message.event = "E3".into();
+    third.message.timestamp = "12.001".into();
+    inbox.receive(delivery(1, "first")).unwrap();
+    inbox.receive(second).unwrap();
+    inbox.receive(third).unwrap();
+    inbox.claim("E1", "10.200", "one", 7, 1).unwrap();
+    refused(inbox.exhaust("E1", "one", 1, 7, 6), "retryable");
+    inbox.claim("E1", "10.200", "two", 7, 6).unwrap();
+    refused(inbox.exhaust("E1", "two", 2, 7, 10), "active-lease");
+    inbox.claim("E3", "12.001", "three", 7, 11).unwrap();
+    refused(
+        inbox.finish("E1", "two", 2, 7, 11, Outcome::Open),
+        "expired",
+    );
+    refused(inbox.claim("E1", "10.200", "one", 7, 11), "exhausted");
+    refused(inbox.claim("E2", "10.200", "one", 7, 11), "earlier-work");
+    drop(inbox);
+
+    // Reconstruct the prior release's stored history. The digest below was captured
+    // after this same sequence on cfaecb2 and binds every byte of the old record.
+    let mut records = Store::open(&path).unwrap();
+    let record = records.load("inbox").unwrap().unwrap();
+    assert_eq!(record.version, 7);
+    let raw = record.text.splitn(3, '\n').nth(2).unwrap();
+    let checkpoint = V2_Of(&raw.as_bytes().to_vec().into(), 0);
+    let history = V2_RecField(&checkpoint, &b"history".as_slice().into());
+    let old = format!(
+        "d4f87bc98c66ed744c2a40a2c02e17909df135b131350d3927295d0fa6648394\n\
+         cbb489c4c7928ca3cca9c0a3803ac81463101477faaf313805bc9eeccc712792\n{}",
+        String::from_utf8(V2_Json(history).into_owned()).unwrap()
+    );
+    records.save("inbox", record.version, &old).unwrap();
+    drop(records);
+    let mut inbox = Inbox::open(&path, &route).unwrap();
+    let pending = inbox.progress().unwrap();
+    assert_eq!(
+        (
+            pending.claimed,
+            pending.queued,
+            pending.awaiting,
+            pending.expired
+        ),
+        (1, 1, 1, 2)
+    );
+    refused(inbox.exhaust("E1", "two", 2, 8, 11), "disabled");
+    refused(inbox.exhaust("E1", "two", 1, 7, 11), "stale");
+    refused(inbox.exhaust("E1", "one", 2, 7, 11), "stale");
+    refused(inbox.exhaust("E1", "two", 2, 7, 10), "stale");
+    assert_eq!(inbox.progress().unwrap(), pending);
+    let leases = inbox.pending(7, 11).unwrap();
+    assert_eq!(leases.len(), 1);
+    let lease = &leases[0];
+    assert_eq!(lease.event, "E1");
+    assert_eq!(lease.expires, 11);
+    inbox
+        .exhaust(&lease.event, &lease.worker, lease.generation, 7, 11)
+        .unwrap();
+    drop(inbox);
+
+    let mut inbox = Inbox::open(&path, &route).unwrap();
+    assert!(inbox.pending(7, 11).unwrap().is_empty());
+    refused(inbox.exhaust("E1", "two", 2, 7, 11), "stale");
+    refused(inbox.claim("E1", "10.200", "one", 7, 11), "unavailable");
+    refused(inbox.work("E1", "two", 7, 11), "stale");
+    refused(inbox.finish("E1", "two", 2, 7, 11, Outcome::Open), "stale");
+    assert_eq!(
+        inbox.receive(delivery(2, "repeat")).unwrap().decision,
+        Decision::Queued
+    );
+    let next = inbox.claim("E2", "10.200", "one", 7, 11).unwrap();
+    assert_ne!(next.run, inbox.work("E3", "three", 7, 11).unwrap().run);
+    let done = inbox.progress().unwrap();
+    assert_eq!((done.claimed, done.queued, done.awaiting), (2, 0, 0));
+    assert_eq!((done.exhausted, done.completed, done.expired), (1, 0, 2));
+    drop(inbox);
+    assert_eq!(
+        Store::open(&path)
+            .unwrap()
+            .load("inbox")
+            .unwrap()
+            .unwrap()
+            .version,
+        10
+    );
+}
+
+#[test]
+fn completed_admissions_survive_capacity_pressure() {
+    let route = Subscription {
+        capacity: 1,
+        ..policy()
+    };
+    let path = root("capacity");
+    let mut inbox = Inbox::open(&path, &route).unwrap();
+    inbox.receive(delivery(1, "first")).unwrap();
+    inbox.claim("E1", "10.200", "one", 7, 1).unwrap();
+    inbox.finish("E1", "one", 1, 7, 2, Outcome::Open).unwrap();
+    let mut next = delivery(1, "second");
+    next.message.event = "E2".into();
+    refused(inbox.receive(next), "full");
+    drop(inbox);
+    let mut inbox = Inbox::open(&path, &route).unwrap();
+    assert_eq!(
+        inbox.receive(delivery(2, "repeat")).unwrap().decision,
+        Decision::Queued
+    );
+    refused(inbox.claim("E1", "10.200", "one", 7, 3), "unavailable");
+    assert_eq!(inbox.progress().unwrap().completed, 1);
 }
 
 #[test]
