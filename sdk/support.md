@@ -48,8 +48,9 @@ Two consecutive Host processes use one fresh store with the
 - The first process receives the mention, binds both desks, drafts,
   accepts and issues two simulated commands. It ends before either
   receipt arrives.
-- The second process must load both the inbox and the outbox from
-  disk. It records both timeouts, withdraws the subscription and
+- [RestartAudit](../cases/restart.spec) checks that the second process
+  loads both the inbox and the outbox from disk. The worker records
+  both timeouts, withdraws the subscription and
   supplies two delayed original receipts. Their IDs must match the
   original attempts. The worker has no read access. No command may be
   issued in the second process.

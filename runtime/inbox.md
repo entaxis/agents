@@ -112,7 +112,10 @@ Each Host process runs for 1.25 seconds against one private file store.
 2. The second process settles that request for three units, reads issue
    42 once and closes the original claim. The second model turn costs
    two units. No money changes hands.
-3. Both recordings replay against the same module. The task compares
+3. [RestartAudit](../cases/restart.spec) checks the inbox, model session
+   and agent records loaded by the second process. It rejects a second
+   start or claim.
+4. Both recordings replay against the same module. The task compares
    their actions with the [simulated run](../cases/worker.json). It
    drops the Host timestamps, step numbers and simulator-only queries.
 

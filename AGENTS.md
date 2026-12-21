@@ -33,7 +33,8 @@
   to the owning project. Keep the Taskfile limited to invoking the tools
   and moving build inputs and outputs. Write expectations in typed
   `scenario` blocks. For malformed wire data or compiler results,
-  check the observations in `cases/boundaries.spec`. Declare native
+  check the observations in `cases/boundaries.spec`. Keep cross-process
+  Host assertions in `cases/restart.spec`. Declare native
   comparisons in the `.spec` manifest. `task scenarios` runs the Spec cases.
 - `runtime/model` owns the recorded coding setup, progress and host
   observations. The `local` build adds that model to the SDK. Keep Rust

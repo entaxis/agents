@@ -16,11 +16,8 @@ tasks:
   spec:tool:
     desc: Build the pinned Spec compiler
     run: once
-    status:
-      - test -x {{.SPEC | shellQuote}}
-    env:
-      SPEC_COMMIT: '{{.SPEC_REV}}'
-      SPEC_DIRTY: '0'
+    status: ['test -x {{.SPEC | shellQuote}}']
+    env: {SPEC_COMMIT: '{{.SPEC_REV}}', SPEC_DIRTY: '0'}
     cmds:
       - cargo install --git https://github.com/entaxis/spec.git --rev {{.SPEC_REV}} --locked --bin spec --root {{.SPEC_ROOT | shellQuote}} spec-cli
 
@@ -102,7 +99,6 @@ tasks:
         task: '{{.ITEM}}'
       - '{{.SPEC | shellQuote}} test --profile native --command compare_{{.SUITE}}'
 
-  # The scenarios in cases/ own expectations. These tasks prepare the Spec executors' input files.
   test:restore:
     - task: record
       vars: {ID: lookup, SOURCES: 'spec examples', DIR: examples, REPLAY: 'yes'}
@@ -267,10 +263,18 @@ tasks:
       - for: [first, second]
         cmd: test ! -s {{.D}}/{{.ITEM}}.replayed
       - >-
-        jq -en --slurpfile a {{.D}}/first.calls --slurpfile b {{.D}}/second.calls
-        'all([$a,$b][]; any(.[]; .primitive=="rec_commit" and .output.writes>0)
-        and all(.[]|select(.primitive=="rec_commit"); .output.conflict=="" and .output.failure=="" and .output.unknown==false))
-        and any($b[]; .primitive=="rec_get" and .output.found)' > /dev/null
+        jq -n --slurpfile a {{.D}}/first.calls --slurpfile b {{.D}}/second.calls
+        --slurpfile x {{.D}}/first.trace --slurpfile y {{.D}}/second.trace
+        '[[$a,$x],[$b,$y]]|map(. as [$calls,$trace]|[
+          ($calls[]|select(.primitive=="rec_commit")|{event:"saved",args:.output}),
+          ($calls[]|select(.primitive=="rec_get")|{event:"loaded",args:{id:.input.id,found:.output.found}}),
+          ($trace[] as $s|$s|{event:"observed",args:{step,instance,event,outcome,at:{kind:"number",value:(.t|tonumber)},
+            run:(.set.run//"null"|fromjson//{kind:"null"}),version:(.set.deadlineVersion//"null"|fromjson//{kind:"null"})}},
+            (.emitted[]?|select(.data.run)|{event:"signalled",args:{event,cause:$s.event,run:(.data.run|fromjson)}}))])
+        | .[0] + [{event:"restart"}] + .[1] + [{event:"verify",args:{service:"{{.NAME}}"}}]
+        | {name:"restart",steps:map(.instance="audit")}' > {{.D}}/restart.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario {{.D}}/restart.json spec cases/restart.spec > {{.D}}/restart.trace'
+      - jq -se 'length>0 and all(.[]; .outcome=="moved")' {{.D}}/restart.trace
       - for: {var: TRACE}
         cmd: >-
           jq -se --slurpfile sim build/cases/{{.ITEM}}/expected.v2.jsonl
@@ -345,7 +349,7 @@ tasks:
 
   design:
     desc: Replay a design scenario with recorded inputs
-    aliases: [design:openrouter, design:swarm, design:routing, design:eval, design:connectors, design:slack, design:deployment]
+    aliases: [design:openrouter, design:swarm, design:routing, design:eval, design:connectors, design:slack, design:deployment, design:confine]
     deps: [spec:tool]
     silent: true
     vars:
@@ -358,17 +362,13 @@ tasks:
           design:eval: {file: eval, member: CodingDesk/handoffs}
           design:connectors: {file: tickets, member: 'TicketDesk/{{.SCENE | default "escalate"}}'}
           design:slack: {file: slack, member: SupportDesk/mention}
+          design:confine: {file: confine, member: PatchWorkspace/isolated}
           design:deployment: {file: deployment, member: TeamHost/resident-and-scheduled}
       VIEW: {ref: 'index .PREVIEWS (.ALIAS | default .TASK)'}
     cmds:
       - mkdir -p build/design
       - '{{.SPEC | shellQuote}} sim --member preview::{{.VIEW.member | shellQuote}} spec design/preview > build/design/{{.VIEW.file}}.jsonl'
-      - jq -ser 'select(all(.[]; .outcome!="unknown")) | .[].answer.returns? | fromjson? | strings' build/design/{{.VIEW.file}}.jsonl
-
-  design:confine:
-    deps: [spec:tool]
-    silent: true
-    cmds:
-      - mkdir -p build/design
-      - '{{.SPEC | shellQuote}} sim --member preview::PatchWorkspace/isolated design/preview/confinement.spec > build/design/confine.jsonl'
-      - jq -er '[.step, .event, (.refusal // .outcome)] | @tsv' build/design/confine.jsonl
+      - >-
+        jq -ser 'select(all(.[]; .outcome!="unknown")) |
+        {{if eq .VIEW.file "confine"}}.[]|[.step,.event,(.refusal // .outcome)]|@tsv{{else}}.[].answer.returns? | fromjson? | strings{{end}}'
+        build/design/{{.VIEW.file}}.jsonl

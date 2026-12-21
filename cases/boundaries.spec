@@ -26,8 +26,8 @@ system BoundaryChecks {
 
     /// The compiler names the targets it reached. Shared paths are run once at each optimization level.
     operation coverage(targets: List<TargetName>, paths: List<PathName>) {
-        require len(targets) >= 50 && len(paths) >= 28 else incomplete;
-        require all(paths, |name| matches_regex(name, "^[a-z0-9-]+$")) else invalid-name;
+        require len(set(targets)) >= 50 && len(set(paths)) >= 28 else incomplete;
+        require len(paths) == len(set(paths)) && all(paths, |name| matches_regex(name, "^[a-z0-9-]+$")) else invalid-name;
         require any(targets, |t| t == "reportLookup accepted") else missing-result;
         require any(targets, |t| t == "reportLookup refused wrong-turn") else missing-refusal;
         require any(targets, |t| t == "move phase waitingTool -> cancelled") else missing-cancel;
