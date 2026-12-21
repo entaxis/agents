@@ -49,6 +49,16 @@ system SupportConsumer {
         update {};
     }
 
+    scenario exhausted {
+        step inbox.install(subscription: inbound::support());
+        step inbox.receive(tenant: 8, app: "A1", installation: "I1", revision: 7, message: inbound::mention("E1", "U1", inbound::Origin.member, "10.200", null));
+        step inbox.claim(event: "E1", root: "10.200", revision: 7, worker: "one", at: 1);
+        step inbox.claim(event: "E1", root: "10.200", revision: 7, worker: "two", at: 6);
+        step inbox.exhaust(event: "E1", worker: "two", generation: 2, revision: 7, at: 11) as owner;
+        step dispatch("E1", "two", 7, 11) refused(unclaimed);
+        expect { state.work == null; parts.inbox.let.progress.exhausted == 1; len(parts.inbox.results) == 0; }
+    }
+
     scenario receive-only {
         step inbox.install(subscription: inbound::support());
         step inbox.receive(tenant: 8, app: "A1", installation: "I1", revision: 7, message: inbound::mention("E1", "U1", inbound::Origin.member, "10.200", null));

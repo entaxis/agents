@@ -248,12 +248,15 @@ tasks:
       - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/support.json spec sdk/inbox.spec sdk/desk.spec cases/mentions.spec cases/desks.spec cases/escalation.spec > build/cases/support/expected.v2.jsonl'
       - >-
         jq -se '[.[] | select(.event=="report") | .answer] as $summaries
-        | select([.[]|select(.outcome=="refused")|.refusal]==["unresolved","unresolved"])
+        | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[
+            [10,"unresolved"],[11,"unresolved"],[25,"denied"],[26,"denied"],
+            [31,"denied"],[32,"denied"],[37,"denied"],[38,"denied"]])
+        | select([.[]|select(.event=="withdrawal")|.answer.returns]==["true","true","true"])
         | select(all($summaries[]; .distinct=="true" and .creates==.posts and .issue==.reply))
         | select([$summaries[]|[.issue,.creates,.created,.sent]]==[
             ["desk::Stage.proposed","0","null","null"],["desk::Stage.uncertain","1","null","null"],
             ["desk::Stage.confirmed","1","43","\"10.300\""],["desk::Stage.declined","0","null","null"]])
-        | select([.[]|select(.event=="read_ticket")|.answer.number]==["7"])
+        | select([.[]|select(.event=="read_ticket" and .outcome=="answered")|.answer.number]==["7"])
         | select([.[]|select(.event=="created_issue" and .outcome=="answered")|[(.answer.project|fromjson),.answer.number]]==[["OPS","43"]])
         | select([.[]|select(.event=="posted" and .outcome=="answered")|.answer.returns|fromjson]==["10.300"])
         | {recorded: $summaries}' build/cases/support/expected.v2.jsonl
@@ -261,6 +264,26 @@ tasks:
         vars:
           NAME: support
           SOURCES: 'spec sdk/inbox.spec sdk/desk.spec cases/mentions.spec cases/desks.spec cases/escalation.spec'
+
+      - jq -e '.state' build/restore/support/response.json > build/restore/support/final.json
+      - for: ['0','1','2']
+        task: support:read
+        vars:
+          INDEX: '{{.ITEM}}'
+
+  support:read:
+    internal: true
+    silent: true
+    cmds:
+      - jq -e '.[{{.INDEX}}]' cases/withdrawn-reads.json > build/restore/support/read.json
+      - >-
+        {{.SPEC | shellQuote}} sim --v2 --step
+        --state build/restore/support/final.json
+        --event-file build/restore/support/read.json
+        spec sdk/inbox.spec sdk/desk.spec cases/mentions.spec cases/desks.spec cases/escalation.spec > build/restore/support/observed.json
+      - >-
+        jq -e '[.lines[] | [.event,.outcome,.refusal]] == [["read_issue","refused","denied"]]'
+        build/restore/support/observed.json > /dev/null
 
   replay:
     internal: true

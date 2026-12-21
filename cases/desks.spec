@@ -141,7 +141,11 @@ extend system Desk {
         step reviewed(gate(support(), replyTo("10.200", agents::IssueStatus.open), true), snapshot(1), support(), 2) refused(mismatch);
         step reviewed(gate(support(), replyTo("10.100", agents::IssueStatus.closed), true), snapshot(1), support(), 2) refused(mismatch);
         step reviewed(gate(support(), replyTo("10.100", agents::IssueStatus.open), true), snapshot(1), support(), 2);
+        step observed(replyReceipt(Outcome.success(Proof.posted("9.999")))) refused(mismatch);
         step observed(replyReceipt(Outcome.success(Proof.posted("10.100")))) refused(mismatch);
+        step observed(replyReceipt(Outcome.success(Proof.posted("10.199999999")))) refused(mismatch);
+        step observed(replyReceipt(Outcome.success(Proof.posted("10.2")))) refused(mismatch);
+        step observed(replyReceipt(Outcome.success(Proof.posted("010.200000000")))) refused(mismatch);
         step observed(replyReceipt(Outcome.success(Proof.posted("10.200")))) refused(mismatch);
         step observed(replyReceipt(Outcome.unknown));
         step posted() refused(unresolved);

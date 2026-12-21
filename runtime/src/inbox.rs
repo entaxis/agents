@@ -19,6 +19,8 @@ static MODEL: LazyLock<String> = LazyLock::new(|| {
     )
 });
 const RECORD: &str = "inbox";
+// The previous model persisted the exact history record, before dispositions existed.
+const PRE_EXHAUST: &str = "cbb489c4c7928ca3cca9c0a3803ac81463101477faaf313805bc9eeccc712792";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Subscription {
@@ -99,9 +101,20 @@ pub struct Work {
 
 #[derive(Deserialize, Debug, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct Lease {
+    pub event: String,
+    pub worker: String,
+    pub generation: i64,
+    pub expires: i64,
+}
+
+#[derive(Deserialize, Debug, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Progress {
     pub queued: i64,
     pub claimed: i64,
+    pub awaiting: i64,
+    pub exhausted: i64,
     pub completed: i64,
     pub ignored: i64,
     pub expired: i64,
@@ -203,10 +216,12 @@ impl Inbox {
         let world = V2_World();
         let handle = V2_None();
         let mut state = Map_::default();
+        let mut schema = MODEL.as_str();
         if let Some(record) = &existing {
             let (digest, body) = record.text.split_once('\n').ok_or(Error::Incompatible)?;
-            let (schema, raw) = body.split_once('\n').ok_or(Error::Incompatible)?;
-            if schema != *MODEL
+            let (stored_schema, raw) = body.split_once('\n').ok_or(Error::Incompatible)?;
+            schema = stored_schema;
+            if (schema != *MODEL && schema != PRE_EXHAUST)
                 || record.version < 1
                 || digest != format!("{:x}", Sha256::digest(body.as_bytes()))
             {
@@ -216,11 +231,18 @@ impl Inbox {
             if &*saved.kind != b"record" {
                 return Err(Error::Incompatible);
             }
-            state = V2_Entries(&saved, 0)
-                .into_iter()
-                .map(|name| name.s)
-                .zip(V2_Entries(&saved, 1))
-                .collect();
+            let history = if schema == PRE_EXHAUST {
+                saved
+            } else {
+                state.insert(key("exhausted"), V2_RecField(&saved, &key("exhausted")));
+                V2_RecField(&saved, &key("history"))
+            };
+            state.extend(
+                V2_Entries(&history, 0)
+                    .into_iter()
+                    .map(|name| name.s)
+                    .zip(V2_Entries(&history, 1)),
+            );
         }
         let model = inbound_MentionInbox_New(&Map_::default(), &state, &world, &handle);
         let mut inbox = Self {
@@ -231,7 +253,7 @@ impl Inbox {
             world,
             handle,
         };
-        if let Some(record) = existing {
+        if let Some(record) = &existing {
             checked(inbound_MentionInbox_Check(
                 &inbox.model,
                 &Map_::default(),
@@ -242,7 +264,7 @@ impl Inbox {
                 &inbox.world,
                 &inbox.handle,
             ))?;
-            if inbox.encode(&inbox.model)? != record.text
+            if inbox.encode(&inbox.model, schema)? != record.text
                 || inbox.model.s_subscription != route.value()
             {
                 return Err(Error::Incompatible);
@@ -253,16 +275,26 @@ impl Inbox {
         Ok(inbox)
     }
 
-    fn encode(&self, model: &inbound_MentionInbox) -> Result<String> {
-        let snapshot = inbound_MentionInbox_Let(model, &key("snapshot"), &self.world, &self.handle);
+    fn encode(&self, model: &inbound_MentionInbox, schema: &str) -> Result<String> {
+        let view = if schema == PRE_EXHAUST {
+            "history"
+        } else {
+            "checkpoint"
+        };
+        let snapshot = inbound_MentionInbox_Let(model, &key(view), &self.world, &self.handle);
         if &*snapshot.kind != b"record" {
             return Err(Error::Model);
         }
-        let body = format!("{}\n{}", *MODEL, string(V2_Json(snapshot))?);
+        let body = format!("{schema}\n{}", string(V2_Json(snapshot))?);
         Ok(format!("{:x}\n{body}", Sha256::digest(body.as_bytes())))
     }
 
-    fn call(&self, op: &str, values: &[(&str, Val)]) -> Result<inbound_MentionInbox_Called> {
+    fn call(
+        &self,
+        op: &str,
+        values: &[(&str, Val)],
+        caller: &Val,
+    ) -> Result<inbound_MentionInbox_Called> {
         if !self.usable {
             return Err(Error::Unavailable);
         }
@@ -274,7 +306,7 @@ impl Inbox {
             &facts,
             &args,
             &Map_::default(),
-            &Val::default(),
+            caller,
             &self.world,
             &self.handle,
         );
@@ -297,12 +329,16 @@ impl Inbox {
     }
 
     fn write(&mut self, op: &str, args: &[(&str, Val)]) -> Result<()> {
-        let reply = self.call(op, args)?;
+        let reply = self.call(op, args, &Val::default())?;
+        self.commit(reply)
+    }
+
+    fn commit(&mut self, reply: inbound_MentionInbox_Called) -> Result<()> {
         if &*reply.outcome != b"moved" || !reply.ev.is_empty() {
             return Err(Error::Model);
         }
         if self.model != reply.next {
-            let data = self.encode(&reply.next)?;
+            let data = self.encode(&reply.next, &MODEL)?;
             self.usable = false;
             self.version = self.store.save(RECORD, self.version, &data)?;
             self.model = reply.next;
@@ -333,7 +369,11 @@ impl Inbox {
                 ("message", envelope.message.value()),
             ],
         )?;
-        let mut decision = self.call("decision", &[("event", text(&envelope.message.event))])?;
+        let mut decision = self.call(
+            "decision",
+            &[("event", text(&envelope.message.event))],
+            &Val::default(),
+        )?;
         Ok(Ack {
             connection: envelope.connection,
             envelope: envelope.envelope,
@@ -376,6 +416,7 @@ impl Inbox {
                 ("revision", V2_Int(revision)),
                 ("at", V2_Int(at)),
             ],
+            &Val::default(),
         )?;
         let mut take = |name: &str| response.after.remove(name.as_bytes()).ok_or(Error::Model);
         decode(&typed(
@@ -415,6 +456,44 @@ impl Inbox {
                 ("status", member(status)),
             ],
         )
+    }
+
+    /// List final expired leases for the owner, including after a restart.
+    pub fn pending(&self, revision: i64, at: i64) -> Result<Vec<Lease>> {
+        let response = self.call(
+            "pending",
+            &[("revision", V2_Int(revision)), ("at", V2_Int(at))],
+            &text("owner"),
+        )?;
+        decode(
+            response
+                .after
+                .get(b"returns".as_slice())
+                .ok_or(Error::Model)?,
+        )
+    }
+
+    /// Only the trusted host holding the private store can bind the owner caller.
+    pub fn exhaust(
+        &mut self,
+        event: &str,
+        worker: &str,
+        generation: i64,
+        revision: i64,
+        at: i64,
+    ) -> Result<()> {
+        let reply = self.call(
+            "exhaust",
+            &[
+                ("event", text(event)),
+                ("worker", text(worker)),
+                ("generation", V2_Int(generation)),
+                ("revision", V2_Int(revision)),
+                ("at", V2_Int(at)),
+            ],
+            &text("owner"),
+        )?;
+        self.commit(reply)
     }
 
     pub fn revoke(&mut self, revision: i64) -> Result<()> {
