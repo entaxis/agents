@@ -26,11 +26,11 @@ struct Server(Child);
 
 impl Server {
     fn open(root: &Path) -> Self {
-        let mut child = cli(root)
-            .arg("serve")
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        Self::spawn(cli(root))
+    }
+
+    fn spawn(mut command: Command) -> Self {
+        let mut child = command.arg("serve").stdout(Stdio::piped()).spawn().unwrap();
         let mut line = String::new();
         BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut line)

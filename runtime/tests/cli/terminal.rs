@@ -1,5 +1,5 @@
 //! Drive the installed client protocol through a real Linux controlling terminal.
-use super::{Server, call, refusal, root};
+use super::{PROMPT, Server, call, cli, refusal, root};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -141,6 +141,64 @@ impl Drop for Terminal {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+#[test]
+fn private_host_values_do_not_change_either_client_or_the_checkpoint() {
+    // All values are invented. The test host starts with no inherited environment.
+    let values = [
+        "MODEL_TEST_CANARY_7",
+        "TOOL_TEST_CANARY_9",
+        "synthetic/model/reference",
+        "synthetic/tool/reference",
+    ];
+    let run = |marked: bool| {
+        let dir = root(if marked { "marked" } else { "clean" });
+        let open = || {
+            let mut command = cli(&dir);
+            command.env_clear();
+            if marked {
+                for (i, value) in values.iter().enumerate() {
+                    command.env(format!("TEST_ONLY_{i}"), value);
+                }
+            }
+            Server::spawn(command)
+        };
+        let host = open();
+        for value in values {
+            refusal(&dir, &["start", "fix", value], "unsupported-prompt");
+        }
+        let start = call(&dir, &["start", "fix", PROMPT, "--paused"]);
+        let step = call(
+            &dir,
+            &[
+                "resume",
+                "fix",
+                "--request",
+                "one",
+                "--expected",
+                "1",
+                "--single",
+            ],
+        );
+        let sent = call(&dir, &["inspect", "fix"]);
+        assert!(sent.contains("\"stage\":\"dispatched\""));
+        let screen = print(&dir, "fix");
+        drop(host);
+        let host = open();
+        assert_eq!(sent, call(&dir, &["inspect", "fix"]));
+        assert_eq!(screen, print(&dir, "fix"));
+        let events = call(&dir, &["watch", "fix"]);
+        drop(host);
+        let mut store = agents_runtime::storage::Store::open(&dir.join("data")).unwrap();
+        let checkpoint = store.load("fix").unwrap().unwrap().text;
+        let surfaces = [start, step, sent, screen, events, checkpoint];
+        for value in values {
+            assert!(surfaces.iter().all(|text| !text.contains(value)));
+        }
+        surfaces
+    };
+    assert_eq!(run(false), run(true));
 }
 
 #[test]

@@ -140,6 +140,14 @@ private operations. This leaves the journal and replay digest unchanged.
 at three stages of the patch check, duplicate and foreign commands, corrupt
 checkpoints and an interrupted file commit. The tests use temporary stores.
 
+The [client comparison](tests/cli/terminal.rs) starts the recorded host
+twice with an empty environment and twice with four synthetic private
+values. It submits rejected inputs, pauses after dispatch and reopens the
+same run. The two command replies, status, event stream, plain terminal
+view and stored checkpoint must be byte-identical across the two
+environments. This check covers the local recorded path. A live provider
+still needs its own [isolation evidence](../design/isolation.md#what-to-verify).
+
 The recorded checker interprets a typed rule. This host has no subprocess,
 provider or workspace binding. It cannot run model-written code, spend money,
 apply changes or reconcile a real provider charge. Those need the
