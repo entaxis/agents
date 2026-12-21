@@ -2,14 +2,14 @@
 use crate::{Command, Error, Result};
 use agents::*;
 
-fn key(s: &str) -> Str_ {
+pub(crate) fn key(s: &str) -> Str_ {
     s.as_bytes().to_vec().into()
 }
-fn text(s: &str) -> Val {
+pub(crate) fn text(s: &str) -> Val {
     ValText(&key(s))
 }
 
-fn string(bytes: Str_) -> Result<String> {
+pub(crate) fn string(bytes: Str_) -> Result<String> {
     String::from_utf8(bytes.into_owned()).map_err(|_| Error::Model)
 }
 

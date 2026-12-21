@@ -116,6 +116,10 @@ selected instance. A catalog entry alone does not grant live access.
 
 ## Bring up a Slack source
 
+Run `task inbox` for the [receive-only binding](../runtime/inbox.md).
+Its typed input is the normalized result of the following source. The
+connector must retain the socket and app credentials.
+
 1. Configure a Slack app with a bot, enable
    [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/)
    and switch on Event Subscriptions. Start with
@@ -232,13 +236,14 @@ The [chat lifecycle](https://github.com/entaxis/systems/blob/4aa6a05474d25062aaf
 describe connection behavior. The [current Slack catalog](https://github.com/entaxis/connectors/blob/a0df35c03f353805eecb867b45e67d282989261d/specs/vendors/slack/slack.spec#L30-L90)
 needs the app credential, socket exchange and managed subscription.
 Implement the provider-specific behavior there, with an enforced host
-transport. Agents needs a typed source binding, inbox claim and receipt
-interface. Keep the WebSocket outside the model's tool list.
+transport. Agents provides [typed receipt and claim operations](../sdk/inbox.spec)
+and a [single-writer binding](../runtime/src/inbox.rs). Keep the WebSocket outside the model's tool list.
 
 Before release, run a test app in an isolated workspace. Kill the receiver
 before and after inbox commit, overlap two connections, revoke access
 during a run, fail the write after send and scan every agent-visible
 surface using synthetic secrets. Verify one logical task and at most one
 unreconciled write per intent. The offline preview models one event key
-and serialized deliveries. Concurrent claims, real acknowledgments and
-provider outcomes require that integration test.
+and serialized deliveries. The [local tests](../runtime/tests/inbox.rs) race two clients through one
+writer and recover on process exit. Live acknowledgments, socket overlap
+and provider outcomes require that integration test.

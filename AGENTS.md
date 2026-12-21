@@ -14,7 +14,10 @@
 - The SDK build reads `spec/` and `sdk/`. The native controller composes
   the session. Keep gateway admission, reservations, tool grants and
   correlation in `sdk/`. Use `cases/` for conformance drivers, outside
-  the SDK. The demo profile reads `spec/` and `examples/`.
+  the SDK. Keep inbox admission, ordering and lease authority in
+  `sdk/inbox.spec`. The Rust binding persists one generated snapshot
+  before returning an acknowledgment. Connectors owns the socket.
+  The demo profile reads `spec/` and `examples/`.
   The JSON fixtures supply external replies. Generate Go and Rust with
   Entaxis Spec. Leave generated products out of version control.
 - Keep proposed contracts and simulated inputs in `design/preview/`.
@@ -46,4 +49,4 @@
 - When changing the compiler pin or public operations, repeat the CLI
   checkpoint and SDK consumer checks in [README.md](README.md). The SDK uses
   `OptLevel.O0` to retain the standalone world and handle constructors.
-  Both native executors must agree with the lookup, refusals, retry and native fixtures at O0 and O1.
+  Both native executors must agree with the lookup, refusals, retry, native and mentions fixtures at O0 and O1.

@@ -1,0 +1,19 @@
+{
+  "name": "mentions",
+  "steps": [
+    {"instance":"listener","event":"install"},
+    {"instance":"listener","event":"receive","args":{"sender":"U1","origin":"member"}},
+    {"instance":"listener.inbox","query":"decision","args":{"event":"E1"}},
+    {"instance":"listener","event":"receive","args":{"sender":"U1","origin":"member"}},
+    {"instance":"listener","event":"receive","args":{"sender":"B1","origin":"bot"}},
+    {"instance":"listener.inbox","event":"claim","args":{"event":"E1","root":"10.200","worker":"one","revision":7,"at":1}},
+    {"instance":"listener.inbox","query":"work","args":{"event":"E1","worker":"one","revision":7,"at":2}},
+    {"instance":"listener.inbox","event":"claim","args":{"event":"E1","root":"10.200","worker":"two","revision":7,"at":2}},
+    {"instance":"listener.inbox","event":"claim","args":{"event":"E1","root":"10.200","worker":"two","revision":7,"at":6}},
+    {"instance":"listener.inbox","query":"work","args":{"event":"E1","worker":"two","revision":7,"at":7}},
+    {"instance":"listener.inbox","event":"finish","args":{"event":"E1","worker":"one","revision":7,"at":7,"generation":1,"status":"open"}},
+    {"instance":"listener.inbox","event":"finish","args":{"event":"E1","worker":"two","revision":7,"at":7,"generation":2,"status":"open"}},
+    {"instance":"listener","event":"receive","args":{"sender":"U1","origin":"member"}},
+    {"instance":"listener.inbox","query":"counts"}
+  ]
+}

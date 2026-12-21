@@ -1,6 +1,6 @@
 # Local coding run
 
-[Build the SDK](../README.md#try-it) · [Run model](model/run.spec) · [Host tests](tests/cli.rs)
+[Build the SDK](../README.md#try-it) · [Run model](model/run.spec) · [Host tests](tests/cli.rs) · [Support inbox](inbox.md)
 
 Use Linux with `/proc` mounted and an owner-only directory outside the checkout.
 The host creates missing directories with mode `0700`. It refuses

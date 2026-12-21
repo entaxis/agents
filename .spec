@@ -24,7 +24,7 @@ amend agents {
 
 #[context(build, local)]
 amend agents {
-    sources: ["spec", "runtime/model", "tui/coding-agent"];
+    sources: ["spec", "runtime/model", "tui/coding-agent", "sdk/inbox.spec"];
     languages: [Language.Rust];
     out: "build/local";
 }

@@ -23,6 +23,12 @@ two attempts and finish on one accepted tool result. It uses synthetic
 charges and typed public inputs. A trusted provider is required for live
 model or connector calls.
 
+**[Receive one support task](runtime/inbox.md)**
+
+`task inbox` replays a mention on two connections, recovers a lost
+worker and drives a recorded issue lookup. The private inbox stores
+one task per event. The live Slack connection belongs to Connectors.
+
 **[Explore the product design](design/README.md)**
 
 - [Coding terminal](design/coding.md) and [agent teams](design/teams.md)

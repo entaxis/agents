@@ -1,6 +1,7 @@
 //! Local, single-writer binding of the recorded Agents model.
 mod engine;
 mod host;
+pub mod inbox;
 mod protocol;
 pub mod reads;
 mod socket;
