@@ -5,13 +5,25 @@ Entaxis Spec checks the model, simulates it and generates the Go and Rust SDKs.
 The [build manifest](.spec), model and [example](examples/lookup.spec) all use
 `systems 2`.
 
+**[Explore the product design](design/README.md)**
+
+- [Coding terminal](design/coding.md) and [agent teams](design/teams.md)
+- [Native loop and harnesses](design/runtime.md), [tools](design/tools.md) and [confinement](design/isolation.md)
+- [A2A and MCP](design/protocols.md) and [Connectors with inbound Slack](design/connectors.md)
+- [Simulation, KPIs and tuning](design/evaluation.md) and [deployment](design/deployment.md)
+
+With `jq` installed, `task design` replays the terminal. Try
+`task design:eval`, `task design:deployment` and `task design:slack`
+for simulated teams. These commands use recorded inputs. They open no
+provider connections, read no credentials and install no services.
+
 The session tells a host which model or tool to call next. The host performs
 that call and returns the result. [Flow](https://github.com/entaxis/flow/blob/df2ad5dcd2029361ff5c1709089baec8722c25f5/README.md#L1-L12)
 owns workflows. A workflow can use a session as one unit of work.
 
 ## Try it
 
-You need Task, Go, Rust with Cargo and read access to the private Entaxis
+You need Task, `jq`, Go, Rust with Cargo and access to the private Entaxis
 repositories. Run these commands from the repository root. The first task
 installs the [pinned Spec compiler](Taskfile.yml) in the checkout's build cache.
 
@@ -34,7 +46,8 @@ It needs no provider credentials.
 
 `test` runs the scenarios and temporal properties, explores the default
 session and compares the generated Go and Rust traces with the simulator
-at both compiler optimization levels. The [refusal fixture](examples/refusals.json)
+at both compiler optimization levels. The SDK and demo model must contain
+only concrete types. The [refusal fixture](examples/refusals.json)
 checks fractional and text order numbers and a reply from the wrong enum.
 
 ## Drive a session
@@ -99,7 +112,8 @@ The last command returns a tool request. A refusal is a normal result.
 Inspect `.outcome` and `.line.refusal` before dispatching anything.
 
 Save the session with the original configuration and model revision.
-The measure declarations come from the model when the session resumes.
+The [evaluation suite](evals/session.spec) samples the same state separately
+from the SDK and its checkpoints.
 Keep real session records outside build caches and protect them like the
 prompt. The CLI recomputes `lets` from the state. The pinned compiler rejects
 a full snapshot when a computed value differs from its initial value
