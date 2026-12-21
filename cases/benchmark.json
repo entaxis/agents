@@ -58,6 +58,21 @@
     {"instance":"benchmark","event":"collect"},
     {"instance":"benchmark","event":"validate"},
     {"instance":"benchmark","query":"report"},
-    {"instance":"benchmark","event":"validate"}
+    {"instance":"benchmark","event":"validate"},
+    {"instance":"overdue","event":"sample","args":{"baseline":"skipped"}},
+    {"instance":"overdue","event":"unseal"},
+    {"instance":"overdue","event":"start","args":{"variant":"solo","example":"clearReserve"}},
+    {"instance":"overdue","event":"collect"},
+    {"instance":"overdue","event":"start","args":{"variant":"solo","example":"staleReserve"}},
+    {"instance":"overdue","event":"collect"},
+    {"instance":"overdue","event":"start","args":{"variant":"pinned","example":"clearReserve"}},
+    {"instance":"overdue","event":"collect"},
+    {"instance":"overdue","event":"start","args":{"variant":"pinned","example":"staleReserve"}},
+    {"instance":"overdue","event":"collect"},
+    {"instance":"overdue","event":"validate"},
+    {"instance":"overdue","query":"report"},
+    {"instance":"overdue","event":"validate"},
+    {"instance":"holding","event":"sample","args":{"baseline":"pending"}},
+    {"instance":"holding.experiment","query":"report"}
   ]
 }

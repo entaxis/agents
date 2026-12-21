@@ -294,23 +294,30 @@ tasks:
     silent: true
     cmds:
       - mkdir -p build/cases/benchmark
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/team.spec sdk/evaluation.spec sdk/selection.spec cases/teams.spec cases/cohorts.spec cases/lab.spec > build/cases/benchmark/model.v2.json'
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/team.spec sdk/evaluation.spec sdk/selection.spec cases/teams.spec cases/cohorts.spec cases/audit.spec cases/lab.spec > build/cases/benchmark/model.v2.json'
       - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/benchmark/model.v2.json > /dev/null
       - cp cases/benchmark.json build/cases/benchmark/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/benchmark.json spec sdk/team.spec sdk/evaluation.spec sdk/selection.spec cases/teams.spec cases/cohorts.spec cases/lab.spec > build/cases/benchmark/expected.v2.jsonl'
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/benchmark.json spec sdk/team.spec sdk/evaluation.spec sdk/selection.spec cases/teams.spec cases/cohorts.spec cases/audit.spec cases/lab.spec > build/cases/benchmark/expected.v2.jsonl'
       - >-
         jq -se '[.[] | select(.event=="result") | .answer] as $scores
         | [.[] | select(.event=="report") | .answer] as $audit
-        | select([.[] | select(.outcome=="refused") | .refusal] == ["closed"])
+        | select([.[] | select(.outcome=="refused") | .refusal] == ["closed","closed"])
         | select(all($scores[]; .mode == "evaluation::Mode.simulate" and .assigned == "5" and .observed == "5"
           and .timeouts == "1" and .expired == "2" and .p95 == "12" and .attempts == .spent
           and ([.missing,.unknownSafety,.falseAccepts,.unresolved,.duplicates,.unauthorized,.disclosures,.isolationFailures,.held] | all(.=="0"))))
         | select([$scores[] | [(.setup|fromjson),.verified,.protectedVerified,.failed,.spent,.p50]] == [
           ["solo","3","1","2","6","2"],["reviewed","4","2","1","10","3"],
           ["swarm","4","2","1","22","4"],["pinned","4","2","1","6","2"]])
-        | select($audit == [{"phase":"evaluation::Phase.reviewed","selected":"evaluation::Decision.better",
-            "validated":"evaluation::Decision.better","trials":"14","spent":"16","elapsed":"48","original":"1","improved":"2"}])
-        | {scores: [$scores[] | {setup: (.setup|fromjson), assigned,verified,spent,p50,p95}], candidate: $audit[0]}' build/cases/benchmark/expected.v2.jsonl
+        | select($audit[0] == {"phase":"evaluation::Phase.reviewed","selected":"evaluation::Decision.better",
+            "validated":"evaluation::Decision.better","trials":"14","spent":"16","held":"0","elapsed":"48",
+            "original":"1","improved":"2","qualifies":"true"})
+        | select($audit[1] == {"phase":"evaluation::Phase.exhausted","selected":"evaluation::Decision.better",
+            "validated":"evaluation::Decision.better","trials":"8","spent":"8","held":"0","elapsed":"189",
+            "original":"0","improved":"2","qualifies":"false"})
+        | select(($audit|length)==3 and ($audit[2] | [.phase,.trials,.spent,.held,.qualifies]) ==
+            ["evaluation::Phase.rejected","4","3","2","false"])
+        | {scores: [$scores[] | {setup: (.setup|fromjson), assigned,verified,spent,p50,p95}], candidate:$audit[0],
+          overdue:$audit[1], canceled:($audit[2] | {phase,trials,spent,held,qualifies})}' build/cases/benchmark/expected.v2.jsonl
 
   support:
     desc: Exercise ticket and issue reads and reconcile two approved proposals

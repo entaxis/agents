@@ -12,12 +12,15 @@ struct ComparisonResult {
     improved: Int;
     trials: Int;
     spent: Int;
+    held: Int;
+    qualifies: Bool;
     elapsed: Int;
 }
 
 /// Read the board and its receipt before dropping the isolated trial.
 /// A timeout is a recorded observation with no passing proof.
 system Benchmark {
+    params { delayed: Bool = false; }
     part experiment: evaluation::Selection {};
     part audit: evaluation::Scorecard {};
     part sheet: evaluation::Scorecard {};
@@ -73,6 +76,15 @@ system Benchmark {
         update {};
     }
 
+    /// A small selection batch leaves just the held-out runs to execute.
+    operation sample(baseline: evaluation::Failure) {
+        let training = evaluation::small(evaluation::Mode.simulate);
+        emit Committed {training: training, policy: evaluation::limits(evaluation::holdout(), 8),
+            baseline: evaluation::setup(evaluation::Variant.solo), candidate: evaluation::setup(evaluation::Variant.pinned)};
+        emit Compared {rows: evaluation::pairedRows(training, baseline, evaluation::Failure.none, evaluation::Failure.none)};
+        update {};
+    }
+
     operation start(variant: evaluation::Variant, example: evaluation::Example) {
         require len(rows) == 0 && suite != null else busy;
         require if auditing { parts.experiment.phase == evaluation::Phase.frozen } else { parts.experiment.phase == evaluation::Phase.comparing } else closed;
@@ -85,7 +97,8 @@ system Benchmark {
         require setup.plan.lease == 3 && setup.plan.duration == 12 else fixture;
         let target = evaluation::planned(id, setup, cell);
         let lost = cell.fault == evaluation::Fault.lostWorker;
-        let outage = cell.fault == evaluation::Fault.deadline;
+        let late = params.delayed && auditing && variant == evaluation::Variant.solo && example == evaluation::Example.clearReserve;
+        let outage = late || cell.fault == evaluation::Fault.deadline;
         let start = if lost { 3 } else { 0 };
         let epoch = if lost { 2 } else { 1 };
         let done = start + 1 + mod(cell.seed, 2);
@@ -98,7 +111,7 @@ system Benchmark {
         };
         emit Seeded {run: id, plan: setup.plan, target: target};
         emit Claimed {run: id, owner: "writer", job: team::Job.candidate, at: 0};
-        emit Advanced {run: id, at: if lost { 3 } else { 12 }} when lost || outage;
+        emit Advanced {run: id, at: if lost { 3 } else if late { 169 } else { 12 }} when lost || outage;
         emit Settled {run: id, value: team::Settlement {lease: evaluation::claim(id, "writer", team::Job.candidate, 1, 0), units: 1}} when lost || outage;
         emit Claimed {run: id, owner: "writer", job: team::Job.candidate, at: start} when lost;
         emit Advanced {run: id, at: done} when !outage;
@@ -154,7 +167,7 @@ system Benchmark {
         ComparisonResult {
             phase: summary.phase, selected: summary.selection.decision, validated: summary.validation.decision,
             original: summary.validation.baseline.verified, improved: summary.validation.candidate.verified,
-            trials: summary.trials, spent: summary.spent, elapsed: summary.elapsed,
+            trials: summary.trials, spent: summary.spent, held: summary.held, qualifies: summary.qualifies, elapsed: summary.elapsed,
         }
     }
 
@@ -165,5 +178,14 @@ system Benchmark {
 }
 
 instance benchmark {
+    system: Benchmark;
+}
+
+instance overdue {
+    system: Benchmark;
+    params: {delayed: true};
+}
+
+instance holding {
     system: Benchmark;
 }

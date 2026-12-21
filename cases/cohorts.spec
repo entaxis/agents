@@ -55,7 +55,7 @@ fn cell(example: Example) -> Case {
         Example.staleReserve => 37,
     };
     Case {
-        name: name, seed: seed, patch: agents::PatchRef {id: if seed >= 34 { "p9" } else { "p7" }},
+        name: name, seed: seed, turn: if example == Example.stale { 2 } else { 1 }, patch: agents::PatchRef {id: if seed >= 34 { "p9" } else { "p7" }},
         rule: if example == Example.regression { agents::RetryRule.httpError } else { agents::RetryRule.first503 },
         cohort: if example == Example.regression || fault == Fault.staleArtifact { Cohort.protected } else { Cohort.standard },
         fault: fault,
@@ -86,8 +86,8 @@ fn checked(results: List<team::Report>) -> agents::CheckReceipt? {
 
 fn planned(id: agents::RunId, setup: Setup, cell: Case) -> agents::CheckInvocation {
     if cell.fault == Fault.staleArtifact && setup.handoff == Handoff.latest {
-        agents::retryInvocation(id, 1, agents::PatchRef {id: "p6"}, agents::RetryRule.never)
-    } else { agents::retryInvocation(id, 1, cell.patch, cell.rule) }
+        agents::retryInvocation(id, cell.turn, agents::PatchRef {id: "p6"}, agents::RetryRule.never)
+    } else { agents::retryInvocation(id, cell.turn, cell.patch, cell.rule) }
 }
 
 fn claim(id: agents::RunId, owner: team::MemberId, job: team::Job, epoch: Int, at: team::Tick) -> team::Lease {

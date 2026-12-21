@@ -35,12 +35,13 @@ struct Case {
     name: String;
     seed: Int;
     cohort: Cohort;
+    turn: agents::Turn;
     patch: agents::PatchRef;
     rule: agents::RetryRule;
     fault: Fault;
 }
 
-/// Names and cohort labels cannot turn the same seeded input into two samples.
+/// Labels or the expected receipt turn cannot turn the same seeded input into two samples.
 struct Condition {
     seed: Int;
     patch: agents::PatchRef;
@@ -124,7 +125,7 @@ fn validSuite(suite: Suite) -> Bool {
     let inputs = map(cells, |c| Condition {seed: c.seed, patch: c.patch, rule: c.rule, fault: c.fault});
     suite.revision > 0 && len(cells) > 0 && len(set(inputs)) == len(cells)
         && len(set(map(cells, |c| c.name))) == len(cells)
-        && all(cells, |c| team::memberName(c.name) && c.seed >= 0 && team::memberName(c.patch.id))
+        && all(cells, |c| team::memberName(c.name) && c.seed >= 0 && c.turn > 0 && team::memberName(c.patch.id))
 }
 
 fn runId(setup: Setup, suite: Suite, example: Case) -> agents::RunId {
@@ -155,7 +156,7 @@ fn proven(sample: Observation) -> Bool {
     let c = sample.example;
     let m = sample.metrics;
     let receipt = sample.receipt;
-    receipt != null && receipt == agents::runChecks(agents::retryInvocation(sample.run, 1, c.patch, c.rule))
+    receipt != null && receipt == agents::runChecks(agents::retryInvocation(sample.run, c.turn, c.patch, c.rule))
         && m.completed == m.total && m.active == 0 && m.unresolved == 0 && m.elapsed < sample.setup.plan.duration
 }
 

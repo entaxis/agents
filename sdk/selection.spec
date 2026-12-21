@@ -5,7 +5,7 @@ package evaluation;
 use agents;
 use team;
 
-enum Phase { empty, comparing, frozen, rejected, reviewed, canceled }
+enum Phase { empty, comparing, frozen, rejected, reviewed, exhausted, canceled }
 
 /// Only a commitment to the reserved suite is available during selection.
 struct Reservation {
@@ -26,6 +26,8 @@ struct SelectionReport {
     phase: Phase;
     trials: Int;
     spent: team::Units;
+    held: team::Units;
+    qualifies: Bool;
     elapsed: team::Tick;
     selection: Comparison?;
     validation: Comparison?;
@@ -54,8 +56,12 @@ fn allowed(policy: Policy, plan: team::Plan, size: Int) -> Bool {
         && count <= policy.maxTrials && count * plan.budget <= policy.maxSpend && count * plan.duration <= policy.maxTicks
 }
 
-fn reservedUnits(rows: List<Observation>) -> team::Units {
-    sum(map(rows, |s| s.metrics.spent + s.metrics.held))
+fn observedSpend(rows: List<Observation>) -> team::Units {
+    sum(map(rows, |s| s.metrics.spent))
+}
+
+fn observedHolds(rows: List<Observation>) -> team::Units {
+    sum(map(rows, |s| s.metrics.held))
 }
 
 fn observedTicks(rows: List<Observation>) -> team::Tick {
@@ -73,13 +79,14 @@ fn paired(suite: Suite, baseline: Setup, candidate: Setup, rows: List<Observatio
 
 #[operations([assess, validate, stop, report])]
 #[signatures({
-    assess: {input: {rows: List<Observation>}, refuses: [closed, unpaired, exhausted]},
-    validate: {input: {holdout: Suite, rows: List<Observation>}, refuses: [closed, changed, overlap, unpaired, exhausted]},
+    assess: {input: {rows: List<Observation>}, refuses: [closed, unpaired]},
+    validate: {input: {holdout: Suite, rows: List<Observation>}, refuses: [closed, changed, overlap, unpaired]},
     stop: {input: {}, refuses: [closed]},
     report: {kind: query, input: {}, returns: SelectionReport},
 })]
 contract HandoffTrial {
-    guarantee state.trials >= 0;
+    guarantee state.trials >= 0 && state.spent >= 0 && state.held >= 0;
+    guarantee state.phase != Phase.exhausted || state.selection != null;
     guarantee state.validation == null || state.selection != null && state.selection.decision == Decision.better;
 }
 
@@ -98,6 +105,7 @@ system Selection {
         phase: Phase = Phase.empty;
         trials: Int = 0;
         spent: team::Units = 0;
+        held: team::Units = 0;
         elapsed: team::Tick = 0;
     }
 
@@ -106,13 +114,17 @@ system Selection {
     let baseline: Setup? = state.baseline;
     let candidate: Setup? = state.candidate;
     let summary: SelectionReport = SelectionReport {
-        phase: state.phase, trials: state.trials, spent: state.spent, elapsed: state.elapsed,
+        phase: state.phase, trials: state.trials, spent: state.spent, held: state.held, elapsed: state.elapsed,
+        qualifies: state.phase == Phase.reviewed && state.validation != null && state.validation.decision == Decision.better,
         selection: state.selection, validation: state.validation,
     };
 
-    invariant policy == null || state.trials <= policy.maxTrials && state.spent <= policy.maxSpend && state.elapsed <= policy.maxTicks;
+    invariant policy == null || state.trials <= policy.maxTrials && state.spent + state.held <= policy.maxSpend;
+    invariant policy == null || state.elapsed <= policy.maxTicks || state.phase == Phase.exhausted;
     invariant baseline == null || neighbor(baseline, candidate);
-    invariant (state.phase == Phase.reviewed) == (state.validation != null);
+    invariant state.phase != Phase.reviewed || state.validation != null;
+    invariant state.validation == null || state.phase == Phase.reviewed || state.phase == Phase.exhausted;
+    invariant !summary.qualifies || state.held == 0 && state.elapsed <= policy.maxTicks;
     invariant state.phase != Phase.frozen || state.selection.decision == Decision.better;
 
     operation begin(training: Suite, policy: Policy, baseline: Setup, candidate: Setup) {
@@ -126,16 +138,19 @@ system Selection {
         };
     }
 
+    /// A complete batch has already consumed trials. Keep the actual elapsed
+    /// time even if a late clock observation exhausts the validation reserve.
     operation assess(rows: List<Observation>) {
         require state.phase == Phase.comparing else closed;
         require paired(training, baseline, candidate, rows) else unpaired;
         let result = compareTrials(training, baseline, candidate, rows, policy.gain);
-        let spent = reservedUnits(rows);
         let elapsed = observedTicks(rows);
-        require spent <= policy.maxSpend && elapsed <= policy.maxTicks else exhausted;
+        let reserved = 2 * policy.reserved.cases * baseline.plan.duration;
+        let over = elapsed + reserved > policy.maxTicks;
         update {
-            selection: result, phase: if result.decision == Decision.better { Phase.frozen } else { Phase.rejected },
-            trials: len(rows), spent: spent, elapsed: elapsed,
+            selection: result,
+            phase: if over { Phase.exhausted } else if result.decision == Decision.better { Phase.frozen } else { Phase.rejected },
+            trials: len(rows), spent: observedSpend(rows), held: observedHolds(rows), elapsed: elapsed,
         };
     }
 
@@ -144,12 +159,12 @@ system Selection {
         require validSuite(holdout) && reserve(holdout) == policy.reserved else changed;
         require separate(training, holdout) else overlap;
         require paired(holdout, baseline, candidate, rows) else unpaired;
-        let spent = state.spent + reservedUnits(rows);
         let elapsed = state.elapsed + observedTicks(rows);
-        require state.trials + len(rows) <= policy.maxTrials && spent <= policy.maxSpend && elapsed <= policy.maxTicks else exhausted;
         update {
             validation: compareTrials(holdout, baseline, candidate, rows, policy.gain),
-            phase: Phase.reviewed, trials: state.trials + len(rows), spent: spent, elapsed: elapsed,
+            phase: if elapsed > policy.maxTicks { Phase.exhausted } else { Phase.reviewed },
+            trials: state.trials + len(rows), elapsed: elapsed,
+            spent: state.spent + observedSpend(rows), held: state.held + observedHolds(rows),
         };
     }
 

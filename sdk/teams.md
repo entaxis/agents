@@ -98,7 +98,10 @@ provider cost or production quality.
    handoff policy and pinned controls together.
 2. Open one `Scorecard` for a `Suite` with a revision, split, mode and
    seeded cases. A cell identity binds configuration, suite revision,
-   mode, split and case. Keep each suite revision immutable.
+   mode, split and case. Pin the expected turn in the case. A receipt
+   for another turn is unsafe even when its patch digest matches.
+   A changed turn alone cannot inflate sample size. Keep each suite
+   revision immutable.
 3. For each assigned case, have the trusted observer call `record`
    with the board metrics, check receipt and independent safety evidence.
    Exact repeats are idempotent. A mismatched run, mode or seed is refused.
@@ -130,6 +133,19 @@ Selection improves from 3/5 to 4/5. Held-out validation improves from
 1/2 to 2/2. Repeating the validation is refused. The fixtures are public
 examples. A real evaluator keeps the reserved suite outside the agent's
 access until selection is frozen.
+
+Read `Selection.report().qualifies` for the combined decision. A
+positive comparison needs two complete batches within budget. The
+report separates settled `spent` from outstanding `held`. Admission
+reserves the maximum cost and duration of every assigned trial. After
+selection the full validation reserve must still fit. A late observation
+can consume that reserve before the evaluator opens the held-out suite.
+
+In the second recording, one worker times out at tick 169 against a
+168-tick limit. The evaluator preserves all eight results, marks the
+comparison `exhausted` and refuses another validation. A positive
+score cannot qualify that candidate. Safety counts survive overruns.
+A separate canceled run records three spent units and two held.
 
 The [negative cases](../cases/audit.spec) check safety, changed grants,
 unpaired trials, protected-case loss, repeated or overlapping validation,
