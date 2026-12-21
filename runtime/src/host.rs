@@ -32,6 +32,8 @@ struct Journal {
 enum Input {
     Client(Command),
     Advance,
+    Lost { call: String },
+    ReadBack { call: String },
 }
 
 struct Run {
@@ -94,6 +96,8 @@ impl Run {
                 self.engine.command(&self.log.run, self.log.owner, cmd)?;
             }
             Input::Advance => self.engine.advance()?,
+            Input::Lost { call } => self.engine.lost(call)?,
+            Input::ReadBack { call } => self.engine.read_back(call)?,
         }
         self.log.inputs.push(input);
         Ok(())
@@ -206,6 +210,65 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lost_result_survives_restart_without_a_second_dispatch() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/test-lost");
+        if path.exists() {
+            std::fs::remove_dir_all(&path).unwrap();
+        }
+        let call = format!("sha256:{:x}", Sha256::digest(b"retry_matrix\nr\n1"));
+        let mut host = Host::open(&path).unwrap();
+        let request = |command| Request {
+            run: "r".into(),
+            command,
+        };
+        host.request(request(Command::Start {
+            request: "start".into(),
+            expected: 0,
+            prompt: "Retry a 503 once. Never retry a 404.".into(),
+            paused: false,
+        }))
+        .unwrap();
+        for _ in 0..4 {
+            assert!(host.drive().unwrap());
+        }
+        host.execute("r".into(), Input::Lost { call: call.clone() })
+            .unwrap();
+        drop(host);
+
+        let mut host = Host::open(&path).unwrap();
+        assert!(!host.drive().unwrap());
+        let reply = host.request(request(Command::Resume {
+            request: "resume".into(),
+            expected: 6,
+            single: false,
+        }));
+        assert!(matches!(reply, Err(Error::Refused(reason)) if reason == "needs-reconciliation"));
+        assert!(
+            host.execute(
+                "r".into(),
+                Input::ReadBack {
+                    call: "wrong".into()
+                }
+            )
+            .is_err()
+        );
+        assert!(!host.has_work());
+        host.execute("r".into(), Input::ReadBack { call }).unwrap();
+        host.request(request(Command::Resume {
+            request: "resume".into(),
+            expected: 7,
+            single: true,
+        }))
+        .unwrap();
+        assert!(host.drive().unwrap());
+        let events = host.request(request(Command::Watch { after: 4 })).unwrap();
+        assert_eq!(events.matches("\"kind\":\"dispatched\"").count(), 1);
+        assert!(events.contains("\"kind\":\"reconciled\""));
+        assert_eq!(events.matches("\"kind\":\"applied\"").count(), 1);
+        assert!(!host.has_work());
+    }
 
     #[test]
     fn verify_before_restoring() {

@@ -62,6 +62,11 @@ build/bin/agents --store "$HOME/.local/share/entaxis/agents" cancel r2 --request
   operation resolves a recorded observation for the same ticket. The SDK
   checks the invocation and results before the agent sees a verdict.
   An ordinary client has no operation to report an observation.
+- A missing result puts its ticket in `unresolved` and blocks another
+  dispatch. Cancellation preserves this obligation. Only a private,
+  matching readback can clear it. The recorded binding reconstructs
+  the pure result in memory. An external provider would have to prove
+  the outcome independently.
 - [FileRecords](src/storage.rs) commits the commands, generated checkpoint,
   events, cursor and pending observation as one versioned record. A write
   with an unknown outcome requires recovery and exact readback. The writer

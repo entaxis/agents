@@ -14,7 +14,7 @@ enum Backend { recorded }
 enum Mode { paused, continuous, single }
 enum Stage { ready, dispatched, received }
 enum Action { baseline, checkBaseline, propose, stage, verify, checkPatch, finish }
-enum EventKind { started, resumed, cancelled, dispatched, received, applied }
+enum EventKind { started, resumed, cancelled, dispatched, received, applied, uncertain, reconciled }
 
 struct Setup {
     revision: Revision;
@@ -75,6 +75,7 @@ struct Status {
     mode: Mode;
     stage: Stage;
     pending: Ticket?;
+    unresolved: Ticket?;
     metrics: agents::RunMetrics;
     change: agents::Patch?;
     checks: List<agents::CheckReceipt>;
@@ -171,6 +172,7 @@ system RecordedRun {
         mode: Mode = Mode.paused;
         stage: Stage = Stage.ready;
         observed: Observation? = null;
+        unresolved: Ticket? = null;
         events: List<RunEvent> = [];
     }
 
@@ -179,7 +181,7 @@ system RecordedRun {
     let turn: agents::Turn = len(parts.agent.history) + 1;
     let action: Action? = nextAction(agentPhase, turn);
     let active: Bool = action != null;
-    let runnable: Bool = active && state.mode != Mode.paused;
+    let runnable: Bool = active && state.unresolved == null && state.mode != Mode.paused;
     let ticket: Ticket? = if active { ticketFor(parts.agent.run, turn, action) } else { null };
     let patch: agents::Patch? = if len(parts.agent.history) >= 2 { agents::retryPatch(params.setup.candidate) } else { null };
     let verified: Bool = len(parts.agent.checks) == 2 && patch != null
@@ -199,6 +201,7 @@ system RecordedRun {
             mode: state.mode,
             stage: state.stage,
             pending: ticket,
+            unresolved: state.unresolved,
             metrics: parts.agent.let.metrics,
             change: patch,
             checks: parts.agent.checks,
@@ -221,6 +224,7 @@ system RecordedRun {
     invariant (state.observed != null) == applying;
     invariant state.observed == null || state.observed.ticket == ticket;
     invariant state.stage == Stage.ready || active;
+    invariant state.unresolved == null || state.mode == Mode.paused && (state.unresolved == ticket || agentPhase == agents::Phase.cancelled);
     invariant active || state.mode == Mode.paused;
     invariant revision == 0 || state.events[revision - 1].cursor == revision;
     invariant len(parts.agent.history) <= 3;
@@ -262,6 +266,7 @@ system RecordedRun {
         require validName(request) else invalid-request;
         require all(state.events, |entry| entry.request != request) else used-request;
         require expected == revision else stale;
+        require state.unresolved == null else needs-reconciliation;
         require active, state.mode == Mode.paused else not-paused;
         update {
             mode: if single { Mode.single } else { Mode.continuous },
@@ -281,6 +286,30 @@ system RecordedRun {
             stage: Stage.ready,
             observed: null,
             events: append(state.events, RunEvent {cursor: revision + 1, kind: EventKind.cancelled, request: request, ticket: ticket}),
+        };
+    }
+
+    // A missing result blocks dispatch even after restart. Cancellation preserves this obligation.
+    operation lost(call: agents::CallId) {
+        require active, state.stage == Stage.dispatched, state.unresolved == null else not-dispatched;
+        require ticket.call == call else wrong-intent;
+        update {
+            unresolved: ticket,
+            mode: Mode.paused,
+            events: append(state.events, RunEvent {cursor: revision + 1, kind: EventKind.uncertain, request: null, ticket: ticket}),
+        };
+    }
+
+    // Only the recorded binding can recover a result by recomputing the same pure observation.
+    operation readBack(call: agents::CallId) {
+        require state.unresolved != null else no-outstanding;
+        require state.unresolved.call == call else wrong-intent;
+        require params.setup.backend == Backend.recorded else no-evidence;
+        update {
+            unresolved: null,
+            stage: if active { Stage.received } else { Stage.ready },
+            observed: if active { observe(state.unresolved, params.setup, parts.agent.pending, verified) } else { null },
+            events: append(state.events, RunEvent {cursor: revision + 1, kind: EventKind.reconciled, request: null, ticket: state.unresolved}),
         };
     }
 
@@ -353,6 +382,33 @@ system RecordedRun {
         step watch(7, 19) expect { len(result) == 3; result[2].cursor == 22; };
         step inspect(7) expect { result.verified; result.metrics.toolReplies == 3; result.metrics.modelTurns == 4; };
         expect { !runnable; revision == 22; status.metrics.phase == agents::Phase.completed; }
+    }
+
+    scenario lost-receipt {
+        step start(7, "begin", 0, "r", "Retry a 503 once. Never retry a 404.", false);
+        step advance();
+        step advance();
+        step advance();
+        step advance();
+        step lost(agents::retryCall("r", 1));
+        step advance() refused(stopped);
+        step resume(7, "again", 6, false) refused(needs-reconciliation);
+        step readBack(agents::retryCall("r", 2)) refused(wrong-intent);
+        step readBack(agents::retryCall("r", 1));
+        step readBack(agents::retryCall("r", 1)) refused(no-outstanding);
+        step resume(7, "again", 7, true);
+        step advance();
+        expect { revision == 9; len(parts.agent.checks) == 1; state.unresolved == null; }
+    }
+
+    scenario cancel-uncertain {
+        step start(7, "begin", 0, "r", "Retry a 503 once. Never retry a 404.", false);
+        step advance();
+        step lost(ticketFor("r", 1, Action.baseline).call);
+        step cancel(7, "stop", 3);
+        step expect { state.unresolved != null; !runnable; };
+        step readBack(ticketFor("r", 1, Action.baseline).call);
+        expect { state.unresolved == null; !runnable; agentPhase == agents::Phase.cancelled; }
     }
 
     scenario controls {

@@ -210,6 +210,14 @@ impl Engine {
         }
     }
 
+    pub fn lost(&mut self, call: &str) -> Result<()> {
+        self.call("lost", &[("call", text(call))]).map(|_| ())
+    }
+
+    pub fn read_back(&mut self, call: &str) -> Result<()> {
+        self.call("readBack", &[("call", text(call))]).map(|_| ())
+    }
+
     pub fn advance(&mut self) -> Result<()> {
         self.call("advance", &[]).map(|_| ())
     }
