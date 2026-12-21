@@ -70,7 +70,9 @@ tasks:
       - task: messages
       - task: benchmark
       - task: support
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case egress --case mentions --case mcp --case a2a --case harness --case messages --case benchmark --case support --executor go --executor rust --opt both'
+      - task: fleet
+      - task: timer
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case egress --case mentions --case mcp --case a2a --case harness --case messages --case benchmark --case support --case fleet --case timer --executor go --executor rust --opt both'
       - task: runtime:test
 
   native:
@@ -347,6 +349,61 @@ tasks:
         jq -e --slurpfile ref build/cases/{{.NAME}}/expected.v2.jsonl
         '.lines == ($ref | map(select(.step=={{.INDEX}}+1) | .step=1))'
         build/restore/{{.NAME}}/response.json > /dev/null
+
+  fleet:
+    desc: Recover two runs and roll back code with the current bindings
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/cases/fleet
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec sdk/fleet.spec cases/mentions.spec cases/lifetimes.spec cases/installation.spec > build/cases/fleet/model.v2.json'
+      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/fleet/model.v2.json > /dev/null
+      - cp cases/fleet.json build/cases/fleet/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/fleet.json spec sdk/inbox.spec sdk/fleet.spec cases/mentions.spec cases/lifetimes.spec cases/installation.spec > build/cases/fleet/expected.v2.jsonl'
+      - >-
+        jq -se '[.[]|select(.event=="status" and .instance=="installed.service")|.answer] as $service
+        | select($service[0].started=="0" and $service[0].running=="0")
+        | $service[1:] as $runs
+        | select([.[]|select(.event=="counts" and .instance=="installed.source")|[.answer.claimed,.answer.completed]]==[["1","0"],["0","1"]])
+        | [.[]|select(.event=="status" and .instance=="paused.service")|.answer] as $paused
+        | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[[2,"denied"],[6,"pending"],[20,"stale"],[41,"out-of-order"]])
+        | select([$runs[].deadlineVersion]==["2","2","3","3","3","4","4"])
+        | select([$paused[]|[.next,.deadlineVersion,.started,.skipped,.owner]]==[
+            ["120000ms","2","0","1","1"],["120000ms","2","0","1","2"],["180000ms","3","1","1","2"]])
+        | select([$runs[]|[.online,.owner,.running,.unresolved,.started,.completed,.skipped,.recovered]]==[
+            ["true","1","2","0","2","0","0","0"],["false","1","2","2","2","0","0","0"],
+            ["true","2","2","2","2","0","1","0"],["true","2","0","0","2","2","1","2"],
+            ["true","3","0","0","2","2","1","2"],["true","4","0","0","3","3","1","2"],
+            ["false","4","0","0","3","3","1","2"]])
+        | select([$runs[4:][]|[.revision,.bindings,.rollbacks]]==[["2","8","0"],["1","8","1"],["1","8","1"]])
+        | select($runs[-1].mode=="fleet::Mode.retired" and ([.[]|.emitted[]?|select(.event=="Assigned")]|length)==4)
+        | {before: $runs[0], recovered: $runs[3], retired: $runs[-1], consumed: $paused[1]}' build/cases/fleet/expected.v2.jsonl
+      - task: replay
+        vars:
+          NAME: fleet
+          SOURCES: 'spec sdk/inbox.spec sdk/fleet.spec cases/mentions.spec cases/lifetimes.spec cases/installation.spec'
+
+  timer:
+    desc: Check a periodic schedule over downtime and overlapping work
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/cases/timer
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec sdk/fleet.spec sdk/timer.spec cases/mentions.spec cases/lifetimes.spec cases/timekeeping.spec cases/clock.spec > build/cases/timer/model.v2.json'
+      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/timer/model.v2.json > /dev/null
+      - cp cases/timer.json build/cases/timer/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/timer.json spec sdk/inbox.spec sdk/fleet.spec sdk/timer.spec cases/mentions.spec cases/lifetimes.spec cases/timekeeping.spec cases/clock.spec > build/cases/timer/expected.v2.jsonl'
+      - >-
+        jq -se '[.[]|select(.event=="status")|.answer] as $runs
+        | select(all(.[]; .outcome!="refused"))
+        | select([$runs[].deadlineVersion]==["2","2","4","5"])
+        | select([.[]|select(.event=="wake")|.t]==["60.0","120.0","180.0","240.0"])
+        | select([.[]|.emitted[]?|select(.event=="Tick")|.data.instant]==["60000ms","180000ms","240000ms"])
+        | select([.[]|.emitted[]?|select(.event=="Gap")|.data.window]==["fleet::MissedWindow {first: 120000ms, resume: 180000ms}"])
+        | select([$runs[]|[.online,.started,.completed,.skipped,.missedWindows,.next]]==[
+            ["true","1","0","0","0","120000ms"],["false","1","0","0","0","120000ms"],
+            ["true","2","1","0","1","240000ms"],["true","2","1","1","1","300000ms"]])
+        | {offline: $runs[1], latest: $runs[-1]}' build/cases/timer/expected.v2.jsonl
 
   test:restore:
     desc: Compare separate CLI processes with one uninterrupted run

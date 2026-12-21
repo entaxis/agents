@@ -52,6 +52,12 @@ recorded bindings. No network or vendor process is involved.
 It checks one frozen handoff change against two held-out cases.
 These are simulated evaluations with synthetic safety records.
 
+**[Recover resident and scheduled agents](sdk/fleet.md)**
+
+`task fleet` restarts two active sessions and rolls back a release.
+`task timer` checks downtime and overlap on the simulated clock.
+Both use recorded placement receipts.
+
 **[Explore the product design](design/README.md)**
 
 - [Coding terminal](design/coding.md) and [agent teams](design/teams.md)

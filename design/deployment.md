@@ -12,6 +12,15 @@ Entaxis Spec owns the standard `Deployment` resource and its providers.
 The runtime owns in-flight work. The target supplies enforced capabilities
 and reports what actually happened.
 
+## Run the SDK
+
+The [lifecycle contract](../sdk/fleet.md) connects a durable inbox and
+a timer to one fleet of keyed sessions. `task fleet` replays a takeover,
+a drained revision change and rollback across separate processes.
+`task timer` drives the generated schedule across downtime.
+These exercises supply placement receipts. Installing a resource
+requires the standard provider below.
+
 ## Try a restart
 
 ```sh
@@ -38,7 +47,7 @@ confinement or private bindings. The clock is simulated.
 The background job is a typed activation. No process, clock service,
 cloud account, scheduled automation or container is created.
 
-## The proposed SDK
+## Deployment requirements
 
 Use the same immutable [setup](evaluation.md#what-to-version) for a trial
 and a deployment. Attach a placement policy to it.
@@ -164,8 +173,9 @@ listeners. Retention and deletion of data need independent policy.
 - At the pinned revision, the standard image path needs a Go HTTP service
   and the only declared deployment target is `LocalDocker`. The Agents
   [build](../.spec) produces libraries and an offline demo.
-- A `systems 2` manifest probe with the standard `ImageBuild` and
-  `Deployment` failed `spec check --phase deploy`. The [library conversion](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/crates/check/src/systems/config.rs#L1685-L1735)
+- A minimal `systems 2` project and Go `Build` passed `spec check
+  --phase deploy` on `2e2f98d6` and `6523e354`. Appending the standard
+  `ImageBuild` and `Deployment` [resources](#provider-probe) failed on both. The [library conversion](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/crates/check/src/systems/config.rs#L1685-L1735)
   rejects the [Docker execution requirement](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/crates/model/src/v2/convert.rs#L829-L832)
   and nested host types. [`spec build`](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/crates/cli/src/build.rs#L507-L517)
   skips those resources. The [local Docker creation path](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/systems-n-parity.md#L98-L102)
@@ -182,3 +192,25 @@ supported targets, restart the owner during a scheduled run, redeliver a
 message, rotate credentials and roll back a failed revision. Verify
 unchanged task identity, no duplicate effect, retained evidence and
 revoked access on retirement.
+
+## Provider probe
+
+These are the two additional declarations used to check the release
+boundary. The probe's `support` build has one `systems 2` source,
+`Language.Go`, `Platform.Host` and `OptLevel.O0`. Keep this probe
+outside the product manifest until `spec check --phase deploy`
+accepts the resources and the service provider can use them.
+
+```spec
+ImageBuild teamImage {
+    build: support;
+    image: "support:v1";
+    port: 8080;
+}
+
+Deployment intake {
+    image: teamImage;
+    target: DeployTarget.LocalDocker;
+    health: "/api/_dev/initial";
+}
+```

@@ -1,6 +1,6 @@
 # Native sessions
 
-[Peer and harness contracts](peers.md) · [Teams and evaluations](teams.md) · [Support tools](support.md) · [Durable inbox](../runtime/inbox.md)
+[Peer and harness contracts](peers.md) · [Teams and evaluations](teams.md) · [Support tools](support.md) · [Durable inbox](../runtime/inbox.md) · [Lifetimes](fleet.md)
 
 [Provider contracts](bindings.md) · [Admission](gateway.spec) · [Grants](grants.spec) · [Controller](native.spec) · [Cases](../cases/support.spec)
 

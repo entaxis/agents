@@ -1,0 +1,12 @@
+{
+  "name": "timer",
+  "steps": [
+    {"at":0,"instance":"clock","event":"boot"},
+    {"at":60,"instance":"clock.fleet","query":"status"},
+    {"at":70,"instance":"clock","event":"loseOwner"},
+    {"at":120,"instance":"clock.fleet","query":"status"},
+    {"at":130,"instance":"clock","event":"reattach"},
+    {"at":180,"instance":"clock.fleet","query":"status"},
+    {"at":240,"instance":"clock.fleet","query":"status"}
+  ]
+}
