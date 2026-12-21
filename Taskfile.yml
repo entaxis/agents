@@ -698,6 +698,61 @@ tasks:
         build/cases/respond-intake/expected.v2.jsonl
         build/cases/respond-handoff/expected.v2.jsonl
 
+  derive:
+    desc: Derive bounded session paths and compare both generated libraries
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/derived
+      - >-
+        {{.SPEC | shellQuote}} derive spec examples/lookup.spec --instance session
+        --event start --event requestLookup --event reportLookup --event finish --event fail --event cancel
+        --depth 4 --max-states 160 --max-ms 30000
+        --domain 'requestLookup.input.order=[0,42]'
+        --domain 'start.input.run=["r"]' --domain 'start.input.prompt=["","Check order 42"]'
+        --domain 'finish.input.text=["","Done"]' --domain 'fail.input.reason=["denied"]'
+        > build/derived/suite.json
+      - >-
+        jq -e '.scenarios
+        | select(length >= 50 and (unique_by(.steps)|length) >= 28)
+        | select(all(.[]; .derived.judged==["session"] and (.derived.nodes|length)>0
+            and (.steps|length)>0 and (.name|test("^[a-z0-9-]+$"))))
+        | select(any(.[]; .derived.target=="reportLookup accepted"))
+        | select(any(.[]; .derived.target=="reportLookup refused wrong-turn"))
+        | select(any(.[]; .derived.target=="move phase waitingTool -> cancelled"))
+        | {targets:length, paths:(unique_by(.steps)|length)}' build/derived/suite.json
+      - '{{.SPEC | shellQuote}} model --v2 spec examples/lookup.spec > build/derived/model.v2.json'
+      - task: derive:compare
+
+  derive:compare:
+    internal: true
+    silent: true
+    vars:
+      NAMES:
+        sh: jq -r '.scenarios | unique_by(.steps) | .[].name' build/derived/suite.json
+    cmds:
+      - for: {var: NAMES}
+        task: derive:path
+        vars:
+          NAME: '{{.ITEM}}'
+      - >-
+        {{.SPEC | shellQuote}} conformance --dir build/derived/cases
+        {{range $n := splitLines .NAMES}}--case {{$n | shellQuote}} {{end}}
+        --executor go --executor rust --opt both
+
+  derive:path:
+    internal: true
+    silent: true
+    cmds:
+      - mkdir -p build/derived/cases/{{.NAME}}
+      - cp build/derived/model.v2.json build/derived/cases/{{.NAME}}/model.v2.json
+      - >-
+        jq -e --arg name {{.NAME | shellQuote}} '.scenarios[] | select(.name==$name)'
+        build/derived/suite.json > build/derived/cases/{{.NAME}}/scenario.json
+      - >-
+        {{.SPEC | shellQuote}} sim --v2 --scenario build/derived/cases/{{.NAME}}/scenario.json spec examples/lookup.spec
+        > build/derived/cases/{{.NAME}}/expected.v2.jsonl
+
   test:restore:
     desc: Compare separate CLI processes with one uninterrupted run
     deps: [spec:tool]

@@ -127,6 +127,27 @@ measurement metadata](design/evaluation.md#measurement-metadata) for
 the distinction. The [refusal fixture](examples/refusals.json)
 checks fractional and text order numbers and a reply from the wrong enum.
 
+## Derive conformance cases
+
+Run `task derive` to exercise the [configured session](examples/lookup.spec)
+from the [session rules](spec/session.spec) and [tool operations](spec/tools.spec).
+The pinned Spec compiler explores start, lookup, report, finish, fail and
+cancel up to four commands deep. The input domains include an empty prompt,
+two order numbers, an empty answer and one failure reason.
+
+`build/derived/suite.json` records 50 reached targets and their source
+nodes. Some targets share the same sequence of calls. The task compares
+each of the 28 distinct paths step by step with the simulator on generated
+Go and Rust, at O0 and O1. A path includes its arguments, so different
+arguments are different tests. The 112 comparisons include accepting a
+reply, rejecting a reply for the wrong turn and cancelling a pending lookup.
+
+Eight targets remain unreached in this bounded search. Four concern
+invalid configuration at startup, two require a different tool setup or
+call and two are invariant witnesses. This is coverage of the selected
+configuration. Hand-authored cases for other operations and end-to-end
+compositions are interim checks.
+
 ## Drive a session
 
 Use the [lookup instance](examples/lookup.spec) as a template. Configure a
