@@ -14,9 +14,15 @@ extend system Coordinator {
             measures.heldUnits == 2;
             measures.settledUnits == 0;
         };
-        step measurements("r");
+        step measurements("r") expect {
+            result.attempts == 1; result.expired == 1; result.unresolved == 1;
+            result.held == measures.heldUnits; result.spent == measures.settledUnits;
+        };
         step reconcile("r", Settlement {lease: assigned("writer", Job.candidate, 1, 3), units: 1});
-        step measurements("r");
+        step measurements("r") expect {
+            result.attempts == 1; result.expired == 1; result.unresolved == 0;
+            result.held == measures.heldUnits; result.spent == measures.settledUnits;
+        };
         expect { measures.heldUnits == 0; measures.settledUnits == 1; }
     }
 }

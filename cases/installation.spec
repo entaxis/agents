@@ -4,6 +4,15 @@ use agents;
 use fleet;
 use inbound;
 
+fn outstandingPair(status: fleet::Status) -> Bool {
+    status.started == 2 && status.running == 2 && status.completed == 0 && status.recovered == 0
+}
+
+fn settledRuns(status: fleet::Status, total: Int) -> Bool {
+    status.started == total && status.completed == total && status.recovered == 2
+        && status.running == 0 && status.unresolved == 0 && status.skipped == 1
+}
+
 /// The host owns the durable source and placement observations.
 /// A fresh process can resume the same two outstanding assignments.
 system InstalledTeam {
@@ -105,6 +114,89 @@ system InstalledTeam {
     operation finish() {
         emit Recorded {owner: 4, result: fleet::done(fleet::scheduled(180, 1, 4)), origin: fleet::Origin.worker};
         update {};
+    }
+
+    scenario recoverAndRetire {
+        step install();
+        step redeliver() refused(denied);
+        step service.status() expect { result.started == 0; result.running == 0; };
+        step source.claim(event: "E42", root: "10.100", revision: 7, worker: "support", at: 1);
+        step source.counts() expect { result.claimed == 1; result.completed == 0; };
+        step settle(2) refused(pending);
+        step redeliver();
+        step tick();
+        step service.status() expect {
+            result.online; result.owner == 1; result.deadlineVersion == 2; result.skipped == 0;
+            outstandingPair(result); result.unresolved == 0;
+        };
+        step service.restart();
+        step service.status() expect {
+            !result.online; result.owner == 1; result.deadlineVersion == 2; result.unresolved == 2;
+            outstandingPair(result); result.skipped == 0;
+            parts.service.jobs == [fleet::thread(1, 1), fleet::scheduled(60, 1, 1)];
+        };
+        step recover();
+        step redeliver();
+        step tick();
+        step service.status() expect {
+            result.online; result.owner == 2; result.deadlineVersion == 3; result.skipped == 1;
+            outstandingPair(result); result.unresolved == 2;
+        };
+        step reconcile() * 2;
+        step settle(2);
+        step source.counts() expect { result.claimed == 0; result.completed == 1; };
+        step settle(2) refused(stale);
+        step service.status() expect {
+            result.online; result.owner == 2; result.deadlineVersion == 3; settledRuns(result, 2);
+        };
+        step service.drain(owner: 2);
+        step rotate();
+        step service.status() expect {
+            result.online; result.owner == 3; result.deadlineVersion == 3; settledRuns(result, 2);
+            result.revision == 2; result.bindings == 8; result.rollbacks == 0;
+        };
+        step service.drain(owner: 3);
+        step rollback();
+        step redeliver();
+        step tick();
+        step finish();
+        step service.status() expect {
+            result.online; result.owner == 4; result.deadlineVersion == 4; settledRuns(result, 3);
+            result.revision == 1; result.bindings == 8; result.rollbacks == 1;
+        };
+        step service.drain(owner: 4);
+        step service.retire(owner: 4);
+        step service.status() expect {
+            result.mode == fleet::Mode.retired; !result.online; result.owner == 4; result.deadlineVersion == 4;
+            result.revision == 1; result.bindings == 8; result.rollbacks == 1; settledRuns(result, 3);
+        };
+        expect {
+            parts.service.let.sealed == [fleet::thread(1, 1).run, fleet::scheduled(60, 1, 1).run, fleet::scheduled(180, 1, 4).run];
+            len(parts.service.let.workerIds) == 0;
+        }
+    }
+
+    scenario replacementClaim {
+        step install();
+        step source.claim(event: "E42", root: "10.100", revision: 7, worker: "support", at: 1);
+        step source.claim(event: "E42", root: "10.100", revision: 7, worker: "support", at: 6);
+        step redeliver();
+        step observe();
+        step settle(7);
+        step source.counts() expect { result.claimed == 0; result.completed == 1; };
+        expect { parts.source.results[0].claim.generation == 2; parts.service.started == 1; }
+    }
+
+    scenario supersededClaim {
+        step install();
+        step source.claim(event: "E42", root: "10.100", revision: 7, worker: "support", at: 1);
+        step redeliver();
+        step source.claim(event: "E42", root: "10.100", revision: 7, worker: "support", at: 6);
+        step redeliver();
+        step observe();
+        step settle(7) refused(stale);
+        step source.counts() expect { result.claimed == 1; result.completed == 0; };
+        expect { parts.source.claims[0].generation == 2; parts.service.started == 1; }
     }
 }
 

@@ -11,12 +11,18 @@ extend system Fleet {
         step due(1, 60);
         step due(1, 120);
         step restart();
-        step status() expect { result.unresolved == 2; result.skipped == 1; };
+        step status() expect {
+            result.started == 2; result.completed == 0; result.recovered == 0;
+            result.unresolved == 2; result.skipped == 1;
+        };
         step recover(2, proof(1, 7));
         step complete(2, done(thread(1, 1)), Origin.recovery);
         step complete(2, done(scheduled(60, 1, 1)), Origin.recovery);
         step complete(2, done(thread(1, 1)), Origin.recovery);
-        step status() expect { result.running == 0; result.unresolved == 0; };
+        step status() expect {
+            result.started == 2; result.completed == 2; result.recovered == 2;
+            result.running == 0; result.unresolved == 0; result.skipped == 1;
+        };
         expect {
             measures.peakWorkers == 2; measures.peakUnresolved == 2;
             measures.jobsStarted == 2; measures.jobsRecovered == 2; measures.occurrencesSkipped == 1;
@@ -61,4 +67,10 @@ Measure remaining {
     of: Fleet.let.metrics.unresolved;
     unit: "assignments awaiting evidence";
     better: Better.Lower;
+}
+
+Measure timerWakes {
+    of: Periodic.counts.wake.accepted;
+    unit: "timer firings";
+    reference: [{scenario: "afterDowntime", value: 4, tolerance: 0, source: "Four periods, including one offline"}];
 }

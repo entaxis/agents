@@ -11,13 +11,17 @@ extend system Outbox {
         step reserve("E1", approval(), snapshot(1), 2);
         step issue(approval().intent.id, snapshot(1), support(), 3);
         step record(createReceipt(Outcome.unknown));
-        step totals() expect { result.issued == 1; result.unresolved == 1; };
+        step totals() expect {
+            result == Totals {reserved: 1, issued: 1, unresolved: 1, confirmed: 0, failed: 0, withdrawn: 0};
+        };
         step invalidate(inbound::Change {at: 3, released: "E1", disabled: false});
         step restart();
         step issue(approval().intent.id, snapshot(1), support(), 4) refused(issued);
         step returned(receiptFor(43));
         step returned(receiptFor(43));
-        step totals() expect { result.unresolved == 0; result.withdrawn == 1; };
+        step totals() expect {
+            result == Totals {reserved: 1, issued: 1, unresolved: 0, confirmed: 1, failed: 0, withdrawn: 1};
+        };
         expect {
             measures.authorizedAttempts == 1; measures.blockedIssues == 1;
             measures.confirmedEffects == 1; measures.failedEffects == 0;

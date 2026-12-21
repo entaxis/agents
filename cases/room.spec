@@ -62,6 +62,44 @@ system ReviewRoom {
         emit Question {note: messaging::announce("new", "p7")};
         update {};
     }
+
+    scenario routedReview {
+        step start();
+        step ask() * 2;
+        step reviewer.next();
+        step writer.read() refused(empty);
+        step reviewer.read() expect {
+            result.run == "r"; result.cursor == 1;
+            result.message == messaging::Message {sender: "writer", note: messaging::ask("q")};
+        };
+        step reviewer.acknowledge(cursor: 1);
+        step reviewer.read() refused(empty);
+        step reply() * 2;
+        step writer.next();
+        step writer.read() expect {
+            result.run == "r"; result.cursor == 1;
+            result.message == messaging::Message {sender: "review", note: messaging::answer("a", "q", 4)};
+        };
+        step writer.acknowledge(cursor: 1);
+        step announce();
+        step reviewer.next();
+        step reviewer.read() expect {
+            result.run == "r"; result.cursor == 2;
+            result.message == messaging::Message {sender: "writer", note: messaging::announce("new", "p7")};
+        };
+        step mailbox.counts() expect {
+            result == messaging::Counts {posted: 3, pending: 2, delivered: 1, acknowledged: 2, expired: 0, withdrawn: 0};
+        };
+        step mailbox.advance(at: 10);
+        step mailbox.counts() expect {
+            result == messaging::Counts {posted: 3, pending: 0, delivered: 0, acknowledged: 2, expired: 3, withdrawn: 0};
+        };
+        step reviewer.read() refused(empty);
+        step mailbox.revoke();
+        step reviewer.read() refused(denied);
+        step writer.next() refused(denied);
+        expect { parts.mailbox.revoked; parts.writer.revoked; parts.reviewer.revoked; }
+    }
 }
 
 instance room {

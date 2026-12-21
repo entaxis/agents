@@ -258,10 +258,12 @@ extend system Selection {
     scenario billPendingHolds {
         step begin(small(Mode.simulate), limits(holdout(), 8), setup(Variant.solo), setup(Variant.pinned));
         step assess(pairedRows(small(Mode.simulate), Failure.pending, Failure.none, Failure.none));
+        step report() expect {
+            result.phase == Phase.rejected; result.trials == 4;
+            result.spent == 3; result.held == 2; !result.qualifies;
+        };
         expect {
-            state.phase == Phase.rejected; state.trials == 4;
             state.selection.baseline.held == 2; state.selection.baseline.spent == 1;
-            summary.spent == 3; summary.held == 2; !summary.qualifies;
         }
     }
 

@@ -14,7 +14,10 @@ extend system AgentSession {
         step reportLookup("r", 1, OrderStatus.shipped);
         step reportLookup("r", 1, OrderStatus.shipped) refused(not-waiting-tool);
         step finish("r", 2, "Shipped.");
-        step measurements();
+        step measurements() expect {
+            result.phase == Phase.completed; result.waitingTools == 0;
+            result.modelTurns == measures.turnsStarted; result.toolReplies == measures.resultsRecorded;
+        };
         expect {
             measures.turnsStarted == 2;
             measures.resultsRecorded == 1;

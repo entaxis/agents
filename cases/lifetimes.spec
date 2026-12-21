@@ -97,10 +97,13 @@ extend system Fleet {
         step pause(2);
         step restart();
         step rollback(3, 2, proof(1, 8)) refused(drain);
-        step expect { metrics.mode == Mode.paused; !state.online; state.owner == 2; };
+        step status() expect {
+            result.mode == Mode.paused; !result.online; result.owner == 2;
+            result.revision == 2; result.bindings == 8;
+        };
         step drain(3);
         step rollback(3, 2, proof(1, 8));
-        expect { metrics.mode == Mode.active; metrics.owner == 3; metrics.bindings == 8; }
+        expect { metrics.mode == Mode.active; metrics.online; metrics.owner == 3; metrics.revision == 1; metrics.bindings == 8; }
     }
 
     scenario retireOffline {
@@ -158,17 +161,21 @@ extend system Fleet {
         step activate(1, proof(1, 7));
         step pause(1);
         step due(1, 60);
-        step expect { metrics.next == 120; metrics.deadlineVersion == 2; state.started == 0; };
+        step status() expect {
+            result.next == 120; result.deadlineVersion == 2; result.started == 0; result.skipped == 1; result.owner == 1;
+        };
         step restart();
         step recover(2, proof(1, 7));
         step resume(2);
         step due(2, 60) refused(out-of-order);
         step missed(2, MissedWindow {first: 120, resume: 195}) refused(invalid);
-        step expect { metrics.next == 120; metrics.deadlineVersion == 2; state.started == 0; };
+        step status() expect {
+            result.next == 120; result.deadlineVersion == 2; result.started == 0; result.skipped == 1; result.owner == 2;
+        };
         step due(2, 120);
         expect {
             metrics.next == 180; metrics.deadlineVersion == 3;
-            metrics.skipped == 1; metrics.started == 1; state.jobs == [scheduled(120, 1, 2)];
+            metrics.skipped == 1; metrics.started == 1; metrics.owner == 2; state.jobs == [scheduled(120, 1, 2)];
         }
     }
 
