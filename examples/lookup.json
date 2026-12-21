@@ -9,6 +9,7 @@
     { "instance": "session", "event": "reportLookup", "args": { "run": "demo", "turn": 1, "status": { "kind": "member", "type": "agents::OrderStatus", "name": "shipped" } } },
     { "instance": "session", "query": "dispatch" },
     { "instance": "session", "event": "finish", "args": { "run": "demo", "turn": 2, "text": "Order 42 shipped." } },
-    { "instance": "session", "query": "dispatch" }
+    { "instance": "session", "query": "dispatch" },
+    { "instance": "session", "query": "measurements" }
   ]
 }

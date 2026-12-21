@@ -1,6 +1,6 @@
 # Entaxis Agents
 
-Run an agent session from [one executable Spec model](spec/session.spec).
+Run an agent session from an [executable Spec model](spec/session.spec).
 Entaxis Spec checks the model, simulates it and generates the Go and Rust SDKs.
 The [build manifest](.spec), model and [example](examples/lookup.spec) all use
 `systems 2`.
@@ -20,7 +20,7 @@ task demo
 task check test build
 ```
 
-`demo` compiles [nine input steps](examples/lookup.json) into
+`demo` compiles [ten input steps](examples/lookup.json) into
 `build/demo/go/agents` and `build/demo/rust/agents` and prints the Go trace.
 The example supplies both the model replies and the order lookup result.
 It needs no provider credentials.
@@ -29,16 +29,19 @@ It needs no provider credentials.
 2. The tool returns `shipped`. A duplicate result is refused.
 3. The second model request includes the result and offers no more tools.
 4. The session finishes with `Order 42 shipped.` and no pending dispatch.
+5. [`measurements()`](spec/measurements.spec) reports two logical model
+   turns, one accepted tool result and zero pending calls.
 
 `test` runs the scenarios and temporal properties, explores the default
 session and compares the generated Go and Rust traces with the simulator
-at both compiler optimization levels.
+at both compiler optimization levels. The [refusal fixture](examples/refusals.json)
+checks fractional and text order numbers and a reply from the wrong enum.
 
 ## Drive a session
 
 Use the [lookup instance](examples/lookup.spec) as a template. Configure a
-model alias that the host understands, instructions, allowed `Tool` members and
-a positive turn limit. The reusable system defaults to four turns with no tools.
+model alias that the host understands, instructions, allowed `Tool` members
+and a positive turn limit. The reusable system defaults to four turns with no tools.
 
 - `start(run, prompt)` opens the first model turn. Give each run a unique ID.
 - Read `nextRequest` or call `dispatch()`. Both expose the same value.
@@ -55,10 +58,10 @@ The [catalog](spec/tools.spec) defines these operations and their payloads.
 
 | Tool | Request after run and turn | Result after run and turn |
 | --- | --- | --- |
-| `lookup` | `requestLookup(order: Int)` | `reportLookup(status: OrderStatus)` |
+| `lookup` | `requestLookup(order: OrderNumber)` | `reportLookup(status: OrderStatus)` |
 | `proposePatch` | `requestPatch(change: Patch)` | `reportPatch(patch: PatchRef)` |
 | `retryMatrix` | `requestChecks(patch: PatchRef)` | `reportChecks(result: CheckResult)` |
-| `issueStatus` | `requestIssue(issue: Int)` | `reportIssue(status: IssueStatus)` |
+| `issueStatus` | `requestIssue(issue: IssueNumber)` | `reportIssue(status: IssueStatus)` |
 
 The session stores a tagged `Call` and `ToolReply` for each exchange.
 It rejects mismatched replies, nonpositive IDs and duplicate tool grants.
@@ -87,7 +90,7 @@ mkdir -p build/steps
 jq '.steps[0]' examples/lookup.json > build/steps/start.json
 task -s step EVENT=build/steps/start.json > build/steps/model.json
 jq '.state.session.lets.nextRequest' build/steps/model.json
-jq '.state | map_values({lifecycle, params, state})' build/steps/model.json > build/steps/one.json
+jq '.state | {session: (.session | {lifecycle, params, state})}' build/steps/model.json > build/steps/one.json
 jq '.steps[2]' examples/lookup.json > build/steps/ask.json
 task -s step STATE=build/steps/one.json EVENT=build/steps/ask.json
 ```
@@ -95,7 +98,8 @@ task -s step STATE=build/steps/one.json EVENT=build/steps/ask.json
 The last command returns a tool request. A refusal is a normal result.
 Inspect `.outcome` and `.line.refusal` before dispatching anything.
 
-Save trusted checkpoints with the original configuration and model revision.
+Save the session with the original configuration and model revision.
+The measure declarations come from the model when the session resumes.
 Keep real session records outside build caches and protect them like the
 prompt. The CLI recomputes `lets` from the state. The pinned compiler rejects
 a full snapshot when a computed value differs from its initial value
@@ -115,8 +119,17 @@ The Go prefix is `Agents_AgentSession_`. Rust uses `agents_AgentSession_`.
 2. Use `Call` with the operation name and typed arguments. In Go a string
    argument uses `Val{Kind: "text", S: "demo"}`, a turn uses
    `Val{Kind: "int", N: 1}`. Supply empty facts and outputs, a null caller
-   and the same world and handle.
+   and the same world and handle. Use tagged enum members for tools
+   and statuses as in [the lookup fixture](examples/lookup.json).
 3. Check `Outcome` and run `Check` on the returned `Next` with the operation,
    arguments and `After`. Stop on violations, unknowns or open checks.
 4. Carry `Next` forward. Read `Let` with `nextRequest` and use `V2_Json`
    for structured dispatch data. Rust field names are lowercase.
+
+The generated library accepts names and value maps. Its call interface
+ignores unknown top-level arguments and can preserve a valid enum name
+as text. Restrict callers to trusted adapters that reject unknown keys,
+check the complete schema and construct tagged values. Keep untrusted
+transport data away from this interface. The source contracts determine
+the valid operations and the generated transition checks enforce state
+and input constraints.
