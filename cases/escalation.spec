@@ -17,10 +17,15 @@ struct DeskResult {
 /// A durable mention authorizes one worker. The two proposals use separate bindings.
 /// Decisions, receipts and readbacks are recorded fixtures from the trusted owner.
 system EscalationCase {
-    part inbox: inbound::MentionInbox {};
+    part inbox: inbound::MentionInbox { notify: true };
     part worker: desk::Client {};
     part escalation: desk::Desk {};
     part conversation: desk::Desk {};
+
+    #[atomic(true), affects([conversation])]
+    link authorities: inbox.changes -> escalation.leases {
+        deliver inbox.Changed => escalation.invalidate, conversation.invalidate;
+    };
 
     #[atomic(true)]
     link issues: worker.escalation -> escalation.drafts {
@@ -110,6 +115,12 @@ system EscalationCase {
         update {};
     }
 
+    query withdrawal() -> Bool {
+        parts.escalation.revoked && parts.conversation.revoked && !parts.escalation.let.ticketAccess && !parts.conversation.let.issueAccess
+            && parts.escalation.handoffs == 0
+            && parts.conversation.handoffs == 0 && parts.escalation.request == null && parts.conversation.request == null
+    }
+
     query report() -> DeskResult {
         require parts.escalation.request != null && parts.conversation.request != null else missing;
         DeskResult {
@@ -128,5 +139,17 @@ instance escalation {
 }
 
 instance declined {
+    system: EscalationCase;
+}
+
+instance withdrawn {
+    system: EscalationCase;
+}
+
+instance finished {
+    system: EscalationCase;
+}
+
+instance taken {
     system: EscalationCase;
 }

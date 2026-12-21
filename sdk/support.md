@@ -7,7 +7,20 @@ It projects ticket 7 and issue `OPS-42`, proposes a Jira bug and a reply
 to the original Slack thread. Each proposal gets one simulated handoff.
 Both receipts are lost. Repeating the proposals makes no further handoff.
 An independent lookup for each effect confirms `OPS-43` and timestamp
-`10.300`. A second conversation declines both drafts.
+`10.300`. A second conversation declines both drafts. A reply receipt
+must be later than both the thread root and the requesting message.
+The comparison retains every fractional digit in the accepted format.
+
+Three more runs lose the claim by revocation, completion or reassignment.
+Each immediately refuses both cached reads and the proposals. No
+withdrawn run reaches the workflow.
+
+The native fixtures verify that both read grants are closed. After
+restarting, `task support` also sends each desk the original
+[typed issue reference](../cases/withdrawn-reads.json) through
+`spec sim --v2 --step`. The pinned native conformance reader converts
+scenario arguments through `spec-model/1` and rejects records. These
+three additional calls are verified in the interpreter only.
 
 This is a recorded fixture with synthetic observations. It uses no account,
 network, token, ticket text or provider write. The task also loads a
@@ -41,8 +54,12 @@ resource separately. Observing a created issue confers no read access to it.
 ## Integrate the owners
 
 1. The host supplies the committed entry and active lease. Advance the clock
-   before exposing an operation. On lease replacement or grant withdrawal,
-   revoke access to the prior desk. Feed only scoped, typed read projections.
+   before exposing an operation. For a composed owner set `notify: true`
+   on the inbox and bind its `changes` port to **each** affected desk.
+   The [link](../cases/escalation.spec) invalidates both desks atomically.
+   A separate store must recheck the committed snapshot on every call
+   and propagate clock advances and revocation before exposing any read.
+   Keep the ports that can supply observations private.
 2. Forward the exact intent to Flow for review. Only the trusted workflow
    can supply a decision. A positive decision records one logical handoff
    for the current lease. The fixture injects this decision explicitly.

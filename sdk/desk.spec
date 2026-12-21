@@ -126,6 +126,21 @@ fn context(snapshot: inbound::Snapshot, event: inbound::EventId, worker: inbound
     }
 }
 
+/// Compare the validated seconds and fractional digits exactly. Keep the provider's original spelling.
+fn stampKey(value: inbound::Timestamp) -> String {
+    let sections = split(value, ".");
+    let seconds = sections[0];
+    slice("00000000000000" + seconds, len(seconds), len(seconds) + 14) + slice(sections[1] + "000000000", 0, 9)
+}
+
+fn follows(value: inbound::Timestamp, earlier: inbound::Timestamp) -> Bool {
+    if !inbound::timestamp(value) || !inbound::timestamp(earlier) { false } else {
+        let a = stampKey(earlier);
+        let b = stampKey(value);
+        a != b && sorted([a, b])[0] == a
+    }
+}
+
 fn matchesProof(action: Action, proof: Proof) -> Bool {
     match action {
         Action.create(c) => match proof {
@@ -133,7 +148,7 @@ fn matchesProof(action: Action, proof: Proof) -> Bool {
             _ => false,
         },
         Action.post(post) => match proof {
-            Proof.posted(stamp) => inbound::timestamp(stamp) && stamp != post.destination.root && stamp != post.destination.source,
+            Proof.posted(stamp) => follows(stamp, post.destination.root) && follows(stamp, post.destination.source),
             _ => false,
         },
     }
@@ -217,6 +232,7 @@ system Desk {
     port drafts: offers IssueProposal;
     port replies: offers ReplyProposal;
     port workflow: offers Workflow;
+    port leases: offers inbound::LeaseChanges;
 
     state {
         scope: Context? = null;
@@ -253,10 +269,20 @@ system Desk {
 
     operation bind(snapshot: inbound::Snapshot, event: inbound::EventId, worker: inbound::Worker,
         revision: inbound::Revision, binding: Binding, at: inbound::Instant) {
-        require state.scope == null else closed;
+        require state.scope == null && !state.revoked else closed;
         let granted = context(snapshot, event, worker, revision, at, binding);
         require at >= state.clock && granted != null else denied;
         update { scope: granted, source: event, clock: at };
+    }
+
+    /// One trusted inbox owns the binding. Losing a claim ends access to cached reads
+    /// and proposals. A later receipt can still account for an earlier handoff.
+    operation invalidate(change: inbound::Change) {
+        let lost = scope != null && change.released == state.source;
+        update {
+            clock: if change.at > state.clock { change.at } else { state.clock },
+            revoked: state.revoked || change.disabled || lost,
+        };
     }
 
     operation advance(at: inbound::Instant) {

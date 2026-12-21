@@ -21,6 +21,24 @@
     {"instance":"declined","event":"bind"},
     {"instance":"declined","event":"propose"},
     {"instance":"declined","event":"review","args":{"allowed":false}},
-    {"instance":"declined","query":"report"}
+    {"instance":"declined","query":"report"},
+    {"instance":"withdrawn","event":"receive"},
+    {"instance":"withdrawn","event":"bind"},
+    {"instance":"withdrawn.inbox","event":"revoke","args":{"revision":7}},
+    {"instance":"withdrawn.escalation","query":"read_ticket","args":{"ticket":7}},
+    {"instance":"withdrawn","event":"propose"},
+    {"instance":"withdrawn","query":"withdrawal"},
+    {"instance":"finished","event":"receive"},
+    {"instance":"finished","event":"bind"},
+    {"instance":"finished.inbox","event":"finish","args":{"event":"E1","worker":"triage","generation":1,"revision":7,"at":2,"status":"open"}},
+    {"instance":"finished.escalation","query":"read_ticket","args":{"ticket":7}},
+    {"instance":"finished","event":"propose"},
+    {"instance":"finished","query":"withdrawal"},
+    {"instance":"taken","event":"receive"},
+    {"instance":"taken","event":"bind"},
+    {"instance":"taken.inbox","event":"claim","args":{"event":"E1","root":"10.100","revision":7,"worker":"other","at":6}},
+    {"instance":"taken.escalation","query":"read_ticket","args":{"ticket":7}},
+    {"instance":"taken","event":"propose"},
+    {"instance":"taken","query":"withdrawal"}
   ]
 }

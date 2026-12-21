@@ -159,9 +159,27 @@ fn assignment(snapshot: Snapshot, event: EventId, worker: Worker, revision: Revi
     } else { null }
 }
 
+/// A bound service observes every change that can end its authority.
+/// Standalone durable stores use snapshots instead of subscribing to these events.
+struct Change {
+    at: Instant;
+    released: EventId?;
+    disabled: Bool;
+}
+
+#[operations([invalidate])]
+#[signatures({
+    invalidate: {input: {change: Change}},
+})]
+contract LeaseChanges {}
+
 /// A single writer persists this snapshot for one immutable installation binding.
 /// Receipt and task are one transition. The connector can acknowledge only after commit.
 system MentionInbox {
+    params { notify: Bool = false; }
+    port changes: requires LeaseChanges;
+    event Changed { change: Change; }
+
     state {
         subscription: Subscription? = null;
         entries: List<Entry> = [];
@@ -254,6 +272,7 @@ system MentionInbox {
         let generation = if prior == null { 1 } else { prior.generation + 1 };
         require generation <= route.attempts else exhausted;
         let claim = Lease {event: event, worker: worker, generation: generation, expires: at + route.lease};
+        emit Changed {change: Change {at: at, released: event, disabled: false}} when params.notify;
         update {
             clock: at, expired: if prior != null { state.expired + 1 } else { state.expired },
             claims: append(filter(state.claims, |c| c.event != event), claim),
@@ -272,6 +291,7 @@ system MentionInbox {
         let claim = held(state.claims, event);
         require claim != null, claim.worker == worker, claim.generation == generation else stale;
         require at >= state.clock, at < claim.expires else expired;
+        emit Changed {change: Change {at: at, released: event, disabled: false}} when params.notify;
         update {
             clock: at, claims: filter(state.claims, |c| c.event != event),
             results: append(state.results, Receipt {claim: claim, status: status}),
@@ -294,6 +314,7 @@ system MentionInbox {
         require claim != null, claim.worker == worker, claim.generation == generation, at >= state.clock else stale;
         require at >= claim.expires else active-lease;
         require claim.generation == route.attempts else retryable;
+        emit Changed {change: Change {at: at, released: event, disabled: false}} when params.notify;
         update {
             clock: at, claims: filter(state.claims, |c| c.event != event), expired: state.expired + 1,
             exhausted: append(state.exhausted, Exhaustion {claim: claim, at: at}),
@@ -302,6 +323,7 @@ system MentionInbox {
 
     operation revoke(revision: Revision) {
         require enabled, revision == route.revision else disabled;
+        emit Changed {change: Change {at: state.clock, released: null, disabled: true}} when params.notify;
         update { revoked: true, claims: [], expired: progress.expired };
     }
 
