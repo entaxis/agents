@@ -109,7 +109,12 @@ system ReviewPeers {
         step open();
         step caller.submit(messageId: "m1", prompt: a2a::Prompt.question);
         step caller.result() expect {
-            result == a2a::Update.message(a2a::direct(a2a::key("t1", "c1"), a2a::bindingFor("m1", 7)));
+            result == a2a::Update.message(a2a::Direct {
+                messageId: "t1", contextId: "c1", skill: a2a::Skill.codeReview,
+                correlation: a2a::Correlation {
+                    delegation: "review-1", caller: a2a::principal("caller"), initial: "m1", target: a2a::subject(7),
+                },
+            });
         };
         expect { parts.provider.starts == 0; !any(events, |e| e.event == "Assigned"); }
     }

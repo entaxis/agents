@@ -58,8 +58,8 @@ tasks:
       - '{{.SPEC | shellQuote}} model --v2 {{.PROFILE}} > build/project.v2.json'
       - '{{.SPEC | shellQuote}} model --v2 spec sdk > build/sdk-model.v2.json'
       - >-
-        jq -e 'all((.systems[], .contracts[], .functions[], .instances[], (.types[]|select(.name|startswith("std::")|not)));
-        all(..|objects; .kind!="named" or .name!="Any"))' build/project.v2.json build/sdk-model.v2.json
+        jq -se 'del(.[0].types[] | select(.name | startswith("std::measure::"))) |
+        all(..|objects; .kind!="named" or .name!="Any")' build/project.v2.json build/sdk-model.v2.json
       - task: kpi
       - task: test:restore
       - for: [refusals, checks, retry]
@@ -67,7 +67,20 @@ tasks:
         vars: {ID: '{{.ITEM}}', SOURCES: 'spec examples', DIR: examples}
       - task: native
       - task: egress
+      - >-
+        jq -n --slurpfile l build/cases/refusals/expected.v2.jsonl --slurpfile r build/cases/checks/expected.v2.jsonl
+        --slurpfile read build/cases/native/public.json
+        '{instance:"verification",event:"decoder",args:($read[0]+{lookup:[$l[].outcome],receipts:[$r[].outcome],
+        diagnostics:[($l+$r)[] | .refusal // empty]})}' > build/decoder.json
+      - task: verify
+        vars: {NAME: decoder}
       - '{{.SPEC | shellQuote}} test --profile native --command compare_sessions'
+
+  verify:
+    internal: true
+    cmds:
+      - '{{.SPEC | shellQuote}} sim --v2 --step --event-file build/{{.NAME}}.json spec cases/boundaries.spec > build/{{.NAME}}.result'
+      - jq -e '.line | (.refusal // empty), (.outcome=="moved")' build/{{.NAME}}.result
 
   test:peers:
     desc: Compare both native SDKs with the Spec trace at O0 and O1
@@ -208,7 +221,9 @@ tasks:
       - '{{.SPEC | shellQuote}} model --v2 spec runtime/model runtime/control > build/control-model.v2.json'
       - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec > build/inbox-model.v2.json'
       - '{{.SPEC | shellQuote}} model --v2 spec runtime/model runtime/control tui/coding-agent sdk/inbox.spec > build/terminal-model.v2.json'
-      - jq -e 'all(..|objects; .kind!="named" or .name!="Any")' build/local-model.v2.json build/control-model.v2.json build/inbox-model.v2.json build/terminal-model.v2.json
+      - >-
+        jq -se 'all(..|objects; .kind!="named" or .name!="Any")'
+        build/local-model.v2.json build/control-model.v2.json build/inbox-model.v2.json build/terminal-model.v2.json
       - '{{.SPEC | shellQuote}} build --profile local --entry library'
   runtime:test:
     - task: runtime:generate
@@ -297,12 +312,17 @@ tasks:
         {{.SPEC | shellQuote}} derive spec examples/lookup.spec --instance session --domains examples/lookup-domains.json
         --event start --event requestLookup --event reportLookup --event finish --event fail --event cancel
         --depth 4 --max-states 160 --max-ms 30000 > build/derived/suite.json
+      - >-
+        jq '{instance:"verification",event:"coverage",args:{targets:[.scenarios[].derived.target],
+        paths:[.scenarios|unique_by(.steps)|.[].name]}}' build/derived/suite.json > build/coverage.json
+      - task: verify
+        vars: {NAME: coverage}
       - task: derive:compare
 
   derive:compare:
     internal: true
     vars:
-      NAMES: {sh: 'jq -er ''.scenarios | unique_by(.steps) | .[].name | select(test("^[a-z0-9-]+$"))'' build/derived/suite.json'}
+      NAMES: {sh: 'jq -er ''.args.paths[]'' build/coverage.json'}
     cmds:
       - for: {var: NAMES}
         task: derive:path
