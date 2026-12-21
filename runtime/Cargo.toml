@@ -13,7 +13,7 @@ name = "coding-agent"
 path = "../tui/coding-agent/main.rs"
 
 [dependencies]
-agents = { path = "../build/local/rust" }
+agents = { path = "model" }
 clap = { version = "4.5", features = ["derive"] }
 crossterm = "0.28"
 entaxis-host = { git = "https://github.com/entaxis/entaxis-host.git", rev = "12955fb6a1f860730797d373f7e4ac0ed35f44f5" }
