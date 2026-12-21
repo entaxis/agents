@@ -6,7 +6,7 @@ The [build manifest](.spec), model and [example](examples/lookup.spec) all use
 `systems 2`.
 
 The session tells a host which model or tool to call next. The host performs
-that call and returns the result. [Flow](https://github.com/entaxis/flow)
+that call and returns the result. [Flow](https://github.com/entaxis/flow/blob/df2ad5dcd2029361ff5c1709089baec8722c25f5/README.md#L1-L12)
 owns workflows. A workflow can use a session as one unit of work.
 
 ## Try it
@@ -58,10 +58,16 @@ and storage. Serialize changes per run. A pending request can be read
 again after a crash. Deduplicate side effects by run, turn and request kind
 before retrying a call. A recorded result cannot advance that turn twice.
 
+`maxTurns` counts logical model turns. A refused response leaves the
+current request pending. Bound provider calls, costs and retries separately.
+If the current request cannot be satisfied, submit `fail` with its phase.
+
 ### CLI
 
 `task -s step` takes one JSON event file and an optional checkpoint.
 Try two separate invocations with the fixture and `jq` on a build node.
+To run locally with the matching Spec revision already installed, pass
+`SPEC="$(command -v spec)"` to each `task -s step` invocation.
 
 ```sh
 mkdir -p build/steps
@@ -93,8 +99,10 @@ The Go prefix is `Agents_AgentSession_`. Rust uses `agents_AgentSession_`.
 
 1. Create a standalone session with `New`, a parameter map, an empty state
    map, `V2_World()` and `V2_None()`.
-2. Use `Call` with the operation name and typed arguments. Supply empty
-   facts and outputs, a null caller and the same world and handle.
+2. Use `Call` with the operation name and typed arguments. In Go a string
+   argument uses `Val{Kind: "text", S: "demo"}`, a turn uses
+   `Val{Kind: "int", N: 1}`. Supply empty facts and outputs, a null caller
+   and the same world and handle.
 3. Check `Outcome` and run `Check` on the returned `Next` with the operation,
    arguments and `After`. Stop on violations, unknowns or open checks.
 4. Carry `Next` forward. Read `Let` with `nextRequest` and use `V2_Json`

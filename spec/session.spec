@@ -215,6 +215,20 @@ system AgentSession {
         }
     }
 
+    scenario single-turn {
+        given { params: {model: "direct", instructions: "Answer briefly.", tools: ["lookup"], maxTurns: 1} }
+        step start("r", "Question");
+        step expect {
+            nextRequest == Dispatch.model(ModelRequest {
+                run: "r", turn: 1, model: "direct", instructions: "Answer briefly.",
+                prompt: "Question", tools: [], history: [],
+            });
+        };
+        step requestTool("r", 1, "lookup", "42") refused(turn-limit);
+        step finish("r", 1, "Done.");
+        expect { state.phase == Phase.completed; len(state.history) == 0; }
+    }
+
     #[variant(lookup)]
     scenario resume {
         step start("r", "Find the order.");
