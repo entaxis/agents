@@ -53,9 +53,11 @@ Two consecutive Host processes use one fresh store with the
   supplies two delayed original receipts. Their IDs must match the
   original attempts. The worker has no read access. No command may be
   issued in the second process.
-- Both call records must replay successfully. The task prints the two
-  sets of IDs and the private directory under `$HOME/.cache`. All
-  stored data is synthetic.
+- Both call records must replay successfully. The combined actions,
+  including the issued and settled IDs, must match the simulation
+  after dropping timestamps, step numbers and simulator queries.
+  The last line names the private directory under `$HOME/.cache`.
+  All stored data is synthetic.
 
 Run `task durability` for the same [fixed-clock case](../cases/durability.json).
 `task test` checks that case in Go and Rust at O0 and O1. These runs

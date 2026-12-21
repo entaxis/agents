@@ -31,7 +31,10 @@
 - Flow owns workflow execution and gating. Spec owns checking, simulation,
   lowering and the generated library interface. Report missing capabilities
   to the owning project. Keep the Taskfile limited to invoking the tools
-  and moving build inputs and outputs.
+  and moving build inputs and outputs. Write expectations in typed
+  `scenario` blocks. For malformed wire data or compiler results,
+  check the observations in `cases/boundaries.spec`. Declare native
+  comparisons in the `.spec` manifest. `task scenarios` runs the Spec cases.
 - `runtime/model` owns the recorded coding setup, progress and host
   observations. The `local` build adds that model to the SDK. Keep Rust
   limited to binding the generated world, storage, strict wire decoding,
@@ -70,5 +73,6 @@
 - Use `task residency` for the simulated service. Changes to its supervisor,
   persistence or clock also need `task resident` with `entaxis-host-run`
   on the path. For support reservations use `task support durability` and
-  `task dispatch` to check recovery across two Host processes. Keep
+  `task dispatch` to check recovery across two Host processes.
+  For the receive-only worker run `task worker`. Keep
   file-backed demonstrations bounded and synthetic.

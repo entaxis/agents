@@ -101,8 +101,8 @@ for the remaining deployment work.
 With `entaxis-host-run` on the path, run `task resident`. The
 [resident build](../.spec) compiles [ResidentExample](../cases/service.spec)
 for CIR/WASI. It starts two consecutive Host processes with the same
-module digest, owner and fresh local record store. It prints a summary
-and the private directory under `$HOME/.cache` containing the bindings,
+module digest, owner and fresh local record store. It prints the simulated
+status samples and the private directory under `$HOME/.cache` containing the bindings,
 store, call records and traces. Use a fresh directory for each experiment.
 Only synthetic data belongs in these records.
 
@@ -125,6 +125,6 @@ The [bindings](../cases/host-bindings.json) limit record access to
 `instances`. Each process runs for 1.25 seconds with loopback health
 checks. The [Host service contract](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/build.md#L1810-L1900)
 owns instance recovery. The task checks both call records for successful
-commits. It also [replays](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/crates/build/tests/served.rs#L320-L331)
+commits and requires a successful record load on restart. It also [replays](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/crates/build/tests/served.rs#L320-L331)
 both recordings against the module. Each replay must exit successfully
 without output. No real provider, subscription or model is involved.

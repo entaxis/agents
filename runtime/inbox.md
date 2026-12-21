@@ -101,6 +101,25 @@ points to bound generated stack use. `task respond` verifies that their
 117 inputs and all emitted trace lines still match the whole interim
 fixture in order. Only step numbers restart.
 
+## Restart between a send and its bill
+
+Run `task worker` with `entaxis-host-run` on the path. The
+[worker service](../cases/worker.spec) advances every 125 ms.
+Each Host process runs for 1.25 seconds against one private file store.
+
+1. The first process admits one mention and claims it. It stops while
+   the first model request has six units reserved and an unknown charge.
+2. The second process settles that request for three units, reads issue
+   42 once and closes the original claim. The second model turn costs
+   two units. No money changes hands.
+3. Both recordings replay against the same module. The task compares
+   their actions with the [simulated run](../cases/worker.json). It
+   drops the Host timestamps, step numbers and simulator-only queries.
+
+The last line gives the private directory of call records, traces and
+the store. Use `task recovery` to run the simulation alone. The fixture
+uses recorded inputs. It does not open a Slack connection.
+
 ## Release a blocked thread
 
 Only the process holding the private store may act as the inbox owner.

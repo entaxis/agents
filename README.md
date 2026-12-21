@@ -48,8 +48,10 @@ exact path echoes using synthetic inputs.
 `task inbox` replays a mention on two connections, recovers a lost
 worker and drives a recorded issue lookup. The private inbox stores
 one task per event. [`task respond`](runtime/inbox.md#tie-the-native-loop-to-a-claim)
-runs the generated provider clients under that lease. The live Slack
-connection belongs to Connectors.
+runs the generated provider clients under that lease. With
+`entaxis-host-run` installed, [`task worker`](runtime/inbox.md#restart-between-a-send-and-its-bill)
+restarts the service with a charge still outstanding. It finishes the
+original claim with one recorded issue read. Connectors owns live Slack.
 
 **[Check support proposals](sdk/support.md)**
 
@@ -126,21 +128,34 @@ It needs no provider credentials.
 5. [`measurements()`](spec/measurements.spec) reports two logical model
    turns, one accepted tool result and zero pending calls.
 
-`test` runs the scenarios and temporal properties, explores the default
-session and compares the generated Go and Rust traces with the simulator
-at both compiler optimization levels. It runs the Linux host, read decoder and keyboard tests and checks the SDK,
+Use `task scenarios` for a quick check. Spec runs the typed scenarios
+and temporal properties and saves the results in `build/tests.json`.
+The expectations live with the [systems](spec/) and in the
+[scenarios](cases/) and [evaluations](evals/). The [manifest](.spec)
+selects the native comparisons and Linux tests.
+
+`task test` also explores the default session and compares the generated
+Go and Rust traces with the simulator at O0 and O1. It runs the Linux
+host, read decoder and keyboard tests and checks the SDK,
 demo and local host models for untyped values. This includes declarations
 and inferred types in the previews and evaluations. See the [standard
 measurement metadata](design/evaluation.md#measurement-metadata) for
-the distinction. The [refusal fixture](examples/refusals.json)
-checks fractional and text order numbers and a reply from the wrong enum.
+the distinction.
+
+The [boundary checks](cases/boundaries.spec) judge the observed decoder
+results independently of agreement between generators. The
+[raw inputs](examples/refusals.json) include fractional and text order
+numbers and a reply from the wrong enum. The [receipt inputs](examples/checks.json)
+include both a missing result and a false result. The host must expose
+only the expected issue and status.
 
 To run the same checks in smaller builds, invoke the following tasks
 separately. Each generates its inputs before checking both languages.
 Use `task test:sessions` for the session, types and gateway,
 `task test:private` for the private owner, `task test:inbound` for
-claims, `task test:peers` for protocols, `task test:imports` for the MCP tool, `task test:teams` for
-team evaluations, `task test:support` for approvals and
+claims, `task test:peers` for protocols, `task test:imports` for
+the MCP tool, `task test:teams` for team evaluations,
+`task test:support` for approvals and
 `task test:deployment` for schedules. The remaining two tasks are
 `task derive` and `task runtime:test`. The last one exercises Linux clients.
 
@@ -149,7 +164,8 @@ team evaluations, `task test:support` for approvals and
 Run `task derive` to exercise the [configured session](examples/lookup.spec)
 from the [session rules](spec/session.spec) and [tool operations](spec/tools.spec).
 The pinned Spec compiler explores start, lookup, report, finish, fail and
-cancel up to four commands deep. The input domains include an empty prompt,
+cancel up to four commands deep. The [input domains](examples/lookup-domains.json)
+include an empty prompt,
 two order numbers, an empty answer and one failure reason.
 
 `build/derived/suite.json` records 50 reached targets and their source
