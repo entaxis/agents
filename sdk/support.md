@@ -6,7 +6,8 @@ a lease from the same `MentionInbox` as [the local reader](../runtime/inbox.md).
 It projects ticket 7 and issue `OPS-42`, proposes a Jira bug and a reply
 to the original Slack thread. Both are approved. A shared
 [Outbox](outbox.spec) reserves both intents, restarts and issues exactly
-one command for each. The owner restarts again. Both receipts are lost. Repeating the proposals makes no further handoff.
+one command for each. The owner restarts again. Both receipts are lost.
+Repeating the proposals makes no further handoff.
 An independent lookup for each effect confirms `OPS-43` and timestamp
 `10.300`. A second conversation declines both drafts. A reply receipt
 must be later than both the thread root and the requesting message.
@@ -36,6 +37,31 @@ network, token, ticket text or provider write. The task also loads a
 checkpoint in a new Spec process after every input and compares the full
 sequence of child deliveries with an uninterrupted run. `task test` checks
 the hand-authored fixture against Go and Rust at O0 and O1.
+
+## Recover the journal on disk
+
+With `entaxis-host-run` on the path, run `task dispatch`. The
+[service](../cases/dispatch.spec) is generated from the same contracts.
+Two consecutive Host processes use one fresh store with the
+[same record binding](../cases/host-bindings.json) as the
+[resident example](fleet.md#run-the-generated-service).
+
+- The first process receives the mention, binds both desks, drafts,
+  accepts and issues two simulated commands. It ends before either
+  receipt arrives.
+- The second process must load both the inbox and the outbox from
+  disk. It records both timeouts, withdraws the subscription and
+  supplies two delayed original receipts. Their IDs must match the
+  original attempts. The worker has no read access. No command may be
+  issued in the second process.
+- Both call records must replay successfully. The task prints the two
+  sets of IDs and the private directory under `$HOME/.cache`. All
+  stored data is synthetic.
+
+Run `task durability` for the same [fixed-clock case](../cases/durability.json).
+`task test` checks that case in Go and Rust at O0 and O1. These runs
+exercise storage and recovery with a recorded decision and connector
+observations. They do not contact Slack, Jira or Zendesk.
 
 ## Configure a binding
 

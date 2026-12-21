@@ -1,0 +1,13 @@
+{
+  "name": "durability",
+  "steps": [
+    {"at":0.75,"instance":"delivery.support.outbox","query":"totals"},
+    {"at":1,"instance":"delivery.support.outbox","query":"totals"},
+    {"at":1.25,"instance":"delivery.support.outbox","query":"totals"},
+    {"at":1.5,"instance":"delivery.support.outbox","query":"totals"},
+    {"at":1.75,"instance":"delivery.support.outbox","query":"totals"},
+    {"at":2,"instance":"delivery.support.outbox","query":"totals"},
+    {"at":2.25,"instance":"delivery.support.outbox","query":"totals"},
+    {"at":2.5,"instance":"delivery.support.outbox","query":"totals"}
+  ]
+}

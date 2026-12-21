@@ -121,7 +121,7 @@ a simulated clock for the same supervisor. `task test` compares that
 trace with generated Go and Rust at both optimization levels. The
 hand-authored fixtures are interim.
 
-The [bindings](../cases/resident-bindings.json) limit record access to
+The [bindings](../cases/host-bindings.json) limit record access to
 `instances`. Each process runs for 1.25 seconds with loopback health
 checks. The [Host service contract](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/build.md#L1810-L1900)
 owns instance recovery. The task checks both call records for successful

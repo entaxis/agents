@@ -25,6 +25,7 @@ tasks:
       - '{{.SPEC | shellQuote}} check --phase build --profile demo .spec'
       - '{{.SPEC | shellQuote}} check --phase build --profile local .spec'
       - '{{.SPEC | shellQuote}} check --phase build --profile resident .spec'
+      - '{{.SPEC | shellQuote}} check --phase build --profile dispatch .spec'
       - '{{.SPEC | shellQuote}} fmt --check spec evals examples design/preview runtime/model runtime/control tui/coding-agent sdk cases'
 
   test:
@@ -74,7 +75,8 @@ tasks:
       - task: fleet
       - task: timer
       - task: residency
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case egress --case mentions --case mcp --case a2a --case harness --case messages --case benchmark --case support --case fleet --case timer --case residency --executor go --executor rust --opt both'
+      - task: durability
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case egress --case mentions --case mcp --case a2a --case harness --case messages --case benchmark --case support --case fleet --case timer --case residency --case durability --executor go --executor rust --opt both'
       - task: runtime:test
 
   native:
@@ -446,6 +448,35 @@ tasks:
         | select([.[]|.emitted[]?|select(.event=="Finished")|.data.run]==$runs[:-1])
         | {started:$stats[-1].started, completed:$stats[-1].completed, resident:$runs[0]}' build/cases/residency/expected.v2.jsonl
 
+  host:pair:
+    internal: true
+    silent: true
+    requires:
+      vars: [MODULE, STORE]
+    vars:
+      DIGEST:
+        sh: sha256sum {{.MODULE | shellQuote}}
+    cmds:
+      - mkdir -m 700 {{.STORE | shellQuote}}/store
+      - >-
+        jq --arg dir {{.STORE | shellQuote}} --arg digest {{.DIGEST | shellQuote}}
+        '.digest=("sha256:"+($digest|split(" ")[0])) | .owner.dir=$dir | .capabilities.records.settings.root=($dir+"/store")'
+        cases/host-bindings.json > {{.STORE | shellQuote}}/bindings.json
+      - for: ['first', 'second']
+        cmd: >-
+          entaxis-host-run --bindings {{.STORE | shellQuote}}/bindings.json {{.MODULE | shellQuote}}
+          --record {{.STORE | shellQuote}}/{{.ITEM}}.calls > {{.STORE | shellQuote}}/{{.ITEM}}.trace
+      - for: ['first', 'second']
+        cmd: >-
+          entaxis-host-run --bindings {{.STORE | shellQuote}}/bindings.json {{.MODULE | shellQuote}}
+          --replay {{.STORE | shellQuote}}/{{.ITEM}}.calls > {{.STORE | shellQuote}}/{{.ITEM}}.replayed
+      - test ! -s {{.STORE | shellQuote}}/first.replayed
+      - test ! -s {{.STORE | shellQuote}}/second.replayed
+      - >-
+        jq -en --slurpfile first {{.STORE | shellQuote}}/first.calls --slurpfile second {{.STORE | shellQuote}}/second.calls
+        'all([$first,$second][]; any(.[]; .primitive=="rec_commit" and .output.writes>0)
+            and all(.[]|select(.primitive=="rec_commit"); .output.conflict=="" and .output.failure=="" and .output.unknown==false))' > /dev/null
+
   resident:
     desc: Restart a file-backed team under the Entaxis Host and replay both processes
     deps: [spec:tool]
@@ -459,29 +490,16 @@ tasks:
     silent: true
     vars:
       MODULE: build/resident/cir/agents.wasm
-      DIGEST:
-        sh: sha256sum build/resident/cir/agents.wasm
       STORE:
         sh: mktemp -d "$HOME/.cache/agents-resident.XXXXXXXX"
     cmds:
-      - mkdir -m 700 {{.STORE | shellQuote}}/store
-      - >-
-        jq --arg dir {{.STORE | shellQuote}} --arg digest {{.DIGEST | shellQuote}}
-        '.digest=("sha256:"+($digest|split(" ")[0])) | .owner.dir=$dir | .capabilities.records.settings.root=($dir+"/store")'
-        cases/resident-bindings.json > {{.STORE | shellQuote}}/bindings.json
-      - for: ['first', 'second']
-        cmd: >-
-          entaxis-host-run --bindings {{.STORE | shellQuote}}/bindings.json {{.MODULE}}
-          --record {{.STORE | shellQuote}}/{{.ITEM}}.calls > {{.STORE | shellQuote}}/{{.ITEM}}.trace
-      - for: ['first', 'second']
-        cmd: >-
-          entaxis-host-run --bindings {{.STORE | shellQuote}}/bindings.json {{.MODULE}}
-          --replay {{.STORE | shellQuote}}/{{.ITEM}}.calls > {{.STORE | shellQuote}}/{{.ITEM}}.replayed
-      - test ! -s {{.STORE | shellQuote}}/first.replayed
-      - test ! -s {{.STORE | shellQuote}}/second.replayed
+      - task: host:pair
+        vars:
+          MODULE: '{{.MODULE}}'
+          STORE: '{{.STORE}}'
       - >-
         jq -en --slurpfile first {{.STORE | shellQuote}}/first.trace --slurpfile second {{.STORE | shellQuote}}/second.trace
-        --slurpfile initial {{.STORE | shellQuote}}/first.calls --slurpfile reloaded {{.STORE | shellQuote}}/second.calls
+        --slurpfile reloaded {{.STORE | shellQuote}}/second.calls
         '($first + $second) as $trace
         | [$trace[] | .emitted[]? | select(.event=="Assigned") | .data.run | fromjson] as $runs
         | [$trace[] | .emitted[]? | select(.event=="Finished") | .data.run | fromjson] as $done
@@ -505,10 +523,69 @@ tasks:
         | select($first[-1].step < $second[0].step)
         | select(any($reloaded[]; .primitive=="rec_get" and .output.found and .input.id==("resident.schedule.fleet.workers."+$a[-1])))
         | select(any($reloaded[]; .primitive=="rec_get" and .output.found and .input.id=="resident.schedule.source"))
-        | select(all([$initial,$reloaded][]; any(.[]; .primitive=="rec_commit" and .output.writes>0)
-            and all(.[]|select(.primitive=="rec_commit"); .output.conflict=="" and .output.failure=="" and .output.unknown==false)))
         | {starts:($runs|length), closed:($done|length), interrupted:$a[-1], scheduled:($times|length), gaps:($missed|length)}'
       - echo {{.STORE | shellQuote}}
+
+  dispatch:
+    desc: Recover an interrupted support journal under Entaxis Host
+    deps: [spec:tool]
+    cmds:
+      - '{{.SPEC | shellQuote}} build --profile dispatch --entry service --target Cir/WasiWasm32'
+      - mkdir -p "$HOME/.cache"
+      - task: dispatch:run
+
+  dispatch:run:
+    internal: true
+    silent: true
+    vars:
+      MODULE: build/dispatch/cir/agents.wasm
+      STORE:
+        sh: mktemp -d "$HOME/.cache/agents-dispatch.XXXXXXXX"
+    cmds:
+      - task: host:pair
+        vars:
+          MODULE: '{{.MODULE}}'
+          STORE: '{{.STORE}}'
+      - >-
+        jq -en --slurpfile first {{.STORE | shellQuote}}/first.trace --slurpfile second {{.STORE | shellQuote}}/second.trace
+        --slurpfile reloaded {{.STORE | shellQuote}}/second.calls
+        '($first + $second) as $trace
+        | [$first[]|.emitted[]?|select(.event=="Issued")|.data.id|fromjson] as $ids
+        | [$second[]|.emitted[]?|select(.event=="Accounted")|[.data.issue,.data.reply]|map(fromjson)] as $settled
+        | select(all($trace[]; .outcome=="moved"))
+        | select(($ids|length)==2 and ($ids|unique|length)==2)
+        | select(([$trace[]|.emitted[]?|select(.event=="Issued")]|length)==2)
+        | select(([$first[]|select(.event=="record" or .event=="returned" or .event=="audit")]|length)==0)
+        | select(([$second[]|select(.event=="reserve" or .event=="issue" or .event=="confirm")]|length)==0)
+        | select(([$second[]|select(.instance=="delivery.support.outbox" and .event=="record")]|length)==2)
+        | select(([$second[]|select(.instance=="delivery.support.outbox" and .event=="returned")]|length)==2)
+        | select($settled==[$ids])
+        | select($first[-1].step < $second[0].step)
+        | select(any($reloaded[]; .primitive=="rec_get" and .output.found and .input.id=="delivery.support.outbox"))
+        | select(any($reloaded[]; .primitive=="rec_get" and .output.found and .input.id=="delivery.support.inbox"))
+        | {issued: $ids, accounted: $settled[0]}'
+      - echo {{.STORE | shellQuote}}
+
+  durability:
+    desc: Check recovery of an interrupted effect on the simulated clock
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/cases/durability
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec sdk/desk.spec sdk/outbox.spec cases/mentions.spec cases/desks.spec cases/escalation.spec cases/dispatch.spec > build/cases/durability/model.v2.json'
+      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/durability/model.v2.json > /dev/null
+      - cp cases/durability.json build/cases/durability/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/durability.json spec sdk/inbox.spec sdk/desk.spec sdk/outbox.spec cases/mentions.spec cases/desks.spec cases/escalation.spec cases/dispatch.spec > build/cases/durability/expected.v2.jsonl'
+      - >-
+        jq -se '[.[]|select(.event=="totals")|.answer] as $rows
+        | [.[]|.emitted[]?|select(.event=="Issued")|.data.id] as $ids
+        | select(all(.[]; .outcome=="moved" or .outcome=="answered"))
+        | select([$rows[]|[.reserved,.issued,.unresolved,.confirmed,.withdrawn]]==[
+            ["0","0","0","0","0"],["2","0","0","0","0"],["2","2","2","0","0"],["2","2","2","0","0"],
+            ["2","2","2","0","2"],["2","2","0","2","2"],["2","2","0","2","2"],["2","2","0","2","2"]])
+        | select(($ids|length)==2 and ($ids|unique|length)==2)
+        | select(([.[]|.emitted[]?|select(.event=="Accounted")]|length)==1)
+        | {before: $rows[2], after: $rows[-1]}' build/cases/durability/expected.v2.jsonl
 
   test:restore:
     desc: Compare separate CLI processes with one uninterrupted run

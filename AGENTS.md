@@ -63,4 +63,6 @@
   cannot authorize a live trial, a deployment or a provider effect.
 - Use `task residency` for the simulated service. Changes to its supervisor,
   persistence or clock also need `task resident` with `entaxis-host-run`
-  on the path. Keep file-backed demonstrations bounded and synthetic.
+  on the path. For support reservations use `task support durability` and
+  `task dispatch` to check recovery across two Host processes. Keep
+  file-backed demonstrations bounded and synthetic.

@@ -38,6 +38,8 @@ one task per event. The live Slack connection belongs to Connectors.
 `task support` exercises one Jira draft and one thread reply from
 a committed mention, including declined approval and lost receipts.
 A shared outbox blocks repeat dispatch after restart or reassignment.
+[`task dispatch`](sdk/support.md#recover-the-journal-on-disk)
+recovers the two pending commands in a second Host process.
 Both external effects are simulated.
 
 **[Exchange typed calls and delegate a review](sdk/peers.md)**
