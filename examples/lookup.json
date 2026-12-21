@@ -3,10 +3,10 @@
   "steps": [
     { "instance": "session", "event": "start", "args": { "run": "demo", "prompt": "Where is order 42?" } },
     { "instance": "session", "query": "dispatch" },
-    { "instance": "session", "event": "requestLookup", "args": { "run": "demo", "turn": 1, "order": 42 } },
+    { "instance": "session", "event": "requestLookup", "args": { "run": "demo", "turn": 1, "order": { "kind": "int", "value": 42 } } },
     { "instance": "session", "query": "dispatch" },
-    { "instance": "session", "event": "reportLookup", "args": { "run": "demo", "turn": 1, "status": "shipped" } },
-    { "instance": "session", "event": "reportLookup", "args": { "run": "demo", "turn": 1, "status": "shipped" } },
+    { "instance": "session", "event": "reportLookup", "args": { "run": "demo", "turn": 1, "status": { "kind": "member", "type": "agents::OrderStatus", "name": "shipped" } } },
+    { "instance": "session", "event": "reportLookup", "args": { "run": "demo", "turn": 1, "status": { "kind": "member", "type": "agents::OrderStatus", "name": "shipped" } } },
     { "instance": "session", "query": "dispatch" },
     { "instance": "session", "event": "finish", "args": { "run": "demo", "turn": 2, "text": "Order 42 shipped." } },
     { "instance": "session", "query": "dispatch" }

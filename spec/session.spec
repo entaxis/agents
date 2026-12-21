@@ -2,9 +2,24 @@ systems 2
 
 package agents;
 
+type RunId = String;
+type Turn = Int;
+type ModelName = String;
+type Instructions = String;
+type Prompt = String;
+type Answer = String;
+type ToolGrants = List<Tool>;
+
 enum Phase { idle, waitingModel, waitingTool, completed, failed, cancelled }
 
 enum Failure { unavailable, timeout, invalidOutput, denied }
+
+struct AgentProfile {
+    model: ModelName;
+    instructions: Instructions;
+    tools: ToolGrants;
+    maxTurns: Turn;
+}
 
 struct Exchange {
     call: Call;
@@ -12,18 +27,18 @@ struct Exchange {
 }
 
 struct ModelRequest {
-    run: String;
-    turn: Int;
-    model: String;
-    instructions: String;
-    prompt: String;
-    tools: List<Tool>;
+    run: RunId;
+    turn: Turn;
+    model: ModelName;
+    instructions: Instructions;
+    prompt: Prompt;
+    tools: ToolGrants;
     history: List<Exchange>;
 }
 
 struct ToolRequest {
-    run: String;
-    turn: Int;
+    run: RunId;
+    turn: Turn;
     call: Call;
 }
 
@@ -31,24 +46,30 @@ enum Dispatch { none, model(ModelRequest), tool(ToolRequest) }
 
 system AgentSession {
     params {
-        model: String = "default";
-        instructions: String = "";
-        tools: List<Tool> = [];
-        maxTurns: Int = 4;
+        model: ModelName = "default";
+        instructions: Instructions = "";
+        tools: ToolGrants = [];
+        maxTurns: Turn = 4;
     }
 
     state {
         #[lifecycle]
         #[terminal(completed, failed, cancelled)]
         phase: Phase = Phase.idle;
-        run: String? = null;
-        prompt: String? = null;
+        run: RunId? = null;
+        prompt: Prompt? = null;
         history: List<Exchange> = [];
         pending: Call? = null;
-        answer: String? = null;
+        answer: Answer? = null;
         error: Failure? = null;
     }
 
+    let profile = AgentProfile {
+        model: params.model,
+        instructions: params.instructions,
+        tools: params.tools,
+        maxTurns: params.maxTurns,
+    };
     let active = state.phase == Phase.waitingModel || state.phase == Phase.waitingTool;
     let currentTurn = len(state.history) + 1;
     // A tool call always needs another model turn to consume its result.
@@ -56,10 +77,10 @@ system AgentSession {
         Dispatch.model(ModelRequest {
             run: state.run,
             turn: currentTurn,
-            model: params.model,
-            instructions: params.instructions,
+            model: profile.model,
+            instructions: profile.instructions,
             prompt: state.prompt,
-            tools: if currentTurn < params.maxTurns { params.tools } else { [] },
+            tools: if currentTurn < profile.maxTurns { profile.tools } else { [] },
             history: state.history,
         })
     } else if state.phase == Phase.waitingTool {
@@ -78,8 +99,9 @@ system AgentSession {
     invariant state.pending == null || contains(params.tools, requested(state.pending));
     invariant all(state.history, |entry| requested(entry.call) == answered(entry.reply));
 
-    operation start(run: String, prompt: String) {
+    operation start(run: RunId, prompt: Prompt) {
         require state.phase == Phase.idle else already-started;
+        require type_problems(profile, AgentProfile) == [] else invalid-profile;
         require params.maxTurns > 0 else invalid-limit;
         require trim(params.model) != "" else invalid-model;
         require len(set(params.tools)) == len(params.tools) else invalid-tools;
@@ -87,7 +109,7 @@ system AgentSession {
         update { phase: Phase.waitingModel, run: run, prompt: prompt };
     }
 
-    operation finish(run: String, turn: Int, text: String) {
+    operation finish(run: RunId, turn: Turn, text: Answer) {
         require state.phase == Phase.waitingModel else not-waiting-model;
         require run == state.run else wrong-run;
         require turn == currentTurn else wrong-turn;
@@ -95,7 +117,7 @@ system AgentSession {
         update { phase: Phase.completed, answer: text };
     }
 
-    operation fail(run: String, turn: Int, phase: Phase, reason: Failure) {
+    operation fail(run: RunId, turn: Turn, phase: Phase, reason: Failure) {
         require active else inactive;
         require run == state.run else wrong-run;
         require turn == currentTurn else wrong-turn;
@@ -103,7 +125,7 @@ system AgentSession {
         update { phase: Phase.failed, pending: null, error: reason };
     }
 
-    operation cancel(run: String) {
+    operation cancel(run: RunId) {
         require active else inactive;
         require run == state.run else wrong-run;
         update { phase: Phase.cancelled, pending: null };

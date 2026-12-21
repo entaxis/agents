@@ -5,6 +5,9 @@ package agents;
 /// The closed set of operations in this SDK build. A deployment can bind or omit each one.
 enum Tool { lookup, proposePatch, retryMatrix, issueStatus }
 
+type OrderNumber = Int;
+type IssueNumber = Int;
+
 enum OrderStatus { pending, shipped }
 enum IssueStatus { open, closed }
 enum CheckResult { pass, fail }
@@ -20,7 +23,7 @@ struct PatchRef {
 }
 
 /// A lookup takes an order number. An issue query takes an issue number.
-enum Call { lookup(Int), proposePatch(Patch), retryMatrix(PatchRef), issueStatus(Int) }
+enum Call { lookup(OrderNumber), proposePatch(Patch), retryMatrix(PatchRef), issueStatus(IssueNumber) }
 
 enum ToolReply { lookup(OrderStatus), proposePatch(PatchRef), retryMatrix(CheckResult), issueStatus(IssueStatus) }
 
@@ -44,7 +47,7 @@ fn answered(reply: ToolReply) -> Tool {
 
 /// Each operation accepts its own input and reply type. The session owns ordering and grants.
 extend system AgentSession {
-    operation requestLookup(run: String, turn: Int, order: Int) {
+    operation requestLookup(run: RunId, turn: Turn, order: OrderNumber) {
         require state.phase == Phase.waitingModel else not-waiting-model;
         require run == state.run else wrong-run;
         require turn == currentTurn else wrong-turn;
@@ -54,7 +57,7 @@ extend system AgentSession {
         update { phase: Phase.waitingTool, pending: Call.lookup(order) };
     }
 
-    operation reportLookup(run: String, turn: Int, status: OrderStatus) {
+    operation reportLookup(run: RunId, turn: Turn, status: OrderStatus) {
         require state.phase == Phase.waitingTool else not-waiting-tool;
         require run == state.run else wrong-run;
         require turn == currentTurn else wrong-turn;
@@ -66,7 +69,7 @@ extend system AgentSession {
         };
     }
 
-    operation requestPatch(run: String, turn: Int, change: Patch) {
+    operation requestPatch(run: RunId, turn: Turn, change: Patch) {
         require state.phase == Phase.waitingModel else not-waiting-model;
         require run == state.run else wrong-run;
         require turn == currentTurn else wrong-turn;
@@ -76,7 +79,7 @@ extend system AgentSession {
         update { phase: Phase.waitingTool, pending: Call.proposePatch(change) };
     }
 
-    operation reportPatch(run: String, turn: Int, patch: PatchRef) {
+    operation reportPatch(run: RunId, turn: Turn, patch: PatchRef) {
         require state.phase == Phase.waitingTool else not-waiting-tool;
         require run == state.run else wrong-run;
         require turn == currentTurn else wrong-turn;
@@ -89,7 +92,7 @@ extend system AgentSession {
         };
     }
 
-    operation requestChecks(run: String, turn: Int, patch: PatchRef) {
+    operation requestChecks(run: RunId, turn: Turn, patch: PatchRef) {
         require state.phase == Phase.waitingModel else not-waiting-model;
         require run == state.run else wrong-run;
         require turn == currentTurn else wrong-turn;
@@ -99,7 +102,7 @@ extend system AgentSession {
         update { phase: Phase.waitingTool, pending: Call.retryMatrix(patch) };
     }
 
-    operation reportChecks(run: String, turn: Int, result: CheckResult) {
+    operation reportChecks(run: RunId, turn: Turn, result: CheckResult) {
         require state.phase == Phase.waitingTool else not-waiting-tool;
         require run == state.run else wrong-run;
         require turn == currentTurn else wrong-turn;
@@ -111,7 +114,7 @@ extend system AgentSession {
         };
     }
 
-    operation requestIssue(run: String, turn: Int, issue: Int) {
+    operation requestIssue(run: RunId, turn: Turn, issue: IssueNumber) {
         require state.phase == Phase.waitingModel else not-waiting-model;
         require run == state.run else wrong-run;
         require turn == currentTurn else wrong-turn;
@@ -121,7 +124,7 @@ extend system AgentSession {
         update { phase: Phase.waitingTool, pending: Call.issueStatus(issue) };
     }
 
-    operation reportIssue(run: String, turn: Int, status: IssueStatus) {
+    operation reportIssue(run: RunId, turn: Turn, status: IssueStatus) {
         require state.phase == Phase.waitingTool else not-waiting-tool;
         require run == state.run else wrong-run;
         require turn == currentTurn else wrong-turn;
