@@ -1,0 +1,101 @@
+# Entaxis Agents
+
+Run an agent session from [one executable Spec model](spec/session.spec).
+Entaxis Spec checks the model, simulates it and generates the Go and Rust SDKs.
+The [build manifest](.spec), model and [example](examples/lookup.spec) all use
+`systems 2`.
+
+The session tells a host which model or tool to call next. The host performs
+that call and returns the result. [Flow](https://github.com/entaxis/flow)
+owns workflows. A workflow can use a session as one unit of work.
+
+## Try it
+
+From a checkout with Task, Go, Rust and read access to the private Entaxis
+repositories, run the following on an Entaxis build node through Slot.
+The first task installs the [pinned Spec compiler](Taskfile.yml) into the
+checkout's build cache.
+
+```sh
+slot task demo
+slot task check test build
+```
+
+`demo` compiles [nine input steps](examples/lookup.json) into
+`build/demo/go/agents` and `build/demo/rust/agents` and prints the Go trace.
+The example supplies both the model replies and the order lookup result.
+It needs no provider credentials.
+
+1. The model asks for order 42. Only `lookup` is available.
+2. The tool returns `shipped`. A duplicate result is refused.
+3. The second model request includes the result and offers no more tools.
+4. The session finishes with `Order 42 shipped.` and no pending dispatch.
+
+`test` runs the scenarios and temporal properties, explores the default
+session and compares the generated Go and Rust traces with the simulator
+at both compiler optimization levels.
+
+## Drive a session
+
+Use the [lookup instance](examples/lookup.spec) as a template. Configure a
+model name that the host understands, instructions, allowed tool names and
+a positive turn limit. The reusable system defaults to four turns with no tools.
+
+- `start(run, prompt)` opens the first model turn. Give each run a unique ID.
+- Read `nextRequest` or call `dispatch()`. Both expose the same value.
+- For `model`, send the prompt, instructions, tools and ordered history to
+  the selected model. Submit either `finish(run, turn, text)` or
+  `requestTool(run, turn, tool, arguments)`.
+- For `tool`, provide only the requested call to the authorized tool.
+  Return `toolResult(run, turn, tool, output)`. The next model turn starts
+  when the matching result is accepted.
+- Use `fail(run, turn, phase, reason)` for a failed model or tool call.
+  Use `cancel(run)` to stop the session. A terminal session dispatches
+  `none`. Read `phase`, `answer` and `error` for the outcome.
+
+The host owns tool authorization, argument validation, credentials, I/O
+and storage. Serialize changes per run. A pending request can be read
+again after a crash. Deduplicate side effects by run, turn and request kind
+before retrying a call. A recorded result cannot advance that turn twice.
+
+### CLI
+
+`task -s step` takes one JSON event file and an optional checkpoint.
+Try two separate invocations with the fixture and `jq` on a build node.
+
+```sh
+mkdir -p build/steps
+jq '.steps[0]' examples/lookup.json > build/steps/start.json
+task -s step EVENT=build/steps/start.json > build/steps/model.json
+jq '.state.session.lets.nextRequest' build/steps/model.json
+jq '.state | map_values({lifecycle, params, state})' build/steps/model.json > build/steps/one.json
+jq '.steps[2]' examples/lookup.json > build/steps/ask.json
+task -s step STATE=build/steps/one.json EVENT=build/steps/ask.json
+```
+
+The last command returns a tool request. A refusal is a normal result.
+Inspect `.outcome` and `.line.refusal` before dispatching anything.
+
+Save trusted checkpoints with the original configuration and model revision.
+Keep real session records outside build caches and protect them like the
+prompt. The CLI recomputes `lets` from the state. The pinned compiler rejects
+a full snapshot when a computed value differs from its initial value
+([restore implementation](https://github.com/entaxis/spec/blob/0e7063a3b3729ce7b0e38ba80d1119dbf9b7d6c5/crates/sim/src/v2/mod.rs#L1723-L1781)).
+
+### Embed the SDK
+
+`build` uses only `spec/`. The demo's tool grant stays in the example.
+Use `build/sdk/go` as a local module named `spec.local/agents` or
+`build/sdk/rust` as a Cargo path dependency named `agents`.
+
+Both expose the [generated Spec library interface](https://github.com/entaxis/spec/blob/0e7063a3b3729ce7b0e38ba80d1119dbf9b7d6c5/docs/build.md#L1364-L1417).
+The Go prefix is `Agents_AgentSession_`. Rust uses `agents_AgentSession_`.
+
+1. Create a standalone session with `New`, a parameter map, an empty state
+   map, `V2_World()` and `V2_None()`.
+2. Use `Call` with the operation name and typed arguments. Supply empty
+   facts and outputs, a null caller and the same world and handle.
+3. Check `Outcome` and run `Check` on the returned `Next` with the operation,
+   arguments and `After`. Stop on violations, unknowns or open checks.
+4. Carry `Next` forward. Read `Let` with `nextRequest` and use `V2_Json`
+   for structured dispatch data. Rust field names are lowercase.
