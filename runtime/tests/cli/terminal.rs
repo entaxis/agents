@@ -34,6 +34,10 @@ struct Terminal {
 
 impl Terminal {
     fn open(dir: &Path, run: &str) -> Self {
+        Self::launch(client(dir, run))
+    }
+
+    fn launch(mut cmd: Command) -> Self {
         let (mut master, mut slave) = (-1, -1);
         let size = libc::winsize {
             ws_row: 22,
@@ -59,7 +63,6 @@ impl Terminal {
             }
             files
         };
-        let mut cmd = client(dir, run);
         cmd.stdin(slave.try_clone().unwrap()).stdout(slave);
         // SAFETY: only session and controlling-terminal syscalls run after fork.
         unsafe {
@@ -131,6 +134,10 @@ impl Terminal {
 
     fn detach(mut self) {
         self.send(b"q");
+        self.finish();
+    }
+
+    fn finish(mut self) {
         self.read_through("\x1b[?1049l");
         assert!(self.child.wait().unwrap().success());
     }
@@ -345,4 +352,84 @@ fn separate_consoles_do_not_share_request_ids() {
         console.detach();
         assert!(print(&dir, run).contains(expect));
     }
+}
+
+fn demo(home: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_coding-agent"));
+    cmd.env_clear().env("HOME", home);
+    cmd
+}
+
+#[test]
+fn standalone_conversation_uses_real_receipts_and_reopens() {
+    let home = root("chat");
+    let store = home.join(".local/share/entaxis/agents-demo");
+    let mut chat = Terminal::launch(demo(&home));
+    let welcome = chat.read_through("[Ctrl+C] Quit");
+    assert!(
+        welcome.contains("Recorded coding demo") && welcome.contains(PROMPT),
+        "{welcome:?}"
+    );
+    // In the composer these dashboard hotkeys must be plain text.
+    chat.send(b"secret-demo-sdrcyq\r");
+    chat.read_through("Unrecognized message");
+    chat.read_through("only knows the retry task");
+    chat.read_through("\x1b[?25h");
+    chat.send(b"\t");
+    let draft = chat.read_through("\x1b[?25h");
+    assert_eq!(draft.matches(PROMPT).count(), 2);
+    chat.send(b"\r");
+    chat.read_through("Ready for review");
+    let completed = chat.read_through("All three retry checks passed in memory.");
+    assert!(completed.contains("Retry the first 503"), "{completed:?}");
+    chat.send(b"Why 405\x7f4?\r");
+    chat.read_through("original rule retried 404");
+    chat.send(b"/usage\r");
+    chat.read_through("4 model turns and 3 tool replies");
+    chat.send(b"/diff\r");
+    chat.read_through("First 404");
+    chat.send(b"/proof\r");
+    chat.read_through("Verified p7");
+    chat.send(b"/quit\r");
+    chat.finish();
+
+    let mut again = Terminal::launch(demo(&home));
+    let previous = again.read_through("[Ctrl+C] Quit");
+    assert!(previous.contains("Ready for review") && previous.contains(PROMPT));
+    assert!(!previous.contains("secret-demo") && !previous.contains("Why 404?   Agent"));
+    again.send(b"What changed?\r");
+    again.read_through("Replaced");
+    again.send(b"\x03");
+    again.finish();
+
+    let _host = Server::open(&store);
+    let status = call(&store, &["inspect", "fix"]);
+    assert!(status.contains("\"revision\":22") && !status.contains("secret-demo"));
+    assert!(print(&store, "fix").contains("Ready for review"));
+}
+
+#[test]
+fn chat_attaches_and_preserves_a_paused_revision() {
+    let dir = root("chat-peer");
+    let _host = Server::open(&dir);
+    let mut chat = Terminal::open(&dir, "attached");
+    chat.read_through("[q] Detach");
+    chat.send(b"i");
+    chat.read_through("[Ctrl+C] Quit");
+    chat.send(b"\x1b[200~/run\n/quit\x1b[201~\r");
+    chat.read_through("Ctrl+U clears");
+    chat.send(b"\x15/step\r");
+    chat.read_through("Paused");
+    let paused = call(&dir, &["inspect", "attached"]);
+    assert!(paused.contains("\"revision\":1"));
+    chat.send(b"/checks\r");
+    chat.read_through("Waiting for both check receipts");
+    chat.send(b"/cancel\r");
+    chat.read_through("[Esc] Keep run");
+    chat.send(b"n");
+    chat.read_through("[Ctrl+C] Quit");
+    chat.send(b"\x1b");
+    chat.read_through("[q] Detach");
+    chat.detach();
+    assert_eq!(call(&dir, &["inspect", "attached"]), paused);
 }

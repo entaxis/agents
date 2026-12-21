@@ -173,6 +173,12 @@ impl Host {
         })
     }
 
+    /// A local terminal uses the same generated command and strict decoder as a socket client.
+    pub fn submit(&mut self, request: &Request) -> Result<String> {
+        let bytes = request.command.encode(&request.run)?;
+        self.request(crate::object(&bytes)?)
+    }
+
     pub fn request(&mut self, input: Request) -> Result<String> {
         self.execute(input.run, Input::Client(input.command))
     }

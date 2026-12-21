@@ -5,7 +5,7 @@ package coding;
 use agents;
 use runtime;
 
-enum Key { enter, step, inspect, cancel, confirm, escape, quit }
+enum Key { enter, step, inspect, cancel, confirm, escape, chat, quit, clear, home, end, left, right, backspace, delete, suggest }
 enum Intent { idle, start, pauseAtStart, resume, step, cancel, interrupt, detach }
 enum Tone { heading, plain, quiet, good, bad, pending }
 
@@ -23,6 +23,10 @@ struct Frame {
     intent: Intent;
     busy: Bool;
     prompt: agents::Prompt;
+    chat: Bool;
+    editing: Bool;
+    draft: Draft;
+    replies: List<Row>;
 }
 
 fn row(text: String, tone: Tone) -> Row {
@@ -134,6 +138,10 @@ system Terminal {
         snapshot: runtime::Status? = null;
         details: Bool = false;
         confirming: Bool = false;
+        chat: Bool = false;
+        draft: Draft = emptyDraft();
+        panel: Panel = Panel.conversation;
+        replies: List<Row> = [];
         intent: Intent = Intent.idle;
     }
 
@@ -141,15 +149,28 @@ system Terminal {
     let active: Bool = state.snapshot != null && state.snapshot.pending != null;
     let paused: Bool = active && state.snapshot.mode == runtime::Mode.paused;
     let movable: Bool = state.snapshot == null || paused && state.snapshot.unresolved == null;
-    let controls: String = if state.confirming { "[y] Cancel run    [Esc] Keep run" } else {
+    let controls: String = if state.confirming { "[y] Cancel run    [Esc] Keep run" } else if state.chat {
+        "[Enter] Send  /help  [Esc] Review  [Ctrl+C] Quit"
+    } else {
         (if movable { "[Enter] Run  [s] Step  " } else { "" }) + (if active { "[c] Cancel  " } else { "" })
-            + (if state.details { "[d] Diff" } else { "[d] Proof" }) + "  [q] Detach"
+            + (if state.details { "[d] Diff" } else { "[d] Proof" }) + "  [i] Chat  [q] Detach"
     };
+    let editing: Bool = state.chat && !state.confirming;
     let valid: Bool = runtime::validName(params.run);
     let frame: Frame = Frame {
         title: "ENTAXIS   /   Coding agent   /   " + params.run + "   #" + str(current),
         banner: banner(state.snapshot),
-        rows: if state.details { evidence(state.snapshot) } else { review(state.snapshot) },
+        rows: if state.chat {
+            match state.panel {
+                Panel.conversation => introduction(state.snapshot),
+                Panel.patch => review(state.snapshot),
+                Panel.receipts => evidence(state.snapshot),
+            }
+        } else if state.details { evidence(state.snapshot) } else { review(state.snapshot) },
+        chat: state.chat,
+        editing: editing,
+        draft: state.draft,
+        replies: if state.chat && state.panel == Panel.conversation { state.replies } else { [] },
         keys: controls,
         revision: current,
         intent: state.intent,
@@ -158,6 +179,9 @@ system Terminal {
     };
 
     invariant valid;
+    invariant state.draft.cursor >= 0 && state.draft.cursor <= len(state.draft.text) && len(state.draft.text) <= 256;
+    invariant editing || state.draft == emptyDraft();
+    invariant len(state.replies) <= 16;
     invariant state.snapshot == null || state.snapshot.run == params.run;
     invariant !state.confirming || active;
     invariant state.intent != Intent.cancel || active && paused;
@@ -175,20 +199,53 @@ system Terminal {
     }
 
     operation press(key: Key) {
-        let next = if key == Key.quit {
+        let submit = editing && key == Key.enter && !state.draft.invalid && trim(state.draft.text) != "";
+        let question = if submit { topic(state.draft.text) } else { Topic.unknown };
+        let move = question == Topic.run || question == Topic.step;
+        let panel = if question == Topic.diff { Panel.patch } else if question == Topic.proof { Panel.receipts } else { Panel.conversation };
+        let confirmation = !state.confirming && active && (question == Topic.cancel || !state.chat && key == Key.cancel);
+        let respond = submit && panel == Panel.conversation && !confirmation && (!move || !movable) && question != Topic.quit;
+        let next = if key == Key.quit || question == Topic.quit {
             Intent.detach
         } else if state.confirming {
             if key != Key.confirm { Intent.idle } else if paused { Intent.cancel } else { Intent.interrupt }
-        } else if key == Key.enter && movable {
-            if state.snapshot == null { Intent.start } else { Intent.resume }
-        } else if key == Key.step && movable {
-            if state.snapshot == null { Intent.pauseAtStart } else { Intent.step }
+        } else if move || !state.chat && (key == Key.enter || key == Key.step) {
+            actionFor(paused, movable, question == Topic.step || key == Key.step)
         } else { Intent.idle };
         update {
             intent: next,
+            chat: if state.confirming { state.chat } else if key == Key.chat { true } else { state.chat && key != Key.escape },
+            panel: if submit || key == Key.escape { panel } else { state.panel },
+            draft: if submit || !editing { emptyDraft() } else { editLine(state.draft, key) },
+            replies: if respond { conversation(state.replies, state.draft.text, question, state.snapshot) } else { state.replies },
             details: if key == Key.inspect && !state.confirming { !state.details } else { state.details },
-            confirming: !state.confirming && active && key == Key.cancel,
+            confirming: confirmation,
         };
+    }
+
+    scenario recordedConversation {
+        step insert("/run") refused(inactive);
+        step press(Key.chat);
+        step insert("Is this a live model?");
+        step press(Key.enter);
+        step expect { state.intent == Intent.idle; len(state.replies) == 2; state.replies[0].text == "You   Unrecognized message"; };
+        step insert("/help");
+        step press(Key.enter);
+        step insert("Why 404?");
+        step press(Key.enter);
+        step expect { len(frame.replies) == 6; state.intent == Intent.idle; };
+        step insert("Retry a 503 once. Never retry a 404.");
+        step press(Key.enter);
+        step expect { state.intent == Intent.start; frame.editing; };
+        step insert("/step");
+        step press(Key.enter);
+        step expect { state.intent == Intent.pauseAtStart; };
+        step insert("/diff");
+        step press(Key.enter);
+        step expect { state.panel == Panel.patch; len(frame.replies) == 0; };
+        step insert("/quit");
+        step press(Key.enter);
+        expect { state.intent == Intent.detach; }
     }
 
     scenario open {

@@ -41,8 +41,10 @@
   Keep local control in `runtime/control`. A public command cannot
   supply a peer identity or a host observation. The persisted model
   covers `spec` and `runtime/model` independently of the client.
-- Keep terminal behavior in `tui/coding-agent/view.spec`. Bind keys and
-  rendering in the Linux client. Test both clients on one host and run.
+- Keep terminal state in `tui/coding-agent/view.spec`, input editing in
+  `editor.spec` and follow-up answers in `chat.spec`. Bind Linux keys and
+  rendering here until Host can supply the terminal. Use the same generated
+  commands and durable writer for standalone and connected clients. Test both clients on one host and run.
 - Use a managed worktree based on `origin/main` and the Entaxis bot for
   GitHub. Keep private records and credentials out of the checkout.
 - Document plain Task commands. Keep machine-specific build settings

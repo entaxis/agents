@@ -7,6 +7,42 @@ The host creates missing directories with mode `0700`. It refuses
 symlinks, a different owner, a second writer or an incompatible record.
 It listens on a Unix socket and checks the peer's effective user ID.
 
+## Try the chat
+
+On Linux, build once with `task runtime:build`. From the repository root, run
+
+```sh
+build/bin/coding-agent
+```
+
+Press Tab to fill the recorded prompt and Enter to send it. Or type
+`Retry a 503 once. Never retry a 404.` The terminal shows the actual
+answer from the saved run. Try the follow-ups below.
+
+- `What changed?` explains the in-memory patch. `/diff` shows both versions.
+- `Why 404?` reads the failure in the original rule.
+- `/checks` summarizes the three results. `/proof` opens their receipts.
+- `/usage` counts model turns and tool replies. `/help` lists the commands.
+- `/step` starts paused or advances one action. `/run` starts or resumes.
+- `/cancel` needs `y` to confirm. `/quit` closes the terminal.
+
+Use the left and right arrows to edit and the up and down arrows to
+scroll. Ctrl+U clears the draft. The editor accepts a single line of
+up to 256 printable ASCII characters. A paste with a line break or
+unsupported characters is rejected as a whole. Press Esc to switch
+to review and `i` to go back to chat.
+
+The demo answers a small vocabulary of questions from the current status.
+It uses no live model. Unknown lines stay local and cannot start work.
+The last eight follow-ups are kept only while the terminal is open.
+
+With no `--store`, the terminal owns one local writer for this process.
+It keeps the run named `fix` under `~/.local/share/entaxis/agents-demo/data`.
+Close and reopen the same command to recover the prompt, results and
+answer. A running task advances while the demo is open. Use
+`build/bin/coding-agent trial2` for a fresh run, or attach to a separate
+writer for background progress.
+
 ## Start and reattach
 
 Build from the repository root and keep the first terminal open.
@@ -23,6 +59,9 @@ in a second terminal. Use a fresh run name for a new task.
 build/bin/coding-agent --store "$HOME/.local/share/entaxis/agents" fix
 ```
 
+Add `--chat` to the client command to open the same run in chat.
+The standard review controls also remain available.
+
 1. Press `s` to start paused. Press `s` again to save a dispatch.
 2. Press `q` to detach. Stop the host with Ctrl+C and restart `serve`.
 3. Reopen `fix`. Press Enter to resume. Compare the three rows in the
@@ -38,7 +77,9 @@ Use `r` to reload an idle screen after a change from another client.
 `--print` or redirected output prints one plain view without starting
 or changing a run. The same run name works with `agents inspect`.
 
-The [Linux client](../tui/coding-agent/main.rs) binds the generated
+The [view](../tui/coding-agent/view.spec), [editor](../tui/coding-agent/editor.spec)
+and [conversation](../tui/coding-agent/chat.spec) generate the state and
+decisions. The [Linux client](../tui/coding-agent/main.rs) binds that
 model to local terminal events. The [terminal tests](tests/cli/terminal.rs)
 open a controlling terminal, resize it and run both clients across a
 writer restart. The client cannot start an external program or apply a

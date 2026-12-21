@@ -7,9 +7,19 @@ The [build manifest](.spec), model and [example](examples/lookup.spec) all use
 
 [Roadmap](https://github.com/entaxis/org/blob/main/.model/roadmap.spec#L154-L235) · [Gaps and closing tests](https://github.com/entaxis/org/blob/main/.model/gaps-agents.spec)
 
-**[Run the local coding example](runtime/README.md)**
+**[Talk to the recorded coding agent](runtime/README.md#try-the-chat)**
 
-Use `task runtime:build` on Linux. Start the host and attach the
+```sh
+task runtime:build
+build/bin/coding-agent
+```
+
+On Linux, press Tab then Enter. Ask `What changed?` or `Why 404?`.
+Use `/proof` to inspect check receipts. Reopen the command to recover the
+same run. The demo supports one prompt and local follow-up questions.
+
+For background work, [start the host](runtime/README.md#start-and-reattach)
+and attach the
 [terminal](tui/coding-agent/view.spec) or CLI. Pause after a dispatch,
 restart the host and recover the same pending action. The recorded run checks a
 typed retry rule and displays a patch. It has no filesystem tool, provider

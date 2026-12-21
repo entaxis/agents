@@ -1,15 +1,18 @@
-//! Linux terminal I/O and binding to the generated client. The view and key policy live in view.spec.
+//! Linux terminal I/O and binding to the generated client. The Spec model owns editing, commands and dialogue.
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use agents::*;
-use agents_runtime::{Command, Error, Request, Result, send};
+use agents_runtime::{Command, Error, Host, Request, Result, send};
 use clap::Parser;
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
-    event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
+    event::{
+        self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind,
+        KeyModifiers,
+    },
     execute, queue,
     style::{Color, Print, ResetColor, SetForegroundColor},
     terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
@@ -17,12 +20,17 @@ use crossterm::{
 use serde::Deserialize;
 
 #[derive(Parser)]
-#[command(about = "Attach to a local recorded coding task")]
-struct Client {
+#[command(about = "Chat with a recorded coding example or attach to a running host")]
+struct Options {
+    /// Connect to an existing host. Omit for a standalone recorded chat.
     #[arg(long)]
-    store: PathBuf,
+    store: Option<PathBuf>,
     /// Run to open or create.
+    #[arg(default_value = "fix")]
     run: String,
+    /// Open an attached run in chat mode.
+    #[arg(long)]
+    chat: bool,
     /// Write one plain-text view, leaving the run unchanged.
     #[arg(long)]
     print: bool,
@@ -70,6 +78,10 @@ struct Frame {
     intent: Intent,
     busy: bool,
     prompt: String,
+    chat: bool,
+    editing: bool,
+    draft: Draft,
+    replies: Vec<Row>,
 }
 
 fn key(name: &str) -> Str_ {
@@ -139,6 +151,11 @@ impl View {
         serde_json::from_slice(&V2_ToJson(&frame, &Vec::new(), true)).map_err(|_| Error::Model)
     }
 
+    fn insert(&mut self, text: &str) -> Result<Frame> {
+        self.fire("insert", "text", ValText(&key(text)))?;
+        self.frame()
+    }
+
     fn press(&mut self, name: &str) -> Result<Frame> {
         let value = Val {
             kind: key("member"),
@@ -150,20 +167,32 @@ impl View {
     }
 }
 
+enum Connection {
+    Attached(PathBuf),
+    Standalone(Host),
+}
+
+struct Client {
+    run: String,
+    connection: Connection,
+}
+
 impl Client {
-    fn request(&self, command: Command) -> Result<String> {
-        send(
-            &self.store,
-            &Request {
-                run: self.run.clone(),
-                command,
-            },
-        )
+    fn request(&mut self, command: Command) -> Result<String> {
+        let request = Request {
+            run: self.run.clone(),
+            command,
+        };
+        match &mut self.connection {
+            Connection::Attached(root) => send(root, &request),
+            Connection::Standalone(host) => host.submit(&request),
+        }
     }
 
-    fn refresh(&self, view: &mut View) -> Result<Frame> {
+    fn refresh(&mut self, view: &mut View) -> Result<Frame> {
         match self.request(Command::Snapshot {}) {
             Ok(raw) => view.fire("attach", "snapshot", V2_Of(&raw.into_bytes().into(), 0))?,
+            Err(Error::Missing) if view.frame()?.revision == 0 => {}
             Err(Error::Refused(reason))
                 if reason == "unknown run" && view.frame()?.revision == 0 => {}
             Err(e) => return Err(e),
@@ -171,7 +200,7 @@ impl Client {
         view.frame()
     }
 
-    fn submit(&self, frame: &Frame) -> Result<()> {
+    fn submit(&mut self, frame: &Frame) -> Result<()> {
         let expected = frame.revision;
         // Different clients can submit different actions against the same revision.
         let mut bytes = [0; 16];
@@ -205,13 +234,24 @@ impl Terminal {
     fn enter() -> Result<Self> {
         terminal::enable_raw_mode()?;
         let guard = Terminal;
-        execute!(io::stdout(), EnterAlternateScreen, Hide)?;
+        execute!(
+            io::stdout(),
+            EnterAlternateScreen,
+            EnableBracketedPaste,
+            Hide
+        )?;
         Ok(guard)
     }
 }
 impl Drop for Terminal {
     fn drop(&mut self) {
-        let _ = execute!(io::stdout(), ResetColor, Show, LeaveAlternateScreen);
+        let _ = execute!(
+            io::stdout(),
+            ResetColor,
+            Show,
+            DisableBracketedPaste,
+            LeaveAlternateScreen
+        );
         let _ = terminal::disable_raw_mode();
     }
 }
@@ -240,12 +280,39 @@ fn lines(frame: &Frame, width: usize) -> Vec<(String, Color)> {
     };
     put(&frame.title, &Tone::Heading);
     put(&frame.banner.text, &frame.banner.tone);
-    put(&frame.prompt, &Tone::Plain);
+    if !frame.chat {
+        put(&frame.prompt, &Tone::Plain);
+    }
     put("", &Tone::Quiet);
-    for row in &frame.rows {
+    for row in frame.rows.iter().chain(&frame.replies) {
         put(&row.text, &row.tone);
     }
     lines
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Draft {
+    text: String,
+    cursor: usize,
+    invalid: bool,
+}
+
+impl Draft {
+    fn visible(&self, width: usize) -> (&str, usize) {
+        if self.invalid {
+            let warning = "Ctrl+U clears. Use one ASCII line, up to 256.";
+            return (&warning[..width.min(warning.len())], 0);
+        }
+        let start = self
+            .cursor
+            .saturating_sub(width.saturating_sub(1))
+            .min(self.text.len());
+        (
+            &self.text[start..(start + width).min(self.text.len())],
+            self.cursor - start,
+        )
+    }
 }
 
 fn draw(frame: &Frame, scroll: &mut usize) -> Result<()> {
@@ -268,11 +335,12 @@ fn draw(frame: &Frame, scroll: &mut usize) -> Result<()> {
             }
         }
     }
+    footer.truncate((rows as usize).saturating_sub(2));
     let height = (rows as usize).saturating_sub(footer.len() + 1);
     let lines = lines(frame, width);
     *scroll = (*scroll).min(lines.len().saturating_sub(height));
     let mut out = io::stdout().lock();
-    queue!(out, MoveTo(0, 0), Clear(ClearType::All))?;
+    queue!(out, Hide, MoveTo(0, 0), Clear(ClearType::All))?;
     for (n, (line, shade)) in lines.iter().skip(*scroll).take(height).enumerate() {
         queue!(
             out,
@@ -290,6 +358,20 @@ fn draw(frame: &Frame, scroll: &mut usize) -> Result<()> {
             Print(text)
         )?;
     }
+    if frame.editing && rows > 0 && cols >= 5 {
+        let (text, cursor) = frame.draft.visible(width.saturating_sub(2));
+        let y = bottom.saturating_sub(1) as u16;
+        queue!(
+            out,
+            MoveTo(1, y),
+            SetForegroundColor(Color::Cyan),
+            Print("> "),
+            ResetColor,
+            Print(text),
+            MoveTo((cursor + 3) as u16, y),
+            Show
+        )?;
+    }
     queue!(out, ResetColor)?;
     out.flush()?;
     Ok(())
@@ -298,7 +380,13 @@ fn draw(frame: &Frame, scroll: &mut usize) -> Result<()> {
 fn action(key: KeyEvent) -> Option<&'static str> {
     match key.code {
         KeyCode::Enter => Some("enter"),
-        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Some("quit"),
+        KeyCode::Backspace => Some("backspace"),
+        KeyCode::Delete => Some("delete"),
+        KeyCode::Home => Some("home"),
+        KeyCode::End => Some("end"),
+        KeyCode::Left => Some("left"),
+        KeyCode::Right => Some("right"),
+        KeyCode::Char('i') => Some("chat"),
         KeyCode::Char('s') => Some("step"),
         KeyCode::Char('d') | KeyCode::Tab => Some("inspect"),
         KeyCode::Char('c') => Some("cancel"),
@@ -309,59 +397,114 @@ fn action(key: KeyEvent) -> Option<&'static str> {
     }
 }
 
-fn run(client: Client) -> Result<()> {
-    let mut view = View::open(&client.run)?;
+fn run(options: Options) -> Result<()> {
+    let mut view = View::open(&options.run)?;
+    if options.chat || options.store.is_none() {
+        view.press("chat")?;
+    }
+    let connection = match options.store {
+        Some(path) => Connection::Attached(path),
+        None => {
+            let home = std::env::home_dir().ok_or(Error::Unavailable)?;
+            let root = home.join(".local/share/entaxis/agents-demo/data");
+            Connection::Standalone(Host::open(&root)?)
+        }
+    };
+    let mut client = Client {
+        run: options.run,
+        connection,
+    };
     let mut frame = client.refresh(&mut view)?;
-    if client.print || !io::stdout().is_terminal() {
+    if options.print || !io::stdout().is_terminal() {
         for (line, _) in lines(&frame, 100) {
             println!("{line}");
         }
         return Ok(());
     }
+
     let _guard = Terminal::enter()?;
     let mut scroll: usize = 0;
     loop {
         draw(&frame, &mut scroll)?;
         if frame.busy && !event::poll(Duration::from_millis(100))? {
+            if let Connection::Standalone(host) = &mut client.connection {
+                host.drive()?;
+            }
             frame = client.refresh(&mut view)?;
             continue;
         }
-        if let Event::Key(key) = event::read()?
-            && key.kind == KeyEventKind::Press
-        {
-            match key.code {
-                KeyCode::Up => scroll = scroll.saturating_sub(1),
-                KeyCode::Down => scroll = scroll.saturating_add(1),
-                KeyCode::Char('r') => frame = client.refresh(&mut view)?,
-                _ => {
-                    if let Some(name) = action(key) {
-                        frame = view.press(name)?;
-                        match frame.intent {
-                            Intent::Detach => return Ok(()),
-                            Intent::Idle => {}
-                            _ => {
-                                match client.submit(&frame) {
-                                    Ok(()) => {}
-                                    Err(Error::Refused(reason))
-                                        if matches!(
-                                            reason.as_str(),
-                                            "stale" | "already-started" | "not-running"
-                                        ) => {}
-                                    Err(e) => return Err(e),
-                                }
-                                frame = client.refresh(&mut view)?;
-                            }
-                        }
-                        scroll = 0;
-                    }
+        let key = match event::read()? {
+            Event::Paste(text) if frame.editing => {
+                frame = view.insert(&text)?;
+                continue;
+            }
+            Event::Key(key) if key.kind != KeyEventKind::Release => key,
+            _ => continue,
+        };
+        match key.code {
+            KeyCode::Up => {
+                scroll = scroll.saturating_sub(1);
+                continue;
+            }
+            KeyCode::Down => {
+                scroll = scroll.saturating_add(1);
+                continue;
+            }
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                frame = view.press("quit")?
+            }
+            KeyCode::Char('u')
+                if frame.editing && key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                frame = view.press("clear")?;
+            }
+            KeyCode::Char(c) if frame.editing => {
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                {
+                    frame = view.insert(&c.to_string())?;
                 }
+                continue;
+            }
+            KeyCode::Tab if frame.editing => frame = view.press("suggest")?,
+            KeyCode::Enter if frame.editing => {
+                client.refresh(&mut view)?;
+                frame = view.press("enter")?;
+            }
+            KeyCode::Char('r') => {
+                frame = client.refresh(&mut view)?;
+                continue;
+            }
+            _ => {
+                let Some(name) = action(key) else {
+                    continue;
+                };
+                frame = view.press(name)?;
             }
         }
+        match frame.intent {
+            Intent::Detach => return Ok(()),
+            Intent::Idle => {}
+            _ => {
+                match client.submit(&frame) {
+                    Ok(()) => {}
+                    Err(Error::Refused(reason))
+                        if matches!(
+                            reason.as_str(),
+                            "stale" | "already-started" | "not-running"
+                        ) => {}
+                    Err(e) => return Err(e),
+                }
+                frame = client.refresh(&mut view)?;
+            }
+        }
+        scroll = if frame.chat { usize::MAX } else { 0 };
     }
 }
 
 fn main() -> ExitCode {
-    match run(Client::parse()) {
+    match run(Options::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
