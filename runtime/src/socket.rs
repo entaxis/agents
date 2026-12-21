@@ -71,7 +71,7 @@ fn endpoint(root: &Path) -> Result<(File, PathBuf)> {
 
 pub fn send(root: &Path, request: &Request) -> Result<String> {
     let root = private_directory(root, false)?;
-    let bytes = serde_json::to_vec(request).map_err(|_| Error::Invalid)?;
+    let bytes = request.command.encode(&request.run)?;
     if bytes.len() as u64 > MAX_REQUEST {
         return Err(Error::Invalid);
     }
@@ -94,10 +94,7 @@ pub fn send(root: &Path, request: &Request) -> Result<String> {
 fn receive(stream: &UnixStream) -> Result<Request> {
     let mut bytes = Vec::new();
     stream.take(MAX_REQUEST + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_REQUEST {
-        return Err(Error::Invalid);
-    }
-    serde_json::from_slice(&bytes).map_err(|_| Error::Invalid)
+    crate::object(&bytes)
 }
 
 fn handle(host: &mut Host, mut stream: UnixStream) -> Result<()> {

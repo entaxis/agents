@@ -4,7 +4,7 @@ version = 2;
 
 Project project {
     name: "agents";
-    sources: ["spec", "evals", "examples", "design/preview", "runtime/model", "tui/coding-agent", "sdk", "cases"];
+    sources: ["spec", "evals", "examples", "design/preview", "runtime/model", "runtime/control", "tui/coding-agent", "sdk", "cases"];
 }
 
 Build agents {
@@ -24,7 +24,7 @@ amend agents {
 
 #[context(build, local)]
 amend agents {
-    sources: ["spec", "runtime/model", "tui/coding-agent", "sdk/inbox.spec"];
+    sources: ["spec", "runtime/model", "runtime/control", "tui/coding-agent", "sdk/inbox.spec"];
     languages: [Language.Rust];
     out: "build/local";
 }

@@ -84,6 +84,22 @@ progress. Another command, a lost receipt or a reconciliation after
 that cursor makes the interrupt stale. `cancel --expected` always requires
 an exact match.
 
+## Client and server
+
+[Control](control/commands.spec) declares seven operations. The CLI
+and terminal use the generated `RunClient` to form their requests.
+The generated `RecordedRun` offers the same contract. The local host
+supplies the authenticated owner, selects the run, drives the private
+steps, and returns a committed receipt on a mutation. `inspect` and
+`snapshot` read the same public status. The terminal needs its tagged
+representation. `watch` returns the events after the supplied cursor.
+
+The [Linux binding](src/socket.rs) owns framing and peer credentials.
+The existing [closed input decoder](src/protocol.rs) still validates
+incoming bytes and the persisted journal in Rust. Spec does not yet
+generate that decoder. The control declarations add no stored fields or
+private operations. This leaves the journal and replay digest unchanged.
+
 ## What the writer commits
 
 - The [setup](model/run.spec) fixes the role, model, tools, turn limit,

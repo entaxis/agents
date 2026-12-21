@@ -2,7 +2,7 @@
 //! Call IDs, grant revisions and destinations come from the host, never from this body.
 use serde::Deserialize;
 
-use crate::{Error, Result};
+use crate::{Error, Result, object};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Read {
@@ -35,15 +35,6 @@ struct OrderArgs {
 #[serde(deny_unknown_fields)]
 struct Reply {
     status: String,
-}
-
-fn object<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T> {
-    // Serde also accepts positional arrays for structs. These APIs require an object.
-    if body.len() > 4096 || body.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
-        return Err(Error::Invalid);
-    }
-    // A provider error can quote an offending value. No body or parser detail crosses this boundary.
-    serde_json::from_slice(body).map_err(|_| Error::Invalid)
 }
 
 impl Read {

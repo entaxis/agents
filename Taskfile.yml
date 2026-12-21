@@ -24,7 +24,7 @@ tasks:
       - '{{.SPEC | shellQuote}} check'
       - '{{.SPEC | shellQuote}} check --phase build --profile demo .spec'
       - '{{.SPEC | shellQuote}} check --phase build --profile local .spec'
-      - '{{.SPEC | shellQuote}} fmt --check spec evals examples design/preview runtime/model tui/coding-agent sdk cases'
+      - '{{.SPEC | shellQuote}} fmt --check spec evals examples design/preview runtime/model runtime/control tui/coding-agent sdk cases'
 
   test:
     desc: Check scenarios, temporal properties, invariants and both native targets
@@ -33,7 +33,7 @@ tasks:
       - '{{.SPEC | shellQuote}} test'
       - mkdir -p build/cases/lookup build/cases/refusals build/cases/retry
       - '{{.SPEC | shellQuote}} explore spec > build/exploration.json'
-      - '{{.SPEC | shellQuote}} model --v2 spec evals examples design/preview runtime/model tui/coding-agent sdk cases > build/project.v2.json'
+      - '{{.SPEC | shellQuote}} model --v2 spec evals examples design/preview runtime/model runtime/control tui/coding-agent sdk cases > build/project.v2.json'
       - >-
         jq -e 'all((.systems[], .contracts[], .functions[], .instances[],
         (.types[] | select(.name | startswith("std::") | not)));
@@ -155,6 +155,11 @@ tasks:
       - mkdir -p build
       - '{{.SPEC | shellQuote}} model --v2 spec runtime/model > build/local-model.v2.json'
       - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/local-model.v2.json
+      - '{{.SPEC | shellQuote}} model --v2 spec runtime/model runtime/control > build/control-model.v2.json'
+      - >-
+        jq -e 'all(.. | objects; .kind != "named" or .name != "Any")
+        and ([.contracts[] | select(.name == "runtime::Control") | .operations[].name] | sort)
+        == ["cancel","inspect","interrupt","resume","snapshot","start","watch"]' build/control-model.v2.json
       - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec > build/inbox-model.v2.json'
       - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/inbox-model.v2.json
       - '{{.SPEC | shellQuote}} build --profile local --entry library'

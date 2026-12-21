@@ -52,3 +52,12 @@ impl From<std::io::Error> for Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+pub(crate) fn object<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T> {
+    // Serde also accepts positional arrays for structs. These APIs require an object.
+    if body.len() > 4096 || body.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(Error::Invalid);
+    }
+    // An error can quote an offending value. No body or parser detail crosses this boundary.
+    serde_json::from_slice(body).map_err(|_| Error::Invalid)
+}

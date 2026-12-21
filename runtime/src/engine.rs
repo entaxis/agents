@@ -30,6 +30,90 @@ fn checked(ck: V2_Ck) -> Result<()> {
 
 pub(crate) struct Engine(V2_W);
 
+// The same ABI binding feeds the generated client and the authenticated service.
+// Run selection and peer identity are supplied separately by the local transport.
+impl Command {
+    fn inputs(&self) -> (&'static str, Vec<(&'static str, Val)>) {
+        match self {
+            Self::Start {
+                request,
+                expected,
+                prompt,
+                paused,
+            } => (
+                "start",
+                vec![
+                    ("request", text(request)),
+                    ("expected", V2_Int(*expected)),
+                    ("prompt", text(prompt)),
+                    ("paused", ValBool(*paused)),
+                ],
+            ),
+            Self::Resume {
+                request,
+                expected,
+                single,
+            } => (
+                "resume",
+                vec![
+                    ("request", text(request)),
+                    ("expected", V2_Int(*expected)),
+                    ("single", ValBool(*single)),
+                ],
+            ),
+            Self::Interrupt { request, since } => (
+                "interrupt",
+                vec![("request", text(request)), ("since", V2_Int(*since))],
+            ),
+            Self::Cancel { request, expected } => (
+                "cancel",
+                vec![("request", text(request)), ("expected", V2_Int(*expected))],
+            ),
+            Self::Watch { after } => ("watch", vec![("after", V2_Int(*after))]),
+            Self::Inspect {} => ("inspect", vec![]),
+            Self::Snapshot {} => ("snapshot", vec![]),
+        }
+    }
+
+    pub(crate) fn encode(&self, run: &str) -> Result<Str_> {
+        let (op, entries) = self.inputs();
+        let mut args: Map_<Val> = entries
+            .into_iter()
+            .map(|(name, val)| (key(name), val))
+            .collect();
+        args.insert(key("run"), text(run));
+        let (world, handle, facts) = (V2_World(), V2_None(), Map_::default());
+        let client = runtime_RunClient_New(&Map_::default(), &Map_::default(), &world, &handle);
+        let mut out = runtime_RunClient_Call(
+            &client,
+            &key(op),
+            &facts,
+            &args,
+            &Map_::default(),
+            &Val::default(),
+            &world,
+            &handle,
+        );
+        if &*out.outcome != b"answered" || !out.ev.is_empty() {
+            return Err(Error::Model);
+        }
+        // Record queries return their fields separately in the generated ABI.
+        let names = vec![key("run"), key("command")];
+        let values = names
+            .iter()
+            .map(|k| out.after.remove(k).ok_or(Error::Model))
+            .collect::<Result<Vec<_>>>()?;
+        if !out.after.is_empty() {
+            return Err(Error::Model);
+        }
+        Ok(V2_ToJson(
+            &V2_RecOf(&key("runtime::Request"), &names, &values),
+            &Vec::new(),
+            true,
+        ))
+    }
+}
+
 impl Engine {
     pub fn new() -> Result<Self> {
         let mut world = V2_World();
@@ -122,6 +206,9 @@ impl Engine {
         }
         if &*ran.line.outcome == b"answered" {
             // A record answer expands into named outputs. Read its typed projection intact.
+            if op == "snapshot" {
+                return string(V2_Json(self.field("status"))).map(Some);
+            }
             let response = if op == "inspect" {
                 self.field("status")
             } else {
@@ -164,62 +251,12 @@ impl Engine {
     }
 
     pub fn command(&mut self, run: &str, owner: u32, op: &Command) -> Result<Option<String>> {
-        let owner = V2_Int(owner.into());
-        match op {
-            Command::Start {
-                request,
-                expected,
-                prompt,
-                paused,
-            } => self.call(
-                "start",
-                &[
-                    ("owner", owner),
-                    ("request", text(request)),
-                    ("expected", V2_Int(*expected)),
-                    ("run", text(run)),
-                    ("prompt", text(prompt)),
-                    ("paused", ValBool(*paused)),
-                ],
-            ),
-            Command::Resume {
-                request,
-                expected,
-                single,
-            } => self.call(
-                "resume",
-                &[
-                    ("owner", owner),
-                    ("request", text(request)),
-                    ("expected", V2_Int(*expected)),
-                    ("single", ValBool(*single)),
-                ],
-            ),
-            Command::Interrupt { request, since } => self.call(
-                "interrupt",
-                &[
-                    ("owner", owner),
-                    ("request", text(request)),
-                    ("since", V2_Int(*since)),
-                ],
-            ),
-            Command::Cancel { request, expected } => self.call(
-                "cancel",
-                &[
-                    ("owner", owner),
-                    ("request", text(request)),
-                    ("expected", V2_Int(*expected)),
-                ],
-            ),
-            Command::Inspect {} => self.call("inspect", &[("owner", owner)]),
-            Command::Snapshot {} => {
-                self.call("inspect", &[("owner", owner)])?;
-                string(V2_Json(self.field("status"))).map(Some)
-            }
-            Command::Watch { after } => {
-                self.call("watch", &[("owner", owner), ("after", V2_Int(*after))])
-            }
+        let (name, mut entries) = op.inputs();
+        entries.push(("owner", V2_Int(owner.into())));
+        if matches!(op, Command::Start { .. }) {
+            entries.push(("run", text(run)));
         }
+        self.call(name, &entries)
     }
 
     pub fn lost(&mut self, call: &str) -> Result<()> {
@@ -238,6 +275,39 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_requests_match_the_published_local_format() {
+        for command in [
+            Command::Start {
+                request: "begin".into(),
+                expected: 0,
+                prompt: "one\n\"abc\" \u{1f310}".into(),
+                paused: true,
+            },
+            Command::Inspect {},
+            Command::Snapshot {},
+            Command::Watch { after: 12 },
+            Command::Resume {
+                request: "continue".into(),
+                expected: 6,
+                single: false,
+            },
+            Command::Interrupt {
+                request: "halt".into(),
+                since: 5,
+            },
+            Command::Cancel {
+                request: "stop".into(),
+                expected: 7,
+            },
+        ] {
+            let frame = command.encode("r").unwrap();
+            let round_trip: crate::Request = serde_json::from_slice(&frame).unwrap();
+            assert_eq!(round_trip.run, "r");
+            assert_eq!(round_trip.command, command);
+        }
+    }
 
     #[test]
     fn complete_run() {

@@ -35,6 +35,12 @@
   local I/O and tests. Never give raw provider inputs to a generated call.
   The public client must never accept a host observation. Use
   `task runtime:test` for recovery and `task runtime:build` for Linux clients.
+- Declare protocol contracts, client and server behavior in systems 2.
+  Generate both endpoints with Spec. Do not add a protocol dependency
+  or a product-specific generator. Escalate missing writers to Spec.
+  Keep local control in `runtime/control`. A public command cannot
+  supply a peer identity or a host observation. The persisted model
+  covers `spec` and `runtime/model` independently of the client.
 - Keep terminal behavior in `tui/coding-agent/view.spec`. Bind keys and
   rendering in the Linux client. Test both clients on one host and run.
 - Use a managed worktree based on `origin/main` and the Entaxis bot for
@@ -43,7 +49,7 @@
   outside the repository.
 - Run `task check test build demo`. For design changes also run
   the replay commands listed in [the product design](design/README.md).
-  The formatter takes `spec evals examples design/preview runtime/model tui/coding-agent sdk cases`. Check the manifest
+  The formatter takes `spec evals examples design/preview runtime/model runtime/control tui/coding-agent sdk cases`. Check the manifest
   with `spec check`. The pinned formatter treats the manifest's version
   declaration as a source error.
 - When changing the compiler pin or public operations, repeat the CLI

@@ -148,6 +148,8 @@ fn strict_wire_never_accepts_host_observations() {
     let handle = std::fs::File::open(&dir).unwrap();
     let socket = format!("/proc/self/fd/{}/run.sock", handle.as_raw_fd());
     for cmd in [
+        r#"["r",{"op":"inspect"}]"#,
+        r#"{"run":"r","run":"s","command":{"op":"inspect"}}"#,
         r#"{"run":"r","command":{"op":"advance"}}"#,
         r#"{"run":"r","command":{"op":"reportChecks","result":"pass"}}"#,
         r#"{"run":"r","command":{"op":"inspect","extra":3}}"#,
