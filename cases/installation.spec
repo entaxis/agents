@@ -72,13 +72,20 @@ system InstalledTeam {
         update {};
     }
 
-    operation settle() {
-        let answers: List<fleet::Receipt> = filter(parts.service.receipts, |r| r.result.assignment == fleet::thread(1, 1));
+    operation observe() {
+        let job: fleet::Assignment? = fleet::lookup(parts.service.jobs, fleet::thread(1, 1).run);
+        require job != null else pending;
+        emit Recorded {owner: parts.service.owner, result: fleet::done(job), origin: fleet::Origin.worker};
+        update {};
+    }
+
+    operation settle(at: inbound::Instant) {
+        let answers: List<fleet::Receipt> = filter(parts.service.receipts, |r| r.result.assignment.run == fleet::thread(1, 1).run);
         require len(answers) == 1 else pending;
-        let claim: inbound::Lease? = inbound::held(parts.source.claims, "E42");
-        require claim != null && claim.worker == "support" && claim.generation == 1 else stale;
+        let delivery: fleet::Delivery? = fleet::settleable(answers[0].result.assignment, parts.source.let.snapshot, at);
+        require delivery != null else stale;
         emit Settled {
-            event: claim.event, worker: claim.worker, generation: claim.generation, revision: 7, at: 2,
+            event: delivery.claim.event, worker: delivery.claim.worker, generation: delivery.claim.generation, revision: delivery.source.revision, at: at,
             status: answers[0].result.status,
         };
         update {};
@@ -86,12 +93,12 @@ system InstalledTeam {
 
     operation rotate() {
         emit Staged {release: fleet::support(2, 8)};
-        emit Active {owner: 3, proof: fleet::proof(2, 8)};
+        emit Active {owner: parts.service.owner + 1, proof: fleet::proof(2, 8)};
         update {};
     }
 
     operation rollback() {
-        emit Restored {owner: 4, failed: 2, proof: fleet::proof(1, 8)};
+        emit Restored {owner: parts.service.owner + 1, failed: 2, proof: fleet::proof(1, 8)};
         update {};
     }
 
@@ -106,5 +113,17 @@ instance installed {
 }
 
 instance paused {
+    system: InstalledTeam;
+}
+
+instance currentLease {
+    system: InstalledTeam;
+}
+
+instance oldLease {
+    system: InstalledTeam;
+}
+
+instance offline {
     system: InstalledTeam;
 }

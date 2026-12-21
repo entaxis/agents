@@ -18,7 +18,11 @@ the host and the receipts out of the model's tools.
   route, audience and run ID. To start work, the team must hold the live
   inbox claim at the host's observation time. The inbox controls ordering
   within each thread. A repeat with the same cause is a no-op before and
-  after completion. An event with a conflicting body fails.
+  after completion. An event with a conflicting body fails. The assignment
+  includes the exact subscription and claim at launch. Before returning
+  a result to the inbox call `fleet::settleable` with a fresh snapshot and
+  the trusted time. A different worker, generation, expiry, subscription
+  or event cannot inherit an earlier worker's answer.
 - **Scheduled.** The tenant, team, schedule and intended instant identify
   the run. A new owner or image cannot rename it. A tick consumes the next
   instant once. If a scheduled job is active, the owner records a skip.
@@ -28,16 +32,22 @@ the host and the receipts out of the model's tools.
   supplies an observed issue status to a one-turn worker. A host that
   cannot establish the result must keep the assignment unresolved.
 
-The [44-step case](../cases/fleet.json) tries a mention before claiming
+The [70-step case](../cases/fleet.json) tries a mention before claiming
 it. The fleet refuses it and starts no session. The source then grants
 the team its turn. The owner disappears with that request and a scheduled
 run in flight. Two receipts recovered by the new owner settle both jobs.
 The host can now close the original claim with the matching result.
 A second settlement fails. Replaying a recorded result starts no work.
+After a further takeover, an identical readback retains the original
+receipt, owner and provenance. A conflicting result fails.
 
 This installation retires after three starts, three completions, one
 skip and one rollback. A second installation consumes second 60 while
 paused. After restart it refuses a replay of 60 and starts at 120.
+Two more installations let the first lease expire at instant 6. Work
+started under the second lease settles it. A result from the first lease
+leaves the second claim open. The final installation stays paused across
+a restart until the next owner explicitly drains and rolls back.
 `task fleet` compares each step and every nested delivery with a fresh
 process restoring the prior checkpoint.
 
@@ -70,7 +80,10 @@ persist its own deadline.
    Provisioning, authentication and isolation belong to the providers.
 3. On restart, advance the owner epoch and compare the installed
    placement again. A receipt from an earlier owner requires explicit
-   reconciliation. Revoked bindings must stay revoked.
+   reconciliation. Revoked bindings must stay revoked. An idle offline
+   installation can drain under the next epoch without restoring the old
+   placement. This permits replacement or retirement. Unfinished work
+   still needs verified recovery. A restart does not lift a pause.
 4. Drain before switching revisions. Rollback restores the prior code
    and configuration with the **current** binding and subscription.
    The case returns from code 2 to code 1 with binding 8.

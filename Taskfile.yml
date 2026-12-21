@@ -366,7 +366,11 @@ tasks:
         | $service[1:] as $runs
         | select([.[]|select(.event=="counts" and .instance=="installed.source")|[.answer.claimed,.answer.completed]]==[["1","0"],["0","1"]])
         | [.[]|select(.event=="status" and .instance=="paused.service")|.answer] as $paused
-        | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[[2,"denied"],[6,"pending"],[20,"stale"],[41,"out-of-order"]])
+        | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[[2,"denied"],[6,"pending"],[20,"stale"],[41,"out-of-order"],[58,"stale"],[66,"drain"]])
+        | select([.[]|select(.event=="counts" and (.instance=="currentLease.source" or .instance=="oldLease.source"))|[.answer.claimed,.answer.completed]]==[["0","1"],["1","0"]])
+        | [.[]|select(.event=="status" and .instance=="offline.service")|.answer] as $offline
+        | select([$offline[]|[.mode,.online,.owner,.revision,.bindings]]==[
+            ["fleet::Mode.paused","false","2","2","8"],["fleet::Mode.active","true","3","1","8"]])
         | select([$runs[].deadlineVersion]==["2","2","3","3","3","4","4"])
         | select([$paused[]|[.next,.deadlineVersion,.started,.skipped,.owner]]==[
             ["120000ms","2","0","1","1"],["120000ms","2","0","1","2"],["180000ms","3","1","1","2"]])
@@ -376,8 +380,8 @@ tasks:
             ["true","3","0","0","2","2","1","2"],["true","4","0","0","3","3","1","2"],
             ["false","4","0","0","3","3","1","2"]])
         | select([$runs[4:][]|[.revision,.bindings,.rollbacks]]==[["2","8","0"],["1","8","1"],["1","8","1"]])
-        | select($runs[-1].mode=="fleet::Mode.retired" and ([.[]|.emitted[]?|select(.event=="Assigned")]|length)==4)
-        | {before: $runs[0], recovered: $runs[3], retired: $runs[-1], consumed: $paused[1]}' build/cases/fleet/expected.v2.jsonl
+        | select($runs[-1].mode=="fleet::Mode.retired" and ([.[]|.emitted[]?|select(.event=="Assigned")]|length)==6)
+        | {before: $runs[0], recovered: $runs[3], retired: $runs[-1], consumed: $paused[1], rollback: $offline[1]}' build/cases/fleet/expected.v2.jsonl
       - task: replay
         vars:
           NAME: fleet

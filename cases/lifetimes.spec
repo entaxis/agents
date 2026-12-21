@@ -67,7 +67,7 @@ fn delivery(timestamp: inbound::Timestamp) -> inbound::Snapshot {
 
 fn thread(revision: Revision, owner: Owner) -> Assignment {
     let message = arrived("10.200");
-    Assignment {run: inbound::runId(inbound::support(), message), revision: revision, owner: owner, cause: Cause.event(message)}
+    Assignment {run: inbound::runId(inbound::support(), message), revision: revision, owner: owner, cause: Cause.event(Delivery {message: message, source: inbound::support(), claim: leaseFor("support")})}
 }
 
 fn done(job: Assignment) -> Result {
@@ -75,6 +75,63 @@ fn done(job: Assignment) -> Result {
 }
 
 extend system Fleet {
+    scenario offlineReplacement {
+        step stage(support(1, 7));
+        step activate(1, proof(1, 7));
+        step restart();
+        step drain(1) refused(unavailable);
+        step drain(2);
+        step stage(support(2, 8));
+        step activate(2, proof(1, 7)) refused(unready);
+        step activate(2, proof(2, 8));
+        step due(2, 60);
+        expect { metrics.revision == 2; metrics.bindings == 8; metrics.started == 1; }
+    }
+
+    scenario pausedAcrossRestart {
+        step stage(support(1, 7));
+        step activate(1, proof(1, 7));
+        step drain(1);
+        step stage(support(2, 8));
+        step activate(2, proof(2, 8));
+        step pause(2);
+        step restart();
+        step rollback(3, 2, proof(1, 8)) refused(drain);
+        step expect { metrics.mode == Mode.paused; !state.online; state.owner == 2; };
+        step drain(3);
+        step rollback(3, 2, proof(1, 8));
+        expect { metrics.mode == Mode.active; metrics.owner == 3; metrics.bindings == 8; }
+    }
+
+    scenario retireOffline {
+        step stage(support(1, 7));
+        step activate(1, proof(1, 7));
+        step restart();
+        step drain(2);
+        step retire(1) refused(drain);
+        step retire(2);
+        step drain(3) refused(unavailable);
+        expect { metrics.mode == Mode.retired; !state.online; state.owner == 2; }
+    }
+
+    scenario repeatedReadback {
+        step stage(support(1, 7));
+        step activate(1, proof(1, 7));
+        step due(1, 60);
+        step restart();
+        step recover(2, proof(1, 7));
+        step complete(2, done(scheduled(60, 1, 1)), Origin.recovery);
+        step restart();
+        step recover(3, proof(1, 7));
+        step complete(3, done(scheduled(60, 1, 1)), Origin.recovery);
+        step complete(3, done(scheduled(60, 1, 1)), Origin.worker) refused(reconcile);
+        step complete(3, Result {assignment: scheduled(60, 1, 1), status: agents::IssueStatus.closed}, Origin.recovery) refused(conflict);
+        expect {
+            metrics.completed == 1; metrics.recovered == 1;
+            state.receipts[0].recordedBy == 2;
+        }
+    }
+
     scenario residentGrant {
         step stage(support(1, 7));
         step activate(1, proof(1, 7));
@@ -165,6 +222,7 @@ extend system Fleet {
         step expect { metrics.started == 2; len(workerIds) == 2; };
         step restart();
         step expect { !state.online; metrics.unresolved == 2; len(workerIds) == 2; };
+        step drain(2) refused(unavailable);
         step recover(1, proof(1, 7)) refused(stale);
         step recover(2, proof(2, 8)) refused(unready);
         step recover(2, proof(1, 7));

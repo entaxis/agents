@@ -55,7 +55,14 @@ struct PlacementReceipt {
     groups: List<Observation>;
 }
 
-enum Cause { event(inbound::Mention), scheduled(Time) }
+/// The worker may settle only the exact grant that launched this run.
+struct Delivery {
+    message: inbound::Mention;
+    source: inbound::Subscription;
+    claim: inbound::Lease;
+}
+
+enum Cause { event(Delivery), scheduled(Time) }
 
 struct Assignment {
     run: agents::RunId;
@@ -152,6 +159,23 @@ fn occurrence(team: Identity, schedule: String, instant: Time) -> agents::RunId 
 fn lookup(jobs: List<Assignment>, run: agents::RunId) -> Assignment? {
     let found = filter(jobs, |j| j.run == run);
     if len(found) == 1 { found[0] } else { null }
+}
+
+fn delivered(job: Assignment) -> Delivery? {
+    match job.cause { Cause.event(delivery) => delivery, _ => null }
+}
+
+/// A second delivery may represent a newer lease on the same thread.
+fn settleable(job: Assignment, snapshot: inbound::Snapshot, at: inbound::Instant) -> Delivery? {
+    let delivery = delivered(job);
+    if delivery == null { null } else {
+        let entry = inbound::saved(snapshot.entries, delivery.claim.event);
+        let work = inbound::assignment(snapshot, delivery.claim.event, delivery.claim.worker, delivery.source.revision, at);
+        if work != null && work.run == job.run && delivery.source == snapshot.subscription
+            && entry != null && entry.message == delivery.message
+            && inbound::held(snapshot.claims, delivery.claim.event) == delivery.claim
+            && !any(snapshot.results, |r| r.claim.event == delivery.claim.event) { delivery } else { null }
+    }
 }
 
 fn background(cause: Cause) -> Bool {
@@ -320,12 +344,13 @@ system Fleet {
     }
 
     operation drain(owner: Owner) {
-        require state.online && owner == state.owner else unavailable;
+        require (state.online && owner == state.owner)
+            || (!state.online && current != null && state.mode != Mode.retired && !busy && owner == state.owner + 1) else unavailable;
         update { mode: Mode.draining };
     }
 
     operation rollback(owner: Owner, failed: Revision, proof: PlacementReceipt) {
-        require current != null && state.mode != Mode.retired && (state.mode == Mode.draining || !state.online)
+        require current != null && state.mode == Mode.draining
             && !busy && desired == null else drain;
         require owner == state.owner + 1 && current.revision == failed else stale;
         require state.prior != null && verified(restored(state.prior, current), proof) else unready;
@@ -336,8 +361,9 @@ system Fleet {
     }
 
     operation retire(owner: Owner) {
-        require state.online && owner == state.owner && state.mode == Mode.draining && !busy && desired == null else drain;
-        update { mode: Mode.retired, online: false };
+        require state.mode == Mode.draining && !busy && desired == null
+            && owner == (if state.online { state.owner } else { state.owner + 1 }) else drain;
+        update { owner: owner, mode: Mode.retired, online: false };
     }
 
     /// The trusted periodic timer identifies a missed interval on reattachment.
@@ -378,14 +404,21 @@ system Fleet {
         let entry = committed(current, snapshot, event);
         require entry != null && entry.run != null else denied;
         let existing = lookup(state.jobs + map(state.receipts, |r| r.result.assignment), entry.run);
-        require existing == null || existing.cause == Cause.event(entry.message) else conflict;
+        let earlier: Delivery? = if existing == null { null } else { delivered(existing) };
+        require existing == null || earlier != null && earlier.message == entry.message else conflict;
+        let claim = inbound::held(snapshot.claims, event);
         let work = inbound::assignment(snapshot, event, current.team.name, current.source.revision, at);
-        require existing != null || work != null && work.run == entry.run && work.issue == entry.message.issue
+        require existing != null || claim != null && work != null && work.run == entry.run && work.issue == entry.message.issue
             && work.generation > 0 && work.generation <= current.source.attempts
             && !contains(map(snapshot.results, |r| r.claim.event), event) else denied;
         require existing != null || accepting && available else unavailable;
         require existing != null || state.started < params.capacity else full;
-        let job = Assignment {run: entry.run, revision: current.revision, owner: owner, cause: Cause.event(entry.message)};
+        let job: Assignment = if existing != null { existing } else {
+            Assignment {
+                run: entry.run, revision: current.revision, owner: owner,
+                cause: Cause.event(Delivery {message: entry.message, source: current.source, claim: claim}),
+            }
+        };
         emit Assigned {run: entry.run, prompt: "Check issue " + str(entry.message.issue) + "."} when existing == null;
         update {
             jobs: if existing != null { state.jobs } else { append(state.jobs, job) },
@@ -399,10 +432,10 @@ system Fleet {
         require state.owner == owner else stale;
         let job = result.assignment;
         let receipt = Receipt {result: result, recordedBy: owner, origin: origin};
-        let repeat = contains(state.receipts, receipt);
+        let repeat = any(state.receipts, |r| r.result == result);
         require repeat || !contains(sealed, job.run) else conflict;
         require repeat || contains(state.jobs, job) && contains(workerIds, job.run) else missing;
-        require repeat || (job.owner == owner) == (origin == Origin.worker) else reconcile;
+        require (job.owner == owner) == (origin == Origin.worker) else reconcile;
         emit Finished {run: job.run, turn: 1, text: str(result.status)} when !repeat;
         update {
             jobs: filter(state.jobs, |j| j.run != job.run),
