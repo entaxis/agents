@@ -1,0 +1,14 @@
+{
+  "name": "retry",
+  "steps": [
+    {"instance":"demo.verifier","event":"start","args":{"run":"r","prompt":"Retry a 503 once. Never retry a 404."}},
+    {"instance":"demo","event":"ask","args":{"turn":1,"patch":"base","rule":"httpError"}},
+    {"instance":"demo","event":"check","args":{"turn":1,"patch":"base","rule":"httpError"}},
+    {"instance":"demo.verifier","query":"receipt","args":{"turn":1}},
+    {"instance":"demo","event":"ask","args":{"turn":2,"patch":"p","rule":"first503"}},
+    {"instance":"demo","event":"check","args":{"turn":2,"patch":"p","rule":"first503"}},
+    {"instance":"demo","event":"check","args":{"turn":2,"patch":"p","rule":"first503"}},
+    {"instance":"demo.verifier","query":"receipt","args":{"turn":2}},
+    {"instance":"demo.verifier","query":"measurements"}
+  ]
+}

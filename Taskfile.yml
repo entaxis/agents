@@ -30,7 +30,7 @@ tasks:
     deps: [spec:tool]
     cmds:
       - '{{.SPEC | shellQuote}} test'
-      - mkdir -p build/cases/lookup build/cases/refusals
+      - mkdir -p build/cases/lookup build/cases/refusals build/cases/retry
       - '{{.SPEC | shellQuote}} explore spec > build/exploration.json'
       - '{{.SPEC | shellQuote}} model --v2 spec evals examples design/preview > build/project.v2.json'
       - >-
@@ -45,8 +45,20 @@ tasks:
       - cp examples/refusals.json build/cases/refusals/scenario.json
       - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/refusals.json spec examples > build/cases/refusals/expected.v2.jsonl'
       - jq -se 'map(.refusal // .outcome) == ["moved", "shape", "shape", "moved", "shape", "moved"]' build/cases/refusals/expected.v2.jsonl
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/checks.json spec examples > build/checks.jsonl'
+      - >-
+        jq -se 'map(.refusal // .outcome) == ["moved", "moved", "answered", "shape", "invalid-evidence",
+        "moved", "moved", "answered", "answered"] and .[8].answer.toolReplies == "1"' build/checks.jsonl
+      - cp build/cases/lookup/model.v2.json build/cases/retry/model.v2.json
+      - cp examples/retry.json build/cases/retry/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/retry.json spec examples > build/cases/retry/expected.v2.jsonl'
+      - >-
+        jq -se 'length == 14 and all(.[]; .outcome == "moved" or .outcome == "answered")
+        and (.[5].answer.results | contains("first404: agents::RetryDecision.retry"))
+        and (.[12].answer.results | contains("first404: agents::RetryDecision.stop"))
+        and .[13].answer.toolReplies == "2"' build/cases/retry/expected.v2.jsonl
       - task: test:restore
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --executor go --executor rust --opt both'
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --executor go --executor rust --opt both'
 
   test:restore:
     desc: Compare separate CLI processes with one uninterrupted run

@@ -93,9 +93,11 @@ Retry a 503 once. Never retry a 404.
 Ready for review    No files changed    [t] Team
 ```
 
-The example uses zero-based attempt `n`. A target run should attach
-test evidence for a 404, a first 503 and a repeated 503. The preview
-supplies a recorded verdict. It does not execute those tests.
+The example uses zero-based attempt `n`. The [SDK checker](../spec/checks.spec)
+evaluates three cases in memory. The original rule fails the 404 case.
+The proposed rule retries the first 503 and stops on a repeat or a 404.
+The preview uses this receipt and compares both the proposed change and
+the checked invocation. The displayed Go source remains inert.
 
 The full view would open the artifact at its immutable base revision.
 Offer **Request changes**, **Export patch** and, only with a valid

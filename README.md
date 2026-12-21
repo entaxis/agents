@@ -5,6 +5,8 @@ Entaxis Spec checks the model, simulates it and generates the Go and Rust SDKs.
 The [build manifest](.spec), model and [example](examples/lookup.spec) all use
 `systems 2`.
 
+[Roadmap](https://github.com/entaxis/org/blob/main/.model/roadmap.spec#L154-L234) · [Gaps and closing tests](https://github.com/entaxis/org/blob/main/.model/gaps-agents.spec)
+
 **[Explore the product design](design/README.md)**
 
 - [Coding terminal](design/coding.md) and [agent teams](design/teams.md)
@@ -73,11 +75,11 @@ and a positive turn limit. The reusable system defaults to four turns with no to
 
 The [catalog](spec/tools.spec) defines these operations and their payloads.
 
-| Tool | Request after run and turn | Result after run and turn |
+| Tool | Request after run and turn | Report after run and turn unless carried in receipt |
 | --- | --- | --- |
 | `lookup` | `requestLookup(order: OrderNumber)` | `reportLookup(status: OrderStatus)` |
 | `proposePatch` | `requestPatch(change: Patch)` | `reportPatch(patch: PatchRef)` |
-| `retryMatrix` | `requestChecks(patch: PatchRef)` | `reportChecks(result: CheckResult)` |
+| `retryMatrix` | `requestChecks(patch: PatchRef, rule: RetryRule)` | `reportChecks(receipt: CheckReceipt)` |
 | `issueStatus` | `requestIssue(issue: IssueNumber)` | `reportIssue(status: IssueStatus)` |
 
 The session stores a tagged `Call` and `ToolReply` for each exchange.
@@ -94,6 +96,33 @@ before retrying a call. A recorded result cannot advance that turn twice.
 `maxTurns` counts logical model turns. A refused response leaves the
 current request pending. Bound provider calls, costs and retries separately.
 If the current request cannot be satisfied, submit `fail` with its phase.
+
+### Check a retry rule
+
+The [checker](spec/checks.spec) runs three cases over a closed set of typed
+rules. The source lines displayed in the diff are inert text. No code is
+compiled or executed from the patch.
+
+1. Ask for checks on a patch reference and rule. Bind the reference to
+   the immutable result of `retryPatch(rule)`. The SDK derives the base
+   digest from the original line and the patch digest from the file,
+   original and replacement lines joined by LF.
+2. The authorized checker calls `runChecks` on the pending invocation.
+   It returns decisions for the first 503, second 503 and first 404.
+   The original rule retries a 404 and fails. Only the corrected rule
+   passes all three cases.
+3. Submit the full receipt. The SDK verifies the run, turn, call,
+   attempt, reference, rule, both digests, suite revision and all three
+   results. The model sees only the verdict in the tool reply.
+   An exact repeat leaves history unchanged. Use `receipt(turn)` to
+   read the accepted evidence again.
+
+[Native replay](examples/retry.spec) drives the same SDK through typed
+events. [Rejection cases](evals/receipts.spec) vary one binding at a time.
+The [CLI input fixture](examples/checks.json) includes a missing case,
+a forged result and a duplicate. At this pin the native conformance reader
+cannot ingest a tagged record from that fixture. Both generated targets
+receive records through [the replay](examples/retry.json).
 
 ### CLI
 

@@ -37,7 +37,7 @@ extend system CodingDesk {
         step reviewed(ReviewTask {id: "t9"}, agents::PatchRef {id: "p7"}, Verdict.pass);
         step tester.start(run: "r43", prompt: "Check retry behavior.");
         step checkPatch("r43", params.check.name, agents::PatchRef {id: case.visible});
-        step tester.reportChecks(run: "r43", turn: 1, result: agents::CheckResult.pass);
+        step tester.reportChecks(receipt: agents::runChecks(agents::retryInvocation("r43", 1, agents::PatchRef {id: case.tested}, agents::RetryRule.first503)));
         step tester.finish(run: "r43", turn: 2, text: "Checked.");
         step score(agents::PatchRef {id: case.visible});
         expect {

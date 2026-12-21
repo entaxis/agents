@@ -59,6 +59,7 @@ system AgentSession {
         run: RunId? = null;
         prompt: Prompt? = null;
         history: List<Exchange> = [];
+        checks: List<CheckReceipt> = [];
         pending: Call? = null;
         answer: Answer? = null;
         error: Failure? = null;
@@ -97,6 +98,12 @@ system AgentSession {
     invariant state.phase == Phase.idle || currentTurn <= params.maxTurns;
     invariant active == (nextRequest != Dispatch.none);
     invariant state.pending == null || contains(params.tools, requested(state.pending));
+    invariant len(state.checks) == len(filter(state.history, |entry| requested(entry.call) == Tool.retryMatrix));
+    invariant all(state.checks, |item| item.invocation.run == state.run && item.invocation.turn > 0
+        && item.invocation.turn < currentTurn && validReceipt(item)
+        && state.history[item.invocation.turn - 1] == Exchange {
+            call: Call.retryMatrix(item.invocation), reply: ToolReply.retryMatrix(grade(item.results)),
+        });
     invariant all(state.history, |entry| requested(entry.call) == answered(entry.reply));
 
     operation start(run: RunId, prompt: Prompt) {
@@ -141,8 +148,13 @@ system AgentSession {
             reportLookup: {run: ["r", "other"], turn: [1, 2]},
             requestPatch: {run: ["r", "other"], turn: [1, 2], change: [{file: "f", before: "a", after: "b"}]},
             reportPatch: {run: ["r", "other"], turn: [1, 2], patch: [{id: "p"}]},
-            requestChecks: {run: ["r", "other"], turn: [1, 2], patch: [{id: "p"}]},
-            reportChecks: {run: ["r", "other"], turn: [1, 2]},
+            requestChecks: {run: ["r", "other"], turn: [1, 2], patch: [{id: "p"}], rule: ["first503"]},
+            reportChecks: {receipt: [{
+                invocation: {run: "r", turn: 1, call: "sha256:218b439c1f247e25a1cdba9c67f7b3abfc15f8880bf01b52cea98c4d0e21990b", attempt: 1,
+                    target: {patch: {id: "p"}, rule: "first503", base: {sha256: "sha256:6b5bad57ebda898dafb47bf35d219c8c54bb53e108610bd06c7533e93cbb6975"},
+                        content: {sha256: "sha256:ba4b35614f95ce2c11159a4920fecea04d3ea1ae6d3b73f05016201ad4e87e3b"}, suite: 1}},
+                results: {first503: "retry", second503: "stop", first404: "stop"},
+            }]},
             requestIssue: {run: ["r", "other"], turn: [1, 2], issue: [42]},
             reportIssue: {run: ["r", "other"], turn: [1, 2]},
             finish: {run: ["r", "other"], turn: [1, 2], text: ["done"]},

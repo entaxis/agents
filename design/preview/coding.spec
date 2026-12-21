@@ -51,7 +51,7 @@ fn created(reply: agents::ToolReply) -> agents::PatchRef? {
 }
 
 fn targetOf(call: agents::Call) -> agents::PatchRef? {
-    match call { agents::Call.retryMatrix(patch) => patch, _ => null }
+    match call { agents::Call.retryMatrix(id) => id.target.patch, _ => null }
 }
 
 fn checkedResult(reply: agents::ToolReply) -> agents::CheckResult? {
@@ -91,7 +91,9 @@ system CodingDesk {
     let checked = parts.tester.phase == agents::Phase.completed && len(parts.tester.history) == 1;
     let testedPatch = if checked { targetOf(parts.tester.history[0].call) } else { null };
     let testResult = if checked { checkedResult(parts.tester.history[0].reply) } else { null };
-    let passed = checked && patch != null && testedPatch == patch && testResult == agents::CheckResult.pass;
+    let exact = checked && proposed && patch != null && parts.coder.history[0].call == agents::Call.proposePatch(agents::retryPatch(agents::RetryRule.first503))
+        && parts.tester.history[0].call == agents::Call.retryMatrix(agents::retryInvocation(parts.tester.run, 1, patch, agents::RetryRule.first503));
+    let passed = exact && testResult == agents::CheckResult.pass;
     let ready = passed && state.verdict == Verdict.pass;
 
     port reviews: offers ReviewEvents;
@@ -122,7 +124,7 @@ system CodingDesk {
         update { verdict: verdict };
     }
 
-    event CheckRequested { run: agents::RunId; turn: agents::Turn; patch: agents::PatchRef; }
+    event CheckRequested { run: agents::RunId; turn: agents::Turn; patch: agents::PatchRef; rule: agents::RetryRule; }
     deliver { CheckRequested: [tester.requestChecks]; }
 
     operation checkPatch(run: agents::RunId, name: String, visible: agents::PatchRef) {
@@ -133,7 +135,7 @@ system CodingDesk {
         require patch != null else no-patch;
         let target = if params.handoff == Handoff.pinned { patch } else { visible };
         require trim(target.id) != "", trim(target.id) == target.id else invalid-call;
-        emit CheckRequested {run: run, turn: 1, patch: target};
+        emit CheckRequested {run: run, turn: 1, patch: target, rule: agents::RetryRule.first503};
         update {};
     }
 
@@ -196,7 +198,7 @@ system CodingDesk {
         step team();
         step inspect();
         step reviewed(ReviewTask {id: "t9"}, agents::PatchRef {id: "p6"}, Verdict.pass) refused(wrong-patch);
-        step tester.reportChecks(run: "r43", turn: 1, result: agents::CheckResult.pass);
+        step tester.reportChecks(receipt: agents::runChecks(agents::retryInvocation("r43", 1, agents::PatchRef {id: "p7"}, agents::RetryRule.first503)));
         step tester.finish(run: "r43", turn: 2, text: "Checks complete.");
         step retry_matrix(agents::PatchRef {id: "p6"}) refused(unknown-patch);
         step retry_matrix(agents::PatchRef {id: "p7"}) expect { result == agents::CheckResult.pass; };
@@ -235,7 +237,7 @@ system CodingDesk {
         step checkPatch("r43", "qa.retry_matrix", agents::PatchRef {id: "p7"}) refused(tool-denied);
         step checkPatch("r43", "ci.retry", agents::PatchRef {id: "p6"});
         step inspect();
-        step tester.reportChecks(run: "r43", turn: 1, result: agents::CheckResult.pass);
+        step tester.reportChecks(receipt: agents::runChecks(agents::retryInvocation("r43", 1, agents::PatchRef {id: "p6"}, agents::RetryRule.first503)));
         step tester.finish(run: "r43", turn: 2, text: "Checks complete.");
         step team();
         expect { patch == agents::PatchRef {id: "p7"}; !ready; !passed; status == DeskState.blocked; }

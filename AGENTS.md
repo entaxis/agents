@@ -1,7 +1,8 @@
 # Entaxis Agents
 
 - Keep the agent protocol, policy, dispatch, invariants and scenarios in
-  `spec/session.spec` and `spec/tools.spec`. Session metrics belong in
+  `spec/session.spec` and `spec/tools.spec`. Keep the retry rules and check
+  evidence in `spec/checks.spec`. Session metrics belong in
   `spec/measurements.spec`. Use `evals/` for the evaluation suite and its
   standard measure declarations. Use `systems 2` in every Spec source and
   the project manifest. Keep credentials and side effects in the caller.
@@ -34,4 +35,4 @@
 - When changing the compiler pin or public operations, repeat the CLI
   checkpoint and SDK consumer checks in [README.md](README.md). The SDK uses
   `OptLevel.O0` to retain the standalone world and handle constructors.
-  Both native executors must agree with both fixtures at O0 and O1.
+  Both native executors must agree with the lookup, refusals and retry fixtures at O0 and O1.
