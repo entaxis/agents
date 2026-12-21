@@ -16,3 +16,7 @@ instance chat {
 instance stopped {
     system: OpenRouterCase;
 }
+
+instance cheaper {
+    system: OpenRouterCase;
+}

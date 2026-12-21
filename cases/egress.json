@@ -45,6 +45,26 @@
     {"instance":"stopped.support","query":"usage"},
     {"instance":"stopped.support.session","query":"measurements"},
     {"instance":"chat.support","query":"transmitted"},
-    {"instance":"stopped.support","query":"transmitted"}
+    {"instance":"stopped.support","query":"transmitted"},
+    {"instance":"cheaper.support","event":"begin"},
+    {"instance":"cheaper.support","event":"offerRoutes"},
+    {"instance":"cheaper.support","event":"allowModel","args":{"turn":1}},
+    {"instance":"cheaper.support","event":"staleModel"},
+    {"instance":"cheaper.support","event":"send","args":{"turn":1}},
+    {"instance":"cheaper.support","event":"foreignBill"},
+    {"instance":"cheaper.support","query":"usage"},
+    {"instance":"cheaper.support","event":"bill","args":{"turn":1,"units":4}},
+    {"instance":"cheaper.support","event":"call","args":{"issue":42}},
+    {"instance":"cheaper.support","event":"allowRead"},
+    {"instance":"cheaper.support","event":"staleTool"},
+    {"instance":"cheaper.support","event":"lookup"},
+    {"instance":"cheaper.support","event":"observe","args":{"generation":23,"projection":"accepted"}},
+    {"instance":"cheaper.support","event":"resume"},
+    {"instance":"cheaper.support","event":"allowModel","args":{"turn":2}},
+    {"instance":"cheaper.support","event":"send","args":{"turn":2}},
+    {"instance":"cheaper.support","event":"bill","args":{"turn":2,"units":4}},
+    {"instance":"cheaper.support","event":"finish"},
+    {"instance":"cheaper.support","query":"usage"},
+    {"instance":"cheaper.support","query":"transmitted"}
   ]
 }

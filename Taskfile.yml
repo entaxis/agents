@@ -115,13 +115,15 @@ tasks:
         | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[
             [3,"denied"],[4,"unavailable"],[9,"mismatch"],[10,"invalid-charge"],[12,"closed"],
             [13,"malformed"],[14,"malformed"],[15,"tool-denied"],[17,"denied"],[18,"unavailable"],
-            [22,"revoked"],[23,"unsafe"],[25,"closed"],[30,"tool-denied"],[41,"closed"]])
-        | select([$usage[]|[.reserved,.spent,.uncertain]]==[["6","0","true"],["0","8","false"],["6","0","true"],["0","5","false"]])
+            [22,"revoked"],[23,"unsafe"],[25,"closed"],[30,"tool-denied"],[41,"closed"],
+            [49,"denied"],[51,"mismatch"],[56,"denied"]])
+        | select([$usage[]|[.reserved,.spent,.uncertain]]==[["6","0","true"],["0","8","false"],["6","0","true"],["0","5","false"],["6","0","false"],["0","8","false"]])
         | select([$result[]|[.phase,.modelTurns,.toolReplies]]==[["agents::Phase.completed","2","1"],["agents::Phase.cancelled","1","0"]])
         | select([.[]|select(.event=="stop")|.instance]==["stopped.support.router","stopped.support.broker"])
-        | select([.[]|.emitted[]?|select(.event=="IssueLookup" or .event=="OrderLookup")|.data]==[{"issue":"42"}])
-        | select([$sent[]|[.requests,.issues,.orders,.matched,.finalOnly]]==[["2","1","0","true","true"],["1","0","0","false","false"]])
-        | {public: $sent[0], spent: $usage[1].spent, afterCancel: $usage[3].spent, sessions: $result}' build/cases/egress/expected.v2.jsonl
+        | select([.[]|.emitted[]?|select(.event=="IssueLookup" or .event=="OrderLookup")|.data]==[{"issue":"42"},{"issue":"42"}])
+        | select([$sent[]|[.requests,.issues,.orders,.matched,.finalOnly]]==[["2","1","0","true","true"],["1","0","0","false","false"],["2","1","0","true","true"]])
+        | select([$sent[].sameProvider]==["false","false","true"])
+        | {public: $sent[0], spent: $usage[1].spent, afterCancel: $usage[3].spent, sessions: $result, repeatedRoute: $sent[2]}' build/cases/egress/expected.v2.jsonl
       - task: replay
         vars:
           NAME: egress

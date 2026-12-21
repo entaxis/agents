@@ -32,6 +32,18 @@ fn later(next: AttemptId, prior: AttemptId?) -> Bool {
     prior == null || next.run == prior.run && next.number > prior.number && next.turn > prior.turn
 }
 
+/// A host may repeat a preparation or rotate the same authority forward.
+/// A different target needs a new attempt after a proven unsent reservation.
+fn supersedes(next: Binding, prior: Binding?) -> Bool {
+    prior == null || next == prior
+        || next.id == prior.id && next.purpose == prior.purpose && next.generation > prior.generation
+        || next.id.run == prior.id.run && next.id.turn == prior.id.turn && next.id.number > prior.id.number
+}
+
+fn ownsStop(run: agents::RunId, binding: Binding?, latest: AttemptId?) -> Bool {
+    if binding != null { binding.id.run == run } else { latest == null || latest.run == run }
+}
+
 /// Only these requests may cross the outbound provider boundary.
 /// Results are correlated separately on the private host side.
 #[operations([request])]

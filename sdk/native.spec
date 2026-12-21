@@ -124,6 +124,7 @@ system NativeSession {
         require state.stage == ModelStage.idle else outstanding;
         require at >= state.clock, at < params.needs.expires else expired;
         require !offering || all(params.grants, |g| validGrant(g, params.needs, at)) else expired;
+        require reusable(parts.agent.history, params.grants, params.needs, at) else expired;
         require len(set(map(offers, |o| o.route))) == len(offers) else conflicting-offer;
         let choice = selectRoute(params.needs, offers, state.tried, offering, params.needs.budget - state.spent, at);
         require choice != null else no-route;
@@ -148,6 +149,7 @@ system NativeSession {
         require revision == params.needs.revision else revoked;
         require at >= state.clock, at < state.reservation.expires, at < params.needs.expires else expired;
         require !offering || all(params.grants, |g| validGrant(g, params.needs, at)) else expired;
+        require reusable(parts.agent.history, params.grants, params.needs, at) else expired;
         let request = match parts.agent.let.nextRequest { agents::Dispatch.model(input) => input, _ => null };
         require request != null else not-waiting;
         emit ModelSent {needs: params.needs, at: at, reservation: state.reservation, request: request, messages: state.messages};
@@ -177,6 +179,7 @@ system NativeSession {
         require state.reservation.id == reply.id else wrong-attempt;
         require revision == params.needs.revision else revoked;
         require at >= state.clock, at < params.needs.expires else expired;
+        require at < state.reservation.expires, reusable(parts.agent.history, params.grants, params.needs, at) else expired;
         require reply.projection == Projection.accepted else unsafe-reply;
         require reply.complete else partial;
         require len(reply.calls) <= 1 else multiple-calls;

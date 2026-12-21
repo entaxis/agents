@@ -40,6 +40,7 @@ system ReadBroker {
         require current(binding, at) && at >= state.clock && configured(params.policy, at) else unavailable;
         let grant = resourceCheck(binding);
         require grant != null && validGrant(grant, params.policy, at) && later(binding.id, state.latest) else denied;
+        require supersedes(binding, state.binding) else denied;
         update { binding: binding, clock: at };
     }
 
@@ -82,6 +83,6 @@ system ReadBroker {
     }
 
     operation stop(run: agents::RunId) {
-        update { stopped: state.stopped || state.latest == null || state.latest.run == run };
+        update { stopped: state.stopped || ownsStop(run, state.binding, state.latest) };
     }
 }

@@ -16,31 +16,101 @@ fn forgedGrant() -> Grant {
     Grant {actor: Actor {tenant: 9, role: Role.support}, revision: 7, resource: Read.issue(42), destination: Destination.issues, expires: 49}
 }
 
+fn shortGrant() -> Grant {
+    Grant {actor: testActor(), revision: 7, resource: Read.issue(42), destination: Destination.issues, expires: 8}
+}
+
+extend system NativeSession {
+    scenario lateAnswer {
+        given { params: {needs: testPolicy()} }
+        step start("r", "Question", 1);
+        step reserve("r", 1, routes(), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 5));
+        step receive(answer(attempt(1, 1), "Too late."), 7, 40) refused(expired);
+        step cancel("r");
+        expect { state.spent == 5; !state.answered; reserved == 0; }
+    }
+
+    scenario expiredHistory {
+        given { params: {needs: testPolicy(), grants: [shortGrant()], maxTurns: 2} }
+        step start("r", "Question", 1);
+        step reserve("r", 1, routes(), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 5));
+        step receive(proposal(attempt(1, 1), "c1", Read.issue(42)), 7, 4);
+        step sendRead(attempt(1, 1), "c1", shortGrant(), 5);
+        step observe(observed(attempt(1, 1), "c1", shortGrant(), Projection.accepted, Result.issue(agents::IssueStatus.open)), 6);
+        step reserve("r", 2, routes(), 7);
+        step sendModel(attempt(2, 2), 7, 8) refused(expired);
+        step releaseUnsent(attempt(2, 2));
+        step reserve("r", 2, routes(), 8) refused(expired);
+        step cancel("r");
+        expect { state.spent == 5; len(state.charges) == 1; reserved == 0; }
+    }
+}
+
 extend system OpenRouter {
+    scenario orderedModel {
+        given { params: {policy: testPolicy()} }
+        step prepare(primary(11), 1);
+        step prepare(primary(12), 2);
+        step prepare(primary(11), 3) refused(denied);
+        step prepare(selected("fixture/other", "fixture/assistant", 50, true), 3) refused(denied);
+        expect { state.binding == primary(12); state.sent == 0; }
+    }
+
+    scenario foreignStop {
+        given { params: {policy: testPolicy()} }
+        step prepare(primary(11), 2);
+        step stop("other");
+        step expect { !state.stopped; };
+        step stop("r");
+        expect { state.stopped; }
+    }
+
     scenario noAmbientAuthority {
-        step prepare(modelAccess(1, 11), 1) refused(unavailable);
+        step prepare(primary(11), 1) refused(unavailable);
         expect { state.sent == 0; state.binding == null; }
     }
 
     scenario exactEndpoint {
         given { params: {policy: testPolicy()} }
         step prepare(toolAccess(issueGrant(7), 23), 2) refused(denied);
-        step prepare(modelAccess(1, 0), 2) refused(unavailable);
+        step prepare(primary(0), 2) refused(unavailable);
         step prepare(selected("fixture/first", "fixture/assistant", 2, true), 2) refused(unavailable);
         step prepare(selected("fixture/first", "fixture/assistant", 10, false), 2) refused(unavailable);
         step prepare(selected("fixture", "fixture/assistant", 10, true), 2) refused(denied);
         step prepare(selected("fixture/first", "fixture/assistant:free", 10, true), 2) refused(denied);
-        step prepare(modelAccess(1, 11), 2);
+        step prepare(primary(11), 2);
         step revoke();
-        step prepare(modelAccess(1, 11), 3) refused(closed);
+        step prepare(primary(11), 3) refused(closed);
         expect { state.stopped; state.sent == 0; }
     }
 }
 
 extend system ReadBroker {
+    scenario orderedRead {
+        given { params: {policy: testPolicy()} }
+        step prepare(toolAccess(issueGrant(7), 24), 4);
+        step prepare(toolAccess(issueGrant(7), 23), 5) refused(denied);
+        step prepare(toolAccess(orderGrant(), 25), 5) refused(denied);
+        step prepare(toolAccess(issueGrant(7), 24), 5);
+        expect { state.binding == toolAccess(issueGrant(7), 24); state.pending == null; }
+    }
+
+    scenario foreignStop {
+        given { params: {policy: testPolicy()} }
+        step prepare(toolAccess(issueGrant(7), 23), 4);
+        step stop("other");
+        step expect { !state.stopped; };
+        step stop("r");
+        expect { state.stopped; }
+    }
+
     scenario purposeAndOwnership {
         given { params: {policy: testPolicy()} }
-        step prepare(modelAccess(1, 11), 2) refused(denied);
+        step prepare(primary(11), 2) refused(denied);
         step prepare(toolAccess(forgedGrant(), 23), 3) refused(denied);
         step prepare(toolAccess(issueGrant(6), 23), 3) refused(denied);
         step prepare(toolAccess(issueGrant(7), 23), 3);
@@ -59,6 +129,29 @@ extend system ReadBroker {
 }
 
 extend system NativeLoop {
+    scenario stillAffordable {
+        given { params: {needs: testPolicy(), grants: [issueGrant(7)], maxTurns: 2} }
+        step begin();
+        step offerRoutes();
+        step allowModel(1);
+        step send(1);
+        step bill(1, 4);
+        step call(42);
+        step allowRead();
+        step lookup();
+        step observe(23, Projection.accepted);
+        step resume();
+        step expect { parts.session.reservation.route == Route.primary; };
+        step allowModel(2);
+        step send(2);
+        step bill(2, 4);
+        step finish();
+        expect {
+            len(parts.chats.received) == 2 && parts.chats.received[1].provider.only == ["fixture/first"];
+            parts.session.answered; parts.session.spent == 8;
+        }
+    }
+
     scenario otherDomain {
         given { params: {needs: testPolicy(), grants: [orderGrant()], maxTurns: 2} }
         step begin();

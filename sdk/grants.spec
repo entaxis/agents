@@ -70,6 +70,16 @@ fn authorized(grants: List<Grant>, needs: Requirements, read: Read, now: Instant
     if len(allowed) == 1 { allowed[0] } else { null }
 }
 
+/// The last turn still sends prior tool results even when it offers no more tools.
+/// Revalidate the exact historical resources before sending or releasing a reply.
+fn reusable(history: List<agents::Exchange>, grants: List<Grant>, needs: Requirements, at: Instant) -> Bool {
+    all(history, |e| match e.call {
+        agents::Call.issueStatus(issue) => authorized(grants, needs, Read.issue(issue), at) != null,
+        agents::Call.lookup(order) => authorized(grants, needs, Read.order(order), at) != null,
+        _ => false,
+    })
+}
+
 fn matchesResult(grant: Grant, result: Result) -> Bool {
     match result {
         Result.issue(status) => grant.destination == Destination.issues,

@@ -1,14 +1,18 @@
 # OpenRouter and private tool bindings
 
 Run `task egress`. The [application](../cases/connections.spec) sets one
-role, two turns, a policy requiring a fixed route and a single read grant
+role, two turns, a policy requiring one provider per attempt and a read grant
 for issue 42. It names no key or secret location. The fixture runs the
 generated clients and three recorded servers in process.
 
 The first conversation loses a model charge and a tool reply. It finishes
 after reconciling both, with one issue read and eight synthetic units spent.
 The second cancels after a send. The original charge settles for five units.
-No answer is released after cancellation.
+No answer is released after cancellation. In the third case the first
+charge is four instead of five. The primary provider still fits the
+remaining budget for the second turn. The generated client selects it
+again. A charge from a different tenant using the same run and turn
+does not release the reservation.
 
 ## What crosses each boundary
 
@@ -36,6 +40,19 @@ No answer is released after cancellation.
    reserved. A revoked or cancelled send can still settle. A stale tool
    result cannot change the run.
 
+For a prepared attempt, the host may repeat the same binding or supply
+a higher generation for the same purpose. Reject older observations and
+destination changes. Only the matching run can cancel a prepared request.
+A bill must match the complete original binding, including the actor,
+policy revision and route. Keep that correlation private. A charge can
+settle after cancellation or expiry without disclosing any reply.
+
+The reply must arrive before the offer, policy and binding expire.
+A tool grant also covers reuse of its result. Check the original resource
+grant when reserving, sending and receiving the next turn, even when
+that turn offers no more tools. Cancel an unresolved run if authority
+cannot be restored.
+
 Configure the credential references in the
 [private provider binding](../design/isolation.md#declare-by-reference).
 `Binding` is an observation of availability and purpose. It cannot resolve
@@ -53,18 +70,18 @@ profile. The fixture values `fixture/assistant`, `fixture/first` and
 
 - **[Provider routing](https://openrouter.ai/docs/guides/routing/provider-selection)**
   covers endpoint selection, fallback, supported parameters and data
-  policies in two cases. `exactEndpoint` refuses a base slug and a
-  dynamic model variant. The [paired replay](../cases/egress.json) checks
+  policies in four cases. `exactEndpoint` refuses a base slug and a
+  dynamic model variant. The [three conversations](../cases/egress.json) check
   one exact endpoint in `order` and `only`, `allow_fallbacks=false`,
   `require_parameters=true`, `data_collection=deny` and `zdr=true`.
   Account settings can permit safety retention. The host must independently
   check the policy and actual endpoint before admitting any live data.
 - **[Request parameters](https://openrouter.ai/docs/api/reference/parameters)**
-  covers tool choice and parallel calls in two cases. The paired replay
+  covers tool choice and parallel calls in three cases. `chat`, `cheaper`
   and `otherDomain` each check a serial read followed by a final turn.
   The profile uses `auto` followed by `none` and disables parallel calls.
 - **[Tool calling](https://openrouter.ai/docs/guides/features/tool-calling)**
-  covers the exchange with tool results in those same two cases. They
+  covers the exchange with tool results in those same three cases. They
   preserve the original call ID, typed arguments and projected status.
   The [recorded recipients](../cases/authorizations.spec) check their
   own input. [Additional cases](../cases/bindingChecks.spec) cover

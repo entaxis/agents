@@ -122,6 +122,7 @@ system OpenRouter {
         let destination = endpoint(binding);
         require destination != null && pinnedEndpoint(destination) else denied;
         require later(binding.id, state.latest) && eligible(params.policy, destination.offer, false, params.policy.budget, at) else denied;
+        require supersedes(binding, state.binding) else denied;
         update { binding: binding, clock: at };
     }
 
@@ -158,9 +159,9 @@ system OpenRouter {
 
     /// The original provider can settle a send after access loss. This operation
     /// releases no content. The controller checks the charge and its reservation.
-    operation bill(generation: Int, provider: String, charge: Charge) {
+    operation bill(binding: Binding, provider: String, charge: Charge) {
         require awaiting && state.binding != null else closed;
-        require generation == state.binding.generation && provider == target.provider
+        require binding == state.binding && provider == target.provider
             && charge.id == state.pending.id && charge.route == state.pending.route else mismatch;
         emit Billed {charge: charge};
         update { billed: state.billed + 1, stage: ModelStage.settled };
@@ -168,7 +169,8 @@ system OpenRouter {
 
     operation complete(binding: Binding, at: Instant, reply: Completion) {
         require !state.stopped && state.stage == ModelStage.settled else closed;
-        require state.binding == binding && current(binding, at) && at >= state.clock && at < params.policy.expires else revoked;
+        require state.binding == binding && current(binding, at) && at >= state.clock
+            && at < state.pending.expires && at < params.policy.expires else revoked;
         require reply.id == state.pending.id && reply.projection == Projection.accepted else mismatch;
         require reply.complete && len(reply.calls) <= 1 && (len(reply.calls) == 1) == (reply.answer == null) else malformed;
         emit Returned {reply: reply, revision: params.policy.revision, at: at};
@@ -183,6 +185,6 @@ system OpenRouter {
     }
 
     operation stop(run: agents::RunId) {
-        update { stopped: state.stopped || state.latest == null || state.latest.run == run };
+        update { stopped: state.stopped || ownsStop(run, state.binding, state.latest) };
     }
 }

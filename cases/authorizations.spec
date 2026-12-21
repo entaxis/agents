@@ -6,14 +6,24 @@ use agents;
 
 /// Synthetic authority observations and normalized provider receipts.
 /// The two providers share neither audiences nor binding revisions.
-fn modelAccess(turn: agents::Turn, generation: Int) -> Binding {
-    let first = turn == 1;
+fn providerName(route: Route) -> String {
+    match route {
+        Route.primary => "fixture/first",
+        Route.secondary => "fixture/second",
+    }
+}
+
+fn modelFor(id: AttemptId, route: Route, generation: Int) -> Binding {
     let target = Endpoint {
-        offer: if first { routes()[1] } else { routes()[0] },
+        offer: if route == Route.primary { routes()[1] } else { routes()[0] },
         model: "fixture/assistant",
-        provider: if first { "fixture/first" } else { "fixture/second" },
+        provider: providerName(route),
     };
-    Binding {id: attempt(turn, turn), generation: generation, expires: 30, usable: true, purpose: Purpose.inference(target)}
+    Binding {id: id, generation: generation, expires: 30, usable: true, purpose: Purpose.inference(target)}
+}
+
+fn primary(generation: Int) -> Binding {
+    modelFor(attempt(1, 1), Route.primary, generation)
 }
 
 fn toolAccess(grant: Grant, generation: Int) -> Binding {
@@ -32,7 +42,7 @@ system ChatPeer {
         require chat.model == "fixture/assistant" && len(options.only) == 1 && options.order == options.only
             && options.requireParameters && !options.allowFallbacks && options.dataCollection == DataCollection.deny
             && options.zdr && !chat.parallelToolCalls && chat.maxTokens == 400 else unsupported;
-        require options.only[0] == if len(state.received) == 0 { "fixture/first" } else { "fixture/second" } else unsupported;
+        require contains(map(routes(), |o| providerName(o.route)), options.only[0]) else unsupported;
         require (len(chat.tools) == 0) == (chat.toolChoice == ToolChoice.none)
             && all(chat.history, |e| e.call.id == e.reply.id) else unsupported;
         update { received: append(state.received, chat) };
@@ -63,6 +73,7 @@ struct PublicSummary {
     orders: Int;
     matched: Bool;
     finalOnly: Bool;
+    sameProvider: Bool;
 }
 
 extend system NativeLoop {
@@ -96,12 +107,13 @@ extend system NativeLoop {
             }];
         PublicSummary {
             requests: len(history), issues: len(parts.issues.issues), orders: len(parts.orders.orders),
+            sameProvider: len(history) == 2 && history[0].provider.only == history[1].provider.only,
             matched: matched, finalOnly: len(history) == 2 && history[1].tools == [] && history[1].toolChoice == ToolChoice.none,
         }
     }
 
     operation order() {
-        emit Reply {binding: modelAccess(1, 11), at: 4, reply: proposal(attempt(1, 1), "c1", Read.order(9))};
+        emit Reply {binding: primary(11), at: 4, reply: proposal(attempt(1, 1), "c1", Read.order(9))};
         update {};
     }
 
@@ -112,7 +124,9 @@ extend system NativeLoop {
     }
 
     operation orderComplete() {
-        emit Reply {binding: modelAccess(2, 11), at: 9, reply: answer(attempt(2, 2), "Order 9 has shipped.")};
+        let reservation: Reservation? = parts.session.reservation;
+        require reservation != null && reservation.id.turn == 2 else closed;
+        emit Reply {binding: modelFor(reservation.id, reservation.route, 11), at: 9, reply: answer(reservation.id, "Order 9 has shipped.")};
         update {};
     }
 
@@ -129,7 +143,7 @@ extend system NativeLoop {
     event Prepared { binding: Binding; at: Instant; }
     event Sent { id: AttemptId; revision: Revision; at: Instant; }
     event Absent { id: AttemptId; }
-    event Usage { generation: Int; provider: String; charge: Charge; }
+    event Usage { binding: Binding; provider: String; charge: Charge; }
     event Reply { binding: Binding; at: Instant; reply: Completion; }
     event Checked { binding: Binding; at: Instant; }
     event ReadRequested { id: AttemptId; call: FunctionId; current: Grant; at: Instant; }
@@ -160,18 +174,42 @@ extend system NativeLoop {
     }
 
     operation modelAsTool() {
-        emit Checked {binding: modelAccess(1, 11), at: 4};
+        emit Checked {binding: primary(11), at: 4};
+        update {};
+    }
+
+    operation foreignBill() {
+        let other = Offer {
+            actor: Actor {tenant: 9, role: Role.support}, revision: 7, alias: "assist", route: Route.primary, region: Region.eu,
+            restricted: true, tools: true, structured: true, pinned: true, context: 4096,
+            output: 512, ceiling: Ceiling.guaranteed(6), expires: 40,
+        };
+        let target = Endpoint {offer: other, provider: "fixture/first", model: "fixture/assistant"};
+        let binding = Binding {
+            id: attempt(1, 1), generation: 11, expires: 30, usable: true, purpose: Purpose.inference(target),
+        };
+        emit Usage {binding: binding, provider: target.provider, charge: charge(binding.id, Route.primary, 1)};
+        update {};
+    }
+
+    operation staleModel() {
+        emit Prepared {binding: primary(10), at: 3};
+        update {};
+    }
+
+    operation staleTool() {
+        emit Checked {binding: toolAccess(issueGrant(7), 22), at: 5};
         update {};
     }
 
     operation differentProvider() {
-        emit Usage {generation: 11, provider: "fixture/second", charge: charge(attempt(1, 1), Route.primary, 5)};
+        emit Usage {binding: primary(11), provider: "fixture/second", charge: charge(attempt(1, 1), Route.primary, 5)};
         update {};
     }
 
     operation partial() {
         emit Reply {
-            binding: modelAccess(1, 11), at: 4,
+            binding: primary(11), at: 4,
             reply: Completion {id: attempt(1, 1), complete: false, projection: Projection.accepted, calls: [], answer: null},
         };
         update {};
@@ -179,7 +217,7 @@ extend system NativeLoop {
 
     operation multiple() {
         emit Reply {
-            binding: modelAccess(1, 11), at: 4,
+            binding: primary(11), at: 4,
             reply: Completion {
                 id: attempt(1, 1), complete: true, projection: Projection.accepted,
                 calls: [FunctionCall {id: "c1", read: Read.issue(42)}, FunctionCall {id: "c2", read: Read.issue(42)}],
@@ -190,7 +228,9 @@ extend system NativeLoop {
     }
 
     operation finalCall() {
-        emit Reply {binding: modelAccess(2, 11), at: 9, reply: proposal(attempt(2, 2), "c2", Read.issue(42))};
+        let reservation: Reservation? = parts.session.reservation;
+        require reservation != null && reservation.id.turn == 2 else closed;
+        emit Reply {binding: modelFor(reservation.id, reservation.route, 11), at: 9, reply: proposal(reservation.id, "c2", Read.issue(42))};
         update {};
     }
 
@@ -205,12 +245,16 @@ extend system NativeLoop {
     }
 
     operation allowModel(turn: agents::Turn) {
-        emit Prepared {binding: modelAccess(turn, 11), at: if turn == 1 { 2 } else { 7 }};
+        let reservation: Reservation? = parts.session.reservation;
+        require reservation != null && reservation.id.turn == turn else closed;
+        emit Prepared {binding: modelFor(reservation.id, reservation.route, 11), at: if turn == 1 { 2 } else { 7 }};
         update {};
     }
 
     operation send(turn: agents::Turn) {
-        emit Sent {id: attempt(turn, turn), revision: 7, at: if turn == 1 { 3 } else { 8 }};
+        let reservation: Reservation? = parts.session.reservation;
+        require reservation != null && reservation.id.turn == turn else closed;
+        emit Sent {id: reservation.id, revision: 7, at: if turn == 1 { 3 } else { 8 }};
         update {};
     }
 
@@ -220,16 +264,18 @@ extend system NativeLoop {
     }
 
     operation bill(turn: agents::Turn, units: Units) {
-        let first = turn == 1;
+        let reservation: Reservation? = parts.session.reservation;
+        require reservation != null && reservation.id.turn == turn else closed;
         emit Usage {
-            generation: 11, provider: if first { "fixture/first" } else { "fixture/second" },
-            charge: charge(attempt(turn, turn), if first { Route.primary } else { Route.secondary }, units),
+            binding: modelFor(reservation.id, reservation.route, 11),
+            provider: providerName(reservation.route),
+            charge: charge(reservation.id, reservation.route, units),
         };
         update {};
     }
 
     operation call(issue: agents::IssueNumber) {
-        emit Reply {binding: modelAccess(1, 11), at: 4, reply: proposal(attempt(1, 1), "c1", Read.issue(issue))};
+        emit Reply {binding: primary(11), at: 4, reply: proposal(attempt(1, 1), "c1", Read.issue(issue))};
         update {};
     }
 
@@ -262,7 +308,9 @@ extend system NativeLoop {
     }
 
     operation finish() {
-        emit Reply {binding: modelAccess(2, 11), at: 9, reply: answer(attempt(2, 2), "Issue 42 is open.")};
+        let reservation: Reservation? = parts.session.reservation;
+        require reservation != null && reservation.id.turn == 2 else closed;
+        emit Reply {binding: modelFor(reservation.id, reservation.route, 11), at: 9, reply: answer(reservation.id, "Issue 42 is open.")};
         update {};
     }
 
