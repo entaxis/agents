@@ -7,8 +7,16 @@ use runtime;
 
 /// Only the recording's prompt starts a task. Follow-ups inspect its public status.
 /// Unrecognised input never leaves the terminal or enters its history.
-enum Topic { run, resume, changed, step, status, change, reason, checks, usage, diff, proof, cancel, quit, help, unknown }
+enum Topic { run, resume, changed, step, status, change, reason, simulate(Int), checks, usage, diff, proof, cancel, quit, help, unknown }
 enum Panel { conversation, patch, receipts }
+
+/// Recognise only the canonical status code in each supported question.
+/// The bounded domain keeps other input out of conversation history.
+fn tryStatus(line: String) -> Topic {
+    let code = find(range(100, 600), |c| line == "/try " + str(c)
+        || line == "what about " + str(c) + "?" || line == "what about " + str(c));
+    if code == null { Topic.unknown } else { Topic.simulate(code) }
+}
 
 fn topic(text: String) -> Topic {
     let line = lower(trim(text));
@@ -18,6 +26,7 @@ fn topic(text: String) -> Topic {
     else if line == "/status" || line == "status" || line == "status?" { Topic.status }
     else if line == "what changed?" || line == "what changed" || line == "/changes" { Topic.change }
     else if line == "why 404?" || line == "why 404" || line == "why did the 404 check fail?" { Topic.reason }
+    else if startswith(line, "/try ") || startswith(line, "what about ") { tryStatus(line) }
     else if line == "what did you check?" || line == "/checks" || line == "show checks" { Topic.checks }
     else if line == "/usage" || line == "what did it cost?" { Topic.usage }
     else if line == "/diff" || line == "show diff" { Topic.diff }
@@ -57,8 +66,25 @@ fn introduction(snapshot: runtime::Status?) -> List<Row> {
             else if snapshot.pending != null && snapshot.mode == runtime::Mode.paused {
                 row("Type /run to resume, or /step for one action.", Tone.quiet)
             } else { row("No files changed.", Tone.quiet) },
-            row("Try   What changed?   Why 404?   /checks   /diff", Tone.quiet),
+            row("Try   What changed?   Why 404?   What about 429?   /diff", Tone.quiet),
         ]
+    }
+}
+
+fn retryBehavior(rule: agents::RetryRule, code: Int) -> String {
+    if agents::retryDecision(rule, 0, code) == agents::RetryDecision.stop { "stops" }
+    else if agents::retryDecision(rule, 1, code) == agents::RetryDecision.stop { "retries once" }
+    else { "retries again" }
+}
+
+/// Run the same pure rules as the checker. A preview never creates a receipt.
+fn simulateRetry(code: Int, snapshot: runtime::Status) -> String {
+    if snapshot.change == null || len(snapshot.checks) == 0 { "Wait for a proposed patch, then ask again." }
+    else {
+        let before = retryBehavior(snapshot.checks[0].invocation.target.rule, code);
+        let after = retryBehavior(snapshot.setup.candidate, code);
+        str(code) + " preview. " + if before == after { "Each rule " + before + "." }
+        else { "Base " + before + ". Patch " + after + "." }
     }
 }
 
@@ -66,7 +92,7 @@ fn reply(question: Topic, snapshot: runtime::Status?) -> String {
     if question == Topic.changed { "Run changed. Check the revision and send the command again." }
     else if question == Topic.unknown { "This demo only knows the retry task. Type /help." }
     else if question == Topic.help {
-        "/run  /step  /status  /cancel  /quit  /checks  /diff  /proof  /usage  What changed?  Why 404?"
+        "/run  /step  /status  /cancel  /quit  /checks  /try 429  /diff  /proof  /usage  What changed?  Why 404?"
     } else if snapshot == null { "No run yet. Type /run to begin." }
     else if question == Topic.usage {
         str(snapshot.metrics.modelTurns) + " model turns and " + str(snapshot.metrics.toolReplies)
@@ -83,7 +109,10 @@ fn reply(question: Topic, snapshot: runtime::Status?) -> String {
         if len(snapshot.checks) < 2 { "Waiting for both check receipts. Use /proof for the current receipts." }
         else if snapshot.verified { "The patch retries the first 503 and stops on both the second 503 and the first 404. All three passed." }
         else { "The patch failed verification. Use /diff to see the results." }
-    } else { banner(snapshot).text }
+    } else { match question {
+        Topic.simulate(code) => simulateRetry(code, snapshot),
+        _ => banner(snapshot).text,
+    } }
 }
 
 fn conversation(previous: List<Row>, text: String, question: Topic, snapshot: runtime::Status?) -> List<Row> {

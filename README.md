@@ -15,8 +15,10 @@ build/bin/coding-agent
 ```
 
 On Linux, press Tab then Enter. Ask `What changed?` or `Why 404?`.
-Use `/proof` to inspect check receipts. Reopen the command to recover the
-same run. The demo supports one prompt and local follow-up questions.
+Try `What about 429?` to compare both retry rules on a different code.
+That simulation leaves the three check receipts unchanged. See them with
+`/proof`. Reopen the command to recover the same run. The demo supports
+one prompt and local follow-up questions.
 
 For background work, [start the host](runtime/README.md#start-and-reattach)
 and attach the

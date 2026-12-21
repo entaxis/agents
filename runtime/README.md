@@ -21,6 +21,9 @@ answer from the saved run. Try the follow-ups below.
 
 - `What changed?` explains the in-memory patch. `/diff` shows both versions.
 - `Why 404?` reads the failure in the original rule.
+- `What about 429?` or `/try 429` simulates that status with the
+  original and proposed rules. Use a code from 100 to 599. The
+  comparison runs locally and adds no check receipt or model turn.
 - `/checks` summarizes the three results. `/proof` opens their receipts.
 - `/usage` counts model turns and tool replies. `/help` lists the commands.
 - `/step` starts paused or advances one action. `/run` starts or resumes.
@@ -83,8 +86,11 @@ or changing a run. The same run name works with `agents inspect`.
 The [view](../tui/coding-agent/view.spec), [editor](../tui/coding-agent/editor.spec)
 and [conversation](../tui/coding-agent/chat.spec) generate the state and
 decisions. The [Linux client](../tui/coding-agent/main.rs) binds that
-model to local terminal events. The [terminal tests](tests/cli/terminal.rs)
-open a controlling terminal, resize it and run both clients across a
+model to local terminal events. Keep the terminal binding in Agents until
+Entaxis Host can supply keyboard input, redraw, resize and detach. Moving
+the binding leaves the conversation, editing and review state in Spec.
+
+The [terminal tests](tests/cli/terminal.rs) open a controlling terminal, resize it and run both clients across a
 writer restart. The client cannot start an external program or apply a
 patch. It does not expose a terminal stream to the agent.
 

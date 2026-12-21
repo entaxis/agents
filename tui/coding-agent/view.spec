@@ -228,6 +228,33 @@ system Terminal {
         };
     }
 
+    scenario statusQuestions {
+        step press(Key.chat);
+        step insert("What about 429?");
+        step press(Key.enter);
+        step expect {
+            topic("What about 429?") == Topic.simulate(429);
+            topic("/try 100") == Topic.simulate(100);
+            topic("/try 599") == Topic.simulate(599);
+            topic("/try 099") == Topic.unknown;
+            topic("/try 600") == Topic.unknown;
+            topic("/try 42") == Topic.unknown;
+            topic("/try 500 private") == Topic.unknown;
+            retryBehavior(agents::RetryRule.httpError, 429) == "retries once";
+            retryBehavior(agents::RetryRule.first503, 429) == "stops";
+            retryBehavior(agents::RetryRule.first503, 503) == "retries once";
+            retryBehavior(agents::RetryRule.every503, 503) == "retries again";
+            state.intent == Intent.idle;
+            state.replies[1].text == "Agent   No run yet. Type /run to begin.";
+        };
+        step insert("/try 503 extra");
+        step press(Key.enter);
+        expect {
+            state.intent == Intent.idle;
+            state.replies[2].text == "You   Unrecognized message";
+        }
+    }
+
     scenario recordedConversation {
         step insert("/run") refused(inactive);
         step press(Key.chat);

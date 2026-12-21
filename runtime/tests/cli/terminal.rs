@@ -384,6 +384,12 @@ fn standalone_conversation_uses_real_receipts_and_reopens() {
     assert!(completed.contains("Retry the first 503"), "{completed:?}");
     chat.send(b"Why 405\x7f4?\r");
     chat.read_through("original rule retried 404");
+    chat.send(b"What about 429?\r");
+    chat.read_through("429 preview. Base retries once. Patch stops.");
+    chat.send(b"/try 503\r");
+    chat.read_through("503 preview. Each rule retries once.");
+    chat.send(b"/try 200\r");
+    chat.read_through("200 preview. Each rule stops.");
     chat.send(b"/usage\r");
     chat.read_through("4 model turns and 3 tool replies");
     chat.send(b"/diff\r");
