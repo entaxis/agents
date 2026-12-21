@@ -30,7 +30,20 @@ tasks:
       - '{{.SPEC | shellQuote}} fmt --check spec evals examples design/preview runtime/model runtime/control runtime/authority tui/coding-agent sdk cases'
 
   test:
-    desc: Check scenarios, temporal properties, invariants and both native targets
+    desc: Check contract paths, scenarios, native traces and Linux clients
+    cmds:
+      - task: test:sessions
+      - task: test:private
+      - task: test:inbound
+      - task: test:peers
+      - task: test:teams
+      - task: test:support
+      - task: test:deployment
+      - task: derive
+      - task: runtime:test
+
+  test:sessions:
+    desc: Check models, recovery and the recorded session, tool and gateway traces
     deps: [spec:tool]
     cmds:
       - '{{.SPEC | shellQuote}} test'
@@ -68,21 +81,56 @@ tasks:
       - task: test:restore
       - task: native
       - task: egress
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case checks --case retry --case native --case egress --executor go --executor rust --opt both'
+
+  test:private:
+    desc: Replay separate private model and tool registrations
+    deps: [spec:tool]
+    cmds:
       - task: access
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case access-first --case access-second --executor go --executor rust --opt both'
+
+  test:inbound:
+    desc: Verify the inbox, worker and lease transitions
+    deps: [spec:tool]
+    cmds:
       - task: inbox
       - task: respond
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case mentions --case respond-intake --case respond-handoff --executor go --executor rust --opt both'
+
+  test:peers:
+    desc: Check generated MCP and A2A peers and harness sessions
+    deps: [spec:tool]
+    cmds:
       - task: mcp
       - task: a2a
       - task: harness
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case mcp --case a2a --case harness --executor go --executor rust --opt both'
+
+  test:teams:
+    desc: Check communication, scores and controlled tuning
+    deps: [spec:tool]
+    cmds:
       - task: messages
       - task: benchmark
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case messages --case benchmark --executor go --executor rust --opt both'
+
+  test:support:
+    desc: Check support reads, approvals and recovery
+    deps: [spec:tool]
+    cmds:
       - task: support
+      - task: durability
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case support --case durability --executor go --executor rust --opt both'
+
+  test:deployment:
+    desc: Check placements, schedules and restart
+    deps: [spec:tool]
+    cmds:
       - task: fleet
       - task: timer
       - task: residency
-      - task: durability
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case checks --case retry --case native --case egress --case access-first --case access-second --case mentions --case respond-intake --case respond-handoff --case mcp --case a2a --case harness --case messages --case benchmark --case support --case fleet --case timer --case residency --case durability --executor go --executor rust --opt both'
-      - task: runtime:test
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case fleet --case timer --case residency --executor go --executor rust --opt both'
 
   native:
     desc: Replay a routed session and show held usage, refusals and final measurements

@@ -131,6 +131,15 @@ measurement metadata](design/evaluation.md#measurement-metadata) for
 the distinction. The [refusal fixture](examples/refusals.json)
 checks fractional and text order numbers and a reply from the wrong enum.
 
+To run the same checks in smaller builds, invoke the following tasks
+separately. Each generates its inputs before checking both languages.
+Use `task test:sessions` for the session, types and gateway,
+`task test:private` for the private owner, `task test:inbound` for
+claims, `task test:peers` for protocols, `task test:teams` for
+team evaluations, `task test:support` for approvals and
+`task test:deployment` for schedules. The remaining two tasks are
+`task derive` and `task runtime:test`. The last one exercises Linux clients.
+
 ## Derive conformance cases
 
 Run `task derive` to exercise the [configured session](examples/lookup.spec)
