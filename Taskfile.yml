@@ -1,7 +1,7 @@
 version: '3'
 
 vars:
-  SPEC_REV: '0e7063a3b3729ce7b0e38ba80d1119dbf9b7d6c5'
+  SPEC_REV: 'a8434c8718dc76b53e0e164e65d573495ac416df'
   SPEC_ROOT: '{{.TASKFILE_DIR}}/target/spec-tool/{{.SPEC_REV}}'
   SPEC: '{{.SPEC_ROOT}}/bin/spec'
 
@@ -23,7 +23,7 @@ tasks:
     cmds:
       - '{{.SPEC | shellQuote}} check'
       - '{{.SPEC | shellQuote}} check --phase build --profile demo .spec'
-      - '{{.SPEC | shellQuote}} fmt --check spec examples'
+      - '{{.SPEC | shellQuote}} fmt --check spec examples design/preview'
 
   test:
     desc: Check scenarios, temporal properties, invariants and both native targets
@@ -49,6 +49,40 @@ tasks:
     cmds:
       - '{{.SPEC | shellQuote}} build --profile demo --scenario examples/lookup.json'
       - build/demo/go/agents
+
+  design:
+    desc: Replay the proposed coding terminal with recorded inputs
+    cmds:
+      - task: design:show
+        vars:
+          MEMBER: 'CodingDesk/{{.SCENE | default "retry"}}'
+          TRACE: coding
+
+  design:openrouter:
+    desc: Replay a native loop with simulated OpenRouter and connector responses
+    cmds:
+      - task: design:show
+        vars:
+          MEMBER: NativeLoop/openrouter
+          TRACE: native
+
+  design:show:
+    internal: true
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/design
+      - '{{.SPEC | shellQuote}} sim --member preview::{{.MEMBER | shellQuote}} spec design/preview > build/design/{{.TRACE | shellQuote}}.jsonl'
+      - jq -er 'select(.outcome == "answered") | .answer.returns | fromjson' build/design/{{.TRACE | shellQuote}}.jsonl
+
+  design:confine:
+    desc: Show the file operations accepted and refused by the simulator
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/design
+      - '{{.SPEC | shellQuote}} sim --member preview::PatchWorkspace/isolated design/preview/confinement.spec > build/design/confine.jsonl'
+      - jq -er '[.step, .event, (.refusal // .outcome)] | @tsv' build/design/confine.jsonl
 
   step:
     desc: Apply one EVENT file to an optional STATE file for the lookup example
