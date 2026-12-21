@@ -1,6 +1,7 @@
 use agents_runtime::{Command as Op, Host, Request};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -141,8 +142,11 @@ fn cli_reattaches_at_all_three_boundaries_and_cancels() {
 
 #[test]
 fn strict_wire_never_accepts_host_observations() {
-    let dir = root("wire");
+    let dir = root("wire").join("deep".repeat(34));
+    assert!(dir.as_os_str().len() > 108);
     let _host = Server::open(&dir);
+    let handle = std::fs::File::open(&dir).unwrap();
+    let socket = format!("/proc/self/fd/{}/run.sock", handle.as_raw_fd());
     for cmd in [
         r#"{"run":"r","command":{"op":"advance"}}"#,
         r#"{"run":"r","command":{"op":"reportChecks","result":"pass"}}"#,
@@ -152,7 +156,7 @@ fn strict_wire_never_accepts_host_observations() {
         r#"{"run":"r","command":"inspect"}"#,
         r#"{"run":"r","command":{"op":"inspect","op":"start"}}"#,
     ] {
-        let mut socket = UnixStream::connect(dir.join("run.sock")).unwrap();
+        let mut socket = UnixStream::connect(&socket).unwrap();
         socket.write_all(cmd.as_bytes()).unwrap();
         socket.shutdown(Shutdown::Write).unwrap();
         let mut reply = String::new();

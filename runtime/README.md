@@ -2,7 +2,7 @@
 
 [Build the SDK](../README.md#try-it) · [Run model](model/run.spec) · [Host tests](tests/cli.rs)
 
-Use Linux with a short, owner-only directory outside the checkout.
+Use Linux with `/proc` mounted and an owner-only directory outside the checkout.
 The host creates missing directories with mode `0700`. It refuses
 symlinks, a different owner, a second writer or an incompatible record.
 It listens on a Unix socket and checks the peer's effective user ID.

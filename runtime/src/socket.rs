@@ -1,11 +1,11 @@
 //! A local request is one bounded JSON document followed by write EOF.
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -54,13 +54,29 @@ fn local(stream: &UnixStream) -> Result<()> {
     Ok(())
 }
 
+// Linux limits sockaddr_un.sun_path even for valid, private store directories.
+// Keep the directory open until bind/connect completes and use the same socket inode.
+fn endpoint(root: &Path) -> Result<(File, PathBuf)> {
+    let dir = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(root)?;
+    let meta = dir.metadata()?;
+    if meta.uid() != current_uid() || meta.mode() & 0o7777 != 0o700 {
+        return Err(Error::Invalid);
+    }
+    let short = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(ENDPOINT);
+    Ok((dir, short))
+}
+
 pub fn send(root: &Path, request: &Request) -> Result<String> {
     let root = private_directory(root, false)?;
     let bytes = serde_json::to_vec(request).map_err(|_| Error::Invalid)?;
     if bytes.len() as u64 > MAX_REQUEST {
         return Err(Error::Invalid);
     }
-    let mut stream = UnixStream::connect(root.join(ENDPOINT))?;
+    let (_directory, socket) = endpoint(&root)?;
+    let mut stream = UnixStream::connect(socket)?;
     local(&stream)?;
     stream.write_all(&bytes)?;
     stream.shutdown(Shutdown::Write)?;
@@ -107,7 +123,7 @@ fn handle(host: &mut Host, mut stream: UnixStream) -> Result<()> {
 pub fn serve(root: &Path) -> Result<()> {
     let root = private_directory(root, true)?;
     let mut host = Host::open(&root.join("data"))?;
-    let socket = root.join(ENDPOINT);
+    let (_directory, socket) = endpoint(&root)?;
     if let Ok(meta) = fs::symlink_metadata(&socket) {
         // Only the writer holding the store lock can retire its stale socket.
         if !meta.file_type().is_socket() || meta.uid() != current_uid() {
