@@ -12,11 +12,7 @@ fn offered(grants: List<Grant>) -> agents::ToolGrants {
 /// Host-side controller. A provider receives one outbound event. Only its trusted decoder reports results.
 system NativeSession {
     params {
-        needs: Requirements = Requirements {
-            actor: Actor {tenant: 0, role: Role.support}, revision: 0, alias: "offline",
-            region: Region.eu, classification: Classification.restricted,
-            context: 0, maxOutput: 0, structured: false, routes: [], budget: 0, expires: 0,
-        };
+        needs: Requirements = disabled();
         instructions: agents::Instructions = "";
         maxTurns: agents::Turn = 1;
         grants: List<Grant> = [];
@@ -99,13 +95,17 @@ system NativeSession {
         Stopped: [agent.cancel];
     }
 
+    /// Internal controller events go only to trusted host ports. The outbound
+    /// model and tool projections are assembled after the binding check.
     event ModelSent {
+        needs: Requirements;
+        at: Instant;
         reservation: Reservation;
         request: agents::ModelRequest;
         messages: List<ToolMessage>;
     }
 
-    event ReadSent { id: AttemptId; call: FunctionCall; }
+    event ReadSent { id: AttemptId; call: FunctionCall; grant: Grant; at: Instant; }
 
     operation start(run: agents::RunId, prompt: agents::Prompt, at: Instant) {
         require phase == agents::Phase.idle else already-started;
@@ -150,7 +150,7 @@ system NativeSession {
         require !offering || all(params.grants, |g| validGrant(g, params.needs, at)) else expired;
         let request = match parts.agent.let.nextRequest { agents::Dispatch.model(input) => input, _ => null };
         require request != null else not-waiting;
-        emit ModelSent {reservation: state.reservation, request: request, messages: state.messages};
+        emit ModelSent {needs: params.needs, at: at, reservation: state.reservation, request: request, messages: state.messages};
         update { clock: at, stage: ModelStage.sent };
     }
 
@@ -205,7 +205,7 @@ system NativeSession {
         require state.pending != null, state.pending.stage == ToolStage.prepared else not-prepared;
         require state.pending.id == id, state.pending.call.id == call else wrong-call;
         require at >= state.clock, validGrant(current, params.needs, at), current == state.pending.grant else revoked;
-        emit ReadSent {id: id, call: state.pending.call};
+        emit ReadSent {id: id, call: state.pending.call, grant: current, at: at};
         update {
             pending: ToolIntent {id: id, call: state.pending.call, grant: current, stage: ToolStage.sent},
             clock: at,

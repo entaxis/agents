@@ -146,6 +146,11 @@ units. This checks how a runtime handles gateway observations.
 
 ## OpenRouter in the native loop
 
+[`task egress`](../sdk/bindings.md) now connects the controller,
+gateway and broker through generated ports. The provider peers inspect
+the public requests using recorded data. The live connector, network
+exchange and credential boundary remain upstream.
+
 `task design:openrouter` runs a [two-turn scenario](preview/native.spec)
 using normalized observations. The network binding below is proposed.
 No key or HTTP client is involved in the replay.

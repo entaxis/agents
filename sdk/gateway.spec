@@ -38,6 +38,14 @@ struct Requirements {
     expires: Instant;
 }
 
+fn disabled() -> Requirements {
+    Requirements {
+        actor: Actor {tenant: 0, role: Role.support}, revision: 0, alias: "offline",
+        region: Region.eu, classification: Classification.restricted,
+        context: 0, maxOutput: 0, structured: false, routes: [], budget: 0, expires: 0,
+    }
+}
+
 /// A gateway admission for this scope. Route identifiers are local to the alias and policy revision.
 struct Offer {
     actor: Actor;

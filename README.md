@@ -23,6 +23,10 @@ two attempts and finish on one accepted tool result. It uses synthetic
 charges and typed public inputs. A trusted provider is required for live
 model or connector calls.
 
+`task egress` runs the [OpenRouter and tool bindings](sdk/bindings.md)
+against recorded peers. It checks which fields leave the host and what
+remains payable if a client cancels.
+
 **[Receive one support task](runtime/inbox.md)**
 
 `task inbox` replays a mention on two connections, recovers a lost

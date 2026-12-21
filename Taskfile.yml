@@ -62,6 +62,7 @@ tasks:
         and .[13].answer.toolReplies == "2"' build/cases/retry/expected.v2.jsonl
       - task: test:restore
       - task: native
+      - task: egress
       - task: inbox
       - task: mcp
       - task: a2a
@@ -69,7 +70,7 @@ tasks:
       - task: messages
       - task: benchmark
       - task: support
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case mentions --case mcp --case a2a --case harness --case messages --case benchmark --case support --executor go --executor rust --opt both'
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case egress --case mentions --case mcp --case a2a --case harness --case messages --case benchmark --case support --executor go --executor rust --opt both'
       - task: runtime:test
 
   native:
@@ -96,6 +97,35 @@ tasks:
         and .[-1].answer == {"phase":"agents::Phase.completed", "modelTurns":"2", "toolReplies":"1", "waitingTools":"0"})
         | {held: $usage[0].reserved, refused: $refused, spent: $usage[1].spent, result: .[-1].answer}'
         build/cases/native/expected.v2.jsonl
+
+  egress:
+    desc: Exercise the OpenRouter and tool projections with independent recorded peers
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/cases/egress
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec cases/support.spec cases/authorizations.spec cases/connections.spec > build/cases/egress/model.v2.json'
+      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/egress/model.v2.json > /dev/null
+      - cp cases/egress.json build/cases/egress/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/egress.json spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec cases/support.spec cases/authorizations.spec cases/connections.spec > build/cases/egress/expected.v2.jsonl'
+      - >-
+        jq -se '[.[]|select(.event=="usage")|.answer] as $usage
+        | [.[]|select(.event=="measurements")|.answer] as $result
+        | [.[]|select(.event=="transmitted")|.answer] as $sent
+        | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[
+            [3,"denied"],[4,"unavailable"],[9,"mismatch"],[10,"invalid-charge"],[12,"closed"],
+            [13,"malformed"],[14,"malformed"],[15,"tool-denied"],[17,"denied"],[18,"unavailable"],
+            [22,"revoked"],[23,"unsafe"],[25,"closed"],[30,"tool-denied"],[41,"closed"]])
+        | select([$usage[]|[.reserved,.spent,.uncertain]]==[["6","0","true"],["0","8","false"],["6","0","true"],["0","5","false"]])
+        | select([$result[]|[.phase,.modelTurns,.toolReplies]]==[["agents::Phase.completed","2","1"],["agents::Phase.cancelled","1","0"]])
+        | select([.[]|select(.event=="stop")|.instance]==["stopped.support.router","stopped.support.broker"])
+        | select([.[]|.emitted[]?|select(.event=="IssueLookup" or .event=="OrderLookup")|.data]==[{"issue":"42"}])
+        | select([$sent[]|[.requests,.issues,.orders,.matched,.finalOnly]]==[["2","1","0","true","true"],["1","0","0","false","false"]])
+        | {public: $sent[0], spent: $usage[1].spent, afterCancel: $usage[3].spent, sessions: $result}' build/cases/egress/expected.v2.jsonl
+      - task: replay
+        vars:
+          NAME: egress
+          SOURCES: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec cases/support.spec cases/authorizations.spec cases/connections.spec'
 
   inbox:
     desc: Replay a redelivery and a read-only support task without a live connection

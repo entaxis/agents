@@ -2,7 +2,7 @@
 
 [Peer and harness contracts](peers.md) · [Teams and evaluations](teams.md) · [Support tools](support.md) · [Durable inbox](../runtime/inbox.md)
 
-[Admission](gateway.spec) · [Grants](grants.spec) · [Controller](native.spec) · [Cases](../cases/support.spec)
+[Provider contracts](bindings.md) · [Admission](gateway.spec) · [Grants](grants.spec) · [Controller](native.spec) · [Cases](../cases/support.spec)
 
 Use `native::NativeSession` for one agent under a host policy. It composes
 the same [AgentSession](../spec/session.spec) used by the local CLI. The
@@ -52,7 +52,9 @@ different enums. Neither accepts a URL or a credential reference.
    route in the configured order. An estimate cannot satisfy a hard cap.
 2. Persist the reservation. `releaseUnsent` can release it before send.
    Use `sendModel` once with the current policy revision. Deliver its
-   `ModelSent` event only after the new state is durable. A transport
+   `ModelSent` event to the private gateway only after the new state is
+   durable. It carries policy and correlation data. Send only the
+   [`Chat` projection](bindings.md) to the model API. The provider
    must enforce the admitted route, output limit and ceiling.
 3. Settle the attempt once, even when the completion is unusable.
    `missingCharge` blocks fallback. Cancellation keeps a sent request
@@ -64,8 +66,8 @@ different enums. Neither accepts a URL or a credential reference.
    Reject partial frames, mixed output, unknown fields, wrong types,
    multiple calls and reused IDs before dispatch. Cancel on unusable output.
 5. Persist the prepared intent. Re-read the scoped grant before `sendRead`
-   and again before `observe`. Route `ReadSent` through a separate connector
-   identity. A receipt must match the attempt, call, resource, grant and
+   and again before `observe`. Deliver `ReadSent` only to the private
+   broker. Use a separate connector identity for its projected request. A receipt must match the attempt, call, resource, grant and
    result type. On loss use `missingRead`. Supply a matching observation
    after readback. The operation cannot send twice.
 6. Send only the public request and correlated messages to the next model
