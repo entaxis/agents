@@ -59,6 +59,8 @@ extend system Periodic {
         let jobs: List<Assignment> = parts.fleet.jobs;
         let resident: List<Assignment> = filter(jobs, |job| !background(job.cause));
         let timed: List<Assignment> = filter(jobs, |job| background(job.cause));
+        let grant: Delivery? = if len(resident) == 1 { settleable(resident[0], parts.source.let.snapshot, 2) } else { null };
+        require len(resident) == 0 || grant != null else stale;
         emit Install {release: release} when start;
         emit Ready {owner: 1, proof: placed(release)} when start;
         emit Subscribed {subscription: inbound::support()} when start;
@@ -67,8 +69,9 @@ extend system Periodic {
         emit Notified {owner: parts.fleet.owner, snapshot: parts.source.let.snapshot, event: "E42", at: parts.source.clock} when !start;
         emit Reported {owner: parts.fleet.owner, result: done(resident[0]), origin: Origin.worker} when len(resident) > 0;
         emit Settled {
-            event: "E42", worker: "support", generation: 1, revision: 7, at: 2, status: done(resident[0]).status,
-        } when len(resident) > 0;
+            event: grant.claim.event, worker: grant.claim.worker, generation: grant.claim.generation,
+            revision: grant.source.revision, at: 2, status: done(resident[0]).status,
+        } when grant != null;
         emit Reported {owner: parts.fleet.owner, result: done(timed[0]), origin: Origin.worker} when len(timed) > 0;
         emit Sample {at: at, status: parts.fleet.let.metrics};
         update {};

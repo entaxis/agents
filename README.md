@@ -210,7 +210,9 @@ refused duplicate, final answer and measurements.
 
 ### Embed the SDK
 
-`build` uses only `spec/`. The demo's tool grant stays in the example.
+`task build` compiles [the session](spec/session.spec) and the [SDK](sdk/README.md)
+from `spec/` and `sdk/`. The consumer examples, host bindings and demo
+grants stay outside the generated library.
 Use `build/sdk/go` as a local module named `spec.local/agents` or
 `build/sdk/rust` as a Cargo path dependency named `agents`.
 
