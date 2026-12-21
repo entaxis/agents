@@ -1,0 +1,242 @@
+//! The journal holds concrete input commands. The generated checkpoint is compared in
+//! full on restore, never deserialized into a partially initialized session.
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, VecDeque};
+use std::path::Path;
+use std::sync::LazyLock;
+
+use crate::engine::Engine;
+use crate::storage::{Record, Store};
+use crate::{Command, Error, Request, Result};
+
+static MODEL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "{:x}",
+        Sha256::digest(include_bytes!("../../build/local-model.v2.json"))
+    )
+});
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Journal {
+    format: u16,
+    model: String,
+    owner: u32,
+    run: String,
+    inputs: Vec<Input>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+enum Input {
+    Client(Command),
+    Advance,
+}
+
+struct Run {
+    engine: Engine,
+    log: Journal,
+}
+
+impl Run {
+    fn new(run: &str, owner: u32) -> Result<Self> {
+        Ok(Self {
+            log: Journal {
+                format: 1,
+                model: MODEL.clone(),
+                owner,
+                run: run.into(),
+                inputs: Vec::new(),
+            },
+            engine: Engine::new()?,
+        })
+    }
+
+    fn encode(&self) -> Result<String> {
+        let header = serde_json::to_string(&self.log).map_err(|_| Error::Model)?;
+        let body = format!("{header}\n{}", self.engine.checkpoint()?);
+        Ok(format!("{:x}\n{body}", Sha256::digest(body.as_bytes())))
+    }
+
+    fn recover(run: &str, owner: u32, record: &Record) -> Result<Self> {
+        let (digest, body) = record.text.split_once('\n').ok_or(Error::Incompatible)?;
+        if digest != format!("{:x}", Sha256::digest(body.as_bytes())) {
+            return Err(Error::Incompatible);
+        }
+        let (header, _) = body.split_once('\n').ok_or(Error::Incompatible)?;
+        let log: Journal = serde_json::from_str(header).map_err(|_| Error::Incompatible)?;
+        if log.format != 1
+            || log.model != *MODEL
+            || log.run != run
+            || log.owner != owner
+            || log.inputs.len() as i64 != record.version
+            || record.version < 1
+        {
+            return Err(Error::Incompatible);
+        }
+        let mut current = Self::new(run, owner)?;
+        for input in log.inputs {
+            current.apply(input).map_err(|_| Error::Incompatible)?;
+        }
+        if current.encode()? != record.text {
+            return Err(Error::Incompatible);
+        }
+        Ok(current)
+    }
+
+    fn apply(&mut self, input: Input) -> Result<()> {
+        match &input {
+            Input::Client(cmd) => {
+                if cmd.request_id().is_none() {
+                    return Err(Error::Invalid);
+                }
+                self.engine.command(&self.log.run, self.log.owner, cmd)?;
+            }
+            Input::Advance => self.engine.advance()?,
+        }
+        self.log.inputs.push(input);
+        Ok(())
+    }
+
+    fn transact(&mut self, store: &mut Store, input: Input) -> Result<String> {
+        if let Input::Client(cmd) = &input {
+            let Some(id) = cmd.request_id() else {
+                return self
+                    .engine
+                    .command(&self.log.run, self.log.owner, cmd)?
+                    .ok_or(Error::Model);
+            };
+            for (index, item) in self.log.inputs.iter().enumerate() {
+                if let Input::Client(prior) = item
+                    && prior.request_id() == Some(id)
+                {
+                    if prior != cmd {
+                        return Err(Error::Conflict);
+                    }
+                    return self.engine.receipt(index);
+                }
+            }
+        }
+        let old_version = self.log.inputs.len();
+        self.apply(input)?;
+        let receipt = self.engine.receipt(old_version)?;
+        store.save(&self.log.run, old_version as i64, &self.encode()?)?;
+        Ok(receipt)
+    }
+}
+
+/// One writer per store. The queue only schedules runs whose committed model says
+/// they can progress. Restart reconstructs it from each verified record.
+pub struct Host {
+    owner: u32,
+    store: Store,
+    runs: BTreeMap<String, Run>,
+    ready: VecDeque<String>,
+}
+
+impl Host {
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut store = Store::open(path)?;
+        // SAFETY: geteuid has no preconditions.
+        let owner = unsafe { libc::geteuid() };
+        let mut runs = BTreeMap::new();
+        let mut ready = VecDeque::new();
+        for id in store.ids()? {
+            let record = store.load(&id)?.ok_or(Error::Incompatible)?;
+            let run = Run::recover(&id, owner, &record)?;
+            if run.engine.runnable()? {
+                ready.push_back(id.clone());
+            }
+            runs.insert(id, run);
+        }
+        Ok(Self {
+            owner,
+            store,
+            runs,
+            ready,
+        })
+    }
+
+    pub fn request(&mut self, input: Request) -> Result<String> {
+        self.execute(input.run, Input::Client(input.command))
+    }
+
+    pub fn has_work(&self) -> bool {
+        !self.ready.is_empty()
+    }
+
+    pub fn drive(&mut self) -> Result<bool> {
+        let Some(id) = self.ready.pop_front() else {
+            return Ok(false);
+        };
+        self.execute(id, Input::Advance)?;
+        Ok(true)
+    }
+
+    fn execute(&mut self, id: String, input: Input) -> Result<String> {
+        let mut current = match self.runs.remove(&id) {
+            Some(run) => run,
+            None => match self.store.load(&id)? {
+                Some(record) => Run::recover(&id, self.owner, &record)?,
+                None if matches!(input, Input::Client(Command::Start { .. })) => {
+                    Run::new(&id, self.owner)?
+                }
+                None => return Err(Error::Missing),
+            },
+        };
+        let result = current.transact(&mut self.store, input);
+        // Never publish speculative state. After a storage error a fresh read is mandatory.
+        if !current.log.inputs.is_empty()
+            && (result.is_ok() || matches!(result, Err(Error::Conflict | Error::Refused(_))))
+        {
+            if current.engine.runnable()? {
+                if !self.ready.contains(&id) {
+                    self.ready.push_back(id.clone());
+                }
+            } else {
+                self.ready.retain(|candidate| candidate != &id);
+            }
+            self.runs.insert(id, current);
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_before_restoring() {
+        let mut current = Run::new("r", 7).unwrap();
+        current
+            .apply(Input::Client(Command::Start {
+                request: "begin".into(),
+                expected: 0,
+                prompt: "Retry a 503 once. Never retry a 404.".into(),
+                paused: false,
+            }))
+            .unwrap();
+        let mut record = Record {
+            text: current.encode().unwrap(),
+            version: 1,
+        };
+        assert!(Run::recover("r", 7, &record).is_ok());
+        assert!(Run::recover("r", 8, &record).is_err());
+        assert!(Run::recover("other", 7, &record).is_err());
+        record.version = 2;
+        assert!(Run::recover("r", 7, &record).is_err());
+        record.version = 1;
+        record.text.pop();
+        assert!(Run::recover("r", 7, &record).is_err());
+        let header = serde_json::to_string(&current.log).unwrap();
+        // Recompute the checksum to exercise the separate replay comparison.
+        let body = format!("{header}\n{{}}");
+        record.text = format!("{:x}\n{body}", Sha256::digest(body.as_bytes()));
+        assert!(Run::recover("r", 7, &record).is_err());
+        current.log.model = "other revision".into();
+        record.text = current.encode().unwrap();
+        assert!(Run::recover("r", 7, &record).is_err());
+    }
+}

@@ -1,0 +1,375 @@
+systems 2
+
+package runtime;
+
+use agents;
+
+type RequestId = String;
+type Revision = Int;
+type Principal = Int;
+
+enum Workspace { memory }
+enum Role { coder }
+enum Backend { recorded }
+enum Mode { paused, continuous, single }
+enum Stage { ready, dispatched, received }
+enum Action { baseline, checkBaseline, propose, stage, verify, checkPatch, finish }
+enum EventKind { started, resumed, cancelled, dispatched, received, applied }
+
+struct Setup {
+    revision: Revision;
+    role: Role;
+    workspace: Workspace;
+    backend: Backend;
+    profile: agents::AgentProfile;
+    prompt: agents::Prompt;
+    suite: agents::SuiteRevision;
+    candidate: agents::RetryRule;
+}
+
+fn codingSetup() -> Setup {
+    Setup {
+        revision: 1,
+        role: Role.coder,
+        workspace: Workspace.memory,
+        backend: Backend.recorded,
+        profile: agents::AgentProfile {
+            model: "recorded/retry-v1",
+            instructions: "Check the original rule. Propose a change. Check the same patch before reporting.",
+            tools: [agents::Tool.proposePatch, agents::Tool.retryMatrix],
+            maxTurns: 4,
+        },
+        prompt: "Retry a 503 once. Never retry a 404.",
+        suite: 1,
+        candidate: agents::RetryRule.first503,
+    }
+}
+
+struct Ticket {
+    run: agents::RunId;
+    turn: agents::Turn;
+    action: Action;
+    call: agents::CallId;
+    attempt: agents::Attempt;
+}
+
+struct Observation {
+    ticket: Ticket;
+    receipt: agents::CheckReceipt?;
+    change: agents::Patch?;
+    patch: agents::PatchRef?;
+    answer: agents::Answer?;
+}
+
+struct RunEvent {
+    cursor: Revision;
+    kind: EventKind;
+    request: RequestId?;
+    ticket: Ticket?;
+}
+
+struct Status {
+    run: agents::RunId;
+    revision: Revision;
+    setup: Setup;
+    mode: Mode;
+    stage: Stage;
+    pending: Ticket?;
+    metrics: agents::RunMetrics;
+    change: agents::Patch?;
+    checks: List<agents::CheckReceipt>;
+    verified: Bool;
+    answer: agents::Answer?;
+}
+
+struct Checkpoint {
+    owner: Principal;
+    status: Status;
+    events: List<RunEvent>;
+    observed: Observation?;
+    history: List<agents::Exchange>;
+    pending: agents::Call?;
+}
+
+fn validName(name: String) -> Bool {
+    matches_regex(name, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+}
+
+fn checking(action: Action) -> Bool {
+    action == Action.checkBaseline || action == Action.checkPatch
+}
+
+fn nextAction(phase: agents::Phase, turn: agents::Turn) -> Action? {
+    if phase == agents::Phase.waitingModel {
+        if turn == 1 { Action.baseline } else if turn == 2 { Action.propose } else if turn == 3 { Action.verify } else { Action.finish }
+    } else if phase == agents::Phase.waitingTool {
+        if turn == 1 { Action.checkBaseline } else if turn == 2 { Action.stage } else { Action.checkPatch }
+    } else { null }
+}
+
+fn ticketFor(run: agents::RunId, turn: agents::Turn, action: Action) -> Ticket {
+    Ticket {
+        run: run, turn: turn, action: action, attempt: 1,
+        call: if checking(action) { agents::retryCall(run, turn) } else { sha256(run + "\n" + str(turn) + "\n" + str(action)) },
+    }
+}
+
+fn checked(call: agents::Call) -> agents::CheckReceipt? {
+    match call {
+        agents::Call.retryMatrix(invocation) => agents::runChecks(invocation),
+        _ => null,
+    }
+}
+
+fn staged(call: agents::Call, setup: Setup) -> agents::PatchRef? {
+    if call == agents::Call.proposePatch(agents::retryPatch(setup.candidate)) { agents::PatchRef {id: "p7"} } else { null }
+}
+
+fn observe(ticket: Ticket, setup: Setup, pending: agents::Call?, passed: Bool) -> Observation {
+    Observation {
+        ticket: ticket,
+        receipt: if checking(ticket.action) && pending != null { checked(pending) } else { null },
+        change: if ticket.action == Action.propose { agents::retryPatch(setup.candidate) } else { null },
+        patch: if ticket.action == Action.stage && pending != null { staged(pending, setup) } else { null },
+        answer: if ticket.action == Action.finish {
+            if passed { "Retry the first 503. Stop on a repeated 503 or a 404. Ready for review." } else { "Checks failed." }
+        } else { null },
+    }
+}
+
+fn progress(stage: Stage) -> Stage {
+    match stage {
+        Stage.ready => Stage.dispatched,
+        Stage.dispatched => Stage.received,
+        Stage.received => Stage.ready,
+    }
+}
+
+fn eventKind(stage: Stage) -> EventKind {
+    match stage {
+        Stage.ready => EventKind.dispatched,
+        Stage.dispatched => EventKind.received,
+        Stage.received => EventKind.applied,
+    }
+}
+
+/// The owner supplies a versioned setup. All dispatch and observation data is inert.
+system RecordedRun {
+    params {
+        setup: Setup = codingSetup();
+    }
+
+    part agent: agents::AgentSession {
+        model: params.setup.profile.model,
+        instructions: params.setup.profile.instructions,
+        tools: params.setup.profile.tools,
+        maxTurns: params.setup.profile.maxTurns,
+    };
+
+    state {
+        owner: Principal? = null;
+        mode: Mode = Mode.paused;
+        stage: Stage = Stage.ready;
+        observed: Observation? = null;
+        events: List<RunEvent> = [];
+    }
+
+    let revision: Revision = len(state.events);
+    let agentPhase: agents::Phase = parts.agent.phase;
+    let turn: agents::Turn = len(parts.agent.history) + 1;
+    let action: Action? = nextAction(agentPhase, turn);
+    let active: Bool = action != null;
+    let runnable: Bool = active && state.mode != Mode.paused;
+    let ticket: Ticket? = if active { ticketFor(parts.agent.run, turn, action) } else { null };
+    let patch: agents::Patch? = if len(parts.agent.history) >= 2 { agents::retryPatch(params.setup.candidate) } else { null };
+    let verified: Bool = len(parts.agent.checks) == 2 && patch != null
+        && parts.agent.checks[0] == agents::runChecks(agents::retryInvocation(parts.agent.run, 1, agents::PatchRef {id: "base"}, agents::RetryRule.httpError))
+        && parts.agent.checks[1] == agents::runChecks(agents::retryInvocation(parts.agent.run, 3, agents::PatchRef {id: "p7"}, params.setup.candidate))
+        && agents::grade(parts.agent.checks[0].results) == agents::CheckResult.fail
+        && agents::grade(parts.agent.checks[1].results) == agents::CheckResult.pass
+        && parts.agent.history[1] == agents::Exchange {
+            call: agents::Call.proposePatch(patch), reply: agents::ToolReply.proposePatch(agents::PatchRef {id: "p7"}),
+        };
+    let applying: Bool = state.stage == Stage.received;
+    let status: Status? = if state.owner == null { null } else {
+        Status {
+            run: parts.agent.run,
+            revision: revision,
+            setup: params.setup,
+            mode: state.mode,
+            stage: state.stage,
+            pending: ticket,
+            metrics: parts.agent.let.metrics,
+            change: patch,
+            checks: parts.agent.checks,
+            verified: verified,
+            answer: parts.agent.answer,
+        }
+    };
+    let checkpoint: Checkpoint? = if state.owner == null { null } else {
+        Checkpoint {
+            owner: state.owner,
+            status: status,
+            events: state.events,
+            observed: state.observed,
+            history: parts.agent.history,
+            pending: parts.agent.pending,
+        }
+    };
+
+    invariant (state.owner == null) == (agentPhase == agents::Phase.idle);
+    invariant (state.observed != null) == applying;
+    invariant state.observed == null || state.observed.ticket == ticket;
+    invariant state.stage == Stage.ready || active;
+    invariant active || state.mode == Mode.paused;
+    invariant revision == 0 || state.events[revision - 1].cursor == revision;
+    invariant len(parts.agent.history) <= 3;
+
+    event Started { run: agents::RunId; prompt: agents::Prompt; }
+    event CheckRequested { run: agents::RunId; turn: agents::Turn; patch: agents::PatchRef; rule: agents::RetryRule; }
+    event ChecksReported { receipt: agents::CheckReceipt; }
+    event PatchRequested { run: agents::RunId; turn: agents::Turn; change: agents::Patch; }
+    event PatchReported { run: agents::RunId; turn: agents::Turn; patch: agents::PatchRef; }
+    event Finished { run: agents::RunId; turn: agents::Turn; text: agents::Answer; }
+    event Cancelled { run: agents::RunId; }
+
+    deliver {
+        Started: [agent.start];
+        CheckRequested: [agent.requestChecks];
+        ChecksReported: [agent.reportChecks];
+        PatchRequested: [agent.requestPatch];
+        PatchReported: [agent.reportPatch];
+        Finished: [agent.finish];
+        Cancelled: [agent.cancel];
+    }
+
+    operation start(owner: Principal, request: RequestId, expected: Revision, run: agents::RunId, prompt: agents::Prompt, paused: Bool) {
+        require state.owner == null else already-started;
+        require expected == 0 else stale;
+        require owner >= 0, validName(request), validName(run) else invalid-request;
+        require params.setup == codingSetup() else unsupported-setup;
+        require prompt == params.setup.prompt else unsupported-prompt;
+        emit Started {run: run, prompt: prompt};
+        update {
+            owner: owner,
+            mode: if paused { Mode.paused } else { Mode.continuous },
+            events: [RunEvent {cursor: 1, kind: EventKind.started, request: request, ticket: null}],
+        };
+    }
+
+    operation resume(owner: Principal, request: RequestId, expected: Revision, single: Bool) {
+        require state.owner == owner else denied;
+        require validName(request) else invalid-request;
+        require all(state.events, |entry| entry.request != request) else used-request;
+        require expected == revision else stale;
+        require active, state.mode == Mode.paused else not-paused;
+        update {
+            mode: if single { Mode.single } else { Mode.continuous },
+            events: append(state.events, RunEvent {cursor: revision + 1, kind: EventKind.resumed, request: request, ticket: ticket}),
+        };
+    }
+
+    operation cancel(owner: Principal, request: RequestId, expected: Revision) {
+        require state.owner == owner else denied;
+        require validName(request) else invalid-request;
+        require all(state.events, |entry| entry.request != request) else used-request;
+        require expected == revision else stale;
+        require active else inactive;
+        emit Cancelled {run: parts.agent.run};
+        update {
+            mode: Mode.paused,
+            stage: Stage.ready,
+            observed: null,
+            events: append(state.events, RunEvent {cursor: revision + 1, kind: EventKind.cancelled, request: request, ticket: ticket}),
+        };
+    }
+
+    // Only the writer can drive the private operation. Each step is a commit boundary.
+    operation advance() {
+        require runnable else stopped;
+        require !applying || state.observed.ticket == ticket else wrong-intent;
+        require !applying || !checking(action) || state.observed.receipt != null else missing-check;
+        require !applying || action != Action.stage || state.observed.patch != null else invalid-patch;
+
+        emit CheckRequested {run: ticket.run, turn: turn, patch: agents::PatchRef {id: "base"}, rule: agents::RetryRule.httpError}
+            when applying && action == Action.baseline;
+        emit CheckRequested {run: ticket.run, turn: turn, patch: agents::PatchRef {id: "p7"}, rule: params.setup.candidate}
+            when applying && action == Action.verify;
+        emit ChecksReported {receipt: state.observed.receipt} when applying && checking(action);
+        emit PatchRequested {run: ticket.run, turn: turn, change: state.observed.change} when applying && action == Action.propose;
+        emit PatchReported {run: ticket.run, turn: turn, patch: state.observed.patch} when applying && action == Action.stage;
+        emit Finished {run: ticket.run, turn: turn, text: state.observed.answer} when applying && action == Action.finish;
+
+        update {
+            mode: if state.mode == Mode.single || (applying && action == Action.finish) { Mode.paused } else { state.mode },
+            stage: progress(state.stage),
+            observed: if state.stage == Stage.dispatched { observe(ticket, params.setup, parts.agent.pending, verified) } else { null },
+            events: append(state.events, RunEvent {cursor: revision + 1, kind: eventKind(state.stage), request: null, ticket: ticket}),
+        };
+    }
+
+    query inspect(owner: Principal) -> Status {
+        require state.owner == owner else denied;
+        status
+    }
+
+    query watch(owner: Principal, after: Revision) -> List<RunEvent> {
+        require state.owner == owner else denied;
+        require after >= 0, after <= revision else invalid-cursor;
+        filter(state.events, |entry| entry.cursor > after)
+    }
+
+    scenario recorded {
+        step start(7, "begin", 0, "r", "Retry a 503 once. Never retry a 404.", false);
+        step expect { revision == 1; state.stage == Stage.ready; runnable; };
+        step advance();
+        step expect { revision == 2; state.stage == Stage.dispatched; state.observed == null; };
+        step advance();
+        step expect { revision == 3; state.stage == Stage.received; state.observed.ticket == ticket; };
+        step advance();
+        step expect { revision == 4; action == Action.checkBaseline; };
+        step advance();
+        step advance();
+        step advance();
+        step expect { agents::grade(status.checks[0].results) == agents::CheckResult.fail; };
+        step advance();
+        step advance();
+        step advance();
+        step advance();
+        step advance();
+        step advance();
+        step expect { status.change == agents::retryPatch(agents::RetryRule.first503); };
+        step advance();
+        step advance();
+        step advance();
+        step advance();
+        step advance();
+        step advance();
+        step expect { verified; action == Action.finish; };
+        step advance();
+        step advance();
+        step advance();
+        step advance() refused(stopped);
+        step watch(7, 19) expect { len(result) == 3; result[2].cursor == 22; };
+        step inspect(7) expect { result.verified; result.metrics.toolReplies == 3; result.metrics.modelTurns == 4; };
+        expect { !runnable; revision == 22; status.metrics.phase == agents::Phase.completed; }
+    }
+
+    scenario controls {
+        step start(7, "begin", 0, "r", "Unrecorded prompt", false) refused(unsupported-prompt);
+        step start(7, "begin", 0, "r", "Retry a 503 once. Never retry a 404.", true);
+        step advance() refused(stopped);
+        step inspect(8) refused(denied);
+        step resume(7, "begin", 1, true) refused(used-request);
+        step resume(7, "first", 0, true) refused(stale);
+        step resume(7, "first", 1, true);
+        step advance();
+        step advance() refused(stopped);
+        step watch(7, 4) refused(invalid-cursor);
+        step cancel(8, "end", 3) refused(denied);
+        step cancel(7, "end", 3);
+        step resume(7, "again", 4, false) refused(not-paused);
+        step advance() refused(stopped);
+        expect { !runnable; status.metrics.phase == agents::Phase.cancelled; revision == 4; status.pending == null; }
+    }
+}

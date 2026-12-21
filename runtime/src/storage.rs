@@ -61,14 +61,14 @@ pub struct Store {
     records: Option<FileRecords>,
 }
 
-fn private_root(root: &Path) -> Result<PathBuf, Error> {
+pub(crate) fn private_directory(root: &Path, create: bool) -> Result<PathBuf, Error> {
     let mut path = PathBuf::new();
     for part in std::path::absolute(root)?.components() {
         path.push(part);
         match fs::symlink_metadata(&path) {
             Ok(meta) if !meta.is_dir() => return Err(Error::Invalid),
             Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            Err(e) if create && e.kind() == io::ErrorKind::NotFound => {
                 fs::DirBuilder::new().mode(0o700).create(&path)?;
                 fs::File::open(path.parent().ok_or(Error::Invalid)?)?.sync_all()?;
             }
@@ -81,6 +81,11 @@ fn private_root(root: &Path) -> Result<PathBuf, Error> {
     if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o7777 != 0o700 {
         return Err(Error::Invalid);
     }
+    Ok(path.canonicalize()?)
+}
+
+fn private_root(root: &Path) -> Result<PathBuf, Error> {
+    let path = private_directory(root, true)?;
     for entry in fs::read_dir(&path)? {
         let entry = entry?;
         let kind = entry.file_type()?;
@@ -94,7 +99,7 @@ fn private_root(root: &Path) -> Result<PathBuf, Error> {
             return Err(Error::Invalid);
         }
     }
-    Ok(path.canonicalize()?)
+    Ok(path)
 }
 
 impl Store {

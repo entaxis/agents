@@ -23,7 +23,8 @@ tasks:
     cmds:
       - '{{.SPEC | shellQuote}} check'
       - '{{.SPEC | shellQuote}} check --phase build --profile demo .spec'
-      - '{{.SPEC | shellQuote}} fmt --check spec evals examples design/preview'
+      - '{{.SPEC | shellQuote}} check --phase build --profile local .spec'
+      - '{{.SPEC | shellQuote}} fmt --check spec evals examples design/preview runtime/model'
 
   test:
     desc: Check scenarios, temporal properties, invariants and both native targets
@@ -32,7 +33,7 @@ tasks:
       - '{{.SPEC | shellQuote}} test'
       - mkdir -p build/cases/lookup build/cases/refusals build/cases/retry
       - '{{.SPEC | shellQuote}} explore spec > build/exploration.json'
-      - '{{.SPEC | shellQuote}} model --v2 spec evals examples design/preview > build/project.v2.json'
+      - '{{.SPEC | shellQuote}} model --v2 spec evals examples design/preview runtime/model > build/project.v2.json'
       - >-
         jq -e 'all((.systems[], .contracts[], .functions[], .instances[],
         (.types[] | select(.name | startswith("std::") | not)));
@@ -59,6 +60,7 @@ tasks:
         and .[13].answer.toolReplies == "2"' build/cases/retry/expected.v2.jsonl
       - task: test:restore
       - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --executor go --executor rust --opt both'
+      - task: runtime:test
 
   test:restore:
     desc: Compare separate CLI processes with one uninterrupted run
@@ -92,6 +94,32 @@ tasks:
     deps: [spec:tool]
     cmds:
       - '{{.SPEC | shellQuote}} build --entry library'
+
+  runtime:generate:
+    desc: Generate the Rust library for the recorded local host
+    run: once
+    deps: [spec:tool]
+    cmds:
+      - mkdir -p build
+      - '{{.SPEC | shellQuote}} model --v2 spec runtime/model > build/local-model.v2.json'
+      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/local-model.v2.json
+      - '{{.SPEC | shellQuote}} build --profile local --entry library'
+
+  runtime:build:
+    desc: Build the local host and clients
+    deps: [runtime:generate]
+    cmds:
+      - cargo build --locked --manifest-path runtime/Cargo.toml --release --target-dir target
+      - mkdir -p build/bin
+      - cp target/release/agents build/bin/agents
+
+  runtime:test:
+    desc: Check storage, process recovery and the client boundary
+    deps: [runtime:generate]
+    cmds:
+      - cargo fmt --manifest-path runtime/Cargo.toml --check
+      - cargo clippy --locked --manifest-path runtime/Cargo.toml --target-dir target --all-targets -- -D warnings
+      - cargo test --locked --manifest-path runtime/Cargo.toml --target-dir target
 
   demo:
     desc: Compile the offline example for both targets and print the Go trace

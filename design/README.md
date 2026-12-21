@@ -34,6 +34,9 @@ keys, tool credentials and their locations out of the agent's reach.
 
 ## What runs today
 
+The [local coding host](../runtime/README.md) runs one recorded task with a
+durable store. The following previews exercise wider product designs.
+
 Use the [build prerequisites](../README.md#try-it) and `jq` from the repository root.
 
 | Replay | What to look for |

@@ -71,12 +71,16 @@ fn retryTarget(patch: PatchRef, rule: RetryRule) -> CheckTarget {
     }
 }
 
+fn retryCall(run: RunId, turn: Turn) -> CallId {
+    sha256("retry_matrix\n" + run + "\n" + str(turn))
+}
+
 /// One tool invocation per turn. Re-delivery keeps the same call and attempt.
 fn retryInvocation(run: RunId, turn: Turn, patch: PatchRef, rule: RetryRule) -> CheckInvocation {
     CheckInvocation {
         run: run,
         turn: turn,
-        call: sha256("retry_matrix\n" + run + "\n" + str(turn)),
+        call: retryCall(run, turn),
         attempt: 1,
         target: retryTarget(patch, rule),
     }

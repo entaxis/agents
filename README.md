@@ -7,6 +7,13 @@ The [build manifest](.spec), model and [example](examples/lookup.spec) all use
 
 [Roadmap](https://github.com/entaxis/org/blob/main/.model/roadmap.spec#L154-L234) · [Gaps and closing tests](https://github.com/entaxis/org/blob/main/.model/gaps-agents.spec)
 
+**[Run the local coding example](runtime/README.md)**
+
+Use `task runtime:build` on Linux. Start the host, pause after a dispatch,
+restart it and recover the same pending action. The recorded run checks a
+typed retry rule and displays a patch. It has no filesystem tool, provider
+call or credential access.
+
 **[Explore the product design](design/README.md)**
 
 - [Coding terminal](design/coding.md) and [agent teams](design/teams.md)
@@ -49,8 +56,8 @@ It needs no provider credentials.
 
 `test` runs the scenarios and temporal properties, explores the default
 session and compares the generated Go and Rust traces with the simulator
-at both compiler optimization levels. It checks the complete SDK and
-demo model for untyped values. It also checks the project's declarations
+at both compiler optimization levels. It also runs the Linux host tests and checks the complete SDK,
+demo and local host models for untyped values. It also checks the project's declarations
 and inferred types in the previews and evaluations. See the [standard
 measurement metadata](design/evaluation.md#measurement-metadata) for
 the distinction. The [refusal fixture](examples/refusals.json)

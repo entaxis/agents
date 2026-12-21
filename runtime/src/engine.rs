@@ -1,0 +1,268 @@
+//! Bind the generated two-instance world, including its deliveries and invariants.
+use crate::{Command, Error, Result};
+use agents::*;
+
+fn key(s: &str) -> Str_ {
+    s.as_bytes().to_vec().into()
+}
+fn text(s: &str) -> Val {
+    ValText(&key(s))
+}
+
+fn string(bytes: Str_) -> Result<String> {
+    String::from_utf8(bytes.into_owned()).map_err(|_| Error::Model)
+}
+
+fn json(v: &Val) -> Result<String> {
+    if v.kind.is_empty() {
+        return Err(Error::Model);
+    }
+    string(V2_ToJson(v, &Vec::new(), true))
+}
+
+fn checked(ck: V2_Ck) -> Result<()> {
+    if ck.violations.is_empty() && ck.open.is_empty() && ck.unknown.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::Model)
+    }
+}
+
+pub(crate) struct Engine(V2_W);
+
+impl Engine {
+    pub fn new() -> Result<Self> {
+        let mut world = V2_World();
+        world.i0 = New_run();
+        world.made = 1;
+        let profile = V2_MemberOf(&world.i0.p_setup, &key("profile"));
+        let params = V2_Entries(&profile, 0)
+            .into_iter()
+            .map(|k| k.s)
+            .zip(V2_Entries(&profile, 1))
+            .collect();
+        world.i1 = agents_AgentSession_New(&params, &Map_::default(), &world, &V2_None());
+        world.made = 2;
+        let engine = Self(V2_Carry(world));
+        engine.verify()?;
+        Ok(engine)
+    }
+
+    fn verify(&self) -> Result<()> {
+        for name in ["run", "run.agent"] {
+            let h = V2_Find(&self.0, &key(name));
+            if h.k < 0 {
+                return Err(Error::Model);
+            }
+            checked(V2_CkAt(
+                &self.0,
+                &h,
+                &Map_::default(),
+                false,
+                &key(""),
+                &Map_::default(),
+                &Map_::default(),
+            ))?;
+        }
+        Ok(())
+    }
+
+    fn field(&self, name: &str) -> Val {
+        runtime_RecordedRun_Let(
+            &self.0.i0,
+            &key(name),
+            &self.0,
+            &V2_Find(&self.0, &key("run")),
+        )
+    }
+
+    pub fn runnable(&self) -> Result<bool> {
+        let value = self.field("runnable");
+        if &*value.kind != b"bool" {
+            return Err(Error::Model);
+        }
+        Ok(value.b)
+    }
+
+    pub fn checkpoint(&self) -> Result<String> {
+        let snapshot = self.field("checkpoint");
+        if &*snapshot.kind != b"record" {
+            return Err(Error::Model);
+        }
+        string(V2_Json(snapshot))
+    }
+
+    pub fn receipt(&self, index: usize) -> Result<String> {
+        let events = V2_Items(&self.0.i0.s_events);
+        json(events.get(index).ok_or(Error::Model)?)
+    }
+
+    fn call(&mut self, op: &str, entries: &[(&str, Val)]) -> Result<Option<String>> {
+        let facts = Map_::default();
+        let args = entries
+            .iter()
+            .map(|(name, val)| (key(name), val.clone()))
+            .collect();
+        let h = V2_Find(&self.0, &key("run"));
+        let before = V2_Hold(&self.0);
+        let mut ran = V2_RunAt(
+            V2_Ran {
+                w: self.0.clone(),
+                ..Default::default()
+            },
+            &h,
+            &key(op),
+            &facts,
+            &args,
+            &Map_::default(),
+            &Val::default(),
+        );
+        if &*ran.line.outcome == b"refused" {
+            return Err(Error::Refused(string(ran.line.refusal)?));
+        }
+        if &*ran.line.outcome == b"answered" {
+            // A record answer expands into named outputs. Read its typed projection intact.
+            let response = if op == "inspect" {
+                self.field("status")
+            } else {
+                ran.after
+                    .remove(b"returns".as_slice())
+                    .ok_or(Error::Model)?
+            };
+            return json(&response).map(Some);
+        }
+        let queue = V2_Queue(Vec::new(), &ran, 0);
+        let first = V2_E {
+            line: ran.line,
+            ..Default::default()
+        };
+        let result = V2_Transition(
+            V2_Tr {
+                w: std::mem::take(&mut ran.w),
+                es: vec![first],
+            },
+            queue,
+            &before,
+            &facts,
+        );
+        if result.es.is_empty() || result.es.iter().any(|e| &*e.line.outcome != b"moved") {
+            return Err(Error::Model);
+        }
+        let next = Self(V2_Clear(V2_Carry(result.w)));
+        checked(V2_CkAt(
+            &next.0,
+            &h,
+            &facts,
+            true,
+            &key(op),
+            &args,
+            &ran.after,
+        ))?;
+        next.verify()?;
+        *self = next;
+        Ok(None)
+    }
+
+    pub fn command(&mut self, run: &str, owner: u32, op: &Command) -> Result<Option<String>> {
+        let owner = V2_Int(owner.into());
+        match op {
+            Command::Start {
+                request,
+                expected,
+                prompt,
+                paused,
+            } => self.call(
+                "start",
+                &[
+                    ("owner", owner),
+                    ("request", text(request)),
+                    ("expected", V2_Int(*expected)),
+                    ("run", text(run)),
+                    ("prompt", text(prompt)),
+                    ("paused", ValBool(*paused)),
+                ],
+            ),
+            Command::Resume {
+                request,
+                expected,
+                single,
+            } => self.call(
+                "resume",
+                &[
+                    ("owner", owner),
+                    ("request", text(request)),
+                    ("expected", V2_Int(*expected)),
+                    ("single", ValBool(*single)),
+                ],
+            ),
+            Command::Cancel { request, expected } => self.call(
+                "cancel",
+                &[
+                    ("owner", owner),
+                    ("request", text(request)),
+                    ("expected", V2_Int(*expected)),
+                ],
+            ),
+            Command::Inspect {} => self.call("inspect", &[("owner", owner)]),
+            Command::Watch { after } => {
+                self.call("watch", &[("owner", owner), ("after", V2_Int(*after))])
+            }
+        }
+    }
+
+    pub fn advance(&mut self) -> Result<()> {
+        self.call("advance", &[]).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn complete_run() {
+        let mut engine = Engine::new().unwrap();
+        engine
+            .command(
+                "r",
+                7,
+                &Command::Start {
+                    request: "begin".into(),
+                    expected: 0,
+                    prompt: "Retry a 503 once. Never retry a 404.".into(),
+                    paused: false,
+                },
+            )
+            .unwrap();
+        for _ in 0..21 {
+            assert!(engine.runnable().unwrap());
+            engine.advance().unwrap();
+        }
+        assert!(!engine.runnable().unwrap());
+        assert!(!engine.checkpoint().unwrap().is_empty());
+        let status = engine
+            .command("r", 7, &Command::Inspect {})
+            .unwrap()
+            .unwrap();
+
+        assert!(status.contains("\"verified\":true"));
+        assert!(status.contains("\"toolReplies\":3"));
+        assert!(engine.receipt(0).unwrap().contains("\"cursor\":1"));
+        assert_eq!(
+            engine
+                .command("r", 7, &Command::Watch { after: 22 })
+                .unwrap()
+                .unwrap(),
+            "[]"
+        );
+
+        let saved = engine.0.i1.clone();
+        let receipts = V2_Items(&saved.s_checks);
+        assert_eq!(receipts.len(), 2);
+        engine.0.i1.s_checks = V2_ListOf(&vec![receipts[0].clone(), receipts[0].clone()]);
+        assert!(engine.verify().is_err());
+        engine.0.i1 = saved;
+        engine.0.i1.s_prompt = V2_Int(1);
+        assert!(engine.verify().is_err());
+    }
+}

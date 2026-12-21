@@ -1,0 +1,88 @@
+# Local coding run
+
+[Build the SDK](../README.md#try-it) · [Run model](model/run.spec) · [Host tests](tests/cli.rs)
+
+Use Linux with a short, owner-only directory outside the checkout.
+The host creates missing directories with mode `0700`. It refuses
+symlinks, a different owner, a second writer or an incompatible record.
+It listens on a Unix socket and checks the peer's effective user ID.
+
+## Start and reattach
+
+Build from the repository root and keep the first terminal open.
+
+```sh
+task runtime:build
+build/bin/agents --store "$HOME/.local/share/entaxis/agents" serve
+```
+
+After `ready`, use a second terminal. The recorded model accepts this
+one prompt. Other prompts are refused before a run is stored.
+
+```sh
+build/bin/agents --store "$HOME/.local/share/entaxis/agents" start r1 --paused "Retry a 503 once. Never retry a 404."
+build/bin/agents --store "$HOME/.local/share/entaxis/agents" resume r1 --request step --expected 1 --single
+build/bin/agents --store "$HOME/.local/share/entaxis/agents" inspect r1
+```
+
+The run is paused at revision 3 with a dispatched request. Interrupt
+the host and restart it with the same `serve` command. Repeating the
+`resume` command with ID `step` returns the receipt at cursor 2. It
+leaves revision 3 and the pending ticket intact.
+
+```sh
+build/bin/agents --store "$HOME/.local/share/entaxis/agents" watch r1 --after 1
+build/bin/agents --store "$HOME/.local/share/entaxis/agents" resume r1 --request finish --expected 3
+build/bin/agents --store "$HOME/.local/share/entaxis/agents" inspect r1
+```
+
+`watch` returns the events committed after the cursor at the time of
+the request. Each `inspect` reads the current snapshot. After completion,
+look for `verified: true`, four model turns, three tool replies and
+no pending action. The checks include both the original and the proposed
+rule. Their first 404 decisions differ. No workspace files change.
+
+To exercise cancellation separately, start a new run.
+
+```sh
+build/bin/agents --store "$HOME/.local/share/entaxis/agents" start r2 --paused "Retry a 503 once. Never retry a 404."
+build/bin/agents --store "$HOME/.local/share/entaxis/agents" cancel r2 --request stop --expected 1
+```
+
+## What the writer commits
+
+- The [setup](model/run.spec) fixes the role, model, tools, turn limit,
+  prompt, in-memory workspace, candidate and suite. Every run gets its own
+  world containing a [session](../spec/session.spec).
+- The host serializes changes. Each accepted command and each private
+  `advance` creates one ordered event. A matching request ID and identical
+  input read back that event. A different input with the same ID conflicts.
+  A stale expected revision cannot change the run.
+- Dispatch, receipt and application use separate commits. The private
+  operation resolves a recorded observation for the same ticket. The SDK
+  checks the invocation and results before the agent sees a verdict.
+  An ordinary client has no operation to report an observation.
+- [FileRecords](src/storage.rs) commits the commands, generated checkpoint,
+  events, cursor and pending observation as one versioned record. A write
+  with an unknown outcome requires recovery and exact readback. The writer
+  stops when it cannot prove the result.
+- On restart the [host](src/host.rs) verifies a checksum, owner, run ID,
+  version and digest of the generated model. It replays the typed inputs
+  in memory and compares the entire generated checkpoint byte for byte.
+  An interrupted run continues from its committed stage. The checksum
+  detects accidental changes. The owner of the private directory is trusted.
+- Storage is local and unencrypted. Use only this synthetic example. The
+  model digest pins stored runs to their build. Preserve the old binary
+  and store if switching revisions. No automatic migration is provided.
+
+## Verification
+
+`task runtime:test` exercises the socket, separate clients, process death
+at three stages of the patch check, duplicate and foreign commands, corrupt
+checkpoints and an interrupted file commit. The tests use temporary stores.
+
+The recorded checker interprets a typed rule. This host has no subprocess,
+provider or workspace binding. It cannot run model-written code, spend money,
+apply changes or reconcile a real provider charge. Those need the
+[confinement](../design/isolation.md) and [gateway](../design/runtime.md#model-routing)
+contracts.

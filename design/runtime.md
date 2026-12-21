@@ -28,11 +28,11 @@ different input is a conflict. An authorized client reconnects with a
 snapshot plus subsequent events. A separate privileged interface accepts host
 observations. Never expose it to models, remote tools or ordinary clients.
 
-Today the [generated SDK](../README.md#embed-the-sdk) offers the
-[AgentSession](../spec/session.spec) transition interface. The proposed
-API builds on that model. It adds persistence and coordination around
-the per-run transitions. [Run metrics](../spec/measurements.spec) are a
-typed SDK query available throughout a run.
+The [local host](../runtime/README.md) implements these commands for the
+recorded coding task. It runs the generated [composition](../runtime/model/run.spec)
+and [session](../spec/session.spec) on one writer. The client can retrieve
+[metrics](../spec/measurements.spec) and committed events. Live provider
+reconciliation and deployment still need their own bindings.
 
 ## From one run to an installed team
 
