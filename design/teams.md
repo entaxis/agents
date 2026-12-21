@@ -54,6 +54,10 @@ escalation](connectors.md#bind-typed-operations).
 
 ## How agents talk
 
+Run `task messages` for a [generated mailbox and two clients](../sdk/teams.md#send-a-scoped-message).
+`task benchmark` drives the [shared board](../sdk/teams.md#assign-work-on-one-patch).
+Delegation and human decisions below describe the wider product.
+
 - **Inbox.** Send a direct message to one role. It can arrive while a
   worker is busy. Expose queued, delivered and acknowledged separately.
 - **Request and reply.** Ask a question with a correlation ID, response

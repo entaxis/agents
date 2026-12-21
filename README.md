@@ -35,6 +35,13 @@ one task per event. The live Slack connection belongs to Connectors.
 process. `task harness` replays the same coding task through three
 recorded bindings. No network or vendor process is involved.
 
+**[Run a team experiment](sdk/teams.md)**
+
+`task messages` exercises request, reply and channel delivery.
+`task benchmark` scores solo, independent review and swarm runs.
+It checks one frozen handoff change against two held-out cases.
+These are simulated evaluations with synthetic safety records.
+
 **[Explore the product design](design/README.md)**
 
 - [Coding terminal](design/coding.md) and [agent teams](design/teams.md)

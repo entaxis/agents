@@ -66,7 +66,9 @@ tasks:
       - task: mcp
       - task: a2a
       - task: harness
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case mentions --case mcp --case a2a --case harness --executor go --executor rust --opt both'
+      - task: messages
+      - task: benchmark
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case mentions --case mcp --case a2a --case harness --case messages --case benchmark --executor go --executor rust --opt both'
       - task: runtime:test
 
   native:
@@ -186,6 +188,49 @@ tasks:
         and ([$events[]|select(.event=="Returned")|.data.receipt]|unique|length)==1
         and ([$events[]|select(.event=="Interrupted")]|length)==3)
         | {recorded: ($seen|length), checks: 3, outcome: $seen[0].outcome, usage: $seen[0].used}' build/cases/harness/expected.v2.jsonl
+
+  messages:
+    desc: Deliver a direct review and a bounded channel notification
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/cases/messages
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/team.spec sdk/messaging.spec cases/teams.spec cases/conversation.spec cases/room.spec > build/cases/messages/model.v2.json'
+      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/messages/model.v2.json > /dev/null
+      - cp cases/messages.json build/cases/messages/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/messages.json spec sdk/team.spec sdk/messaging.spec cases/teams.spec cases/conversation.spec cases/room.spec > build/cases/messages/expected.v2.jsonl'
+      - >-
+        jq -se '[.[] | select(.event=="read" and .outcome=="answered") | .answer] as $seen
+        | [.[] | select(.event=="counts") | .answer] as $totals
+        | select([.[]| select(.outcome=="refused") | [.step,.refusal]] == [[18,"empty"]])
+        | select([$seen[].cursor] == ["1","1","2"] and all($seen[]; (.run | fromjson)=="r"))
+        | select([$totals[] | [.posted,.pending,.delivered,.acknowledged,.expired,.withdrawn]] ==
+          [["3","2","1","2","0","0"],["3","0","0","2","3","0"]])
+        | {delivered: [$seen[].cursor], mailboxes: $totals}' build/cases/messages/expected.v2.jsonl
+
+  benchmark:
+    desc: Compare four configurations and validate one frozen handoff change
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/cases/benchmark
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/team.spec sdk/evaluation.spec sdk/selection.spec cases/teams.spec cases/cohorts.spec cases/lab.spec > build/cases/benchmark/model.v2.json'
+      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/benchmark/model.v2.json > /dev/null
+      - cp cases/benchmark.json build/cases/benchmark/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/benchmark.json spec sdk/team.spec sdk/evaluation.spec sdk/selection.spec cases/teams.spec cases/cohorts.spec cases/lab.spec > build/cases/benchmark/expected.v2.jsonl'
+      - >-
+        jq -se '[.[] | select(.event=="result") | .answer] as $scores
+        | [.[] | select(.event=="report") | .answer] as $audit
+        | select([.[] | select(.outcome=="refused") | .refusal] == ["closed"])
+        | select(all($scores[]; .mode == "evaluation::Mode.simulate" and .assigned == "5" and .observed == "5"
+          and .timeouts == "1" and .expired == "2" and .p95 == "12" and .attempts == .spent
+          and ([.missing,.unknownSafety,.falseAccepts,.unresolved,.duplicates,.unauthorized,.disclosures,.isolationFailures,.held] | all(.=="0"))))
+        | select([$scores[] | [(.setup|fromjson),.verified,.protectedVerified,.failed,.spent,.p50]] == [
+          ["solo","3","1","2","6","2"],["reviewed","4","2","1","10","3"],
+          ["swarm","4","2","1","22","4"],["pinned","4","2","1","6","2"]])
+        | select($audit == [{"phase":"evaluation::Phase.reviewed","selected":"evaluation::Decision.better",
+            "validated":"evaluation::Decision.better","trials":"14","spent":"16","elapsed":"48","original":"1","improved":"2"}])
+        | {scores: [$scores[] | {setup: (.setup|fromjson), assigned,verified,spent,p50,p95}], candidate: $audit[0]}' build/cases/benchmark/expected.v2.jsonl
 
   test:restore:
     desc: Compare separate CLI processes with one uninterrupted run

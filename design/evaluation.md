@@ -7,6 +7,14 @@ criteria to simulate failures, evaluate a candidate, try a change and
 decide whether to deploy it. A model's answer is one observation.
 Grade the task against evidence the agent cannot change.
 
+## Run the SDK experiment
+
+Use `task benchmark` for the [paired comparison](../sdk/teams.md#run-the-experiment).
+The generated systems exercise claims, receipts, budgets, a frozen change
+and a single held-out validation. [Define an evaluation](../sdk/teams.md#configure-an-evaluation)
+with setup, case and suite records. The shorter preview below demonstrates
+only the stale-board failure.
+
 ## Run a paired experiment
 
 ```sh
@@ -72,7 +80,7 @@ measure here names a checked read and reports a concrete count.
 
 ## What to version
 
-These are proposed SDK primitives for the complete product.
+The [SDK](../sdk/evaluation.spec) models a typed subset of the following product requirements.
 
 - **Setup** pins agent specifications, role membership, harness versions,
   model routes and fallbacks, tool contracts, public binding revisions,
@@ -171,8 +179,10 @@ That earns a new candidate for validation.
    decides whether to [roll out](deployment.md#roll-out-and-recover).
    Keep the last known good revision for rollback.
 
-The current preview runs the paired comparison. Automated search,
-live grading, continuous KPI export and promotion remain proposals.
+The [SDK](../sdk/selection.spec) reviews a single proposed handoff change.
+It checks the paired inputs, reserved trials and validation set.
+Automated search, live grading, continuous KPI export and promotion
+remain proposals.
 [ADR-0018 and ADR-0019](https://github.com/entaxis/org/blob/b6409a12a5c549adc57807cb5a7268111a17e64a/decisions.spec#L657-L699) place general
 objectives and optimization in Spec. Its [objective design](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/measures.md#L1087-L1134)
 covers ranges and constraints. The [command matrix](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/systems-n-parity.md#L68-L73)

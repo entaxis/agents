@@ -55,4 +55,9 @@
 - When changing the compiler pin or public operations, repeat the CLI
   checkpoint and SDK consumer checks in [README.md](README.md). The SDK uses
   `OptLevel.O0` to retain the standalone world and handle constructors.
-  Both native executors must agree with the lookup, refusals, retry, native and mentions fixtures at O0 and O1.
+  Both native executors must agree with every fixture in `task test`
+  at O0 and O1. Label hand-authored conformance cases as interim.
+- Keep role assignments, correspondence and evaluation in `sdk/`.
+  The observer owns metrics and evidence. Keep scenarios, seeds and
+  synthetic safety observations in `cases/`. A selection or a review
+  cannot authorize a live trial, a deployment or a provider effect.

@@ -38,6 +38,7 @@ fn status(id: Int, version: Version, reply: Reply) -> Response {
 }
 
 extend system Client {
+    /// MCP 2026-07-28 Basic, Requests. The host scopes request IDs to the original connection.
     scenario oldExchange {
         step connect(grant("qa", Origin.peer, Signature.retryMatrix, Version.discover, Transport.streamable));
         step accept(stream("r", 1), principal("qa", Transport.streamable), status(1, Version.discover, Reply.ready));

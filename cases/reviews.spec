@@ -94,6 +94,7 @@ extend system Server {
 }
 
 extend system Client {
+    /// A2A 1.0 §§3.1.1, 4.1.4. Match a direct answer to its originating message.
     scenario directBinding {
         step select(grant(Origin.remote, 0), card(Version.v1, true));
         step submit("m2", Prompt.question);
@@ -102,6 +103,7 @@ extend system Client {
         expect { done; state.directReply.correlation.initial == "m2"; }
     }
 
+    /// A2A 1.0 §§3.4.1–2 and 4.1.1. Reject a snapshot from another delegation.
     scenario foreignSnapshot {
         step select(grant(Origin.remote, 0), card(Version.v1, true));
         step submit("m1", Prompt.review);
@@ -112,6 +114,7 @@ extend system Client {
         expect { !done; task.phase == Phase.inputRequired; }
     }
 
+    /// A2A 1.0 §§3.1.3, 3.1.5 and 3.3.1. Read the task before repeating a stop.
     scenario lostCancellation {
         step select(grant(Origin.remote, 0), card(Version.v1, false));
         step submit("m1", Prompt.review);
@@ -126,6 +129,7 @@ extend system Client {
         expect { done; !state.stopping; task.phase == Phase.canceled; }
     }
 
+    /// A2A 1.0 §3.1.3. A delayed response cannot consume the next read.
     scenario delayedPoll {
         step select(grant(Origin.remote, 0), card(Version.v1, false));
         step submit("m1", Prompt.review);
@@ -138,6 +142,7 @@ extend system Client {
         expect { done; task.phase == Phase.completed; }
     }
 
+    /// A2A 1.0 §§3.4.2, 4.1.1 and 4.1.7. Evidence belongs to one task and request.
     scenario foreignCompletion {
         step select(grant(Origin.remote, 0), card(Version.v1, true));
         step submit("m2", Prompt.review);
@@ -145,6 +150,7 @@ extend system Client {
         expect { !done; task == null; }
     }
 
+    /// A2A 1.0 §4.1.3. The binding cannot complete a review blocked on authentication.
     scenario blockedCompletion {
         step select(grant(Origin.remote, 0), card(Version.v1, true));
         step submit("m1", Prompt.review);
@@ -154,6 +160,7 @@ extend system Client {
         expect { !done; task.phase == Phase.authRequired; }
     }
 
+    /// A2A 1.0 §§3.3.1 and 3.4.3. Retry only an unchanged follow-up after readback.
     scenario lostFollowUp {
         step select(grant(Origin.remote, 0), card(Version.v1, true));
         step submit("m1", Prompt.review);
@@ -203,7 +210,7 @@ extend system Client {
         expect { done; !state.stopping; task.artifact.verdict == Verdict.changes; }
     }
 
-    /// A2A 1.0 §4.1.2 TaskState. Authentication is a host concern.
+    /// A2A 1.0 §4.1.3 TaskState. Authentication is a host concern.
     scenario auth {
         step select(grant(Origin.remote, 0), card(Version.v1, true));
         step submit("m1", Prompt.review);

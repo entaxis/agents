@@ -4,7 +4,8 @@
 A contract declares the operations, input records, refusals and guarantees.
 One system offers each port. Its peer requires it. Each [test
 composition](../cases/pair.spec) connects the ports with links and supplies
-identity separately from message content. Both peers run in process.
+identity separately from message content. Both peers run in process. The hand-authored conformance cases
+are interim until Spec derives them directly from the contracts.
 
 Use `task mcp`, `task a2a` and `task harness` for the three conversations.
 `task test` also compiles and compares the same steps at O0 and O1 on
@@ -45,6 +46,7 @@ another and then attempts a call after revocation.
   Four [scenarios](../cases/tools.spec) cover handshake, schema change,
   tool error and disconnect. Four conversations exercise the initialized notification.
 - [2026-07-28 versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
+  [request IDs](https://modelcontextprotocol.io/specification/2026-07-28/basic)
   and [structured results](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
   Four scenarios cover unsupported versions, forged evidence and
   delayed responses and completions across bindings.
@@ -84,7 +86,7 @@ An authentication request never accepts a credential in a message.
 
 The [13 scenarios](../cases/reviews.spec) and [three paired
 conversations](../cases/a2a.json) exercise [A2A 1.0](https://a2a-protocol.org/v1.0.0/specification/)
-sections 3.1.1, 3.1.3, 3.1.5–6, 3.3.1, 3.3.4, 3.4.1 and 4.1.
+sections 3.1.1, 3.1.3, 3.1.5–6, 3.3.1, 3.3.4, 3.4.1–3 and 4.1.
 The profile covers one task per binding. Task listing, push callbacks,
 extended cards, attachments and subsequent authentication are outside
 this profile.
