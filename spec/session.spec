@@ -26,6 +26,17 @@ struct Exchange {
     reply: ToolReply;
 }
 
+struct SessionState {
+    phase: Phase;
+    run: RunId?;
+    prompt: Prompt?;
+    history: List<Exchange>;
+    checks: List<CheckReceipt>;
+    pending: Call?;
+    answer: Answer?;
+    error: Failure?;
+}
+
 struct ModelRequest {
     run: RunId;
     turn: Turn;
@@ -90,6 +101,10 @@ system AgentSession {
         Dispatch.none
     };
 
+    invariant type_problems(SessionState {
+        phase: state.phase, run: state.run, prompt: state.prompt, history: state.history,
+        checks: state.checks, pending: state.pending, answer: state.answer, error: state.error,
+    }, SessionState) == [];
     invariant (state.phase == Phase.idle) == (state.run == null);
     invariant (state.phase == Phase.idle) == (state.prompt == null);
     invariant (state.phase == Phase.waitingTool) == (state.pending != null);
@@ -98,6 +113,7 @@ system AgentSession {
     invariant state.phase == Phase.idle || currentTurn <= params.maxTurns;
     invariant active == (nextRequest != Dispatch.none);
     invariant state.pending == null || contains(params.tools, requested(state.pending));
+    invariant len(set(map(state.checks, |item| item.invocation.turn))) == len(state.checks);
     invariant len(state.checks) == len(filter(state.history, |entry| requested(entry.call) == Tool.retryMatrix));
     invariant all(state.checks, |item| item.invocation.run == state.run && item.invocation.turn > 0
         && item.invocation.turn < currentTurn && validReceipt(item)
