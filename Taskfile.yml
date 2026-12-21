@@ -4,6 +4,7 @@ vars:
   SPEC_REV: '78ca33163297f98a7ee4e9fc4546ed7cfbafa99e'
   SPEC_ROOT: '{{.TASKFILE_DIR}}/target/spec-tool/{{.SPEC_REV}}'
   SPEC: '{{.SPEC_ROOT}}/bin/spec'
+  ENTAXIS_UI: 'entaxis-ui'
 
   PROFILE: 'spec evals examples design/preview runtime/model runtime/control runtime/authority tui/coding-agent sdk cases'
   LOOP: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec'
@@ -336,6 +337,15 @@ tasks:
     cmds:
       - '{{.SPEC | shellQuote}} build --profile demo --scenario examples/lookup.json'
       - build/demo/go/agents
+
+  website:
+    desc: Build the website into build/website with Entaxis UI
+    deps: [spec:tool]
+    cmds:
+      - mkdir -p build/listings
+      - cp examples/lookup.spec build/listings/lookup.txt
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/lookup.json spec examples > build/listings/lookup.jsonl'
+      - '{{.ENTAXIS_UI | shellQuote}} build website --system agents-website/Site --out build/website'
 
   step:
     desc: Apply one EVENT to optional STATE in the lookup example
