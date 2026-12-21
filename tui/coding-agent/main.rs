@@ -172,22 +172,23 @@ impl Client {
 
     fn submit(&self, frame: &Frame) -> Result<()> {
         let expected = frame.revision;
+        // Different clients can submit different actions against the same revision.
+        let mut bytes = [0; 16];
+        getrandom::getrandom(&mut bytes).map_err(|_| Error::Unavailable)?;
+        let request = format!("ui-{:032x}", u128::from_le_bytes(bytes));
         let command = match frame.intent {
             Intent::Start | Intent::PauseAtStart => Command::Start {
-                request: "start".into(),
+                request,
                 expected,
                 prompt: frame.prompt.clone(),
                 paused: matches!(frame.intent, Intent::PauseAtStart),
             },
             Intent::Step | Intent::Resume => Command::Resume {
-                request: format!("resume-{expected}"),
+                request,
                 expected,
                 single: matches!(frame.intent, Intent::Step),
             },
-            Intent::Cancel => Command::Cancel {
-                request: format!("cancel-{expected}"),
-                expected,
-            },
+            Intent::Cancel => Command::Cancel { request, expected },
             _ => return Ok(()),
         };
         self.request(command).map(|_| ())
@@ -336,7 +337,11 @@ fn run(client: Client) -> Result<()> {
                             _ => {
                                 match client.submit(&frame) {
                                     Ok(()) => {}
-                                    Err(Error::Refused(reason)) if reason == "stale" => {}
+                                    Err(Error::Refused(reason))
+                                        if matches!(
+                                            reason.as_str(),
+                                            "stale" | "already-started"
+                                        ) => {}
                                     Err(e) => return Err(e),
                                 }
                                 frame = client.refresh(&mut view)?;

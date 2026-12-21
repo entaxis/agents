@@ -15,6 +15,7 @@ dependencies = [
  "crossterm",
  "entaxis-host",
  "entaxis-host-local",
+ "getrandom",
  "libc",
  "serde",
  "serde_json",

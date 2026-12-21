@@ -248,3 +248,43 @@ fn cancellation_requires_current_confirmation() {
         1
     );
 }
+
+#[test]
+fn separate_consoles_do_not_share_request_ids() {
+    let dir = root("competing");
+    let _host = Server::open(&dir);
+    let mut a = Terminal::open(&dir, "fix");
+    let mut b = Terminal::open(&dir, "fix");
+    a.read_through("[q] Detach");
+    b.read_through("[q] Detach");
+    a.send(b"s");
+    assert!(a.read_through("[q] Detach").contains("Paused"));
+    b.send(b"\r");
+    assert!(b.read_through("[q] Detach").contains("Paused"));
+    a.send(b"s");
+    assert!(a.read_through("[q] Detach").contains("dispatched"));
+    b.send(b"\r");
+    assert!(b.read_through("[q] Detach").contains("dispatched"));
+    a.detach();
+    b.detach();
+    assert_eq!(
+        call(&dir, &["watch", "fix"]).matches("\"cursor\":").count(),
+        3
+    );
+
+    for (run, id, action, expect) in [
+        ("cancel", "cancel-1", &b"cy"[..], "Cancelled"),
+        ("step", "resume-1", &b"s"[..], "dispatched"),
+    ] {
+        call(
+            &dir,
+            &["start", run, super::PROMPT, "--paused", "--request", id],
+        );
+        let mut console = Terminal::open(&dir, run);
+        console.read_through("[q] Detach");
+        console.send(action);
+        assert!(console.read_through("[q] Detach").contains(expect));
+        console.detach();
+        assert!(print(&dir, run).contains(expect));
+    }
+}
