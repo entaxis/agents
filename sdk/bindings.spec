@@ -152,5 +152,33 @@ system NativeLoop {
         deliver broker.Missing => session.missingRead;
     };
 
+    /// Keep ownership commands and status separate from the provider ports.
+    let identity: agents::RunId? = parts.session.run;
+    let active: Bool = parts.session.let.active;
+    let phase: agents::Phase = parts.session.let.phase;
+    let observedAt: Instant = parts.session.clock;
+    let toolReplies: Int = len(parts.session.messages);
+    let charges: Accounting = parts.session.let.accounting;
+    let result: Result? = if phase == agents::Phase.completed && len(parts.session.messages) == 1 {
+        parts.session.messages[0].value
+    } else { null };
+
+    event Launch { run: agents::RunId; prompt: agents::Prompt; at: Instant; }
+    event CancelRun { run: agents::RunId; }
+    deliver {
+        Launch: [session.start];
+        CancelRun: [session.cancel];
+    }
+
+    operation launch(run: agents::RunId, prompt: agents::Prompt, at: Instant) {
+        emit Launch {run: run, prompt: prompt, at: at};
+        update {};
+    }
+
+    operation cancelRun(run: agents::RunId) {
+        emit CancelRun {run: run};
+        update {};
+    }
+
     query usage() -> Accounting { parts.session.let.accounting }
 }

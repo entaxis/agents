@@ -41,7 +41,9 @@ remains payable if a client cancels.
 
 `task inbox` replays a mention on two connections, recovers a lost
 worker and drives a recorded issue lookup. The private inbox stores
-one task per event. The live Slack connection belongs to Connectors.
+one task per event. [`task respond`](runtime/inbox.md#tie-the-native-loop-to-a-claim)
+runs the generated provider clients under that lease. The live Slack
+connection belongs to Connectors.
 
 **[Check support proposals](sdk/support.md)**
 

@@ -6,47 +6,191 @@ use native;
 use inbound;
 use agents;
 
-/// One receive-only consumer. The queue retains thread identity. Only the issue number goes to the model.
+fn bounded(expires: inbound::Instant) -> native::Requirements {
+    let policy = native::testPolicy();
+    native::Requirements {
+        actor: policy.actor, revision: policy.revision, alias: policy.alias, region: policy.region,
+        classification: policy.classification, context: policy.context, maxOutput: policy.maxOutput,
+        structured: policy.structured, routes: policy.routes, budget: policy.budget, expires: expires,
+    }
+}
+
+/// A receive-only consumer. No provider receives a thread, installation or author.
 system SupportConsumer {
-    part inbox: inbound::MentionInbox {};
-    part worker: native::NativeSession {
-        needs: native::testPolicy(), maxTurns: 2, grants: [native::issueGrant(7)],
+    params { expires: inbound::Instant = 6; readExpiry: native::Instant = 49; }
+    part inbox: inbound::MentionInbox { notify: true };
+    part worker: inbound::Responder {
+        subscription: inbound::support(), policy: bounded(params.expires), grants: [native::Grant {actor: native::testActor(), revision: 7, resource: native::Read.issue(42), destination: native::Destination.issues, expires: params.readExpiry}],
     };
 
-    state {
-        event: inbound::EventId? = null;
-        work: inbound::Work? = null;
+    #[atomic(true)]
+    link authority: inbox.changes -> worker.changes {
+        deliver inbox.Changed => worker.invalidate;
+    };
+
+    #[atomic(true)]
+    link settlement: worker.completion -> inbox.settlements {
+        deliver worker.Completed => inbox.finish;
+    };
+
+    event Begin { snapshot: inbound::Snapshot; event: inbound::EventId; worker: inbound::Worker; at: inbound::Instant; }
+    event Finish { snapshot: inbound::Snapshot; at: inbound::Instant; }
+
+    deliver { Begin: [worker.dispatch]; Finish: [worker.close]; }
+
+    event Earlier { run: agents::RunId; }
+    event Installed { subscription: inbound::Subscription; }
+    event Delivered { tenant: inbound::Tenant; app: String; installation: String; revision: inbound::Revision; message: inbound::Mention; }
+
+    deliver {
+        Installed: [inbox.install];
+        Earlier: [worker.previous];
+        Delivered: [inbox.receive];
     }
 
-    let phase: agents::Phase = parts.worker.let.phase;
-    let result: agents::IssueStatus? = if len(parts.worker.messages) == 1 {
-        match parts.worker.messages[0].value { native::Result.issue(status) => status, _ => null }
-    } else { null };
+    operation wrongBill() {
+        require parts.worker.job != null else unclaimed;
+        emit Earlier {run: inbound::sessionFor(parts.worker.job.run, 1)};
+        update {};
+    }
 
-    event Begin { run: agents::RunId; prompt: agents::Prompt; at: native::Instant; }
-    event Finish { event: inbound::EventId; worker: inbound::Worker; generation: inbound::Epoch; revision: inbound::Revision; at: inbound::Instant; status: agents::IssueStatus; }
-    deliver {
-        Begin: [worker.start];
-        Finish: [inbox.finish];
+    operation install() {
+        emit Installed {subscription: inbound::support()};
+        update {};
+    }
+
+    operation redeliver() {
+        emit Delivered {
+            tenant: 8, app: "A1", installation: "I1", revision: 7,
+            message: inbound::mention("E1", "U1", inbound::Origin.member, "10.200", null),
+        };
+        update {};
     }
 
     operation dispatch(event: inbound::EventId, worker: inbound::Worker, revision: inbound::Revision, at: inbound::Instant) {
-        require state.work == null else dispatched;
-        let work = inbound::assignment(parts.inbox.let.snapshot, event, worker, revision, at);
-        require work != null else unclaimed;
-        require parts.inbox.subscription.tenant == parts.worker.params.needs.actor.tenant else wrong-tenant;
-        require parts.worker.params.needs.actor.role == native::Role.support, work.role == inbound::Role.support else wrong-role;
-        require native::authorized(parts.worker.params.grants, parts.worker.params.needs, native::Read.issue(work.issue), at) != null else outside-grant;
-        emit Begin {run: work.run, prompt: "Is issue " + str(work.issue) + " open?", at: at};
-        update { event: event, work: work };
+        require parts.inbox.subscription != null && parts.inbox.subscription.revision == revision else disabled;
+        emit Begin {snapshot: parts.inbox.let.snapshot, event: event, worker: worker, at: at};
+        update {};
     }
 
     operation close(worker: inbound::Worker, revision: inbound::Revision, at: inbound::Instant) {
-        require state.work != null, state.event != null else undispatched;
-        require inbound::assignment(parts.inbox.let.snapshot, state.event, worker, revision, at) == state.work else stale;
-        require parts.worker.run == state.work.run, phase == agents::Phase.completed, result != null else unverified;
-        emit Finish {event: state.event, worker: worker, generation: state.work.generation, revision: revision, at: at, status: result};
+        require parts.worker.claim != null && parts.worker.claim.worker == worker
+            && parts.inbox.subscription != null && parts.inbox.subscription.revision == revision else stale;
+        emit Finish {snapshot: parts.inbox.let.snapshot, at: at};
         update {};
+    }
+
+    scenario revokedAfterReserve {
+        step inbox.install(subscription: inbound::support());
+        step inbox.receive(tenant: 8, app: "A1", installation: "I1", revision: 7, message: inbound::mention("E1", "U1", inbound::Origin.member, "10.200", null));
+        step inbox.claim(event: "E1", root: "10.200", revision: 7, worker: "one", at: 1);
+        step dispatch("E1", "one", 7, 1);
+        step worker.bot.reserveFor(turn: 1, at: 2);
+        step worker.bot.prepareFor(at: 2);
+        step inbox.revoke(revision: 7);
+        step expect { parts.worker.let.phase == agents::Phase.cancelled; parts.worker.let.usage.reserved == 0; };
+        expect { parts.worker.let.usage.reserved == 0; }
+    }
+
+    scenario leaseAtSend {
+        step inbox.install(subscription: inbound::support());
+        step inbox.receive(tenant: 8, app: "A1", installation: "I1", revision: 7, message: inbound::mention("E1", "U1", inbound::Origin.member, "10.200", null));
+        step inbox.claim(event: "E1", root: "10.200", revision: 7, worker: "one", at: 1);
+        step dispatch("E1", "one", 7, 1);
+        step worker.bot.reserveFor(turn: 1, at: 2);
+        step worker.bot.prepareFor(at: 2);
+        step worker.bot.sendAt(at: 6) refused(expired);
+        expect { parts.worker.let.usage.reserved == 6; }
+    }
+
+    scenario foreignGeneration {
+        given { params: {expires: 11} }
+        step inbox.install(subscription: inbound::support());
+        step inbox.receive(tenant: 8, app: "A1", installation: "I1", revision: 7, message: inbound::mention("E1", "U1", inbound::Origin.member, "10.200", null));
+        step inbox.claim(event: "E1", root: "10.200", revision: 7, worker: "one", at: 1);
+        step inbox.claim(event: "E1", root: "10.200", revision: 7, worker: "two", at: 6);
+        step dispatch("E1", "two", 7, 6);
+        step worker.bot.reserveFor(turn: 1, at: 7);
+        step worker.bot.prepareFor(at: 7);
+        step worker.bot.sendAt(at: 8);
+        step wrongBill() refused(mismatch);
+        step expect { parts.worker.let.usage.reserved == 6; parts.worker.let.usage.spent == 0; };
+        step worker.bot.bill(turn: 1, units: 2);
+        expect { parts.worker.let.usage.spent == 2; parts.worker.claim.generation == 2; }
+    }
+
+    scenario shortToolGrant {
+        given { params: {readExpiry: 5} }
+        step inbox.install(subscription: inbound::support());
+        step inbox.receive(tenant: 8, app: "A1", installation: "I1", revision: 7, message: inbound::mention("E1", "U1", inbound::Origin.member, "10.200", null));
+        step inbox.claim(event: "E1", root: "10.200", revision: 7, worker: "one", at: 1);
+        step dispatch("E1", "one", 7, 1) refused(denied);
+        expect { parts.worker.job == null; parts.worker.let.usage.attempts == 0; }
+    }
+
+    scenario excessiveAuthority {
+        given { params: {expires: 7} }
+        step inbox.install(subscription: inbound::support());
+        step inbox.receive(tenant: 8, app: "A1", installation: "I1", revision: 7, message: inbound::mention("E1", "U1", inbound::Origin.member, "10.200", null));
+        step inbox.claim(event: "E1", root: "10.200", revision: 7, worker: "one", at: 1);
+        step dispatch("E1", "one", 7, 1) refused(denied);
+        expect { parts.worker.job == null; parts.worker.let.usage.attempts == 0; }
+    }
+
+    scenario reclaimedAfterSend {
+        step inbox.install(subscription: inbound::support());
+        step inbox.receive(tenant: 8, app: "A1", installation: "I1", revision: 7, message: inbound::mention("E1", "U1", inbound::Origin.member, "10.200", null));
+        step inbox.claim(event: "E1", root: "10.200", revision: 7, worker: "one", at: 1);
+        step dispatch("E1", "one", 7, 1);
+        step worker.bot.reserveFor(turn: 1, at: 2);
+        step worker.bot.prepareFor(at: 2);
+        step worker.bot.sendAt(at: 2);
+        step inbox.claim(event: "E1", root: "10.200", revision: 7, worker: "two", at: 6);
+        step expect { parts.worker.let.phase == agents::Phase.cancelled; parts.worker.let.usage.reserved == 6; };
+        step worker.bot.bill(turn: 1, units: 3);
+        step worker.bot.requestIssue(at: 6) refused(closed);
+        step close("one", 7, 6) refused(stale);
+        expect {
+            parts.worker.let.usage.reserved == 0; parts.worker.let.usage.spent == 3;
+            len(parts.inbox.results) == 0; parts.inbox.claims[0].generation == 2;
+        }
+    }
+
+    scenario revokedDuringRead {
+        step inbox.install(subscription: inbound::support());
+        step inbox.receive(tenant: 8, app: "A1", installation: "I1", revision: 7, message: inbound::mention("E1", "U1", inbound::Origin.member, "10.200", null));
+        step inbox.claim(event: "E1", root: "10.200", revision: 7, worker: "one", at: 1);
+        step dispatch("E1", "one", 7, 1);
+        step worker.bot.reserveFor(turn: 1, at: 2);
+        step worker.bot.prepareFor(at: 2);
+        step worker.bot.sendAt(at: 2);
+        step worker.bot.bill(turn: 1, units: 3);
+        step worker.bot.requestIssue(at: 2);
+        step worker.bot.inspectIssue(at: 3);
+        step inbox.revoke(revision: 7);
+        step worker.bot.statusReceived(at: 3) refused(closed);
+        step worker.bot.reserveFor(turn: 2, at: 4) refused(not-waiting);
+        expect {
+            parts.worker.let.phase == agents::Phase.cancelled; parts.worker.let.result == null;
+            parts.worker.let.usage.spent == 3; len(parts.inbox.results) == 0;
+        }
+    }
+
+    scenario proseOnly {
+        step inbox.install(subscription: inbound::support());
+        step inbox.receive(tenant: 8, app: "A1", installation: "I1", revision: 7, message: inbound::mention("E1", "U1", inbound::Origin.member, "10.200", null));
+        step inbox.claim(event: "E1", root: "10.200", revision: 7, worker: "one", at: 1);
+        step dispatch("E1", "one", 7, 1);
+        step worker.bot.reserveFor(turn: 1, at: 2);
+        step worker.bot.prepareFor(at: 2);
+        step worker.bot.sendAt(at: 2);
+        step worker.bot.bill(turn: 1, units: 3);
+        step worker.bot.answerAt(at: 2);
+        step close("one", 7, 3) refused(missing-evidence);
+        expect {
+            parts.worker.let.phase == agents::Phase.completed; !parts.worker.closed;
+            parts.worker.let.result == null; len(parts.inbox.results) == 0;
+        }
     }
 
     scenario exhausted {
@@ -56,7 +200,7 @@ system SupportConsumer {
         step inbox.claim(event: "E1", root: "10.200", revision: 7, worker: "two", at: 6);
         step inbox.exhaust(event: "E1", worker: "two", generation: 2, revision: 7, at: 11) as owner;
         step dispatch("E1", "two", 7, 11) refused(unclaimed);
-        expect { state.work == null; parts.inbox.let.progress.exhausted == 1; len(parts.inbox.results) == 0; }
+        expect { parts.worker.job == null; parts.inbox.let.progress.exhausted == 1; len(parts.inbox.results) == 0; }
     }
 
     scenario receive-only {
@@ -67,23 +211,26 @@ system SupportConsumer {
         step inbox.claim(event: "E1", root: "10.200", revision: 7, worker: "one", at: 1);
         step dispatch("E1", "one", 7, 1);
         step inbox.receive(tenant: 8, app: "A1", installation: "I1", revision: 7, message: inbound::mention("E1", "U1", inbound::Origin.member, "10.200", null));
-        step dispatch("E1", "one", 7, 1) refused(dispatched);
-        step close("one", 7, 1) refused(unverified);
-        step worker.reserve(run: state.work.run, forTurn: 1, offers: native::routes(), at: 1);
-        step worker.sendModel(id: parts.worker.reservation.id, revision: 7, at: 2);
-        step worker.settle(charge: native::charge(parts.worker.reservation.id, native::Route.primary, 3));
-        step worker.receive(reply: native::proposal(parts.worker.reservation.id, "c1", native::Read.issue(42)), revision: 7, at: 2);
-        step worker.sendRead(id: parts.worker.pending.id, call: "c1", current: native::issueGrant(7), at: 3);
-        step worker.observe(receipt: native::observed(parts.worker.pending.id, "c1", native::issueGrant(7), native::Projection.accepted, native::Result.issue(agents::IssueStatus.open)), at: 3);
-        step worker.reserve(run: state.work.run, forTurn: 2, offers: native::routes(), at: 4);
-        step worker.sendModel(id: parts.worker.reservation.id, revision: 7, at: 4);
-        step worker.settle(charge: native::charge(parts.worker.reservation.id, native::Route.primary, 2));
-        step worker.receive(reply: native::answer(parts.worker.reservation.id, "Issue 42 is open."), revision: 7, at: 4);
+        step dispatch("E1", "one", 7, 1) refused(used);
+        step close("one", 7, 1) refused(pending);
+        step worker.bot.reserveFor(turn: 1, at: 1);
+        step worker.bot.prepareFor(at: 2);
+        step worker.bot.sendAt(at: 2);
+        step worker.bot.bill(turn: 1, units: 3);
+        step worker.bot.requestIssue(at: 2);
+        step worker.bot.inspectIssue(at: 3);
+        step worker.bot.statusReceived(at: 3);
+        step worker.bot.reserveFor(turn: 2, at: 4);
+        step worker.bot.prepareFor(at: 4);
+        step worker.bot.sendAt(at: 4);
+        step worker.bot.bill(turn: 2, units: 2);
+        step worker.bot.answerAt(at: 4);
+        step close("one", 7, 3) refused(stale);
         step close("two", 7, 5) refused(stale);
         step close("one", 7, 5);
         step close("one", 7, 5) refused(stale);
         step inbox.counts();
-        step worker.measurements();
+        step worker.progress();
         expect { parts.inbox.let.progress.completed == 1; len(parts.inbox.entries) == 1; parts.inbox.results[0].status == agents::IssueStatus.open; }
     }
 }

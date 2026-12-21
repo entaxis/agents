@@ -66,6 +66,7 @@ tasks:
       - task: native
       - task: egress
       - task: inbox
+      - task: respond
       - task: mcp
       - task: a2a
       - task: harness
@@ -76,7 +77,7 @@ tasks:
       - task: timer
       - task: residency
       - task: durability
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case egress --case mentions --case mcp --case a2a --case harness --case messages --case benchmark --case support --case fleet --case timer --case residency --case durability --executor go --executor rust --opt both'
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case lookup --case refusals --case retry --case native --case egress --case mentions --case respond-intake --case respond-handoff --case mcp --case a2a --case harness --case messages --case benchmark --case support --case fleet --case timer --case residency --case durability --executor go --executor rust --opt both'
       - task: runtime:test
 
   native:
@@ -373,6 +374,24 @@ tasks:
         jq -e '[.lines[] | [.event,.outcome,.refusal]] == [["read_issue","refused","denied"]]'
         build/restore/support/observed.json > /dev/null
 
+  conformance:group:
+    internal: true
+    silent: true
+    vars:
+      PART: 'build/cases/{{.NAME}}-{{.GROUP}}'
+      UNIT: '{{.SOURCES}} cases/{{.NAME}}/{{.GROUP}}.spec'
+    cmds:
+      - mkdir -p {{.PART}}
+      - '{{.SPEC | shellQuote}} model --v2 {{.UNIT}} > {{.PART}}/model.v2.json'
+      - >-
+        jq -e --slurpfile model {{.PART}}/model.v2.json
+        '.steps |= map(select((.instance|split(".")[0]) as $root
+        | any($model[0].instances[]; .name==$root))) | select((.steps|length)>0)'
+        cases/{{.NAME}}.json > {{.PART}}/scenario.json
+      - >-
+        {{.SPEC | shellQuote}} sim --v2 --scenario {{.PART}}/scenario.json {{.UNIT}}
+        > {{.PART}}/expected.v2.jsonl
+
   replay:
     internal: true
     silent: true
@@ -623,6 +642,65 @@ tasks:
         | select(($ids|length)==2 and ($ids|unique|length)==2)
         | select(([.[]|.emitted[]?|select(.event=="Accounted")]|length)==1)
         | {before: $rows[2], after: $rows[-1]}' build/cases/durability/expected.v2.jsonl
+
+  respond:
+    desc: Cancel the generated model and read clients when an inbox claim ends
+    deps: [spec:tool]
+    silent: true
+    cmds:
+      - mkdir -p build/cases/respond
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec cases/support.spec cases/authorizations.spec sdk/inbox.spec sdk/responder.spec cases/mentions.spec cases/responses.spec cases/triage.spec cases/respond cases/prior.spec > build/cases/respond/model.v2.json'
+      - jq -e 'all(.. | objects; .kind != "named" or .name != "Any")' build/cases/respond/model.v2.json > /dev/null
+      - cp cases/respond.json build/cases/respond/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario cases/respond.json spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec cases/support.spec cases/authorizations.spec sdk/inbox.spec sdk/responder.spec cases/mentions.spec cases/responses.spec cases/triage.spec cases/respond cases/prior.spec > build/cases/respond/expected.v2.jsonl'
+      - >-
+        jq -se '[.[]|select(.event=="progress")|.answer] as $workers
+        | [.[]|select(.event=="transmitted")|.answer] as $outbound
+        | [.[]|.emitted[]?|select(.event=="ChatRequested")|.data.chat] as $model
+        | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[
+            [3,"unclaimed"],[9,"used"],[10,"pending"],[21,"stale"],[23,"stale"],[34,"closed"],[35,"stale"],
+            [45,"expired"],[60,"closed"],[61,"stale"],[76,"closed"],[77,"not-waiting"],[78,"stale"],[91,"missing-evidence"],[103,"mismatch"]])
+        | select([$workers[]|[.attempts,.spent,.reserved,.toolReplies,.closed]]==[
+            ["2","5","0","1","true"],["1","0","0","0","false"],["1","0","0","0","false"],
+            ["1","0","6","0","false"],["1","3","0","0","false"],["1","3","0","0","false"],
+            ["1","3","0","0","false"],["1","0","6","0","false"],["2","4","0","1","true"]])
+        | select(all($workers[0:6][]; .withdrawn=="true" and .generation=="1")
+            and $workers[0].phase=="agents::Phase.completed" and all($workers[1:6][]; .phase=="agents::Phase.cancelled"))
+        | select([$workers[6:][]|[.generation,.withdrawn,.phase]]==[
+            ["1","false","agents::Phase.completed"],["2","false","agents::Phase.waitingModel"],["2","true","agents::Phase.completed"]])
+        | [.[]|select(.event=="start" and (.instance|endswith(".bot.session")))|.set.run] as $sessions
+        | select(($sessions|length)==7 and ($sessions[0:6]|unique|length)==1 and $sessions[6]!=$sessions[0])
+        | select([$outbound[]|[.requests,.issues,.orders,.matched]]==[
+            ["2","1","0","true"],["0","0","0","false"],["0","0","0","false"],["1","0","0","false"],["1","1","0","false"],
+            ["1","0","0","false"],["2","1","0","true"]])
+        | select(($model|length)==7 and all($model[]; contains("Is issue 42 open?")
+            and (test("I1|U1|C1|T1|10[.]200|envelope|installation|worker|[a-f0-9]{64}")|not)))
+        | select([.[]|.emitted[]?|select(.event=="IssueLookup")|.data]==[{"issue":"42"},{"issue":"42"},{"issue":"42"}])
+        | select([.[]|select(.event=="counts")|.answer|[.claimed,.completed,.expired,.revoked]]==[
+            ["0","1","0","false"],["0","0","0","true"],["0","0","0","true"],["1","0","1","false"],["0","0","0","true"],
+            ["1","0","0","false"],["0","1","1","false"]])
+        | {completed:$workers[0], held:$workers[3], after:$workers[4], successor:$workers[8]}' build/cases/respond/expected.v2.jsonl
+
+      - task: replay
+        vars:
+          NAME: respond
+          SOURCES: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec cases/support.spec cases/authorizations.spec sdk/inbox.spec sdk/responder.spec cases/mentions.spec cases/responses.spec cases/triage.spec cases/respond cases/prior.spec'
+      - for: [intake, handoff]
+        task: conformance:group
+        vars:
+          NAME: respond
+          GROUP: '{{.ITEM}}'
+          SOURCES: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec cases/support.spec cases/authorizations.spec sdk/inbox.spec sdk/responder.spec cases/mentions.spec cases/responses.spec cases/triage.spec cases/prior.spec'
+      - >-
+        jq -se --slurpfile whole cases/respond.json
+        'map(.steps) | add == $whole[0].steps'
+        build/cases/respond-intake/scenario.json
+        build/cases/respond-handoff/scenario.json
+      - >-
+        jq -se --slurpfile whole build/cases/respond/expected.v2.jsonl
+        'map(del(.step)) == ($whole | map(del(.step)))'
+        build/cases/respond-intake/expected.v2.jsonl
+        build/cases/respond-handoff/expected.v2.jsonl
 
   test:restore:
     desc: Compare separate CLI processes with one uninterrupted run

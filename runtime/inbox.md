@@ -49,6 +49,58 @@ The [support example](../cases/triage.spec) consumes an admitted claim
 with the [native controller](../sdk/README.md) and records the result
 from the issue receipt. The model's prose cannot supply that result.
 
+## Tie the native loop to a claim
+
+Use [Responder](../sdk/responder.spec) once per claimed event. The
+[example](../cases/triage.spec) links it to the inbox on two private
+ports. Supply a current authenticated snapshot, an exact subscription,
+one grant for that issue and a support policy for the same tenant.
+Set the policy expiry **no later** than either the lease deadline or
+the tool grant expiry. The default policy grants nothing.
+The model sees a question about an issue number.
+The connector sees only that number.
+
+The inbox task ID stays stable. The private model session ID binds
+that task to a single claim generation. A different worker after expiry
+gets a distinct attempt identity. The model request omits credentials,
+installation names, worker names and private correlation values.
+
+The inbox owns completion and lease changes. Use `notify: true` and an
+atomic link to the responder. When the claim is released or revoked,
+the active loop cancels. An unsent reservation is released. A sent
+attempt holds its ceiling until the matching bill arrives. An outstanding
+read can no longer feed the next model turn. Give only the trusted
+owner access to child operations, time and policy observations.
+Invalidate the claim when revoking the worker's grant. Closing just a
+provider binding stops that transport and leaves the claim in place.
+
+Before settlement, supply a fresh snapshot and current time. A response
+requires a completed loop, its single typed issue result and the exact
+lease that launched it. The model's prose cannot supply that result.
+If the model finished without evidence, `close` returns `missing-evidence`.
+Stop polling that session. Let the original claim expire and follow the normal reclaim
+or [exhaustion path](#release-a-blocked-thread). `pending` means the
+worker is still running.
+
+Settlement releases the claim, so a completed worker also loses access.
+Keep the inbox and worker under the same writer. Persist their combined
+transition before acknowledging it. For separate stores the host must
+revalidate before every external operation and coordinate invalidation.
+
+`task respond` drives [seven recordings](../cases/respond.json) through
+the [generated provider clients](../sdk/bindings.md). The first has
+two model requests, one read and one completed task. Revoking before
+send or reaching expiry sends nothing. Reassignment after send retains
+six units until a bill for three arrives. Revoking during a read drops
+the late result. A prose-only answer cannot close the inbox. The
+second claim rejects the previous bill while completing with its own.
+These are synthetic inputs. `task test` compares both
+generated targets at O0 and O1. The [intake](../cases/respond/intake.spec)
+and [handoff](../cases/respond/handoff.spec) cases have separate entry
+points to bound generated stack use. `task respond` verifies that their
+117 inputs and all emitted trace lines still match the whole interim
+fixture in order. Only step numbers restart.
+
 ## Release a blocked thread
 
 Only the process holding the private store may act as the inbox owner.
