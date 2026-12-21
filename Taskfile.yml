@@ -88,7 +88,7 @@ tasks:
     deps: [spec:tool]
     cmds:
       - task: access
-      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case access-first --case access-second --executor go --executor rust --opt both'
+      - '{{.SPEC | shellQuote}} conformance --dir build/cases --case access-first --case access-second --case access-billing --case access-lifetime --executor go --executor rust --opt both'
 
   test:inbound:
     desc: Verify the inbox, worker and lease transitions
@@ -817,29 +817,39 @@ tasks:
         jq -se '[.[]|select(.event=="transmitted")|.answer] as $sent
         | [.[]|select(.event=="usage")|.answer] as $usage
         | [.[]|select(.event=="bind" and .outcome=="moved")|.set] as $bound
-        | [.[]|select(.set.closed=="true" and (.instance|endswith(".guard")))|.set] as $done
+        | [.[]|select(.event=="outcomeOfRun")|.answer] as $final
+        | [.[]|select(.event=="release" and .set.closed=="true" and (.instance|endswith(".guard.refs")))|.set] as $done
         | select([.[]|select(.outcome=="refused")|[.step,.refusal]]==[
             [4,"unavailable"],[5,"unavailable"],[6,"unsafe"],[7,"unsafe"],[9,"unsafe"],[10,"unsafe"],[11,"revoked"],
-            [30,"closed"],[41,"closed"],[53,"not-waiting"],[63,"closed"],[73,"closed"]])
+            [30,"closed"],[41,"closed"],[53,"closed"],[63,"closed"],[73,"closed"],
+            [116,"no-route"],[126,"closed"],[129,"closed"],[130,"closed"],[142,"closed"],[150,"closed"],
+            [152,"closed"],[184,"closed"],[192,"closed"]])
         | select([.[]|select(.event=="clean")|.answer.returns]==["false","false","true"])
-        | select(($bound|length)==10 and all($bound[];.modelPath=="<secret>" and .toolPath=="<secret>"))
-        | select(($done|length)==10 and all($done[];.modelPath=="null" and .toolPath=="null"))
-        | select([.[]|select(.event=="denials")|.answer.returns]==["0","1","1","1","1","0","1","1","1","1"])
+        | select(($bound|length)==18 and all($bound[];.modelPath=="<secret>" and .toolPath=="<secret>"))
+        | select(($done|length)==18 and all($done[];.modelPath=="null" and .toolPath=="null" and .model=="null" and .tool=="null"))
+        | select(all($final[];.released=="true") and [$final[].denials]==[
+            "0","1","1","1","1","0","1","1","1","1","0","0","0","0","1","0","0","0"])
         | select([$usage[]|[.spent,.reserved]]==[
-            ["6","0"],["0","0"],["4","0"],["4","0"],["4","0"],["4","0"],["0","0"],["0","0"],["4","0"],["0","0"]])
+            ["6","0"],["0","0"],["4","0"],["4","0"],["4","0"],["4","0"],["0","0"],["0","0"],["4","0"],["0","0"],
+            ["5","0"],["0","6"],["4","0"],["4","0"],["4","0"],["4","0"],["6","0"],["0","0"],["0","0"]])
+        | select($usage[10].attempts=="1" and $usage[11].uncertain=="true" and $usage[12].uncertain=="false")
         | select([$sent[]|[.requests,.issues,.matched]]==[
             ["2","1","true"],["0","0","false"],["1","0","false"],["1","1","false"],["1","0","false"],
-            ["1","0","false"],["0","0","false"],["0","0","false"],["1","0","false"],["0","0","false"]])
-        | {closed:($done|length), admitted:$sent[0], rotated:$sent[3], withdrawnSpend:$usage[5].spent}' build/cases/access/expected.v2.jsonl
+            ["1","0","false"],["0","0","false"],["0","0","false"],["1","0","false"],["0","0","false"],
+            ["1","1","false"],["1","0","false"],["1","1","false"],["1","0","false"],["1","0","false"],
+            ["2","0","false"],["0","0","false"],["0","0","false"]])
+        | select([$sent[]|select(.orders=="1")]==[$sent[15]] and $sent[15].finalOnly=="true" and $sent[15].sameProvider=="true")
+        | {closed:($done|length), admitted:$sent[0], rotated:$sent[3], withdrawnSpend:$usage[5].spent,
+            fallbackReserved:$usage[10].reserved, outstanding:$usage[11].reserved, orders:$sent[15].orders}' build/cases/access/expected.v2.jsonl
       - >-
         jq -ne --slurpfile traces build/cases/access/expected.v2.jsonl
         --slurpfile model build/cases/access/model.v2.json
-        '[$model[0].contracts[] | select(.name=="native::PrivateAccess").operations[]] as $ops
+        '[$model[0].contracts[] | select(.name=="native::PrivateAccess" or .name=="native::PrivateBinding" or .name=="native::Release").operations[]] as $ops
         | all(($traces, $model) | .. | strings; contains("demo-only/") | not)
-        and ($ops|length)==6
-        and all($traces[]|select(.outcome=="refused" and (.instance|endswith(".guard")));
+        and ($ops|length)==8
+        and all($traces[]|select(.outcome=="refused" and (.instance|endswith(".guard") or endswith(".guard.refs")));
           .event as $op | .refusal as $reason | any($ops[]; .name==$op and any(.refuses[]; .reason==$reason)))'
-      - for: [first, second]
+      - for: [first, second, billing, lifetime]
         task: conformance:group
         vars:
           NAME: access
@@ -850,11 +860,15 @@ tasks:
         'map(.steps) | add == $whole[0].steps'
         build/cases/access-first/scenario.json
         build/cases/access-second/scenario.json
+        build/cases/access-billing/scenario.json
+        build/cases/access-lifetime/scenario.json
       - >-
         jq -se --slurpfile whole build/cases/access/expected.v2.jsonl
         'map(del(.step)) == ($whole | map(del(.step)))'
         build/cases/access-first/expected.v2.jsonl
         build/cases/access-second/expected.v2.jsonl
+        build/cases/access-billing/expected.v2.jsonl
+        build/cases/access-lifetime/expected.v2.jsonl
 
   authority:build:
     desc: Generate the private binding owner separately from the SDK

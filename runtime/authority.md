@@ -1,6 +1,6 @@
 # Bind model and tool access
 
-Run `task access` for ten recorded conversations. Run `task authority:build`
+Run `task access` for 18 recorded cases. Run `task authority:build`
 to generate the [private owner](authority/gate.spec) in Go and Rust under
 `build/authority`. It composes the [same two-turn loop](../sdk/bindings.md)
 as the public SDK. The SDK, demo, CLI, terminal and background services
@@ -10,13 +10,13 @@ exclude this owner. An operator embeds it in a separate trusted process.
 
 Choose a policy, one eligible model endpoint and one read grant. The
 [example](../cases/access.spec) pins a support role, a model provider
-and one issue. The sources are separate.
+and one issue or order. The sources are separate.
 
 - The model uses an OS keychain reference at generation 11.
 - The tool uses a protected mounted reference at generation 23.
 - Both expire at instant 30. The numbers are local to the fixture.
 
-Use `bind` once before starting the worker. Supply both private references
+Call `refs.bind` once before starting the worker. Supply both references
 as `Secret` inputs alongside the store, generation and expiry. Empty or
 identical references fail. A reference identifies a connection in the
 operator's installation. Keep its canonical spelling stable. Register
@@ -30,8 +30,9 @@ the connector.
 The [recordings](../cases/access.json) use invented paths. Do not edit
 them to point at a real connection. A reference is a direct scalar input
 of the owner. It never travels in a delivery event or payload.
-The two fixture groups replay the same 107 inputs in order. Each group
-has its own generated entry point to bound the native stack.
+Four groups replay the same 195 inputs in order. Each group has its own
+generated entry point to bound the native stack. The checks compare every
+input and output to the full trace. Only the step numbers restart.
 
 ## Use the private owner
 
@@ -39,9 +40,12 @@ has its own generated entry point to bound the native stack.
    [controller](../sdk/README.md#drive-it-from-a-trusted-host). A verbatim
    reference in the model ID, provider ID, instructions or prompt fails
    before submission.
-   The trusted owner reserves a model attempt. Give the worker access
-   only to projected tools and sanitized results. Keep child operations,
-   secret comparisons and raw state private.
+   Call `reserve` on this owner with the turn and the current time. It
+   offers only the pinned endpoint to the native controller. If the
+   budget cannot cover the offer, the controller returns `no-route`
+   without a hold. Revoke the run. A worker sees only projected tools
+   and sanitized results. The owner keeps child operations, secret
+   comparisons and raw state private.
 2. Before sending, check the connection again. Supply `send` with its
    current reference and an authenticated `Attestation`. It pins the
    full attempt, purpose, source, status and time. Only an exact match
@@ -54,11 +58,17 @@ has its own generated entry point to bound the native stack.
    read receipt. The connector must filter credentials and sensitive
    material before decoding a result for this interface. The owner
    also rejects a verbatim reference inside an answer or call ID.
-5. On a missing connection call `revoke`. An unavailable source, a
-   changed binding or a mismatched path for the pending attempt emits
-   `Denied` and stops the run. The same transition clears both handles.
-   Stale time and unrelated attempts are refused. A final model answer
-   also releases both references. Rebind in a fresh owner after rotation.
+5. To cancel a run or withdraw a connection, call `revoke`. The owner
+   also stops the run on a changed binding, an unavailable source or a
+   mismatched path for the pending attempt. Stale time and unrelated
+   attempts are refused. Rebind in a fresh owner after rotation.
+
+The registration listens to the native session's `Stopped` and `Completed`
+events. It clears both private references and their source metadata in the
+same transition, including when a trusted controller cancels directly. A
+sent model request keeps its original budget hold until the first matching
+bill settles. A late reply cannot reach the worker. The recorded operator
+cancellation holds six units, settles four, then refuses a second bill.
 
 The owner is ephemeral. Never save its raw world in an agent checkpoint.
 A masked value is unsuitable for restore. After failure reconcile the
