@@ -48,3 +48,10 @@ amend agents {
     languages: [Language.Cir];
     out: "build/dispatch";
 }
+
+#[context(build, worker)]
+amend agents {
+    sources: ["spec", "sdk/gateway.spec", "sdk/grants.spec", "sdk/native.spec", "sdk/bindings.spec", "sdk/router.spec", "sdk/broker.spec", "cases/support.spec", "cases/authorizations.spec", "sdk/inbox.spec", "sdk/responder.spec", "cases/mentions.spec", "cases/responses.spec", "cases/triage.spec", "cases/prior.spec", "cases/worker.spec"];
+    languages: [Language.Cir];
+    out: "build/worker";
+}
