@@ -1,0 +1,68 @@
+# Checks and conformance cases
+
+Run these commands from the [repository root](../README.md#try-it).
+
+```sh
+task check test build
+```
+
+Use `task scenarios` for a quick check. Spec runs the typed scenarios
+and temporal properties and saves the results in `build/tests.json`.
+The expectations live with the [systems](../spec/) and in the
+[scenarios](.) and [evaluations](../evals/). The [manifest](../.spec)
+selects the native comparisons and Linux tests.
+
+`task test` also explores the default session and compares the generated
+Go and Rust traces with the simulator at O0 and O1. It runs the Linux
+host, read decoder and keyboard tests and checks the SDK,
+demo and local host models for untyped values. This includes declarations
+and inferred types in the previews and evaluations. See the [standard
+measurement metadata](../design/evaluation.md#measurement-metadata) for
+the distinction.
+
+The [boundary checks](boundaries.spec) judge the observed decoder
+results independently of agreement between generators. The
+[raw inputs](../examples/refusals.json) include fractional and text order
+numbers and a reply from the wrong enum. The [receipt inputs](../examples/checks.json)
+include both a missing result and a false result. The host must expose
+only the expected issue and status.
+
+## Smaller builds
+
+To run the same checks in smaller builds, invoke the following tasks
+separately. Each generates its inputs before checking both languages.
+
+| Task | What it checks |
+| --- | --- |
+| `task test:sessions` | the session, types and gateway |
+| `task test:private` | the private owner |
+| `task test:inbound` | claims |
+| `task test:peers` | protocols |
+| `task test:imports` | the MCP tool |
+| `task test:teams` | team evaluations |
+| `task test:support` | approvals |
+| `task test:deployment` | schedules |
+| `task derive` | [derived cases](#derive-conformance-cases) |
+| `task runtime:test` | Linux clients |
+
+## Derive conformance cases
+
+Run `task derive` to exercise the [configured session](../examples/lookup.spec)
+from the [session rules](../spec/session.spec) and [tool operations](../spec/tools.spec).
+The pinned Spec compiler explores start, lookup, report, finish, fail and
+cancel up to four commands deep. The [input domains](../examples/lookup-domains.json)
+include an empty prompt, two order numbers, an empty answer and one failure
+reason.
+
+`build/derived/suite.json` records 50 reached targets and their source
+nodes. Some targets share the same sequence of calls. The task compares
+each of the 28 distinct paths step by step with the simulator on generated
+Go and Rust, at O0 and O1. A path includes its arguments, so different
+arguments are different tests. The 112 comparisons include accepting a
+reply, rejecting a reply for the wrong turn and cancelling a pending lookup.
+
+Eight targets remain unreached in this bounded search. Four concern
+invalid configuration at startup, two require a different tool setup or
+call and two are invariant witnesses. This is coverage of the selected
+configuration. Hand-authored cases for other operations and end-to-end
+compositions are interim checks.

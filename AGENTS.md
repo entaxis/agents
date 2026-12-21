@@ -23,6 +23,9 @@
   The demo profile reads `spec/` and `examples/`.
   The JSON fixtures supply external replies. Generate Go and Rust with
   Entaxis Spec. Leave generated products out of version control.
+- Write pages, simulations, checks and tools as `.spec`. Do not add Python,
+  shell, JavaScript or TypeScript files, or script bodies in the Taskfile.
+  Report a missing capability to the owning project instead of scripting it.
 - Keep proposed contracts and simulated inputs in `design/preview/`.
   The project checks them. The SDK and demo exclude them. Never bypass a
   refusal to compile `confine` or present simulation as host enforcement.
@@ -61,8 +64,9 @@
   The formatter takes `spec evals examples design/preview runtime/model runtime/control tui/coding-agent sdk cases`. Check the manifest
   with `spec check`. The pinned formatter treats the manifest's version
   declaration as a source error.
-- When changing the compiler pin or public operations, repeat the CLI
-  checkpoint and SDK consumer checks in [README.md](README.md). The SDK uses
+- When changing the compiler pin or public operations, repeat the
+  [CLI checkpoint](sdk/session.md#cli) and the
+  [SDK consumer checks](README.md#use-the-sdk-from-go-and-rust). The SDK uses
   `OptLevel.O0` to retain the standalone world and handle constructors.
   Both native executors must agree with every fixture in `task test`
   at O0 and O1. Run `task derive` for session or compiler changes. Keep
