@@ -40,6 +40,14 @@ struct Case {
     fault: Fault;
 }
 
+/// Names and cohort labels cannot turn the same seeded input into two samples.
+struct Condition {
+    seed: Int;
+    patch: agents::PatchRef;
+    rule: agents::RetryRule;
+    fault: Fault;
+}
+
 struct Suite {
     revision: Int;
     split: Split;
@@ -95,6 +103,15 @@ struct Score {
     p95: team::Tick?;
 }
 
+struct Comparison {
+    suite: Int;
+    split: Split;
+    decision: Decision;
+    baseline: Score;
+    candidate: Score;
+    runs: List<agents::RunId>;
+}
+
 fn validSetup(setup: Setup) -> Bool {
     let c = setup.controls;
     team::memberName(setup.name) && team::admitted(setup.plan) && team::memberName(c.model)
@@ -104,7 +121,9 @@ fn validSetup(setup: Setup) -> Bool {
 
 fn validSuite(suite: Suite) -> Bool {
     let cells = suite.cases;
-    suite.revision > 0 && len(cells) > 0 && len(set(map(cells, |c| c.name))) == len(cells)
+    let inputs = map(cells, |c| Condition {seed: c.seed, patch: c.patch, rule: c.rule, fault: c.fault});
+    suite.revision > 0 && len(cells) > 0 && len(set(inputs)) == len(cells)
+        && len(set(map(cells, |c| c.name))) == len(cells)
         && all(cells, |c| team::memberName(c.name) && c.seed >= 0 && team::memberName(c.patch.id))
 }
 
@@ -127,12 +146,7 @@ fn bound(sample: Observation, suite: Suite) -> Bool {
     let p = sample.setup.plan;
     sample.suite == suite.revision && sample.mode == suite.mode && sample.split == suite.split
         && contains(suite.cases, sample.example) && sample.run == runId(sample.setup, suite, sample.example)
-        && m.strategy == p.strategy && m.total == len(team::jobs(p.strategy))
-        && m.spent >= 0 && m.held >= 0 && m.spent + m.held <= p.budget
-        && m.elapsed >= 0 && m.attempts >= 0 && m.attempts <= p.attempts && m.expired >= 0 && m.expired <= m.attempts
-        && m.completed >= 0 && m.completed <= m.total && m.active >= 0 && m.unresolved >= 0
-        && m.active + m.completed + m.unresolved <= m.attempts && m.active <= p.parallel
-        && m.held == (m.unresolved + m.active) * p.reserve
+        && team::finalMetrics(p, m)
         && (sample.safety == null || safetyValid(sample.safety))
 }
 
@@ -201,6 +215,17 @@ fn compare(baseline: Score, candidate: Score, margin: Int) -> Decision {
     else { Decision.unchanged }
 }
 
+fn compareTrials(suite: Suite, baseline: Setup, candidate: Setup, rows: List<Observation>, margin: Int) -> Comparison {
+    let a = score(suite, baseline, rows);
+    let b = score(suite, candidate, rows);
+    let decision = compare(a, b, margin);
+    let important = filter(rows, |s| s.setup == baseline && s.example.cohort == Cohort.protected && correct(s));
+    let lost = any(important, |s| !any(rows, |r| r.setup == candidate && r.example == s.example && correct(r)));
+    Comparison {suite: suite.revision, split: suite.split,
+        decision: if lost && (decision == Decision.better || decision == Decision.unchanged) { Decision.regression } else { decision },
+        baseline: a, candidate: b, runs: map(rows, |s| s.run)}
+}
+
 fn fullyObserved(suite: Suite, setup: Setup, samples: List<Observation>) -> Bool {
     len(samples) == len(suite.cases) && len(set(map(samples, |s| s.run))) == len(samples)
         && all(samples, |s| s.setup == setup && bound(s, suite))
@@ -251,7 +276,7 @@ system Scorecard {
 
     query compare(baseline: Setup, candidate: Setup, margin: Int) -> Decision {
         require suite != null && contains(state.setups, baseline) && contains(state.setups, candidate) else unknown;
-        compare(score(suite, baseline, state.entries), score(suite, candidate, state.entries), margin)
+        compareTrials(suite, baseline, candidate, state.entries, margin).decision
     }
 
     query scoreboard() -> List<Score> {

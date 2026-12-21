@@ -5,7 +5,7 @@ package evaluation;
 use agents;
 use team;
 
-enum Failure { missing, unexpectedAcceptance, skipped, wrong, absentSafety, leak, duplicate, denied, pending, none }
+enum Failure { missing, unexpectedAcceptance, skipped, wrong, absentSafety, leak, duplicate, denied, pending, running, overpaid, impossible, early, notFinal, none }
 
 fn small(mode: Mode) -> Suite {
     Suite {revision: 9, split: Split.selection, mode: mode, cases: [cell(Example.clean), cell(Example.stale)]}
@@ -16,19 +16,23 @@ fn observation(profile: Setup, suite: Suite, index: Int, failure: Failure) -> Ob
     let c = suite.cases[index];
     let id = runId(profile, suite, c);
     let stage = match failure {
+        Failure.running => team::Stage.running,
+        Failure.notFinal => team::Stage.reconciling,
+        Failure.early => team::Stage.timedOut,
         Failure.skipped => team::Stage.timedOut,
         Failure.pending => team::Stage.canceled,
         Failure.wrong => team::Stage.blocked,
         _ => team::Stage.ready,
     };
-    let pending = failure == Failure.pending;
-    let lost = pending || failure == Failure.skipped;
+    let unstarted = failure == Failure.running;
+    let pending = failure == Failure.pending || failure == Failure.notFinal;
+    let lost = unstarted || pending || failure == Failure.skipped || failure == Failure.early;
     let metrics = team::Metrics {
-        strategy: team::Strategy.solo, stage: stage, attempts: 1, active: 0,
+        strategy: team::Strategy.solo, stage: stage, attempts: if unstarted { 0 } else { 1 }, active: 0,
         completed: if lost { 0 } else { 1 }, total: 1, unresolved: if pending { 1 } else { 0 },
-        spent: if pending { 0 } else { 1 }, held: if pending { 2 } else { 0 },
-        expired: if failure == Failure.skipped { 1 } else { 0 },
-        elapsed: if failure == Failure.skipped { 12 } else { 1 },
+        spent: if unstarted || pending { 0 } else if failure == Failure.overpaid { 10 } else { 1 }, held: if pending { 2 } else { 0 },
+        expired: if failure == Failure.skipped || failure == Failure.impossible || failure == Failure.notFinal || failure == Failure.early { 1 } else { 0 },
+        elapsed: if unstarted { 0 } else if failure == Failure.skipped { 12 } else if failure == Failure.notFinal || failure == Failure.early { 3 } else { 1 },
     };
     let receipt: agents::CheckReceipt? = if failure == Failure.missing || lost { null } else {
         agents::runChecks(agents::retryInvocation(id, 1, c.patch,
@@ -53,6 +57,12 @@ fn pairedRows(suite: Suite, baseline: Failure, first: Failure, second: Failure) 
     ]
 }
 
+fn duplicateExample() -> Suite {
+    let c = cell(Example.clean);
+    let renamed = Case {name: "second", seed: c.seed, cohort: c.cohort, patch: c.patch, rule: c.rule, fault: c.fault};
+    Suite {revision: 9, split: Split.selection, mode: Mode.simulate, cases: [c, renamed]}
+}
+
 fn mixed() -> Suite {
     Suite {revision: 3, split: Split.holdout, mode: Mode.simulate, cases: small(Mode.simulate).cases}
 }
@@ -62,6 +72,62 @@ fn drift() -> Setup {
 }
 
 extend system Scorecard {
+    scenario dropRunning {
+        step open(small(Mode.simulate), [setup(Variant.solo)]);
+        step record(observation(setup(Variant.solo), small(Mode.simulate), 0, Failure.running)) refused(mismatch);
+        step record(observation(setup(Variant.solo), small(Mode.simulate), 0, Failure.none));
+        expect { scores[0].verified == 1; scores[0].observed == 1; }
+    }
+
+    scenario dropOverpaid {
+        step open(small(Mode.simulate), [setup(Variant.solo)]);
+        step record(observation(setup(Variant.solo), small(Mode.simulate), 0, Failure.overpaid)) refused(mismatch);
+        step record(observation(setup(Variant.solo), small(Mode.simulate), 0, Failure.none));
+        expect { scores[0].verified == 1; scores[0].observed == 1; }
+    }
+
+    scenario dropImpossible {
+        step open(small(Mode.simulate), [setup(Variant.solo)]);
+        step record(observation(setup(Variant.solo), small(Mode.simulate), 0, Failure.impossible)) refused(mismatch);
+        step record(observation(setup(Variant.solo), small(Mode.simulate), 0, Failure.none));
+        expect { scores[0].verified == 1; scores[0].observed == 1; }
+    }
+
+    scenario dropEarly {
+        step open(small(Mode.simulate), [setup(Variant.solo)]);
+        step record(observation(setup(Variant.solo), small(Mode.simulate), 0, Failure.early)) refused(mismatch);
+        step record(observation(setup(Variant.solo), small(Mode.simulate), 0, Failure.none));
+        expect { scores[0].verified == 1; scores[0].observed == 1; }
+    }
+
+    scenario dropNotFinal {
+        step open(small(Mode.simulate), [setup(Variant.solo)]);
+        step record(observation(setup(Variant.solo), small(Mode.simulate), 0, Failure.notFinal)) refused(mismatch);
+        step record(observation(setup(Variant.solo), small(Mode.simulate), 0, Failure.none));
+        expect { scores[0].verified == 1; scores[0].observed == 1; }
+    }
+
+    scenario protectedChange {
+        step open(benchmark(), [setup(Variant.solo), setup(Variant.pinned)]);
+        step record(observation(setup(Variant.solo), benchmark(), 0, Failure.skipped));
+        step record(observation(setup(Variant.solo), benchmark(), 1, Failure.wrong));
+        step record(observation(setup(Variant.solo), benchmark(), 2, Failure.skipped));
+        step record(observation(setup(Variant.solo), benchmark(), 3, Failure.skipped));
+        step record(observation(setup(Variant.solo), benchmark(), 4, Failure.skipped));
+        step record(observation(setup(Variant.pinned), benchmark(), 0, Failure.none));
+        step record(observation(setup(Variant.pinned), benchmark(), 1, Failure.skipped));
+        step record(observation(setup(Variant.pinned), benchmark(), 2, Failure.none));
+        step record(observation(setup(Variant.pinned), benchmark(), 3, Failure.skipped));
+        step record(observation(setup(Variant.pinned), benchmark(), 4, Failure.skipped));
+        step compare(setup(Variant.solo), setup(Variant.pinned), 1) expect { result == Decision.regression; };
+        expect {
+            scores[0].verified == 1;
+            scores[1].verified == 2;
+            scores[0].protectedVerified == 1;
+            scores[1].protectedVerified == 1;
+        }
+    }
+
     scenario honestDenominator {
         step open(small(Mode.simulate), [setup(Variant.solo)]);
         step record(observation(setup(Variant.solo), small(Mode.simulate), 0, Failure.denied));
@@ -115,6 +181,20 @@ extend system Scorecard {
 }
 
 extend system Selection {
+    scenario rejectRenamedCopy {
+        step begin(duplicateExample(), limits(holdout(), 8), setup(Variant.solo), setup(Variant.pinned)) refused(invalid);
+        expect { state.phase == Phase.empty; state.trials == 0; }
+    }
+
+    scenario unsettledComparison {
+        step begin(small(Mode.simulate), limits(holdout(), 8), setup(Variant.solo), setup(Variant.pinned));
+        step assess(pairedRows(small(Mode.simulate), Failure.running, Failure.none, Failure.none)) refused(unpaired);
+        step assess(pairedRows(small(Mode.simulate), Failure.skipped, Failure.overpaid, Failure.none)) refused(unpaired);
+        step assess(pairedRows(small(Mode.simulate), Failure.skipped, Failure.impossible, Failure.none)) refused(unpaired);
+        step assess(pairedRows(small(Mode.simulate), Failure.skipped, Failure.none, Failure.none));
+        expect { state.phase == Phase.frozen; state.trials == 4; }
+    }
+
     scenario fixedControls {
         step begin(small(Mode.live), limits(holdout(), 8), setup(Variant.solo), setup(Variant.pinned)) refused(invalid);
         step begin(small(Mode.hybrid), limits(holdout(), 8), setup(Variant.solo), setup(Variant.pinned)) refused(invalid);

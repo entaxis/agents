@@ -5,19 +5,24 @@
     {"instance":"room","event":"ask"},
     {"instance":"room","event":"ask"},
     {"instance":"room.reviewer","event":"next"},
-    {"instance":"room.mailbox","query":"read","args":{"run":"r","member":"review"}},
+    {"instance":"room.writer","query":"read"},
+    {"instance":"room.reviewer","query":"read"},
     {"instance":"room.reviewer","event":"acknowledge","args":{"cursor":1}},
+    {"instance":"room.reviewer","query":"read"},
     {"instance":"room","event":"reply"},
     {"instance":"room","event":"reply"},
     {"instance":"room.writer","event":"next"},
-    {"instance":"room.mailbox","query":"read","args":{"run":"r","member":"writer"}},
+    {"instance":"room.writer","query":"read"},
     {"instance":"room.writer","event":"acknowledge","args":{"cursor":1}},
     {"instance":"room","event":"announce"},
     {"instance":"room.reviewer","event":"next"},
-    {"instance":"room.mailbox","query":"read","args":{"run":"r","member":"review"}},
+    {"instance":"room.reviewer","query":"read"},
     {"instance":"room.mailbox","query":"counts"},
     {"instance":"room.mailbox","event":"advance","args":{"at":10}},
     {"instance":"room.mailbox","query":"counts"},
-    {"instance":"room.mailbox","query":"read","args":{"run":"r","member":"review"}}
+    {"instance":"room.reviewer","query":"read"},
+    {"instance":"room.mailbox","event":"revoke"},
+    {"instance":"room.reviewer","query":"read"},
+    {"instance":"room.writer","event":"next"}
   ]
 }

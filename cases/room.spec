@@ -5,8 +5,8 @@ use team;
 use agents;
 
 system ReviewRoom {
-    part writer: messaging::Participant {};
-    part reviewer: messaging::Participant {};
+    part writer: messaging::Participant { run: "r", member: "writer" };
+    part reviewer: messaging::Participant { run: "r", member: "review" };
     part mailbox: messaging::Mailbox {};
 
     #[atomic(true)]
@@ -21,6 +21,16 @@ system ReviewRoom {
         deliver reviewer.Sent => mailbox.post { run: "r", sender: "review" };
         deliver reviewer.Requested => mailbox.take { run: "r", member: "review" };
         deliver reviewer.Accepted => mailbox.acknowledge { run: "r", member: "review" };
+    };
+
+    #[atomic(true), affects([reviewer])]
+    link receipts: mailbox.clients -> writer.incoming {
+        deliver mailbox.Received => writer.receive, reviewer.receive;
+        route mailbox.Received = target == "writer" && event.member == "writer" || target == "reviewer" && event.member == "review";
+        deliver mailbox.Cleared => writer.clear, reviewer.clear;
+        route mailbox.Cleared = target == "writer" && event.member == "writer" || target == "reviewer" && event.member == "review";
+        deliver mailbox.Advanced => writer.advance, reviewer.advance;
+        deliver mailbox.Revoked => writer.revoke, reviewer.revoke;
     };
 
     event Installed { target: agents::CheckInvocation; network: messaging::Network; }

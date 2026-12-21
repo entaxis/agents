@@ -33,7 +33,37 @@ fn announce(id: MessageId, patch: String) -> Note {
         content: Content.patch, expires: 10}
 }
 
+fn smallOffice(limit: Int) -> Network {
+    let n = office(1);
+    Network {plan: n.plan, routes: n.routes, channels: n.channels, capacity: n.capacity, limit: limit}
+}
+
 extend system Mailbox {
+    scenario preserveReply {
+        step configure(team::subject("p7"), smallOffice(2));
+        step post("r", "writer", ask("q"));
+        step take("r", "review");
+        step acknowledge("r", "review", 1);
+        step post("r", "writer", announce("p", "p7")) refused(limit);
+        step post("r", "review", answer("a", "q", 4));
+        expect { metrics.posted == 2; metrics.pending == 1; }
+    }
+
+    scenario noReplySpace {
+        step configure(team::subject("p7"), smallOffice(1));
+        step post("r", "writer", ask("q")) refused(limit);
+        step post("r", "writer", announce("p", "p7"));
+        expect { metrics.posted == 1; }
+    }
+
+    scenario expiredQuestion {
+        step configure(team::subject("p7"), smallOffice(2));
+        step post("r", "writer", ask("q"));
+        step advance(5);
+        step post("r", "writer", announce("p", "p7"));
+        expect { metrics.posted == 2; metrics.expired == 1; }
+    }
+
     scenario correlated {
         step configure(team::subject("p7"), office(2));
         step post("r", "writer", ask("q"));

@@ -42,6 +42,7 @@ struct Lease {
 struct Assignment {
     lease: Lease;
     artifact: agents::CheckTarget;
+    invocation: agents::CheckInvocation?;
 }
 
 struct Review {
@@ -74,6 +75,37 @@ struct Metrics {
     spent: Units;
     held: Units;
     elapsed: Tick;
+}
+
+/// Admit only terminal measurements a coordinator with this plan could produce.
+/// Every settled attempt is either a finished job or a released reservation.
+fn finalMetrics(plan: Plan, metrics: Metrics) -> Bool {
+    let m = metrics;
+    let interrupted = m.attempts - m.completed;
+    let canceled = m.stage == Stage.canceled;
+    let complete = m.completed == m.total;
+    let settled = m.unresolved == 0;
+    let timedOut = m.elapsed >= plan.duration;
+    let exhausted = m.attempts == plan.attempts || m.spent + plan.reserve > plan.budget;
+    let terminal = match m.stage {
+        Stage.ready => complete && settled,
+        Stage.blocked => complete && settled,
+        Stage.timedOut => timedOut,
+        Stage.canceled => true,
+        Stage.exhausted => !complete && settled && exhausted,
+        _ => false,
+    };
+    terminal && (m.stage == Stage.timedOut) == timedOut
+        && m.strategy == plan.strategy && m.total == len(jobs(plan.strategy))
+        && m.active == 0 && m.completed >= 0 && m.completed <= m.total
+        && m.attempts >= m.completed && m.attempts <= plan.attempts
+        && m.unresolved >= 0 && m.unresolved <= interrupted
+        && m.expired >= 0 && m.expired <= interrupted
+        && (m.expired == interrupted || canceled && interrupted - m.expired <= plan.parallel)
+        && m.elapsed >= 0 && (m.expired == 0 || timedOut || m.elapsed >= plan.lease)
+        && m.held == m.unresolved * plan.reserve
+        && m.spent >= 0 && m.spent <= (m.attempts - m.unresolved) * plan.reserve
+        && m.spent + m.held <= plan.budget
 }
 
 fn memberName(name: MemberId) -> Bool {
@@ -192,6 +224,7 @@ system Coordinator {
     invariant spent >= 0 && held >= 0 && (plan == null || spent + held <= plan.budget);
     invariant stage != Stage.ready || len(state.lost) == 0 && len(active) == 0 && all(state.results, |r| accepted(r.finding));
     invariant !state.stopped || len(active) == 0;
+    invariant plan == null || stage == Stage.running || stage == Stage.reconciling || finalMetrics(plan, metrics);
 
     operation open(run: agents::RunId, plan: Plan, target: agents::CheckInvocation) {
         require state.plan == null else closed;
@@ -232,7 +265,10 @@ system Coordinator {
         require at == state.clock else stale;
         let selected = filter(state.claims, |c| c.owner == owner);
         require len(selected) == 1 else unavailable;
-        Assignment {lease: selected[0], artifact: target.target}
+        Assignment {
+            lease: selected[0], artifact: target.target,
+            invocation: if selected[0].job == Job.candidate { target } else { null },
+        }
     }
 
     operation submit(run: agents::RunId, owner: MemberId, report: Report, at: Tick) {

@@ -22,15 +22,6 @@ struct Policy {
     reserved: Reservation;
 }
 
-struct Comparison {
-    suite: Int;
-    split: Split;
-    decision: Decision;
-    baseline: Score;
-    candidate: Score;
-    runs: List<agents::RunId>;
-}
-
 struct SelectionReport {
     phase: Phase;
     trials: Int;
@@ -78,17 +69,6 @@ fn observed(setup: Setup, rows: List<Observation>) -> List<Observation> {
 fn paired(suite: Suite, baseline: Setup, candidate: Setup, rows: List<Observation>) -> Bool {
     len(rows) == 2 * len(suite.cases) && fullyObserved(suite, baseline, observed(baseline, rows))
         && fullyObserved(suite, candidate, observed(candidate, rows))
-}
-
-fn compareTrials(suite: Suite, baseline: Setup, candidate: Setup, rows: List<Observation>, margin: Int) -> Comparison {
-    let a = score(suite, baseline, rows);
-    let b = score(suite, candidate, rows);
-    let decision = compare(a, b, margin);
-    let important = filter(rows, |s| s.setup == baseline && s.example.cohort == Cohort.protected && correct(s));
-    let lost = any(important, |s| !any(rows, |r| r.setup == candidate && r.example == s.example && correct(r)));
-    Comparison {suite: suite.revision, split: suite.split,
-        decision: if lost && (decision == Decision.better || decision == Decision.unchanged) { Decision.regression } else { decision },
-        baseline: a, candidate: b, runs: map(rows, |s| s.run)}
 }
 
 #[operations([assess, validate, stop, report])]

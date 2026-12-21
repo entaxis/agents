@@ -203,7 +203,10 @@ tasks:
       - >-
         jq -se '[.[] | select(.event=="read" and .outcome=="answered") | .answer] as $seen
         | [.[] | select(.event=="counts") | .answer] as $totals
-        | select([.[]| select(.outcome=="refused") | [.step,.refusal]] == [[18,"empty"]])
+        | select([.[]| select(.outcome=="refused") | [.step,.refusal]] == [[5,"empty"],[8,"empty"],[20,"empty"],[22,"denied"],[23,"denied"]])
+        | select([.[]|select(.event=="receive")|.instance]==["room.reviewer","room.writer","room.reviewer"])
+        | select([.[]|select(.event=="revoke")|.instance]==["room.mailbox","room.writer","room.reviewer"])
+        | select(all(.[]|select(.event=="read"); .instance!="room.mailbox"))
         | select([$seen[].cursor] == ["1","1","2"] and all($seen[]; (.run | fromjson)=="r"))
         | select([$totals[] | [.posted,.pending,.delivered,.acknowledged,.expired,.withdrawn]] ==
           [["3","2","1","2","0","0"],["3","0","0","2","3","0"]])

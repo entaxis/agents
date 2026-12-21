@@ -103,6 +103,21 @@ fn addresses(message: Message, to: team::MemberId, id: MessageId) -> Bool {
     }
 }
 
+/// Each admitted, unexpired question holds room for exactly one answer in history.
+fn unanswered(history: List<Message>, clock: team::Tick) -> Int {
+    count(history, |m| m.note.expires > clock && match m.note.content {
+        Content.ask(job) => match m.note.destination {
+            Destination.direct(to) => !any(history, |a| a.sender == to && addresses(a, m.sender, m.note.id)),
+            _ => false,
+        },
+        _ => false,
+    })
+}
+
+fn needed(content: Content) -> Int {
+    match content { Content.ask(job) => 2, Content.answer(response) => 0, Content.patch => 1 }
+}
+
 fn allowed(network: Network, entries: List<Entry>, history: List<Message>, message: Message, to: team::MemberId, clock: team::Tick) -> Bool {
     let sender = message.sender;
     let note = message.note;
@@ -153,10 +168,27 @@ contract Exchange {
     guarantee all(state.entries, |e| !e.acknowledged || e.seen);
 }
 
+#[operations([receive, clear, advance, revoke])]
+#[signatures({
+    receive: {input: {member: team::MemberId, delivery: Delivery}, refuses: [denied, conflict]},
+    clear: {input: {member: team::MemberId, cursor: Cursor}, refuses: [denied]},
+    advance: {input: {at: team::Tick}},
+    revoke: {input: {}},
+})]
+contract Deliveries {
+    guarantee state.item == null || !state.revoked && state.item.run == params.run && state.item.message.note.expires > state.clock;
+}
+
 /// One conversation per run and exact patch. The host supplies identities, the clock and revocation.
 /// Messages cannot carry grants, leases, approvals or executable content.
 system Mailbox {
     port messages: offers Exchange;
+    port clients: requires Deliveries;
+
+    event Received { member: team::MemberId; delivery: Delivery; }
+    event Cleared { member: team::MemberId; cursor: Cursor; }
+    event Advanced { at: team::Tick; }
+    event Revoked {}
 
     state {
         target: agents::CheckInvocation? = null;
@@ -170,10 +202,11 @@ system Mailbox {
     let target: agents::CheckInvocation? = state.target;
     let network: Network? = state.network;
     let open: Bool = network != null && !state.revoked && state.clock < network.plan.duration;
+    let committed: Int = len(state.history) + unanswered(state.history, state.clock);
     let metrics: Counts = totals(state.entries, len(state.history), state.clock, state.revoked);
 
     invariant (target == null) == (network == null);
-    invariant network == null || len(state.history) <= network.limit;
+    invariant network == null || committed <= network.limit;
     invariant all(state.entries, |e| e.item.run == target.run && contains(state.history, e.item.message));
     invariant metrics.pending + metrics.delivered + metrics.acknowledged + metrics.expired + metrics.withdrawn == len(state.entries);
 
@@ -187,11 +220,13 @@ system Mailbox {
     operation advance(at: team::Tick) {
         require open else closed;
         require at > state.clock else stale;
+        emit Advanced {at: at};
         update { clock: at };
     }
 
     operation revoke() {
         require open else closed;
+        emit Revoked;
         update { revoked: true };
     }
 
@@ -205,7 +240,7 @@ system Mailbox {
         require note.target == target.target && team::memberName(note.id) else invalid;
         require repeat || note.expires > state.clock && note.expires <= network.plan.duration else expired;
         require repeat || all(recipients, |to| allowed(network, state.entries, state.history, message, to, state.clock)) else denied;
-        require repeat || len(state.history) < network.limit else limit;
+        require repeat || committed + needed(note.content) <= network.limit else limit;
         require repeat || all(recipients, |to| len(queue(state.entries, to, state.clock)) < network.capacity) else full;
         update {
             history: if repeat { state.history } else { append(state.history, message) },
@@ -219,6 +254,7 @@ system Mailbox {
         require open && run == target.run else denied;
         let next = queue(state.entries, member, state.clock);
         require len(next) > 0 else empty;
+        emit Received {member: member, delivery: next[0].item};
         update { entries: map(state.entries, |e| if e == next[0] { mark(e, false) } else { e }) };
     }
 
@@ -233,32 +269,93 @@ system Mailbox {
         require open && run == target.run else denied;
         let matches = filter(state.entries, |e| e.recipient == member && e.item.cursor == cursor);
         require len(matches) == 1 && matches[0].seen && (matches[0].acknowledged || matches[0].item.message.note.expires > state.clock) else stale;
+        emit Cleared {member: member, cursor: cursor};
         update { entries: map(state.entries, |e| if e == matches[0] { mark(e, true) } else { e }) };
     }
 
     query counts() -> Counts { metrics }
 }
 
+/// Publish only this port to the authenticated participant.
+#[operations([post, next, read, acknowledge])]
+#[signatures({
+    post: {input: {note: Note}, refuses: [denied]},
+    next: {input: {}, refuses: [denied]},
+    read: {kind: query, input: {}, returns: Delivery, refuses: [denied, empty]},
+    acknowledge: {input: {cursor: Cursor}, refuses: [denied]},
+})]
+contract Correspondence {
+    guarantee state.item == null || state.item.run == params.run && state.item.cursor == state.cursor;
+}
+
 /// Bind each endpoint to one authenticated member on its link. A caller never supplies
 /// the sender, recipient identity for a read, or conversation ID.
 system Participant {
+    params {
+        member: team::MemberId = "";
+        run: agents::RunId = "";
+    }
+
+    port messages: offers Correspondence;
+    port incoming: offers Deliveries;
     port remote: requires Exchange;
+
+    state {
+        item: Delivery? = null;
+        cursor: Cursor = 0;
+        clock: team::Tick = 0;
+        revoked: Bool = false;
+    }
+
+    let authorized: Bool = !state.revoked && team::memberName(params.run) && team::memberName(params.member);
+
+    operation receive(member: team::MemberId, delivery: Delivery) {
+        require !state.revoked && member == params.member && delivery.run == params.run
+            && team::memberName(member) && team::memberName(delivery.run) && delivery.message.note.expires > state.clock else denied;
+        require state.item == delivery || state.item == null && delivery.cursor > state.cursor else conflict;
+        update { item: delivery, cursor: delivery.cursor };
+    }
+
+    operation clear(member: team::MemberId, cursor: Cursor) {
+        require member == params.member else denied;
+        update { item: if state.item != null && state.item.cursor == cursor { null } else { state.item } };
+    }
+
+    operation advance(at: team::Tick) {
+        update {
+            clock: if at > state.clock { at } else { state.clock },
+            item: if state.item != null && state.item.message.note.expires <= at { null } else { state.item },
+        };
+    }
+
+    operation revoke() {
+        update { revoked: true, item: null };
+    }
+
+    query read() -> Delivery {
+        require authorized else denied;
+        require state.item != null else empty;
+        state.item
+    }
 
     event Sent { note: Note; }
     event Requested {}
     event Accepted { cursor: Cursor; }
 
     operation post(note: Note) {
+        require authorized else denied;
         emit Sent {note: note};
         update {};
     }
 
     operation next() {
+        require authorized else denied;
         emit Requested {};
         update {};
     }
 
     operation acknowledge(cursor: Cursor) {
+        require authorized else denied;
         emit Accepted {cursor: cursor};
         update {};
     }

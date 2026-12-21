@@ -24,7 +24,9 @@ member IDs, run ID and current clock. An agent cannot choose those inputs.
 - `swarm` lets investigators claim policy, regression and caller reviews
   after the candidate check. The independent reviewer waits for all three.
 
-A claim reserves its maximum charge. Only the matching member, job,
+The candidate's `work` result includes the exact invocation, including
+the turn and call ID. Other jobs receive the artifact and an empty
+invocation. A claim reserves its maximum charge. Only the matching member, job,
 run, epoch and expiry can return a finding. Duplicate findings consume
 no extra units. A late claim loses its right to publish. The parent
 retains its cost reservation until it receives a settlement. Cancellation
@@ -49,11 +51,16 @@ can configure, advance or revoke the conversation.
 deduplicates a sender's message ID, refuses changed content and checks
 the entire audience before enqueueing. A full inbox refuses a whole
 broadcast. A reviewer can answer a delivered question once, while it
-is current. A reply expires no later than its question.
+is current. The post limit reserves room for a reply as soon as the
+question is admitted. Answering or expiry releases that reservation.
+A reply expires no later than its question.
 
-`next` selects the oldest current entry. The host forwards only the
-corresponding `read` result. Repeating that request returns the same
-entry until the participant acknowledges its cursor or it expires.
+Expose the participant's `Correspondence` port. Bind the reverse
+`Deliveries` link to its trusted mailbox. `next` selects the oldest
+current entry. The mailbox routes the result to that member alone.
+`read()` needs no identity argument. It returns the same entry until
+acknowledgment, expiration or revocation clears it. Keep the mailbox
+and inbound delivery operations private.
 Cursors order each inbox separately. A broadcast transfers no authority.
 The [conversation cases](../cases/conversation.spec) exercise backpressure,
 wrong runs, expiry, an unseen question and revocation after delivery.
@@ -95,10 +102,16 @@ provider cost or production quality.
 3. For each assigned case, have the trusted observer call `record`
    with the board metrics, check receipt and independent safety evidence.
    Exact repeats are idempotent. A mismatched run, mode or seed is refused.
+   Submit terminal metrics only. The evaluator checks the attempt counts,
+   unsettled work, expiry, holds and cost against the frozen plan before
+   accepting the observation. A rejected row leaves room for a valid result.
+   Renaming a seeded input cannot increase the sample count.
    Missing safety evidence remains unknown. Keep simulated, replay,
    hybrid and authorized live observations in separate scorecards.
    Only simulated runs are supplied here.
-4. Read `report` or `scoreboard`. Include spent and reserved units,
+4. Read `report` or `scoreboard`. Both `compare` and the handoff
+   evaluation protect individual cases. Losing a protected success counts
+   as a regression even when another protected case improves. Include spent and reserved units,
    attempts, p50, p95, timeouts, missing cases, protection failures,
    false accepts and unresolved effects. The [standard measures](../evals/team.spec)
    show how to sample costs, expiration and refused reports in scenarios.

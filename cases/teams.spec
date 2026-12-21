@@ -35,6 +35,19 @@ fn review(lease: Lease, target: agents::CheckInvocation, verdict: Verdict) -> Re
 }
 
 extend system Coordinator {
+    scenario secondTurn {
+        step open("r", example(Strategy.solo, 10), agents::retryInvocation("r", 2, agents::PatchRef {id: "p7"}, agents::RetryRule.first503));
+        step claim("r", "writer", Job.candidate, 0);
+        step work("r", "writer", 0) expect { result.invocation == target; result.invocation.turn == 2; };
+        step submit("r", "writer", proof(1), 0) refused(mismatch);
+        step submit("r", "writer", Report {
+            lease: assigned("writer", Job.candidate, 1, 3),
+            finding: Finding.checked(agents::runChecks(agents::retryInvocation("r", 2, agents::PatchRef {id: "p7"}, agents::RetryRule.first503))),
+            units: 1,
+        }, 0);
+        expect { target.turn == 2; state.attempts == 1; stage == Stage.ready; }
+    }
+
     operation archive(run: agents::RunId) {
         require target != null && target.run == run else denied;
         require len(state.claims) == 0 && len(state.lost) == 0 && stage != Stage.running else busy;
