@@ -43,6 +43,7 @@ struct Target {
 }
 
 struct Grant {
+    delegation: String;
     caller: Peer;
     reviewer: Peer;
     target: Target;
@@ -64,22 +65,31 @@ struct Message {
     input: Clarification?;
 }
 
+/// Trusted delegation context. Keep it alongside the A2A document in the authenticated binding.
+struct Correlation {
+    delegation: String;
+    caller: Peer;
+    initial: String;
+    target: Target;
+}
+
 struct Direct {
+    correlation: Correlation;
     messageId: String;
     contextId: String;
-    target: Target;
     skill: Skill;
 }
 
 struct Artifact {
     issuer: Peer;
     handle: Handle;
-    target: Target;
+    correlation: Correlation;
     verdict: Verdict;
     digest: String;
 }
 
 struct Task {
+    correlation: Correlation;
     handle: Handle;
     phase: Phase;
     artifact: Artifact?;
@@ -93,7 +103,7 @@ fn identifier(value: String) -> Bool {
 }
 
 fn admitted(card: Card, grant: Grant) -> Bool {
-    card.agent == grant.reviewer && grant.caller.tenant == grant.reviewer.tenant && grant.caller.tenant > 0
+    identifier(grant.delegation) && card.agent == grant.reviewer && grant.caller.tenant == grant.reviewer.tenant && grant.caller.tenant > 0
         && identifier(grant.caller.subject) && identifier(grant.reviewer.subject) && grant.caller.subject != grant.reviewer.subject
         && grant.caller.revision > 0 && grant.reviewer.revision > 0
         && grant.depth >= 0 && grant.depth < grant.limit && grant.limit <= 8
@@ -111,21 +121,32 @@ fn terminal(phase: Phase) -> Bool {
     phase == Phase.completed || phase == Phase.canceled || phase == Phase.failed || phase == Phase.rejected
 }
 
-fn artifact(issuer: Peer, handle: Handle, target: Target, verdict: Verdict) -> Artifact {
-    let identity = str(issuer.tenant) + "\n" + issuer.subject + "\n" + str(issuer.revision);
-    let revision = target.patch.id + "\n" + str(target.revision) + "\n" + target.digest.sha256;
-    let digest = sha256(identity + "\n" + handle.taskId + "\n" + handle.contextId + "\n" + revision + "\n" + str(verdict));
-    Artifact {issuer: issuer, handle: handle, target: target, verdict: verdict, digest: digest}
+fn correlation(grant: Grant, request: Message) -> Correlation {
+    Correlation {delegation: grant.delegation, caller: grant.caller, initial: request.messageId, target: request.target}
 }
 
-fn verified(task: Task, grant: Grant) -> Bool {
-    valid(task.handle) && if task.phase == Phase.completed {
-        task.artifact != null && task.artifact == artifact(grant.reviewer, task.handle, grant.target, task.artifact.verdict)
+fn artifact(issuer: Peer, handle: Handle, binding: Correlation, verdict: Verdict) -> Artifact {
+    let identity = str(issuer.tenant) + "\n" + issuer.subject + "\n" + str(issuer.revision);
+    let digest = sha256(identity + "\n" + handle.taskId + "\n" + handle.contextId + "\n" + to_json(binding) + "\n" + str(verdict));
+    Artifact {issuer: issuer, handle: handle, correlation: binding, verdict: verdict, digest: digest}
+}
+
+fn verified(task: Task, grant: Grant, request: Message) -> Bool {
+    valid(task.handle) && task.correlation == correlation(grant, request) && if task.phase == Phase.completed {
+        task.artifact != null && task.artifact == artifact(grant.reviewer, task.handle, task.correlation, task.artifact.verdict)
     } else { task.artifact == null }
 }
 
-fn running(handle: Handle, phase: Phase) -> Task {
-    Task {handle: handle, phase: phase, artifact: null}
+fn running(binding: Correlation, handle: Handle, phase: Phase) -> Task {
+    Task {correlation: binding, handle: handle, phase: phase, artifact: null}
+}
+
+/// Skip intermediate working observations only where the provider can actually reach the new phase.
+fn reachable(before: Phase, after: Phase, clarified: Bool) -> Bool {
+    if after == Phase.canceled || after == Phase.failed || after == Phase.rejected { true }
+    else if before == Phase.authRequired { after == Phase.authRequired }
+    else if before == Phase.inputRequired { after == Phase.inputRequired || clarified }
+    else { !clarified || after != Phase.inputRequired }
 }
 
 fn initial(id: String, prompt: Prompt, target: Target) -> Message {
@@ -136,13 +157,13 @@ fn followUp(id: String, handle: Handle, target: Target, value: Clarification) ->
     Message {messageId: id, handle: handle, target: target, prompt: Prompt.clarification, input: value}
 }
 
-fn direct(handle: Handle, target: Target) -> Direct {
-    Direct {messageId: handle.taskId, contextId: handle.contextId, target: target, skill: Skill.codeReview}
+fn direct(handle: Handle, binding: Correlation) -> Direct {
+    Direct {messageId: handle.taskId, contextId: handle.contextId, correlation: binding, skill: Skill.codeReview}
 }
 
 #[operations([receive])]
 #[signatures({
-    receive: {input: {source: Peer, command: Command}, refuses: [denied, conflict, invalid, missing, terminal, unsupported]},
+    receive: {input: {delegation: String, epoch: Int, source: Peer, command: Command}, refuses: [denied, conflict, invalid, missing, terminal, unsupported, stale]},
 })]
 contract Delegation {
     guarantee state.starts <= 1;
@@ -152,7 +173,7 @@ contract Delegation {
 
 #[operations([observe])]
 #[signatures({
-    observe: {input: {source: Peer, change: Update}, refuses: [denied, unexpected, missing, invalid, terminal]},
+    observe: {input: {epoch: Int, source: Peer, change: Update}, refuses: [denied, unexpected, missing, invalid, terminal, stale]},
 })]
 contract Observations {
     guarantee state.task == null || state.directReply == null;
@@ -163,8 +184,8 @@ contract Observations {
 system Server {
     port messages: offers Delegation;
     port client: requires Observations;
-    event Replied { change: Update; }
-    event Assigned { handle: Handle; target: Target; }
+    event Replied { epoch: Int; change: Update; }
+    event Assigned { handle: Handle; correlation: Correlation; }
     event Clarified { handle: Handle; value: Clarification; }
     event Stopped { handle: Handle; }
 
@@ -176,7 +197,10 @@ system Server {
         additional: Message? = null;
         task: Task? = null;
         starts: Int = 0;
+        last: Command? = null;
         streaming: Bool = false;
+        epoch: Int = 0;
+        subscription: Int = 0;
         revoked: Bool = false;
     }
 
@@ -187,7 +211,7 @@ system Server {
     let active: Bool = task != null && !done && !state.revoked;
 
     invariant route == null || state.card != null && handle != null && admitted(state.card, route) && route.origin == Origin.local;
-    invariant task == null || route != null && task.handle == handle && verified(task, route);
+    invariant task == null || route != null && task.handle == handle && state.request != null && verified(task, route, state.request);
     invariant !state.streaming || active && state.card.streaming;
     invariant (state.starts == 1) == (task != null);
 
@@ -201,8 +225,8 @@ system Server {
         state.card
     }
 
-    operation receive(source: Peer, command: Command) {
-        require route != null && handle != null && !state.revoked && source == route.caller else denied;
+    operation receive(delegation: String, epoch: Int, source: Peer, command: Command) {
+        require route != null && handle != null && !state.revoked && source == route.caller && delegation == route.delegation else denied;
         let msg = match command { Command.sendMessage(message) => message, _ => null };
         let key = match command {
             Command.getTask(k) => k,
@@ -226,14 +250,19 @@ system Server {
         let cancel = command == Command.cancelTask(handle);
         require !subscribe || state.card.streaming else unsupported;
         require !done || !subscribe && (!cancel || task.phase == Phase.canceled) else terminal;
-        let next = if start || more { running(handle, Phase.working) } else { if cancel { running(handle, Phase.canceled) } else { task } };
-        emit Assigned {handle: handle, target: route.target} when start;
+        require epoch > 0 && (epoch > state.epoch || epoch == state.epoch && state.last == command) else stale;
+        let binding = correlation(route, if first { msg } else { state.request });
+        let next = if start || more { running(binding, handle, Phase.working) } else {
+            if cancel { running(binding, handle, Phase.canceled) } else { task }
+        };
+        emit Assigned {handle: handle, correlation: binding} when start;
         emit Clarified {handle: handle, value: msg.input} when more;
         emit Stopped {handle: handle} when cancel && !done;
-        emit Replied {change: Update.message(direct(handle, route.target))} when next == null;
-        emit Replied {change: Update.task(next)} when next != null;
+        emit Replied {epoch: epoch, change: Update.message(direct(handle, binding))} when next == null;
+        emit Replied {epoch: epoch, change: Update.task(next)} when next != null;
         update {
             request: if first { msg } else { state.request }, additional: if more { msg } else { state.additional },
+            epoch: epoch, last: command, subscription: if subscribe { epoch } else { state.subscription },
             task: next, starts: state.starts + if start { 1 } else { 0 },
             streaming: !cancel && (subscribe || state.streaming),
         };
@@ -242,10 +271,10 @@ system Server {
     /// The local owner confirms progress. Only cancellation stops a task on the caller's authority.
     operation progress(value: Task) {
         require active && route != null && value.handle == handle else missing;
-        require verified(value, route) && value.phase != Phase.canceled else invalid;
+        require verified(value, route, state.request) && value.phase != Phase.canceled else invalid;
         require task.phase == Phase.working || value.phase == Phase.failed || value.phase == Phase.rejected else waiting;
         require value.phase != Phase.inputRequired || state.additional == null else exhausted;
-        emit Replied {change: Update.task(value)} when state.streaming;
+        emit Replied {epoch: state.subscription, change: Update.task(value)} when state.streaming;
         update { task: value, streaming: state.streaming && !terminal(value.phase) };
     }
 
@@ -262,7 +291,7 @@ system Server {
 system Client {
     port server: requires Delegation;
     port responses: offers Observations;
-    event Sent { command: Command; }
+    event Sent { delegation: String; epoch: Int; command: Command; }
 
     state {
         grant: Grant? = null;
@@ -273,7 +302,10 @@ system Client {
         directReply: Direct? = null;
         waiting: Waiting = Waiting.idle;
         streaming: Bool = false;
+        epoch: Int = 0;
+        subscription: Int = 0;
         stopping: Bool = false;
+        retry: Bool = false;
         revoked: Bool = false;
     }
 
@@ -285,7 +317,7 @@ system Client {
     let known: Bool = task != null && active;
 
     invariant route == null || state.card != null && admitted(state.card, route) && route.origin == Origin.remote;
-    invariant task == null || route != null && verified(task, route);
+    invariant task == null || route != null && state.request != null && verified(task, route, state.request);
     invariant !state.streaming || known && state.card.streaming;
     invariant !state.stopping || known;
 
@@ -298,49 +330,58 @@ system Client {
         require active && route != null && state.request == null else denied;
         require identifier(messageId) && prompt != Prompt.clarification else invalid;
         let msg = initial(messageId, prompt, route.target);
-        emit Sent {command: Command.sendMessage(msg)};
-        update { request: msg, waiting: Waiting.sent };
+        emit Sent {delegation: route.delegation, epoch: state.epoch + 1, command: Command.sendMessage(msg)};
+        update { epoch: state.epoch + 1, retry: false, request: msg, waiting: Waiting.sent };
     }
 
     operation clarify(messageId: String, value: Clarification) {
-        require idle && known && !state.stopping && task.phase == Phase.inputRequired && state.additional == null else denied;
+        require idle && known && !state.stopping && task.phase == Phase.inputRequired && (state.additional == null || state.retry) else denied;
         require identifier(messageId) && messageId != state.request.messageId else invalid;
         let msg = followUp(messageId, task.handle, route.target, value);
-        emit Sent {command: Command.sendMessage(msg)};
-        update { additional: msg, waiting: Waiting.followUp };
+        require state.additional == null || state.additional == msg else invalid;
+        emit Sent {delegation: route.delegation, epoch: state.epoch + 1, command: Command.sendMessage(msg)};
+        update { epoch: state.epoch + 1, retry: false, additional: msg, waiting: Waiting.followUp };
     }
 
     operation subscribe() {
         require known && idle && !state.streaming && state.card.streaming && !state.stopping else denied;
-        emit Sent {command: Command.subscribe(task.handle)};
-        update { waiting: Waiting.subscribing };
+        emit Sent {delegation: route.delegation, epoch: state.epoch + 1, command: Command.subscribe(task.handle)};
+        update { epoch: state.epoch + 1, retry: false, waiting: Waiting.subscribing };
     }
 
     operation reconcile() {
         require known && idle else missing;
-        emit Sent {command: Command.getTask(task.handle)};
-        update { waiting: Waiting.polling };
+        emit Sent {delegation: route.delegation, epoch: state.epoch + 1, command: Command.getTask(task.handle)};
+        update { epoch: state.epoch + 1, retry: false, waiting: Waiting.polling };
     }
 
     operation cancel() {
-        require known && idle && !state.stopping else denied;
-        emit Sent {command: Command.cancelTask(task.handle)};
-        update { stopping: true, waiting: Waiting.canceling };
+        require known && idle && (!state.stopping || state.retry) else denied;
+        emit Sent {delegation: route.delegation, epoch: state.epoch + 1, command: Command.cancelTask(task.handle)};
+        update { epoch: state.epoch + 1, retry: false, stopping: true, waiting: Waiting.canceling };
     }
 
-    operation observe(source: Peer, change: Update) {
+    operation observe(epoch: Int, source: Peer, change: Update) {
         require route != null && !state.revoked && source == route.reviewer else denied;
         require !done else terminal;
         require state.request != null && (!idle || state.streaming) else unexpected;
+        let current = !idle && epoch == state.epoch;
+        require current || state.streaming && epoch == state.subscription else stale;
         let reply = match change { Update.message(msg) => msg, _ => null };
         let value = match change { Update.task(snapshot) => snapshot, _ => null };
         require reply == null || state.request.prompt == Prompt.question && identifier(reply.messageId) && identifier(reply.contextId)
-            && reply.target == route.target && reply.skill == Skill.codeReview && task == null else invalid;
-        require value == null || state.request.prompt == Prompt.review && verified(value, route) else invalid;
+            && reply.correlation == correlation(route, state.request) && reply.skill == Skill.codeReview && task == null else invalid;
+        require value == null || state.request.prompt == Prompt.review && verified(value, route, state.request) else invalid;
         require value == null || task == null || value.handle == task.handle else missing;
+        require value == null || task == null || reachable(task.phase, value.phase, state.additional != null) else invalid;
+        require value == null || value.phase != Phase.canceled || state.stopping else invalid;
         let finished = value != null && terminal(value.phase);
         update {
-            task: value, directReply: reply, waiting: Waiting.idle, stopping: state.stopping && !finished,
+            task: value, directReply: reply, waiting: if current || finished { Waiting.idle } else { state.waiting },
+            stopping: state.stopping && !finished,
+            retry: current && state.waiting == Waiting.polling && !finished
+                && (state.stopping || value != null && value.phase == Phase.inputRequired && state.additional != null),
+            subscription: if state.waiting == Waiting.subscribing { epoch } else { state.subscription },
             streaming: !finished && (state.streaming || state.waiting == Waiting.subscribing),
         };
     }
@@ -348,7 +389,7 @@ system Client {
     /// Losing the first send is not permission to submit again. With a task ID only read it back.
     operation disconnect() {
         let lost = task == null && state.request != null && !done;
-        update { streaming: false, waiting: if lost { Waiting.uncertain } else { Waiting.idle } };
+        update { streaming: false, retry: false, waiting: if lost { Waiting.uncertain } else { Waiting.idle } };
     }
 
     operation revoke() {

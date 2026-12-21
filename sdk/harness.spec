@@ -79,11 +79,12 @@ fn outcome(signal: Signal) -> Outcome? {
     }
 }
 
-#[operations([attach, report, disconnected])]
+#[operations([attach, report, disconnected, recover])]
 #[signatures({
-    attach: {input: {lease: Lease, cursor: Int}, refuses: [closed, foreign, stale]},
-    report: {input: {report: Report, at: Int}, refuses: [foreign, closed, conflict, stale, over-budget, out-of-order, stopped, expired, wrong-call, invalid-evidence]},
-    disconnected: {input: {lease: Lease}, refuses: [foreign, closed]},
+    attach: {input: {lease: Lease, attachment: Int, cursor: Int}, refuses: [closed, foreign, stale]},
+    report: {input: {attachment: Int, report: Report, at: Int}, refuses: [foreign, closed, conflict, stale, over-budget, out-of-order, stopped, expired, wrong-call, invalid-evidence]},
+    disconnected: {input: {lease: Lease, attachment: Int}, refuses: [foreign, closed, stale]},
+    recover: {kind: query, input: {lease: Lease, attachment: Int, sequence: Int}, returns: agents::CheckReceipt, refuses: [foreign, stale, closed, missing]},
 })]
 contract Observations {
     guarantee state.cursor >= 0;
@@ -107,14 +108,16 @@ contract SessionControl {
 system Session {
     port supervisor: offers Observations;
     port operator: offers SessionControl;
-    event Sent { work: Work; }
+    event Sent { attachment: Int; work: Work; }
     event Requested { check: agents::CheckInvocation; }
-    event Returned { receipt: agents::CheckReceipt; }
-    event Interrupted { lease: Lease; }
+    event Returned { attachment: Int; receipt: agents::CheckReceipt; }
+    event Interrupted { attachment: Int; lease: Lease; }
 
     state {
         plan: Admission? = null;
         lease: Lease? = null;
+        attachment: Int = 0;
+        checkSequence: Int? = null;
         connected: Bool = false;
         clock: Int = 0;
         cursor: Int = 0;
@@ -132,6 +135,8 @@ system Session {
     let used: Int = if state.last == null { 0 } else { state.last.used };
     let finished: Bool = state.outcome != null;
 
+    invariant !state.connected || state.attachment > 0;
+    invariant state.receipt == null || state.checkSequence != null && state.checkSequence <= state.cursor;
     invariant (plan == null) == (lease == null);
     invariant plan == null || plan.mode == Mode.recorded && eligible(plan) && used <= plan.ceiling && lease.revision == plan.adapter.revision;
     invariant state.last == null || state.last.lease == lease && state.cursor == state.last.sequence;
@@ -147,16 +152,19 @@ system Session {
         update { plan: plan, lease: lease };
     }
 
-    operation attach(lease: Lease, cursor: Int) {
+    operation attach(lease: Lease, attachment: Int, cursor: Int) {
         require active && !state.connected else closed;
         require lease == state.lease else foreign;
-        require cursor == state.cursor else stale;
-        emit Interrupted {lease: lease} when state.stopping;
-        update { connected: true };
+        require attachment == state.attachment + 1 && cursor == state.cursor else stale;
+        emit Interrupted {attachment: attachment, lease: lease} when state.stopping;
+        emit Returned {attachment: attachment, receipt: state.receipt}
+            when !state.stopping && state.receipt != null && state.checkSequence == cursor;
+        update { connected: true, attachment: attachment };
     }
 
-    operation disconnected(lease: Lease) {
+    operation disconnected(lease: Lease, attachment: Int) {
         require lease == state.lease else foreign;
+        require attachment == state.attachment else stale;
         require active && state.connected else closed;
         update { connected: false };
     }
@@ -167,19 +175,20 @@ system Session {
         require at >= state.clock && at < plan.deadline else expired;
         require trim(work.goal) != "" && identifier(work.target.patch.id)
             && work.target == agents::retryTarget(work.target.patch, work.target.rule) else invalid;
-        emit Sent {work: work};
+        emit Sent {attachment: state.attachment, work: work};
         update { work: work, clock: at };
     }
 
     operation interrupt(run: agents::RunId) {
         require active && !state.stopping else closed;
         require run == lease.run else foreign;
-        emit Interrupted {lease: lease} when state.connected;
+        emit Interrupted {attachment: state.attachment, lease: lease} when state.connected;
         update { stopping: true };
     }
 
-    operation report(report: Report, at: Int) {
+    operation report(attachment: Int, report: Report, at: Int) {
         require lease != null && report.lease == lease else foreign;
+        require attachment == state.attachment else stale;
         let repeat = report == state.last;
         require repeat || active && state.connected && (state.work != null || state.stopping) else closed;
         require repeat || report.sequence != state.cursor else conflict;
@@ -198,6 +207,7 @@ system Session {
             && agents::grade(proof.results) == agents::CheckResult.pass else invalid-evidence;
         emit Requested {check: check} when !repeat && check != null;
         update {
+            checkSequence: if !repeat && check != null { report.sequence } else { state.checkSequence },
             last: report, cursor: report.sequence, clock: if repeat { state.clock } else { at },
             outcome: end, connected: state.connected && end == null, stopping: state.stopping && end == null,
             pending: if end != null { null } else { if repeat || check == null { state.pending } else { check } },
@@ -210,8 +220,17 @@ system Session {
         require active && state.connected && !state.stopping else closed;
         require at >= state.clock && at < plan.deadline else expired;
         require state.pending != null && state.pending == receipt.invocation && agents::validReceipt(receipt) else wrong-call;
-        emit Returned {receipt: receipt};
+        emit Returned {attachment: state.attachment, receipt: receipt};
         update { receipt: receipt, pending: null, clock: at };
+    }
+
+    /// A reconnect can recover a lost return without rerunning the check.
+    query recover(lease: Lease, attachment: Int, sequence: Int) -> agents::CheckReceipt {
+        require lease == state.lease else foreign;
+        require attachment == state.attachment else stale;
+        require active && state.connected && !state.stopping else closed;
+        require state.receipt != null && sequence == state.checkSequence else missing;
+        state.receipt
     }
 
     query inspect(run: agents::RunId) -> Status {

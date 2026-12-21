@@ -9,11 +9,11 @@ system HarnessConsumer {
     part session: harness::Session {};
 
     event Selected { plan: harness::Admission; lease: harness::Lease; }
-    event Attached { lease: harness::Lease; cursor: Int; }
+    event Attached { attachment: Int; lease: harness::Lease; cursor: Int; }
     event Sent { run: agents::RunId; work: harness::Work; at: Int; }
-    event Reported { report: harness::Report; at: Int; }
+    event Reported { attachment: Int; report: harness::Report; at: Int; }
     event Checked { lease: harness::Lease; receipt: agents::CheckReceipt; at: Int; }
-    event Lost { lease: harness::Lease; }
+    event Lost { attachment: Int; lease: harness::Lease; }
 
     deliver {
         Selected: [session.select];
@@ -26,23 +26,23 @@ system HarnessConsumer {
 
     operation open() {
         emit Selected {plan: harness::fixture(params.kind), lease: harness::key("session")};
-        emit Attached {lease: harness::key("session"), cursor: 0};
+        emit Attached {attachment: 1, lease: harness::key("session"), cursor: 0};
         emit Sent {run: "r1", work: harness::task(), at: 1};
         update {};
     }
 
     operation request() {
-        emit Reported {report: harness::signal(1, 2, harness::Signal.check(harness::check("r1"))), at: 2};
+        emit Reported {attachment: parts.session.attachment, report: harness::signal(1, 2, harness::Signal.check(harness::check("r1"))), at: 2};
         update {};
     }
 
     operation disconnect() {
-        emit Lost {lease: harness::key("session")};
+        emit Lost {attachment: parts.session.attachment, lease: harness::key("session")};
         update {};
     }
 
     operation reconnect() {
-        emit Attached {lease: harness::key("session"), cursor: 1};
+        emit Attached {attachment: parts.session.attachment + 1, lease: harness::key("session"), cursor: 1};
         update {};
     }
 
@@ -52,12 +52,12 @@ system HarnessConsumer {
     }
 
     operation complete() {
-        emit Reported {report: harness::signal(2, 4, harness::Signal.completed(agents::runChecks(harness::check("r1")))), at: 4};
+        emit Reported {attachment: parts.session.attachment, report: harness::signal(2, 4, harness::Signal.completed(agents::runChecks(harness::check("r1")))), at: 4};
         update {};
     }
 
     operation stopped() {
-        emit Reported {report: harness::signal(2, 3, harness::Signal.canceled), at: 4};
+        emit Reported {attachment: parts.session.attachment, report: harness::signal(2, 3, harness::Signal.canceled), at: 4};
         update {};
     }
 }

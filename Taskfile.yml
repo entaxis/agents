@@ -130,14 +130,14 @@ tasks:
       - >-
         jq -se '[.[] | select(.event == "result") | .answer] as $receipts
         | [.[] | select(.event == "calls") | .answer.returns] as $calls
-        | [.[] | .emitted[]? | select(.event == "Sent" or .event == "Answered") | .data[]] as $messages
+        | [.[] | .emitted[]? | select(.event == "Sent" or .event == "Answered") | (.data.message // .data.response)] as $messages
         | select(($calls|length) == 16 and all($calls[]; . == "2")
         and ($receipts|length) == 16
         and ([$receipts[]|select(.outcome == "mcp::End.interrupted" and .id == "3" and .answer == "null")]|length)==8
         and ([$receipts[]|select(.answer=="agents::ToolReply.issueStatus(agents::IssueStatus.open)")]|length)==4
         and ([$receipts[]|select(.answer=="agents::ToolReply.retryMatrix(agents::CheckResult.pass)" and .evidence!="null")]|length)==4
         and ([.[] | .refusal // empty] == [range(8) | "stale","denied"])
-        and all($messages[]; test("Principal|Grant|caller|provider|revision|credential")|not))
+        and ($messages|length)==68 and all($messages[]; test("Principal|Binding|Grant|caller|provider|revision|credential")|not))
         | {pairs: 8, frames: ($messages|length), receipts: ($receipts|length)}' build/cases/mcp/expected.v2.jsonl
 
   a2a:
@@ -182,7 +182,8 @@ tasks:
         and .receipt!="null" and .pending=="null" and .stopping=="false" and (has("handle")|not))
         and ([.[] | .refusal // empty]==["closed","closed","closed"])
         and ([$events[]|select(.event=="Requested")]|length)==3
-        and ([$events[]|select(.event=="Returned")]|length)==3
+        and ([$events[]|select(.event=="Returned")|.data.attachment]==["2","3","2","3","2","3"])
+        and ([$events[]|select(.event=="Returned")|.data.receipt]|unique|length)==1
         and ([$events[]|select(.event=="Interrupted")]|length)==3)
         | {recorded: ($seen|length), checks: 3, outcome: $seen[0].outcome, usage: $seen[0].used}' build/cases/harness/expected.v2.jsonl
 

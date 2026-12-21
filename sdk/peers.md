@@ -23,7 +23,11 @@ The client reconstructs the receipt and verifies all three decisions.
 Only the projected request and response travel over the two links.
 
 The binding fixes the principal, revision, transport, version and one
-allowed call. A publication cannot refer to an imported call.
+allowed call. Allocate a distinct transport epoch for every binding of
+a run. Capture the run and epoch with each dispatched call and return
+that exact pair on delivery, close and completion. Never relabel a
+delayed event with the current connection. The binding is private host
+metadata outside the message and response bodies. A publication cannot refer to an imported call.
 A server can revoke after listing. Cancellation fences the outstanding
 request ID, and a delayed response cannot settle the next call. The
 binding uses increasing positive integer IDs. Reconnect with a fresh
@@ -42,7 +46,8 @@ another and then attempts a call after revocation.
   tool error and disconnect. Four conversations exercise the initialized notification.
 - [2026-07-28 versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
   and [structured results](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
-  Two scenarios reject an unsupported version and forged evidence.
+  Four scenarios cover unsupported versions, forged evidence and
+  delayed responses and completions across bindings.
   Four conversations exercise discovery.
 
 These are typed protocol actions. A transport must still authenticate the
@@ -55,7 +60,7 @@ input, extensions, prompts, resources and sampling.
 [Delegation and Observations](a2a.spec) connect `a2a::Client` to
 `a2a::Server`. A review names a patch, revision and digest. A grant
 fixes the authenticated tenant, caller, reviewer and depth limit. The
-host allocates a fresh task and context pair for the binding. A card
+host assigns a unique delegation ID and a fresh task and context pair. A card
 advertises only the supported review skill. Required extensions, push
 delivery and unknown security requirements fail admission.
 
@@ -63,15 +68,21 @@ One message can ask a question or start a review. A duplicate with the
 same content returns the recorded outcome. Reusing the ID for a different
 request fails. A blocked reviewer can request one clarification. A task
 can complete with a request for changes. The receiving peer verifies
-the issuer, task, context, target and digest. Authentication belongs to
+the initiating message, delegation, caller, issuer, task, context,
+target and digest. Authentication belongs to
 the transport. A digest alone establishes no authority.
 
 Losing the initial send leaves its outcome uncertain. Once a task is
 known, read that task to reconcile a lost stream or cancellation.
-Subscription returns a snapshot first and closes on a terminal result.
+Every response must match the request epoch or active subscription.
+A stale poll cannot consume the next one. After readback shows the
+operation was still pending, the client can repeat a cancellation or
+the exact same clarification. A new task or different clarification
+requires separate authorization. Subscription returns a snapshot first
+and closes on a terminal result.
 An authentication request never accepts a credential in a message.
 
-The [six scenarios](../cases/reviews.spec) and [three paired
+The [13 scenarios](../cases/reviews.spec) and [three paired
 conversations](../cases/a2a.json) exercise [A2A 1.0](https://a2a-protocol.org/v1.0.0/specification/)
 sections 3.1.1, 3.1.3, 3.1.5–6, 3.3.1, 3.3.4, 3.4.1 and 4.1.
 The profile covers one task per binding. Task listing, push callbacks,
@@ -85,13 +96,19 @@ binding. The [consumer](../cases/runner.spec) uses the same operations
 for the recorded native, Codex and Claude Code profiles. It submits a
 retry review, repeats a proposal, loses the connection, reattaches at
 the last cursor and races completion with a stop. A single checker
-receipt is required. Only the supervisor can deliver it.
+receipt is required. Only the trusted checker supplies it.
+
+Each attachment has a new generation. A delayed disconnect or report
+cannot affect its successor. If the returned receipt is lost, reconnecting
+at the check cursor delivers the same receipt. An attached supervisor can
+also request it by lease, attachment and check sequence. Neither route
+issues a second check.
 
 A supervisor must establish the binding revision, effective isolation,
 tool restrictions, model policy, budget, cancellation and reconnection
 controls before releasing a prompt. Usage must be monotone. Missing
 controls, a changed lease or a forged check fail closed. See the
-[four additional scenarios](../cases/harnesses.spec).
+[five additional scenarios](../cases/harnesses.spec).
 
 ## Transport boundary
 

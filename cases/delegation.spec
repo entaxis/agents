@@ -38,7 +38,7 @@ system ReviewPeers {
     }
 
     operation ask() {
-        emit Advanced {value: a2a::running(a2a::key("t1", "c1"), a2a::Phase.inputRequired)};
+        emit Advanced {value: a2a::running(a2a::bindingFor("m1", 7), a2a::key("t1", "c1"), a2a::Phase.inputRequired)};
         update {};
     }
 

@@ -27,7 +27,7 @@ system ToolPeers {
     event Published { grant: mcp::Grant; }
     event Connected { grant: mcp::Grant; }
     event Invoked { peer: mcp::Principal; paramsIn: mcp::Arguments; }
-    event Completed { token: mcp::RequestId; reply: mcp::Reply; }
+    event Completed { binding: mcp::Binding; token: mcp::RequestId; reply: mcp::Reply; }
 
     deliver {
         Published: [provider.publish];
@@ -49,7 +49,7 @@ system ToolPeers {
 
     operation complete(token: mcp::RequestId) {
         let reply = if params.tool == mcp::Signature.issueStatus { mcp::issue() } else { mcp::verified(agents::RetryRule.first503) };
-        emit Completed {token: token, reply: reply};
+        emit Completed {binding: mcp::stream("r", 1), token: token, reply: reply};
         update {};
     }
 

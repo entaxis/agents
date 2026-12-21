@@ -20,7 +20,15 @@ struct Principal {
     channel: Transport;
 }
 
+/// Trusted transport metadata. Allocate a new epoch for every binding within a run.
+/// Neither field is part of an MCP request or response body.
+struct Binding {
+    run: agents::RunId;
+    epoch: Int;
+}
+
 struct Grant {
+    binding: Binding;
     peer: Principal;
     version: Version;
     origin: Origin;
@@ -81,12 +89,13 @@ fn signature(call: agents::Call) -> Signature {
 fn permitted(g: Grant) -> Bool {
     let scoped = match g.call {
         agents::Call.issueStatus(issue) => issue > 0,
-        agents::Call.retryMatrix(check) => check.turn > 0 && matches_regex(check.run, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+        agents::Call.retryMatrix(check) => check.turn > 0 && check.run == g.binding.run
             && matches_regex(check.target.patch.id, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
             && check == agents::retryInvocation(check.run, check.turn, check.target.patch, check.target.rule),
         _ => false,
     };
-    scoped && g.peer.revision > 0 && g.version != Version.unsupported && matches_regex(g.peer.name, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+    scoped && g.binding.epoch > 0 && matches_regex(g.binding.run, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+        && g.peer.revision > 0 && g.version != Version.unsupported && matches_regex(g.peer.name, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 }
 
 fn target(check: agents::CheckInvocation) -> MatrixInput {
@@ -129,7 +138,7 @@ fn receive(call: agents::Call, response: Response) -> Receipt {
 /// The binding supplies the authenticated counterparty, independently of message contents.
 #[operations([receive])]
 #[signatures({
-    receive: {input: {source: Principal, message: Message}, refuses: [denied, wrong-version, unexpected, stale, scope]},
+    receive: {input: {binding: Binding, source: Principal, message: Message}, refuses: [denied, wrong-version, unexpected, stale, scope]},
 })]
 contract Requests {
     guarantee state.stage != Stage.pending || state.grant != null && state.last > 0;
@@ -138,7 +147,7 @@ contract Requests {
 
 #[operations([accept])]
 #[signatures({
-    accept: {input: {source: Principal, response: Response}, refuses: [denied, unexpected, stale]},
+    accept: {input: {binding: Binding, source: Principal, response: Response}, refuses: [denied, unexpected, stale]},
 })]
 contract Responses {
     guarantee state.receipt == null || (state.receipt.answer != null) == (state.receipt.outcome == End.returned);
@@ -148,7 +157,7 @@ contract Responses {
 system Client {
     port remote: requires Requests;
     port incoming: offers Responses;
-    event Sent { message: Message; }
+    event Sent { binding: Binding; message: Message; }
 
     state {
         grant: Grant? = null;
@@ -170,34 +179,34 @@ system Client {
     operation connect(grant: Grant) {
         require stage == Stage.fresh && permitted(grant) && grant.origin == Origin.peer else denied;
         let hello = if grant.version == Version.initialize { Request.initialize } else { Request.discover };
-        emit Sent {message: Message {id: 1, version: grant.version, request: hello}};
+        emit Sent {binding: grant.binding, message: Message {id: 1, version: grant.version, request: hello}};
         update { grant: grant, last: 1, stage: Stage.opening };
     }
 
     operation list() {
         require route != null && (stage == Stage.ready || stage == Stage.listed) else unexpected;
-        emit Sent {message: Message {id: id + 1, version: route.version, request: Request.list}};
+        emit Sent {binding: route.binding, message: Message {id: id + 1, version: route.version, request: Request.list}};
         update { last: id + 1, stage: Stage.listing };
     }
 
     operation call(peer: Principal, paramsIn: Arguments) {
         require route != null && stage == Stage.listed && peer == route.peer else denied;
         require arguments(route.call) == paramsIn else scope;
-        emit Sent {message: Message {id: id + 1, version: route.version, request: Request.call(paramsIn)}};
+        emit Sent {binding: route.binding, message: Message {id: id + 1, version: route.version, request: Request.call(paramsIn)}};
         update { last: id + 1, stage: Stage.pending, receipt: null };
     }
 
     /// A mismatch closes the binding. No negotiation retry or resubmission follows a failed call.
-    operation accept(source: Principal, response: Response) {
+    operation accept(binding: Binding, source: Principal, response: Response) {
         require waiting && route != null else unexpected;
         require source == route.peer else denied;
-        require response.id == id else stale;
+        require binding == route.binding && response.id == id else stale;
         let matched = response.version == route.version;
         let opened = matched && stage == Stage.opening && response.reply == Reply.ready;
         let listed = matched && stage == Stage.listing && response.reply == Reply.tools(signature(route.call));
         let result = if matched && stage == Stage.pending { receive(route.call, response) } else { denied(id, End.invalid) };
         let finished = stage == Stage.pending && (result.outcome == End.returned || result.outcome == End.toolError);
-        emit Sent {message: Message {id: null, version: route.version, request: Request.initialized}} when opened && route.version == Version.initialize;
+        emit Sent {binding: route.binding, message: Message {id: null, version: route.version, request: Request.initialized}} when opened && route.version == Version.initialize;
         update {
             stage: if opened { Stage.ready } else { if listed || finished { Stage.listed } else { Stage.closed } },
             receipt: if stage == Stage.pending { result } else { receipt },
@@ -206,11 +215,12 @@ system Client {
 
     operation cancel(token: RequestId) {
         require route != null && stage == Stage.pending && token == id else stale;
-        emit Sent {message: Message {id: null, version: route.version, request: Request.cancel(token)}};
+        emit Sent {binding: route.binding, message: Message {id: null, version: route.version, request: Request.cancel(token)}};
         update { stage: Stage.listed, receipt: denied(id, End.interrupted) };
     }
 
-    operation close() {
+    operation close(binding: Binding) {
+        require route != null && binding == route.binding else stale;
         update { stage: Stage.closed, receipt: if stage == Stage.pending { denied(id, End.disconnected) } else { receipt } };
     }
 
@@ -223,9 +233,9 @@ system Client {
 system Server {
     port incoming: offers Requests;
     port remote: requires Responses;
-    event Answered { response: Response; }
-    event Requested { token: RequestId; paramsIn: Arguments; }
-    event Cancelled { token: RequestId; }
+    event Answered { binding: Binding; response: Response; }
+    event Requested { binding: Binding; token: RequestId; paramsIn: Arguments; }
+    event Cancelled { binding: Binding; token: RequestId; }
 
     state {
         grant: Grant? = null;
@@ -247,8 +257,9 @@ system Server {
         update { grant: grant };
     }
 
-    operation receive(source: Principal, message: Message) {
+    operation receive(binding: Binding, source: Principal, message: Message) {
         require route != null && stage != Stage.closed && source == route.peer else denied;
+        require binding == route.binding else stale;
         require message.version == route.version else wrong-version;
         let req = message.request;
         let hello = stage == Stage.fresh && (req == Request.initialize && route.version == Version.initialize
@@ -264,24 +275,24 @@ system Server {
         let next = if hello && route.version == Version.initialize { Stage.handshake } else {
             if hello || ready { Stage.ready } else { if invoke { Stage.pending } else { Stage.listed } }
         };
-        emit Answered {response: Response {id: message.id, version: route.version, reply: Reply.ready}} when hello;
-        emit Answered {response: Response {id: message.id, version: route.version, reply: Reply.tools(signature(route.call))}} when catalog;
-        emit Requested {token: message.id, paramsIn: paramsIn} when invoke;
-        emit Cancelled {token: id} when cancel;
+        emit Answered {binding: route.binding, response: Response {id: message.id, version: route.version, reply: Reply.ready}} when hello;
+        emit Answered {binding: route.binding, response: Response {id: message.id, version: route.version, reply: Reply.tools(signature(route.call))}} when catalog;
+        emit Requested {binding: route.binding, token: message.id, paramsIn: paramsIn} when invoke;
+        emit Cancelled {binding: route.binding, token: id} when cancel;
         update { stage: next, last: if message.id == null { id } else { message.id }, calls: state.calls + if invoke { 1 } else { 0 } };
     }
 
     /// A tool result is accepted only from the trusted owner of this exact call.
-    operation complete(token: RequestId, reply: Reply) {
-        require route != null && active && token == id else stale;
+    operation complete(binding: Binding, token: RequestId, reply: Reply) {
+        require route != null && binding == route.binding && active && token == id else stale;
         let completion = Response {id: id, version: route.version, reply: reply};
         require receive(route.call, completion).outcome != End.invalid else mismatch;
-        emit Answered {response: completion};
+        emit Answered {binding: route.binding, response: completion};
         update { stage: Stage.listed };
     }
 
     operation revoke() {
-        emit Cancelled {token: id} when active;
+        emit Cancelled {binding: route.binding, token: id} when active;
         update { stage: Stage.closed };
     }
 }
