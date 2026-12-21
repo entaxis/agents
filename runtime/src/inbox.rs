@@ -21,6 +21,8 @@ static MODEL: LazyLock<String> = LazyLock::new(|| {
 const RECORD: &str = "inbox";
 // The previous model persisted the exact history record, before dispositions existed.
 const PRE_EXHAUST: &str = "cbb489c4c7928ca3cca9c0a3803ac81463101477faaf313805bc9eeccc712792";
+// The checkpoint is identical. This model did not yet refuse a claim past the last instant.
+const PRE_LIMIT: &str = "9be8b81874240f58e85b4af13c10f5d0091bc4f485f290a00e23cf7efc05c6f8";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Subscription {
@@ -221,7 +223,7 @@ impl Inbox {
             let (digest, body) = record.text.split_once('\n').ok_or(Error::Incompatible)?;
             let (stored_schema, raw) = body.split_once('\n').ok_or(Error::Incompatible)?;
             schema = stored_schema;
-            if (schema != *MODEL && schema != PRE_EXHAUST)
+            if ![MODEL.as_str(), PRE_EXHAUST, PRE_LIMIT].contains(&schema)
                 || record.version < 1
                 || digest != format!("{:x}", Sha256::digest(body.as_bytes()))
             {

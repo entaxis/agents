@@ -5,6 +5,7 @@ use agents_runtime::{
     reads::Outcome,
     storage::Store,
 };
+use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::{Arc, Barrier, Mutex};
 
@@ -153,6 +154,47 @@ fn release_exhausted_thread_after_restart() {
             .version,
         10
     );
+}
+
+#[test]
+fn a_deadline_past_the_clock_is_refused_and_the_prior_record_still_opens() {
+    let path = root("deadline");
+    let route = Subscription {
+        lease: i64::MAX,
+        ..policy()
+    };
+    let mut inbox = Inbox::open(&path, &route).unwrap();
+    inbox.receive(delivery(1, "first")).unwrap();
+    let before = inbox.progress().unwrap();
+    refused(inbox.claim("E1", "10.200", "one", 7, 1), "invalid-claim");
+    assert_eq!(inbox.progress().unwrap(), before);
+    drop(inbox);
+
+    // The release before this limit wrote the same checkpoint under its own model digest.
+    let mut records = Store::open(&path).unwrap();
+    let record = records.load("inbox").unwrap().unwrap();
+    let raw = record.text.splitn(3, '\n').nth(2).unwrap();
+    let relabel = |model: &str| {
+        let body = format!("{model}\n{raw}");
+        format!("{:x}\n{body}", Sha256::digest(body.as_bytes()))
+    };
+    let prior = relabel("9be8b81874240f58e85b4af13c10f5d0091bc4f485f290a00e23cf7efc05c6f8");
+    let version = records.save("inbox", record.version, &prior).unwrap();
+    drop(records);
+    let mut inbox = Inbox::open(&path, &route).unwrap();
+    assert_eq!(inbox.progress().unwrap(), before);
+    let work = inbox.claim("E1", "10.200", "one", 7, 0).unwrap();
+    assert_eq!(work.expires, i64::MAX);
+    drop(inbox);
+
+    let mut records = Store::open(&path).unwrap();
+    let unknown = relabel(&"0".repeat(64));
+    records.save("inbox", version + 1, &unknown).unwrap();
+    drop(records);
+    assert!(matches!(
+        Inbox::open(&path, &route),
+        Err(Error::Incompatible)
+    ));
 }
 
 #[test]

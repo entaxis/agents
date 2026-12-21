@@ -34,6 +34,8 @@ current revision from the connector's authorization state.
    revision and current time. Preserve [event timestamps](https://docs.slack.dev/reference/events/app_mention/)
    as strings. Separate threads can progress independently. Earlier work
    in one thread blocks a later task. `work` recovers an active claim.
+   A time whose lease would end past the 64-bit clock is refused with
+   `invalid-claim`.
 5. The worker receives a stable run ID, a role, a claim generation, an
    expiry and the issue number. The model sees only the public question,
    run, allowed tool and projected result. Resolve the matching issue
@@ -143,7 +145,7 @@ expired leases awaiting the owner. `exhausted` counts recorded failures.
 `expired` counts expired leases across attempts, including those still
 awaiting action. Revocation disables both owner operations.
 
-The host accepts the previous inbox snapshot only after validating the
+The host accepts the two previous inbox snapshots only after validating the
 model digest, subscription, invariants and exact stored bytes. The next
 change writes the checkpoint with exhaustion history.
 

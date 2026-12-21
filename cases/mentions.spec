@@ -47,6 +47,16 @@ extend system MentionInbox {
         expect { len(tasks) == 1; progress.expired == 1; progress.queued == 0; progress.completed == 1; }
     }
 
+    scenario deadlineBeyondClock {
+        step install(support());
+        step receive(8, "A1", "I1", 7, mention("E1", "U1", Origin.member, "10.200", null));
+        step claim("E1", "10.200", 7, "one", lastInstant() - 4) refused(invalid-claim);
+        step expect { state.clock == 0; progress.queued == 1; };
+        step claim("E1", "10.200", 7, "one", lastInstant() - 5);
+        step work("E1", "one", 7, lastInstant() - 1) expect { result.expires == lastInstant(); };
+        expect { progress.claimed == 1; }
+    }
+
     scenario ordering {
         step install(support());
         step receive(8, "A1", "I1", 7, mention("E1", "U1", Origin.member, "10.200", null));

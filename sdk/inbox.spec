@@ -99,6 +99,9 @@ struct Checkpoint {
     exhausted: List<Exhaustion>;
 }
 
+/// The clock is a signed 64-bit integer. A deadline past its end cannot be stored.
+fn lastInstant() -> Instant { 9223372036854775807 }
+
 fn identity(value: String) -> Bool {
     matches_regex(value, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$")
 }
@@ -262,7 +265,7 @@ system MentionInbox {
 
     operation claim(event: EventId, root: Timestamp, revision: Revision, worker: Worker, at: Instant) {
         require enabled, revision == route.revision else disabled;
-        require identity(worker), at >= state.clock else invalid-claim;
+        require identity(worker), at >= state.clock, at <= lastInstant() - route.lease else invalid-claim;
         let entry = saved(remaining, event);
         require entry != null else unavailable;
         require thread(entry.message) == root else wrong-thread;
