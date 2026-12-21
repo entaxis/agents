@@ -20,6 +20,7 @@ struct Frame {
     rows: List<Row>;
     keys: String;
     revision: runtime::Revision;
+    asked: runtime::Revision;
     intent: Intent;
     busy: Bool;
     prompt: agents::Prompt;
@@ -138,6 +139,7 @@ system Terminal {
         snapshot: runtime::Status? = null;
         details: Bool = false;
         confirming: Bool = false;
+        asked: runtime::Revision = 0;
         chat: Bool = false;
         draft: Draft = emptyDraft();
         draftAt: runtime::Revision = 0;
@@ -149,6 +151,7 @@ system Terminal {
     let current: runtime::Revision = if state.snapshot == null { 0 } else { state.snapshot.revision };
     let active: Bool = state.snapshot != null && state.snapshot.pending != null;
     let paused: Bool = active && state.snapshot.mode == runtime::Mode.paused;
+    let running: Bool = active && state.snapshot.mode == runtime::Mode.continuous;
     let movable: Bool = state.snapshot == null || paused && state.snapshot.unresolved == null;
     let controls: String = if state.confirming { "[y] Cancel run    [Esc] Keep run" } else if state.chat {
         "[Enter] Send  /help  [Esc] Review  [Ctrl+C] Quit"
@@ -174,6 +177,7 @@ system Terminal {
         replies: if state.chat && state.panel == Panel.conversation { state.replies } else { [] },
         keys: controls,
         revision: current,
+        asked: state.asked,
         intent: state.intent,
         busy: active && !paused,
         prompt: runtime::codingSetup().prompt,
@@ -185,10 +189,13 @@ system Terminal {
     invariant editing || state.draft == emptyDraft();
     invariant len(state.replies) <= 16;
     invariant state.snapshot == null || state.snapshot.run == params.run;
-    invariant !state.confirming || active;
+    invariant !state.confirming || active && state.asked > 0;
+    invariant state.asked <= current;
     invariant state.intent != Intent.cancel || active && paused;
     invariant state.intent != Intent.interrupt || active && !paused;
 
+    /// Automatic progress keeps an open cancel prompt. The host refuses the interrupt if
+    /// another operator acted after the revision at which the prompt was opened.
     operation attach(snapshot: runtime::Status) {
         require snapshot.run == params.run else foreign-run;
         require snapshot.setup == runtime::codingSetup() else incompatible;
@@ -196,7 +203,8 @@ system Terminal {
         require snapshot.revision > current || state.snapshot == snapshot else conflicting;
         update {
             snapshot: snapshot, intent: Intent.idle,
-            confirming: state.confirming && snapshot.revision == current && snapshot.pending != null,
+            confirming: state.confirming && snapshot.pending != null
+                && (snapshot.revision == current || running && snapshot.mode == runtime::Mode.continuous),
         };
     }
 
@@ -204,7 +212,8 @@ system Terminal {
         let submit = editing && key == Key.enter && !state.draft.invalid && trim(state.draft.text) != "";
         let asked = if submit { topic(state.draft.text) } else { Topic.unknown };
         let command = asked == Topic.run || asked == Topic.step || asked == Topic.resume || asked == Topic.cancel;
-        let question = if command && state.draftAt != current { Topic.changed } else { asked };
+        let outdated = state.draftAt != current && !(asked == Topic.cancel && running);
+        let question = if command && outdated { Topic.changed } else { asked };
         let move = question == Topic.run || question == Topic.step || question == Topic.resume && paused;
         let panel = if question == Topic.diff { Panel.patch } else if question == Topic.proof { Panel.receipts } else { Panel.conversation };
         let confirmation = !state.confirming && active && (question == Topic.cancel || !state.chat && key == Key.cancel);
@@ -225,6 +234,7 @@ system Terminal {
             replies: if respond { conversation(state.replies, state.draft.text, question, state.snapshot) } else { state.replies },
             details: if key == Key.inspect && !state.confirming { !state.details } else { state.details },
             confirming: confirmation,
+            asked: if confirmation { current } else { state.asked },
         };
     }
 

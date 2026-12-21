@@ -540,3 +540,46 @@ fn a_standalone_writer_only_advances_its_selected_run() {
     b.finish();
     assert_eq!(snapshot(), suspended);
 }
+
+/// Start a continuous run in the standalone terminal and return once it advances.
+fn continuous(name: &str) -> Terminal {
+    let mut term = Terminal::launch(demo(&root(name)));
+    term.read_through("[Ctrl+C] Quit");
+    term.send(b"/run\r");
+    term.read_through("Running");
+    term
+}
+
+#[test]
+fn a_cancel_prompt_survives_automatic_progress() {
+    let mut term = continuous("cancel-review");
+    term.send(b"\x1b");
+    term.read_through("[c] Cancel");
+    term.send(b"c");
+    term.read_through("[y] Cancel run");
+    // Two more automatic steps are drawn before the person answers.
+    for _ in 0..2 {
+        term.read_through("ENTAXIS");
+        term.read_through("[y] Cancel run");
+    }
+    term.send(b"y");
+    term.read_through("Cancelled");
+    term.send(b"\x03");
+    term.finish();
+}
+
+#[test]
+fn chat_can_cancel_a_run_that_advanced_during_typing() {
+    let mut term = continuous("cancel-chat");
+    term.send(b"/cancel");
+    term.read_through("/cancel\x1b[");
+    term.read_through("ENTAXIS");
+    term.read_through("ENTAXIS");
+    term.send(b"\r");
+    term.read_through("[y] Cancel run");
+    term.read_through("ENTAXIS");
+    term.send(b"y");
+    term.read_through("Cancelled");
+    term.send(b"\x03");
+    term.finish();
+}

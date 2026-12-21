@@ -75,6 +75,7 @@ struct Frame {
     rows: Vec<Row>,
     keys: String,
     revision: i64,
+    asked: i64,
     intent: Intent,
     busy: bool,
     prompt: String,
@@ -220,7 +221,7 @@ impl Client {
             },
             Intent::Interrupt => Command::Interrupt {
                 request,
-                since: expected,
+                since: frame.asked,
             },
             Intent::Cancel => Command::Cancel { request, expected },
             _ => return Ok(()),

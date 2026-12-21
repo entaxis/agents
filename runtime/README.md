@@ -77,8 +77,8 @@ The standard review controls also remain available.
 
 `c` followed by `y` cancels a pending action. Esc keeps the run.
 On a paused run, only that exact revision can be cancelled. A continuous
-run can advance on its own while you confirm. A later command from another
-client invalidates that confirmation. A completed run stays completed.
+run can advance on its own while you confirm, and the prompt stays open.
+A later command from another client invalidates that confirmation. A completed run stays completed.
 Use `r` to reload an idle screen after a change from another client.
 `--print` or redirected output prints one plain view without starting
 or changing a run. The same run name works with `agents inspect`.
