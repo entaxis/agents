@@ -92,7 +92,7 @@ that to a model.
 
 1. **One key per subject.** A key is a typed pair of an aspect and a subject,
    such as `caller` and `billing`. A second proposal of the same key adds
-   nothing.
+   nothing. If its path is shorter, the question takes the smaller depth.
 2. **Only an investigator with a claim can propose.** So the list can grow
    only while someone is working. No claims and no open questions means the
    search is finished.

@@ -166,6 +166,31 @@ extend system Coordinator {
         expect { stage == Stage.ready; spent == 6; }
     }
 
+    /// A long path finds the billing caller before a short one. The short one counts, also for what the billing caller led to.
+    scenario shorterPathLater {
+        step open("r", exploring(seeds([rule(), tests()]), 20, 3, 20), subject("p7"));
+        step claim("r", "writer", Job.candidate, 0);
+        step submit("r", "writer", passed(), 0);
+        step claim("r", "one", Job.question(rule()), 0);
+        step claim("r", "two", Job.question(tests()), 0);
+        step propose("r", "one", asked("one", rule(), 2, 10), caller("audit"), 0);
+        step submit("r", "one", answered(asked("one", rule(), 2, 10), Verdict.accept, 1), 0);
+        step claim("r", "one", Job.question(caller("audit")), 0);
+        step propose("r", "one", asked("one", caller("audit"), 4, 10), caller("billing"), 0);
+        step submit("r", "one", answered(asked("one", caller("audit"), 4, 10), Verdict.accept, 1), 0);
+        step claim("r", "one", Job.question(caller("billing")), 0);
+        step propose("r", "one", asked("one", caller("billing"), 5, 10), caller("search"), 0);
+        step submit("r", "one", answered(asked("one", caller("billing"), 5, 10), Verdict.accept, 1), 0);
+        step claim("r", "one", Job.question(caller("search")), 0);
+        step expect { map(state.questions, |q| q.depth) == [0, 0, 1, 2, 3]; };
+        step propose("r", "two", asked("two", tests(), 3, 10), caller("billing"), 0);
+        step expect { map(state.questions, |q| q.depth) == [0, 0, 1, 1, 2]; len(topics) == 5; };
+        step propose("r", "two", asked("two", tests(), 3, 10), caller("audit"), 0);
+        step expect { map(state.questions, |q| q.depth) == [0, 0, 1, 1, 2]; };
+        step propose("r", "one", asked("one", caller("search"), 6, 10), caller("mail"), 0);
+        expect { state.unread == []; state.questions[5].depth == 3; }
+    }
+
     /// Two lost workers use up a question. The other question is still answered.
     scenario twoTries {
         step open("r", exploring(seeds([rule(), tests()]), 20, 2, 20), subject("p7"));

@@ -302,6 +302,20 @@ fn standing(board: List<Job>, topics: List<Topic>, results: List<Report>, active
     else { Stage.running }
 }
 
+/// The questions on which the finder of this question held its claim. A first question has none.
+fn finders(questions: List<Question>, leases: List<Lease>, question: Question) -> List<Question> {
+    filter(questions, |p| any(leases, |l| l.epoch == question.source && l.job == Job.question(p.topic)))
+}
+
+/// A shorter path to a known question lowers its depth. What was found from it moves up as well.
+fn shortened(questions: List<Question>, leases: List<Lease>, topic: Topic, depth: Int, source: Int, limit: Int) -> List<Question> {
+    let first = map(questions, |q| if q.topic == topic { Question {topic: q.topic, needs: q.needs, depth: depth, source: source} } else { q });
+    fold(range(limit), first, |board, level| map(board, |q| {
+        let above = finders(board, leases, q);
+        if len(above) == 0 { q } else { Question {topic: q.topic, needs: q.needs, depth: above[0].depth + 1, source: q.source} }
+    }))
+}
+
 #[operations([claim, renew, propose, submit, work, context])]
 #[signatures({
     claim: {input: {run: agents::RunId, owner: MemberId, job: Job, at: Tick}, refuses: [closed, stale, denied, unavailable, busy, exhausted]},
@@ -377,6 +391,7 @@ system Coordinator {
     invariant search != null || len(topics) == 0 && len(state.unread) == 0 && len(state.renewed) == 0 && !state.stalled;
     invariant search == null || len(topics) <= search.questions && len(state.unread) <= search.questions
         && all(state.questions, |q| validTopic(q.topic) && q.depth <= search.depth && all(q.needs, |n| contains(topics, n) && n != q.topic));
+    invariant all(state.questions, |q| if q.source == 0 { q.depth == 0 } else { any(finders(state.questions, leases, q), |p| p.depth + 1 == q.depth) });
     invariant len(set(topics + state.unread)) == len(topics) + len(state.unread);
     invariant all(leases, |l| contains(board, l.job) && count(leases, |o| o.job == l.job) <= tries(plan, l.job));
     invariant all(state.renewed, |e| contains(epochs, e) && count(state.renewed, |o| o == e) <= search.renewals);
@@ -438,8 +453,9 @@ system Coordinator {
         };
     }
 
-    /// A known subject adds nothing. One beyond a limit is recorded, because the result must
-    /// name what nobody read. It joins the board if a shallower question finds it again.
+    /// A known subject adds nothing, but a shorter path lowers its depth. One beyond a limit is
+    /// recorded, because the result must name what nobody read. It joins the board if a shallower
+    /// question finds it again.
     operation propose(run: agents::RunId, owner: MemberId, lease: Lease, topic: Topic, at: Tick) {
         require target != null && target.run == run && owner == lease.owner else denied;
         require plan != null && !state.stopped && state.clock < plan.duration else closed;
@@ -449,10 +465,12 @@ system Coordinator {
         let parents = filter(state.questions, |q| lease.job == Job.question(q.topic));
         let known = contains(topics, topic);
         let noted = contains(state.unread, topic);
+        let nearer = any(state.questions, |k| k.topic == topic && any(parents, |q| q.depth + 1 < k.depth));
         let fits = !known && len(topics) < search.questions && all(parents, |q| q.depth < search.depth);
         require known || noted || fits || len(state.unread) < search.questions else full;
         update {
             questions: if fits { state.questions + map(parents, |q| Question {topic: topic, needs: [], depth: q.depth + 1, source: lease.epoch}) }
+                else if nearer { shortened(state.questions, leases, topic, parents[0].depth + 1, lease.epoch, search.depth) }
                 else { state.questions },
             unread: if fits { filter(state.unread, |t| t != topic) } else if known || noted { state.unread } else { append(state.unread, topic) },
             progress: if fits || !known && !noted { at } else { state.progress },

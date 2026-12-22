@@ -53,7 +53,7 @@ key. A first question can wait only for questions listed before it.
 
 | Rule | What the board does |
 | --- | --- |
-| One question per subject | `propose` with a known key changes nothing |
+| One question per subject | `propose` with a known key adds nothing. A shorter path lowers its depth, and the depth of what was found from it |
 | Only a claim holder proposes | an author, a reviewer or a lost worker is refused |
 | `depth`, `questions` | a subject beyond the limit goes to `unread`, and returns if it is found again within the limit |
 | Bounded `unread` | a further subject is refused as `full` |
