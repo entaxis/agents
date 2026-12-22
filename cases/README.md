@@ -46,6 +46,7 @@ separately. Each generates its inputs before checking both languages.
 | `task test:support` | approvals |
 | `task test:deployment` | schedules |
 | `task derive` | [derived cases](#derive-conformance-cases) |
+| `task derive:run` | [derived paths of the coding run](#derive-paths-of-the-coding-run) |
 | `task runtime:test` | Linux clients |
 
 ## Search all states
@@ -86,3 +87,22 @@ invalid configuration at startup, two require a different tool setup or
 call and two are invariant witnesses. This is coverage of the selected
 configuration. Hand-authored cases for other operations and end-to-end
 compositions are interim checks.
+
+### Derive paths of the coding run
+
+`task derive:run` does the same for the [recorded run](../runtime/model/run.spec),
+up to six commands deep. The [inputs](run/domains.json) include a negative
+owner, a foreign owner, an empty request, a request used before, an old and
+a future revision, an unknown prompt and a wrong call. A second
+[setup](run/setups.spec) is one that the run does not support.
+
+The compiler finds 39 distinct paths. Each path gets its own run inside one
+program, and the query `whole` follows every step, so the comparison sees
+the outcome, the refusal and the state. The query exists only in this test.
+Generated Go and Rust must write the same trace as the simulator at O0 and O1.
+
+Four refusals are not reached. `readBack` refuses a setup without recorded
+evidence, and `start` accepts only the recorded setup. `advance` checks its
+own stored result three times, and no path of this search stores a wrong
+one. No path here reaches a finished run; the scenario `recorded` in the
+model does.

@@ -87,6 +87,7 @@ tasks:
       - for: [sessions, private, inbound, peers, imports, teams, support, deployment]
         task: test:{{.ITEM}}
       - task: derive
+      - task: derive:run
       - task: runtime:test
 
   test:sessions:
@@ -388,6 +389,37 @@ tasks:
       - cp build/derived/model.v2.json {{.OUT}}/model.v2.json
       - jq -e --arg name {{.ID | shellQuote}} '.scenarios[] | select(.name==$name)' build/derived/suite.json > {{.OUT}}/scenario.json
       - '{{.SPEC | shellQuote}} sim --v2 --scenario {{.OUT}}/scenario.json {{.OUT}}/model.v2.json > {{.OUT}}/expected.v2.jsonl'
+
+  derive:run:
+    desc: Derive paths of the coding run with bad inputs and compare both native programs
+    deps: [spec:tool]
+    vars:
+      OUT: build/derived/run
+      SOURCES: spec runtime/model cases/run/setups.spec
+      TRACE: '{{.OUT}}/cases/run'
+    cmds:
+      - mkdir -p {{.TRACE}}
+      - '{{.SPEC | shellQuote}} model --v2 {{.SOURCES}} > {{.TRACE}}/model.v2.json'
+      - >-
+        {{.SPEC | shellQuote}} derive {{.SOURCES}} --instance runtime::recorded --domains cases/run/domains.json
+        --event start --event resume --event cancel --event interrupt --event lost --event readBack --event advance
+        --depth 6 --max-states 1200 --max-ms 240000 > {{.OUT}}/recorded.json
+      - >-
+        {{.SPEC | shellQuote}} derive {{.SOURCES}} --instance runtime::changed --domains cases/run/domains.json
+        --event start --depth 1 > {{.OUT}}/changed.json
+      - >-
+        jq -s '{instance:"verification",event:"runCoverage",args:{targets:([.[].scenarios[].derived.target]|unique),
+        paths:([.[].scenarios[]]|unique_by(.steps)|unique_by(.name)|map(.name))}}'
+        {{.OUT}}/recorded.json {{.OUT}}/changed.json > build/run-coverage.json
+      - task: verify
+        vars: {NAME: run-coverage}
+      - >-
+        jq -s '[.[].scenarios[]]|unique_by(.steps)|unique_by(.name)|{name:"run",description:"Derived paths, each on its own run.",
+        instances:[.[]|select(.steps[0].instance=="runtime::recorded")|{name,type:"runtime::RecordedRun"}],
+        steps:[.[]|.name as $name|.steps[]|if .instance=="runtime::recorded" then .instance=$name else . end|.,{instance,query:"whole"}]}'
+        {{.OUT}}/recorded.json {{.OUT}}/changed.json > {{.TRACE}}/scenario.json
+      - '{{.SPEC | shellQuote}} sim --v2 --scenario {{.TRACE}}/scenario.json {{.TRACE}}/model.v2.json > {{.TRACE}}/expected.v2.jsonl'
+      - '{{.SPEC | shellQuote}} conformance --dir {{.OUT}}/cases --executor go --executor rust --opt both --case run'
 
   demo:
     desc: Compile the offline example for both targets and print the Go trace

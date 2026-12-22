@@ -1,0 +1,20 @@
+{
+  "start.input.owner": [7, {"kind": "int", "value": -1}],
+  "start.input.request": ["a", ""],
+  "start.input.expected": [0, 1],
+  "start.input.run": ["r"],
+  "start.input.prompt": ["Retry a 503 once. Never retry a 404.", "Retry everything."],
+  "start.input.paused": [true, false],
+  "resume.input.owner": [7, 8],
+  "resume.input.request": ["b", "a", ""],
+  "resume.input.expected": [0, 1, 2, 3, 4],
+  "resume.input.single": [true, false],
+  "cancel.input.owner": [7, 8],
+  "cancel.input.request": ["c", "a", ""],
+  "cancel.input.expected": [0, 1, 2, 3, 4],
+  "interrupt.input.owner": [7, 8],
+  "interrupt.input.request": ["d", "a", ""],
+  "interrupt.input.since": [0, 1, 9],
+  "lost.input.call": ["sha256:d27e68cb55e652ab7a2f7cbe1c0a6c5e596edd0955aac57c975fa70c2e3c1379", "other"],
+  "readBack.input.call": ["sha256:d27e68cb55e652ab7a2f7cbe1c0a6c5e596edd0955aac57c975fa70c2e3c1379", "other"]
+}

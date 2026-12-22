@@ -72,7 +72,8 @@
   [SDK consumer checks](README.md#use-the-sdk-from-go-and-rust). The SDK uses
   `OptLevel.O0` to retain the standalone world and handle constructors.
   Both native executors must agree with every fixture in `task test`
-  at O0 and O1. Run `task derive` for session or compiler changes. Keep
+  at O0 and O1. Run `task derive` for session or compiler changes and
+  `task derive:run` for changes to the recorded run. Keep
   the suite generated and label hand-authored conformance cases as interim.
 - Keep role assignments, correspondence and evaluation in `sdk/`.
   The observer owns metrics and evidence. Keep scenarios, seeds and
