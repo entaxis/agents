@@ -9,6 +9,15 @@ I/O and scrolling. It shares a recorded task with the CLI. Closing a
 view only detaches it. The team, editable prompts, external review and
 workspace actions below describe the wider design.
 
+The [screen](../tui/screen/components/CodingScreen.jsx) is written once with
+Entaxis UI for the web, the terminal and a window. Only the web page exists.
+Its example states and key lists come from [recorded runs](../tui/recording/states.spec).
+Build the pages into `build/screen/site/ui-web`. This needs `spec-ui` on the path:
+
+```sh
+task screen UI_SOURCE=/path/to/entaxis-ui
+```
+
 ## Start with one task
 
 ```text

@@ -4,7 +4,7 @@ version = 2;
 
 Project project {
     name: "agents";
-    sources: ["spec", "evals", "examples", "design/preview", "runtime/model", "runtime/control", "runtime/authority", "tui/coding-agent", "sdk", "cases"];
+    sources: ["spec", "evals", "examples", "design/preview", "runtime/model", "runtime/control", "runtime/authority", "tui/coding-agent", "tui/recording", "sdk", "cases"];
 }
 
 Build agents {

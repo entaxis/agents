@@ -6,7 +6,7 @@ vars:
   SPEC: '{{.SPEC_ROOT}}/bin/spec'
   ENTAXIS_UI: 'entaxis-ui'
 
-  PROFILE: 'spec evals examples design/preview runtime/model runtime/control runtime/authority tui/coding-agent sdk cases'
+  PROFILE: 'spec evals examples design/preview runtime/model runtime/control runtime/authority tui/coding-agent tui/recording sdk cases'
   LOOP: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec'
   PROVIDER: '{{.LOOP}} cases/support.spec cases/authorizations.spec'
   DESK: 'spec sdk/inbox.spec sdk/desk.spec sdk/outbox.spec cases/mentions.spec cases/desks.spec cases/escalation.spec'
@@ -385,3 +385,46 @@ tasks:
         jq -ser 'select(all(.[]; .outcome!="unknown")) |
         {{if eq .VIEW.file "confine"}}.[]|[.step,.event,(.refusal // .outcome)]|@tsv{{else}}.[].answer.returns? | fromjson? | strings{{end}}'
         build/design/{{.VIEW.file}}.jsonl
+
+  screen:
+    desc: Build the coding screen's example states as web pages, UI_SOURCE is the absolute path of an Entaxis UI checkout
+    cmds:
+      - task: screen:ui
+      - rm -rf build/screen/states build/screen/units
+      - mkdir -p build/screen/states
+      - for:
+          - {member: Desk/working, file: 1-working.spec}
+          - {member: Desk/waiting, file: 2-waiting.spec}
+          - {member: Desk/question, file: 3-question.spec}
+          - {member: Desk/done, file: 4-done.spec}
+          - {member: Desk/blocked, file: 5-blocked.spec}
+          - {member: Desk/start, file: 6-start.spec}
+          - {member: Brand/logo, file: mark.spec}
+          - {member: Brand/mark, file: mark.svg}
+        task: screen:state
+        vars: {MEMBER: '{{.ITEM.member}}', FILE: '{{.ITEM.file}}'}
+      - task: screen:pages
+
+  screen:ui:
+    desc: Install the Entaxis UI model and read its kit, UI_SOURCE is an absolute path
+    deps: [spec:tool]
+    dir: tui/screen
+    requires: {vars: [UI_SOURCE]}
+    cmds:
+      - '{{.SPEC | shellQuote}} install {{.UI_SOURCE | shellQuote}}/.model'
+      - '{{.SPEC | shellQuote}} read jsx {{.UI_SOURCE | shellQuote}}/kit --with {{.UI_SOURCE | shellQuote}}/.model --option package=ui::kit --out ../../build/screen/kit'
+
+  screen:pages:
+    internal: true
+    dir: tui/screen
+    cmds:
+      - '{{.SPEC | shellQuote}} read jsx components --with {{.UI_SOURCE | shellQuote}}/.model --with ../../build/screen/kit --with model.spec --option package=screen --out ../../build/screen/units'
+      - '{{.SPEC | shellQuote}} check'
+      - '{{.SPEC | shellQuote}} fmt --check .'
+      - '{{.SPEC | shellQuote}} build --target ui-web'
+
+  screen:state:
+    internal: true
+    cmds:
+      - '{{.SPEC | shellQuote}} sim --member recording::{{.MEMBER}} spec runtime/model tui/coding-agent tui/recording > build/screen/{{.FILE}}.jsonl'
+      - jq -ser '.[].answer.returns? | fromjson? | strings' build/screen/{{.FILE}}.jsonl > build/screen/states/{{.FILE}}
