@@ -33,6 +33,7 @@ pub struct Run {
     pub instructions: String,
     pub workspace: Option<Workspace>,
     pub allowed: Option<Vec<Tool>>,
+    #[cfg(feature = "worker")]
     pub task: Option<super::work::Task>,
     pub reviewer: bool,
     pub max_turns: i64,
@@ -353,12 +354,12 @@ impl Run {
                 engine.cancel()?;
             }
             let (id, turn) = engine.reserve()?;
-            let body = Request::project(
-                engine.field("modelRequest"),
-                &quote,
-                prior,
-                self.task.as_ref().map_or(&[], |t| t.returns.as_slice()),
-            )?;
+            #[cfg(feature = "worker")]
+            let fields: &[super::work::Field] =
+                self.task.as_ref().map_or(&[], |t| t.returns.as_slice());
+            #[cfg(not(feature = "worker"))]
+            let fields = &[];
+            let body = Request::project(engine.field("modelRequest"), &quote, prior, fields)?;
             emit(Progress::Reserved {
                 turn,
                 ceiling: quote.ceiling,
@@ -398,6 +399,9 @@ impl Run {
                 engine.cancel()?;
             }
             match content {
+                #[cfg(not(feature = "worker"))]
+                Content::Finish { .. } => return Err("tool-denied".into()),
+                #[cfg(feature = "worker")]
                 Content::Finish {
                     id: call_id,
                     fields,
@@ -410,6 +414,7 @@ impl Run {
                     emit(Progress::Completed(fields))?;
                     return Ok(answer);
                 }
+                #[cfg(feature = "worker")]
                 Content::Answer(_) if self.task.is_some() => return Err("missing-finish".into()),
                 other => {
                     if let Some(answer) = engine.receive(&id, other)? {

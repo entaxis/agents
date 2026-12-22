@@ -15,7 +15,7 @@ path = "../tui/coding-agent/main.rs"
 [[bin]]
 name = "agents-worker"
 path = "src/worker/main.rs"
-required-features = ["native"]
+required-features = ["worker"]
 
 [[bin]]
 name = "agents-gateway"
@@ -29,10 +29,11 @@ required-features = ["native"]
 
 [[example]]
 name = "native_check"
-required-features = ["gateway"]
+required-features = ["gateway", "worker"]
 
 [features]
-native = ["dep:live-model", "dep:work-model", "dep:rustix", "dep:tempfile", "dep:unicode-width", "dep:shlex"]
+native = ["dep:live-model", "dep:work-model", "dep:rustix", "dep:tempfile", "dep:unicode-width"]
+worker = ["native", "dep:shlex"]
 gateway = ["native", "dep:routing-model", "dep:ureq", "dep:url", "dep:zeroize"]
 
 [dependencies]
