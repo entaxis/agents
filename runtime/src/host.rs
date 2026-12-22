@@ -3,10 +3,12 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
+use std::ops::Bound::{Excluded, Unbounded};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use crate::engine::Engine;
+use crate::directory::{Browse, PAGE};
+use crate::engine::{Engine, key};
 use crate::storage::{Record, Store};
 use crate::{Command, Error, Request, Result};
 
@@ -17,6 +19,11 @@ const PRE_INTERRUPT: &str = "0a58d3f1679f2dc45de0a929d9b7fbbc2e462badafad713a789
 // This predecessor dropped a dispatched call when its run was cancelled. Its other runs replay
 // to the same bytes. A run with a dropped call does not. It alone is refused, its record is kept.
 const PRE_KEPT_CALL: &str = "11643788345bc17ff4c95ed3a31e88305fbc1963106ae99f1c9d57731f480abb";
+
+// Recorded models before and after the workspace actions entered the SDK.
+// The header and checkpoint must still replay to the original bytes under the named digest.
+const BEFORE_WORKSPACE: &str = "0fa642aea2e8385f928666560ba8cd23f0e5e7d3a4a8e2b3c00a858c438aaa23";
+const WORKSPACE: &str = "83307522a881c81689aeb7ad1d741e66e9e5301d829605f1f0256282242a6385";
 
 static MODEL: LazyLock<String> = LazyLock::new(|| {
     format!(
@@ -69,6 +76,14 @@ impl Run {
         Ok(format!("{:x}\n{body}", Sha256::digest(body.as_bytes())))
     }
 
+    fn snapshot(&mut self) -> Result<agents::Val> {
+        let value = self
+            .engine
+            .command(&self.log.run, self.log.owner, &Command::Snapshot {})?
+            .ok_or(Error::Model)?;
+        Ok(agents::V2_Of(&key(&value), 0))
+    }
+
     fn recover(run: &str, owner: u32, record: &Record) -> Result<Self> {
         let (digest, body) = record.text.split_once('\n').ok_or(Error::Incompatible)?;
         if digest != format!("{:x}", Sha256::digest(body.as_bytes())) {
@@ -76,12 +91,14 @@ impl Run {
         }
         let (header, _) = body.split_once('\n').ok_or(Error::Incompatible)?;
         let log: Journal = serde_json::from_str(header).map_err(|_| Error::Incompatible)?;
-        let predecessor = log.model == PRE_KEPT_CALL
-            || log.model == PRE_INTERRUPT
-                && !log
-                    .inputs
-                    .iter()
-                    .any(|entry| matches!(entry, Input::Client(Command::Interrupt { .. })));
+        let predecessor = matches!(
+            log.model.as_str(),
+            BEFORE_WORKSPACE | WORKSPACE | PRE_KEPT_CALL
+        ) || log.model == PRE_INTERRUPT
+            && !log
+                .inputs
+                .iter()
+                .any(|entry| matches!(entry, Input::Client(Command::Interrupt { .. })));
         if log.format != 1
             || (log.model != *MODEL && !predecessor)
             || log.run != run
@@ -203,6 +220,28 @@ impl Host {
         self.execute(input.run, Input::Client(input.command))
     }
 
+    /// Take one page between commits. A read neither journals a command nor changes queue order.
+    pub(crate) fn browse(&mut self, query: Browse) -> Result<String> {
+        let mut snapshots = Vec::new();
+        let more = match &query {
+            Browse::List { after } => {
+                let lower = after.as_deref().map_or(Unbounded, Excluded);
+                let mut runs = self.runs.range_mut::<str, _>((lower, Unbounded));
+                for (_, run) in runs.by_ref().take(PAGE) {
+                    snapshots.push(run.snapshot()?);
+                }
+                runs.next().is_some()
+            }
+            Browse::Status { run } => {
+                if let Some(record) = self.runs.get_mut(run) {
+                    snapshots.push(record.snapshot()?);
+                }
+                false
+            }
+        };
+        query.answer(snapshots, more)
+    }
+
     pub fn has_work(&self) -> bool {
         !self.ready.is_empty()
     }
@@ -316,6 +355,53 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn recorded_builds_need_the_original_header_and_checkpoint() {
+        let mut run = Run::new("migration", 7).unwrap();
+        run.apply(Input::Client(Command::Start {
+            request: "one".into(),
+            expected: 0,
+            prompt: "Retry a 503 once. Never retry a 404.".into(),
+            paused: true,
+        }))
+        .unwrap();
+        for paused in [true, false] {
+            if !paused {
+                run.apply(Input::Client(Command::Resume {
+                    request: "two".into(),
+                    expected: 1,
+                    single: false,
+                }))
+                .unwrap();
+                for _ in 0..21 {
+                    run.apply(Input::Advance).unwrap();
+                }
+                assert!(!run.engine.runnable().unwrap());
+            }
+            for model in [BEFORE_WORKSPACE, WORKSPACE] {
+                run.log.model = model.into();
+                let mut record = Record {
+                    text: run.encode().unwrap(),
+                    version: run.log.inputs.len() as i64,
+                };
+                let recovered = Run::recover("migration", 7, &record).unwrap();
+                assert_eq!(recovered.log.model, *MODEL);
+                assert_eq!(
+                    run.engine.checkpoint().unwrap(),
+                    recovered.engine.checkpoint().unwrap()
+                );
+                let (_, body) = record.text.split_once('\n').unwrap();
+                for damaged in [format!(" {body}"), format!("{body} ")] {
+                    record.text = format!("{:x}\n{damaged}", Sha256::digest(damaged.as_bytes()));
+                    assert!(matches!(
+                        Run::recover("migration", 7, &record),
+                        Err(Error::Incompatible)
+                    ));
+                }
+            }
+        }
     }
 
     #[test]

@@ -273,6 +273,41 @@ fn keyboard_restart_proof_and_plain_text_share_one_run() {
 }
 
 #[test]
+fn live_overview_follows_an_attached_then_detached_run() {
+    let dir = root("top-terminal");
+    let _writer = Server::daemon(&dir);
+    let mut command = cli(&dir);
+    command.arg("top");
+    let mut overview = Terminal::launch(command);
+    overview.read_through("No runs");
+    let mut console = Terminal::open(&dir, "fix");
+    console.read_through("[q] Detach");
+    console.send(b"s");
+    assert!(console.read_through("[q] Detach").contains("Paused"));
+    let paused = overview.read_through("baseline");
+    assert!(
+        paused.contains("fix") && paused.contains("1 paused"),
+        "{paused:?}"
+    );
+    console.send(b"s");
+    assert!(console.read_through("[q] Detach").contains("dispatched"));
+    let dispatched = overview.read_through("dispatched");
+    assert!(dispatched.contains("3 paused"), "{dispatched:?}");
+    console.detach();
+    let mut reopened = Terminal::open(&dir, "fix");
+    assert!(reopened.read_through("[q] Detach").contains("fix   #3"));
+    reopened.detach();
+    call(
+        &dir,
+        &["resume", "fix", "--request", "finish", "--expected", "3"],
+    );
+    overview.read_through("completed");
+    overview.detach();
+    assert!(print(&dir, "fix").contains("Ready for review"));
+    assert!(call(&dir, &["status", "fix"]).contains("\"verified\":true"));
+}
+
+#[test]
 fn cancellation_requires_current_confirmation() {
     let dir = root("confirm");
     let _host = Server::open(&dir);
