@@ -67,7 +67,9 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   GitHub. Keep private records and credentials out of the checkout.
 - Document plain Task commands. Keep machine-specific build settings
   outside the repository.
-- Run `task check test states build demo`. For design changes also run
+- Run `task check test states build demo`. Push in the same command as the
+  gate: `<gate> && git push`. The push then needs the exit code of the gate.
+  Put no `echo` and no pipe at the end. For design changes also run
   the replay commands listed in [the product design](design/README.md).
   The formatter takes `spec evals examples design/preview runtime/model runtime/control tui/coding-agent sdk cases`. Check the manifest
   with `spec check`. The pinned formatter treats the manifest's version

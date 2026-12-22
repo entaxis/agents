@@ -62,12 +62,12 @@ fn resumedDispatch(first: ProcessTrace, second: ProcessTrace) -> Bool {
         && occurrences(second, "delivery.support", "audit") == 1
 }
 
-/// Each process asks its five questions and hears the right answers. The repeated start in the second one makes no new worker.
+/// The first process hears five right answers, the second one the other seven. The repeated start in the second one makes no new worker.
 fn resumedCrew(first: ProcessTrace, second: ProcessTrace) -> Bool {
     let users = "workforce::rehearsal";
     let crew = users + ".service.crew";
     contains(second.loaded, users) && contains(second.loaded, crew)
-        && occurrences(first, users, "hear") == 5 && occurrences(second, users, "hear") == 5
+        && occurrences(first, users, "hear") == 5 && occurrences(second, users, "hear") == 7
         && occurrences(first, crew, "start") == 2 && occurrences(second, crew, "start") == 1
         && occurrences(first, users, "complete") == 0 && occurrences(second, users, "complete") == 1
 }
