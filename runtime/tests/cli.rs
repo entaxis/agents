@@ -177,6 +177,14 @@ fn strict_wire_never_accepts_host_observations() {
         r#"["r",{"op":"inspect"}]"#,
         r#"{"run":"r","run":"s","command":{"op":"inspect"}}"#,
         r#"{"run":"r","command":{"op":"advance"}}"#,
+        r#"{"op":"shutdown"}"#,
+        r#"{"op":"advance","run":"r"}"#,
+        r#"{"op":"list","after":null,"owner":0}"#,
+        r#"{"op":"status","run":"r","owner":0}"#,
+        r#"{"op":"status","run":"r","observed":{}}"#,
+        r#"{"op":"status","run":"r","run":"s"}"#,
+        r#"{"op":"status","op":"list","run":"r"}"#,
+        r#"{"op":"list","after":[]}"#,
         r#"{"run":"r","command":{"op":"reportChecks","result":"pass"}}"#,
         r#"{"run":"r","command":{"op":"inspect","extra":3}}"#,
         r#"{"run":"r","command":{"op":"watch","after":"1"}}"#,
@@ -294,6 +302,9 @@ fn recover_an_active_check_after_process_death() {
 
 #[path = "cli/terminal.rs"]
 mod terminal;
+
+#[path = "cli/directory.rs"]
+mod directory;
 
 #[test]
 fn continuous_interrupt_accepts_only_private_progress_since_the_cursor() {

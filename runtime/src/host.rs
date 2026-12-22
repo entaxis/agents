@@ -3,10 +3,12 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
+use std::ops::Bound::{Excluded, Unbounded};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use crate::engine::Engine;
+use crate::directory::{Browse, PAGE};
+use crate::engine::{Engine, key};
 use crate::storage::{Record, Store};
 use crate::{Command, Error, Request, Result};
 
@@ -72,6 +74,14 @@ impl Run {
         let header = serde_json::to_string(&self.log).map_err(|_| Error::Model)?;
         let body = format!("{header}\n{}", self.engine.checkpoint()?);
         Ok(format!("{:x}\n{body}", Sha256::digest(body.as_bytes())))
+    }
+
+    fn snapshot(&mut self) -> Result<agents::Val> {
+        let value = self
+            .engine
+            .command(&self.log.run, self.log.owner, &Command::Snapshot {})?
+            .ok_or(Error::Model)?;
+        Ok(agents::V2_Of(&key(&value), 0))
     }
 
     fn recover(run: &str, owner: u32, record: &Record) -> Result<Self> {
@@ -208,6 +218,28 @@ impl Host {
 
     pub fn request(&mut self, input: Request) -> Result<String> {
         self.execute(input.run, Input::Client(input.command))
+    }
+
+    /// Take one page between commits. A read neither journals a command nor changes queue order.
+    pub(crate) fn browse(&mut self, query: Browse) -> Result<String> {
+        let mut snapshots = Vec::new();
+        let more = match &query {
+            Browse::List { after } => {
+                let lower = after.as_deref().map_or(Unbounded, Excluded);
+                let mut runs = self.runs.range_mut::<str, _>((lower, Unbounded));
+                for (_, run) in runs.by_ref().take(PAGE) {
+                    snapshots.push(run.snapshot()?);
+                }
+                runs.next().is_some()
+            }
+            Browse::Status { run } => {
+                if let Some(record) = self.runs.get_mut(run) {
+                    snapshots.push(record.snapshot()?);
+                }
+                false
+            }
+        };
+        query.answer(snapshots, more)
     }
 
     pub fn has_work(&self) -> bool {

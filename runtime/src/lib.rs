@@ -1,4 +1,6 @@
 //! Local, single-writer binding of the recorded Agents model.
+#[path = "daemon/directory.rs"]
+mod directory;
 mod engine;
 mod host;
 pub mod inbox;
@@ -7,6 +9,7 @@ pub mod reads;
 mod socket;
 pub mod storage;
 
+pub use directory::{Action, Backend, RunPage, RunState, RunSummary, Stage, list, status};
 pub use host::Host;
 pub use protocol::{Command, Request};
 pub use socket::{send, serve};

@@ -17,6 +17,14 @@ struct Cli {
 enum Action {
     /// Recover the store and accept local clients until interrupted.
     Serve,
+    /// Read one page of run summaries in run ID order.
+    List {
+        /// Continue after the last run ID of a previous page.
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Read a run's committed revision and progress without the prompt or result.
+    Status { run: String },
     /// Start the recorded retry example. Use a new run ID for a new session.
     Start {
         run: String,
@@ -65,6 +73,22 @@ enum Action {
 fn execute(cli: Cli) -> Result<()> {
     let (run, command) = match cli.action {
         Action::Serve => return serve(&cli.store),
+        Action::List { after } => {
+            let page = agents_runtime::list(&cli.store, after.as_deref())?;
+            println!(
+                "{}",
+                serde_json::to_string(&page).map_err(|_| agents_runtime::Error::Model)?
+            );
+            return Ok(());
+        }
+        Action::Status { run } => {
+            let row = agents_runtime::status(&cli.store, &run)?;
+            println!(
+                "{}",
+                serde_json::to_string(&row).map_err(|_| agents_runtime::Error::Model)?
+            );
+            return Ok(());
+        }
         Action::Start {
             run,
             request,

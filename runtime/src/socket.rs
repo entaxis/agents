@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::directory::Browse;
 use crate::storage::private_directory;
 use crate::{Error, Host, Request, Result};
 
@@ -74,15 +75,18 @@ fn endpoint(root: &Path) -> Result<(File, PathBuf)> {
 }
 
 pub fn send(root: &Path, request: &Request) -> Result<String> {
+    exchange(root, &request.command.encode(&request.run)?)
+}
+
+pub(crate) fn exchange(root: &Path, bytes: &[u8]) -> Result<String> {
     let root = private_directory(root, false)?;
-    let bytes = request.command.encode(&request.run)?;
     if bytes.len() as u64 > MAX_REQUEST {
         return Err(Error::Invalid);
     }
     let (_directory, socket) = endpoint(&root)?;
     let mut stream = UnixStream::connect(socket)?;
     local(&stream)?;
-    stream.write_all(&bytes)?;
+    stream.write_all(bytes)?;
     stream.shutdown(Shutdown::Write)?;
     let mut reply = String::new();
     stream.take(MAX_REPLY + 1).read_to_string(&mut reply)?;
@@ -95,8 +99,13 @@ pub fn send(root: &Path, request: &Request) -> Result<String> {
     Ok(reply)
 }
 
+enum ClientRequest {
+    Run(Request),
+    Directory(Browse),
+}
+
 /// The limit covers the whole request. A client cannot extend it one byte at a time.
-fn receive(mut stream: &UnixStream) -> Result<Request> {
+fn receive(mut stream: &UnixStream) -> Result<ClientRequest> {
     let deadline = Instant::now() + LIMIT;
     let mut bytes = Vec::new();
     let mut chunk = [0; MAX_REQUEST as usize + 1];
@@ -114,10 +123,12 @@ fn receive(mut stream: &UnixStream) -> Result<Request> {
         }
     }
     crate::object(&bytes)
+        .map(ClientRequest::Run)
+        .or_else(|_| crate::object(&bytes).map(ClientRequest::Directory))
 }
 
 struct Job {
-    input: Request,
+    input: ClientRequest,
     reply: mpsc::Sender<String>,
     /// Disconnects once the reader has written the reply.
     written: mpsc::Receiver<()>,
@@ -169,7 +180,10 @@ fn read_clients(listener: &UnixListener, jobs: &mpsc::Sender<Result<Job>>) {
 }
 
 fn handle(host: &mut Host, job: Job) -> Result<()> {
-    let result = host.request(job.input);
+    let result = match job.input {
+        ClientRequest::Run(request) => host.request(request),
+        ClientRequest::Directory(query) => host.browse(query),
+    };
     let reply = match &result {
         Ok(reply) => reply.clone(),
         Err(e) => rejection(e),
