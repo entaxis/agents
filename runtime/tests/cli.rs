@@ -364,3 +364,94 @@ fn a_dripping_client_cannot_extend_its_limit() {
     };
     assert_eq!(&reply[..length], br#"{"error":"local host unavailable"}"#);
 }
+
+#[test]
+fn no_public_request_ends_the_host() {
+    let dir = root("hostile");
+    let mut host = Server::open(&dir);
+    let handle = std::fs::File::open(&dir).unwrap();
+    let socket = format!("/proc/self/fd/{}/run.sock", handle.as_raw_fd());
+    let send = |body: &[u8]| {
+        let mut socket = UnixStream::connect(&socket).unwrap();
+        // The host may answer an oversized body before it has read all of it.
+        let _ = socket.write_all(body);
+        let _ = socket.shutdown(Shutdown::Write);
+        let mut reply = Vec::new();
+        let _ = socket.read_to_end(&mut reply);
+        String::from_utf8(reply).unwrap()
+    };
+    let prompt = serde_json::to_string(PROMPT).unwrap();
+    let start = |run: &str, id: &str, expected: &str, prompt: &str| {
+        format!(
+            r#"{{"run":{run},"command":{{"op":"start","request":{id},"expected":{expected},"prompt":{prompt},"paused":true}}}}"#
+        )
+    };
+    let on_run = |command: String| format!(r#"{{"run":"ok","command":{{{command}}}}}"#);
+    let long = format!("\"{}\"", "a".repeat(3000));
+    let names = [
+        r#""""#,
+        r#""\u0000""#,
+        r#""../x""#,
+        r#""a/b""#,
+        r#"".""#,
+        r#""..""#,
+        r#""r\n""#,
+        r#""\ud83c\udf10""#,
+        r#""\u202e""#,
+        r#""e\u0301""#,
+        r#""con%00""#,
+        r#""%2e%2e""#,
+        &long,
+    ];
+    let mut bodies = vec![start(r#""ok""#, r#""q1""#, "0", &prompt)];
+    for name in names {
+        bodies.push(start(name, r#""q1""#, "0", &prompt));
+        bodies.push(start(r#""n""#, name, "0", &prompt));
+        bodies.push(start(r#""n""#, r#""q1""#, "0", name));
+        for op in ["inspect", "snapshot"] {
+            bodies.push(format!(r#"{{"run":{name},"command":{{"op":"{op}"}}}}"#));
+        }
+        for (op, field) in [("cancel", "expected"), ("interrupt", "since")] {
+            bodies.push(on_run(format!(
+                r#""op":"{op}","request":{name},"{field}":9"#
+            )));
+        }
+    }
+    for int in [
+        "-9223372036854775808",
+        "-1",
+        "2",
+        "9223372036854775807",
+        "9223372036854775808",
+        "18446744073709551616",
+        "1.0",
+        "1e3",
+    ] {
+        bodies.push(start(r#""n""#, r#""q1""#, int, &prompt));
+        for command in [
+            format!(r#""op":"watch","after":{int}"#),
+            format!(r#""op":"interrupt","request":"z","since":{int}"#),
+            format!(r#""op":"cancel","request":"z","expected":{int}"#),
+            format!(r#""op":"resume","request":"z","expected":{int},"single":true"#),
+        ] {
+            bodies.push(on_run(command));
+        }
+    }
+    bodies.push(String::new());
+    bodies.push("{".repeat(4096));
+    bodies.push(" ".repeat(4097));
+    bodies.push(format!(r#"{{"run":"ok","command":{}"#, "[".repeat(4000)));
+    for body in &bodies {
+        let reply = send(body.as_bytes());
+        assert!(
+            host.0.try_wait().unwrap().is_none(),
+            "{body:?} ended the host with {reply:?}"
+        );
+        assert!(!reply.contains("invalid model transition"), "{body:?}");
+    }
+    assert!(send(&[0xff, 0xfe, b'{']).contains("invalid request"));
+    // Only the first request made a run, and nothing after it changed that run.
+    let run = send(br#"{"run":"ok","command":{"op":"inspect"}}"#);
+    assert!(run.contains("\"revision\":1"), "{run}");
+    assert_eq!(std::fs::read_dir(dir.join("data/runs")).unwrap().count(), 1);
+}
