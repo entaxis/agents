@@ -322,6 +322,80 @@ impl Fixture {
     }
 }
 
+// Drive the full-screen client on a private pseudo-terminal. Each write
+// follows an observed frame so fast input cannot race the previous reply.
+fn terminal(f: &Fixture) {
+    use rustix::{
+        pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
+        termios::{Winsize, tcsetwinsize},
+    };
+    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC).unwrap();
+    grantpt(&master).unwrap();
+    unlockpt(&master).unwrap();
+    let path = ptsname(&master, Vec::new()).unwrap().into_string().unwrap();
+    let slave = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    tcsetwinsize(
+        &slave,
+        Winsize {
+            ws_row: 20,
+            ws_col: 88,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        },
+    )
+    .unwrap();
+    let mut client = Service(
+        f.program("coding-agent", "history")
+            .arg("--native")
+            .stdin(slave.try_clone().unwrap())
+            .stdout(slave.try_clone().unwrap())
+            .stderr(slave)
+            .spawn()
+            .unwrap(),
+    );
+    let mut writer = fs::File::from(master);
+    let mut reader = writer.try_clone().unwrap();
+    let (send, recv) = mpsc::channel();
+    thread::spawn(move || {
+        let mut bytes = [0; 4096];
+        while let Ok(n) = reader.read(&mut bytes) {
+            if n == 0 || send.send(bytes[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let frame = |expected: &str| {
+        let mut output = Vec::new();
+        while output.len() < 1024 * 1024 {
+            let part = recv
+                .recv_timeout(Duration::from_secs(8))
+                .unwrap_or_else(|_| panic!("missing terminal text {expected:?}"));
+            output.extend(part);
+            if output
+                .windows(expected.len())
+                .any(|p| p == expected.as_bytes())
+            {
+                return;
+            }
+        }
+        panic!("runaway terminal");
+    };
+    frame("Enter sends");
+    writer.write_all(b"first\r").unwrap();
+    frame("Agent  observed");
+    writer.write_all(b"seconX\x7fd\r").unwrap();
+    frame("Agent  remembered");
+    writer.write_all(b"/reset\r").unwrap();
+    frame("0 exchanges in context");
+    writer.write_all(b"\x04").unwrap();
+    assert!(client.0.wait().unwrap().success());
+    println!("interactive REPL on a pseudo-terminal");
+}
+
 fn main() {
     let args: Vec<_> = env::args_os().skip(1).map(PathBuf::from).collect();
     let [bin, roles] = args.as_slice() else {
@@ -423,6 +497,7 @@ fn main() {
         "{result}"
     );
     println!("REPL context, reset and spend");
+    terminal(&f);
     let result = f
         .program("coding-agent", "usage")
         .args(["--native", "-p", "accounting"])

@@ -39,7 +39,7 @@ gateway = ["native", "dep:routing-model", "dep:ureq", "dep:url", "dep:zeroize"]
 live-model = { path = "live-model", optional = true }
 work-model = { path = "work-model", optional = true }
 routing-model = { path = "routing-model", optional = true }
-rustix = { version = "1.1", features = ["fs", "process", "net", "linux_5_11"], optional = true }
+rustix = { version = "1.1", features = ["fs", "process", "net", "linux_5_11", "pty", "termios"], optional = true }
 tempfile = { version = "3", optional = true }
 shlex = { version = "2", optional = true }
 unicode-width = { version = "0.2", optional = true }

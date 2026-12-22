@@ -1,6 +1,8 @@
 //! One owner-only ingress. Provider configuration and keys never cross
 //! its Unix socket. Every admission is selected by systems/agentic-dev.
 mod config;
+#[cfg(test)]
+mod tests;
 mod wire;
 
 use agents_runtime::native::{

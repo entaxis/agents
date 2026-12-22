@@ -367,9 +367,6 @@ fn supervise(place: &Place) -> Result<()> {
             if reason == "expired" {
                 reason = "deadline".into();
             }
-            if reason == "no-route" && meter.turns > 0 {
-                reason = "over-ceiling".into();
-            }
             Outcome::Failed {
                 reason,
                 memory: None,

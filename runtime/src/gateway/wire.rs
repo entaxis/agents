@@ -124,15 +124,20 @@ pub fn encode(r: &Route, u: &Upstream, request: &Request) -> Result<Vec<u8>> {
     for entry in &request.history {
         history(&mut items, u.wire, entry)?;
     }
+    let work = !request.fields.is_empty();
     let mut tools = request.tools.clone();
-    for entry in &request.history {
-        let t = entry.call.action.tool();
-        if !tools.contains(&t) {
-            tools.push(t);
+    // In a chat the terminal turn disables tool choice entirely. Some
+    // endpoints still need definitions for tool results in that turn.
+    // A worker must instead see only finish when its grant list is empty.
+    if !work && tools.is_empty() {
+        for entry in &request.history {
+            let t = entry.call.action.tool();
+            if !tools.contains(&t) {
+                tools.push(t);
+            }
         }
     }
     let mut schemas = tools.iter().map(|t| schema(u.wire, *t)).collect::<Vec<_>>();
-    let work = !request.fields.is_empty();
     if work {
         schemas.push(finish_schema(u.wire, &request.fields));
     }

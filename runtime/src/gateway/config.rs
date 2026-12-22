@@ -184,9 +184,17 @@ impl Upstream {
             return Err("invalid-upstream-transport".into());
         }
         if let Credential::Keychain { service, account } = &self.credential {
+            if !label(service) || !label(account) {
+                return Err("invalid-keychain-reference".into());
+            }
             if service == "entaxis" && account == "openrouter" && !self.openrouter() {
                 return Err("openrouter-credential-destination".into());
             }
+        }
+        if let Credential::File { path } = &self.credential
+            && !path.is_absolute()
+        {
+            return Err("private-credential-file-required".into());
         }
         Ok(())
     }
@@ -275,7 +283,7 @@ impl Config {
         Ok(())
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(super) fn validate(&self) -> Result<()> {
         if self.version != 1
             || self.routes.is_empty()
             || self.routes.len() > 128
@@ -315,6 +323,16 @@ impl Config {
                         .any(|u| r.upstreams.contains(&u.name) && !u.openrouter()))
             {
                 return Err("openrouter-requires-pinned-provider".into());
+            }
+            if uses_router
+                && (r.model.contains(':')
+                    || r.model.split('/').count() != 2
+                    || r.model.split('/').any(str::is_empty))
+            {
+                return Err("openrouter-requires-fixed-model".into());
+            }
+            if r.limit > 0 && r.limit < r.context {
+                return Err("route-limit-below-reservation".into());
             }
             r.cost(r.context, r.output)?;
         }
