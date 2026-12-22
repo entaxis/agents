@@ -30,8 +30,19 @@ impl Server {
         Self::spawn(cli(root))
     }
 
+    fn daemon(root: &Path) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_agentsd"));
+        command.arg("--store").arg(root);
+        Self::ready(command)
+    }
+
     fn spawn(mut command: Command) -> Self {
-        let mut child = command.arg("serve").stdout(Stdio::piped()).spawn().unwrap();
+        command.arg("serve");
+        Self::ready(command)
+    }
+
+    fn ready(mut command: Command) -> Self {
+        let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
         let mut line = String::new();
         BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut line)
@@ -62,6 +73,20 @@ fn refusal(root: &Path, args: &[&str], reason: &str) {
     let out = cli(root).args(args).output().unwrap();
     assert!(!out.status.success());
     assert_eq!(String::from_utf8(out.stderr).unwrap().trim(), reason);
+}
+
+#[test]
+fn agentsd_and_serve_share_one_private_writer() {
+    let dir = root("same-writer");
+    let writer = Server::daemon(&dir);
+    refusal(&dir, &["serve"], "run store is locked");
+    let receipt = call(&dir, &["start", "saved", PROMPT, "--paused"]);
+    let paused = call(&dir, &["inspect", "saved"]);
+    drop(writer);
+
+    let _writer = Server::open(&dir);
+    assert_eq!(call(&dir, &["inspect", "saved"]), paused);
+    assert_eq!(call(&dir, &["start", "saved", PROMPT, "--paused"]), receipt);
 }
 
 #[test]

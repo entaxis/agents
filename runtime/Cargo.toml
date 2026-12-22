@@ -5,6 +5,10 @@ edition = "2024"
 publish = false
 
 [[bin]]
+name = "agentsd"
+path = "src/daemon.rs"
+
+[[bin]]
 name = "agents"
 path = "src/main.rs"
 

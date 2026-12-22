@@ -18,6 +18,11 @@ const PRE_INTERRUPT: &str = "0a58d3f1679f2dc45de0a929d9b7fbbc2e462badafad713a789
 // to the same bytes. A run with a dropped call does not. It alone is refused, its record is kept.
 const PRE_KEPT_CALL: &str = "11643788345bc17ff4c95ed3a31e88305fbc1963106ae99f1c9d57731f480abb";
 
+// Recorded models before and after the workspace actions entered the SDK.
+// The header and checkpoint must still replay to the original bytes under the named digest.
+const BEFORE_WORKSPACE: &str = "0fa642aea2e8385f928666560ba8cd23f0e5e7d3a4a8e2b3c00a858c438aaa23";
+const WORKSPACE: &str = "83307522a881c81689aeb7ad1d741e66e9e5301d829605f1f0256282242a6385";
+
 static MODEL: LazyLock<String> = LazyLock::new(|| {
     format!(
         "{:x}",
@@ -76,12 +81,14 @@ impl Run {
         }
         let (header, _) = body.split_once('\n').ok_or(Error::Incompatible)?;
         let log: Journal = serde_json::from_str(header).map_err(|_| Error::Incompatible)?;
-        let predecessor = log.model == PRE_KEPT_CALL
-            || log.model == PRE_INTERRUPT
-                && !log
-                    .inputs
-                    .iter()
-                    .any(|entry| matches!(entry, Input::Client(Command::Interrupt { .. })));
+        let predecessor = matches!(
+            log.model.as_str(),
+            BEFORE_WORKSPACE | WORKSPACE | PRE_KEPT_CALL
+        ) || log.model == PRE_INTERRUPT
+            && !log
+                .inputs
+                .iter()
+                .any(|entry| matches!(entry, Input::Client(Command::Interrupt { .. })));
         if log.format != 1
             || (log.model != *MODEL && !predecessor)
             || log.run != run
@@ -316,6 +323,53 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn recorded_builds_need_the_original_header_and_checkpoint() {
+        let mut run = Run::new("migration", 7).unwrap();
+        run.apply(Input::Client(Command::Start {
+            request: "one".into(),
+            expected: 0,
+            prompt: "Retry a 503 once. Never retry a 404.".into(),
+            paused: true,
+        }))
+        .unwrap();
+        for paused in [true, false] {
+            if !paused {
+                run.apply(Input::Client(Command::Resume {
+                    request: "two".into(),
+                    expected: 1,
+                    single: false,
+                }))
+                .unwrap();
+                for _ in 0..21 {
+                    run.apply(Input::Advance).unwrap();
+                }
+                assert!(!run.engine.runnable().unwrap());
+            }
+            for model in [BEFORE_WORKSPACE, WORKSPACE] {
+                run.log.model = model.into();
+                let mut record = Record {
+                    text: run.encode().unwrap(),
+                    version: run.log.inputs.len() as i64,
+                };
+                let recovered = Run::recover("migration", 7, &record).unwrap();
+                assert_eq!(recovered.log.model, *MODEL);
+                assert_eq!(
+                    run.engine.checkpoint().unwrap(),
+                    recovered.engine.checkpoint().unwrap()
+                );
+                let (_, body) = record.text.split_once('\n').unwrap();
+                for damaged in [format!(" {body}"), format!("{body} ")] {
+                    record.text = format!("{:x}\n{damaged}", Sha256::digest(damaged.as_bytes()));
+                    assert!(matches!(
+                        Run::recover("migration", 7, &record),
+                        Err(Error::Incompatible)
+                    ));
+                }
+            }
+        }
     }
 
     #[test]
