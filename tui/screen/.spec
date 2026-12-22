@@ -4,18 +4,18 @@ version = 2
 
 entaxisUi : Dependency {
     name = "entaxis-ui"
-    digest = "sha256:93543e0d7deb5997b9c29734fdded67b6416ff64b87fa2c9dbfd86b3728801b3"
+    digest = "sha256:05b05c5c0ac7bfc037d3bb784ae61e4d0571a4de8bf3e65b0b9c6bdf4f06a06d"
     install = "task screen:ui"
 }
 
 project : Project {
     name = "coding-screen"
-    sources = [".", "../../build/screen/kit", "../../build/screen/units", "../../build/screen/states"]
+    sources = [".", "../../build/screen/kit", "../../build/screen/units", "../../build/screen/states", "../../website/fonts"]
     deps = [entaxisUi]
 }
 
 screen : Build {
-    sources = [".", "../../build/screen/kit", "../../build/screen/units", "../../build/screen/states"]
+    sources = [".", "../../build/screen/kit", "../../build/screen/units", "../../build/screen/states", "../../website/fonts"]
     deps = [entaxisUi]
     out = "../../build/screen/site"
 }
@@ -25,7 +25,7 @@ jsx : Plugin {
     version = "0.1.0"
     protocol = 3
     contributes = [Reader]
-    program = "spec-ui"
+    program = "../../target/ui-tool/bin/spec-ui"
 }
 
 uiWeb : Plugin {
@@ -33,6 +33,6 @@ uiWeb : Plugin {
     version = "0.1.0"
     protocol = 3
     contributes = [Writer]
-    program = "spec-ui"
+    program = "../../target/ui-tool/bin/spec-ui"
     options = [["overlay", "screen::brand"]]
 }

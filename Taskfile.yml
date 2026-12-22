@@ -5,6 +5,8 @@ vars:
   SPEC_ROOT: '{{.TASKFILE_DIR}}/target/spec-tool/{{.SPEC_REV}}'
   SPEC: '{{.SPEC_ROOT}}/bin/spec'
   ENTAXIS_UI: 'entaxis-ui'
+  UI_REV: '3ad176163e5bb24fab4cd5d9d4f7d1569d4f56aa'
+  UI: '{{.TASKFILE_DIR}}/target/ui-source/{{.UI_REV}}'
 
   PROFILE: 'spec evals examples design/preview runtime/model runtime/control runtime/authority tui/coding-agent tui/recording sdk cases'
   LOOP: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec'
@@ -387,7 +389,7 @@ tasks:
         build/design/{{.VIEW.file}}.jsonl
 
   screen:
-    desc: Build the coding screen's example states as web pages, UI_SOURCE is the absolute path of an Entaxis UI checkout
+    desc: Build the coding screen's example states as web pages
     cmds:
       - task: screen:ui
       - rm -rf build/screen/states build/screen/units
@@ -399,29 +401,48 @@ tasks:
           - {member: Desk/done, file: 4-done.spec}
           - {member: Desk/blocked, file: 5-blocked.spec}
           - {member: Desk/start, file: 6-start.spec}
-          - {member: Brand/logo, file: mark.spec}
+          - {member: Brand/pictures, file: brand.spec}
           - {member: Brand/mark, file: mark.svg}
+          - {member: Brand/icon, file: icon.svg}
         task: screen:state
         vars: {MEMBER: '{{.ITEM.member}}', FILE: '{{.ITEM.file}}'}
       - task: screen:pages
 
-  screen:ui:
-    desc: Install the Entaxis UI model and read its kit, UI_SOURCE is an absolute path
-    deps: [spec:tool]
-    dir: tui/screen
-    requires: {vars: [UI_SOURCE]}
+  screen:writer:
+    desc: Install the Entaxis UI reader and writer of UI_REV
+    run: once
+    status: ['target/ui-tool/bin/spec-ui --version --json | grep -q {{.UI_REV}}']
+    env:
+      ENTAXIS_UI_COMMIT: '{{.UI_REV}}'
+      ENTAXIS_UI_DIRTY: '0'
+      SLOT_ENV: ENTAXIS_UI_COMMIT,ENTAXIS_UI_DIRTY
     cmds:
-      - '{{.SPEC | shellQuote}} install {{.UI_SOURCE | shellQuote}}/.model'
-      - '{{.SPEC | shellQuote}} read jsx {{.UI_SOURCE | shellQuote}}/kit --with {{.UI_SOURCE | shellQuote}}/.model --option package=ui::kit --out ../../build/screen/kit'
+      - cargo install --git https://github.com/entaxis/entaxis-ui --rev {{.UI_REV}} --locked --root {{.TASKFILE_DIR | shellQuote}}/target/ui-tool spec-ui
+
+  screen:source:
+    desc: Write the Entaxis UI model and kit of UI_REV below target
+    deps: [screen:writer]
+    run: once
+    status: ['test -d {{.UI | shellQuote}}/kit']
+    cmds: ['target/ui-tool/bin/spec-ui source {{.UI | shellQuote}}']
+
+  screen:ui:
+    desc: Install the Entaxis UI model of UI_REV and read its kit
+    deps: [spec:tool, screen:source]
+    dir: tui/screen
+    cmds:
+      - '{{.SPEC | shellQuote}} install {{.UI | shellQuote}}/.model'
+      - '{{.SPEC | shellQuote}} read jsx {{.UI | shellQuote}}/kit --with {{.UI | shellQuote}}/.model --option package=ui::kit --out ../../build/screen/kit'
 
   screen:pages:
     internal: true
     dir: tui/screen
     cmds:
-      - '{{.SPEC | shellQuote}} read jsx components --with {{.UI_SOURCE | shellQuote}}/.model --with ../../build/screen/kit --with model.spec --option package=screen --out ../../build/screen/units'
+      - '{{.SPEC | shellQuote}} read jsx components --with {{.UI | shellQuote}}/.model --with ../../build/screen/kit --with model.spec --option package=screen --out ../../build/screen/units'
       - '{{.SPEC | shellQuote}} check'
-      - '{{.SPEC | shellQuote}} fmt --check .'
+      - '{{.SPEC | shellQuote}} fmt --check . ../../website/fonts'
       - '{{.SPEC | shellQuote}} build --target ui-web'
+      - cp ../../website/fonts/OFL.txt ../../build/screen/site/ui-web/
 
   screen:state:
     internal: true

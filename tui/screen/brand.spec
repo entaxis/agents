@@ -1,18 +1,28 @@
 spec 0.1
 
-# The Entaxis brand over the kit's night theme: name, mark, colors, face and
-# corners. The values are those of website/brand.spec. Tokens it does not name
-# keep the theme's values. The mark is the resource 'recording::Brand' writes.
+# The Entaxis brand over the kit's night theme: name, mark, page icon, colors,
+# font and corners. The values are those of website/brand.spec. Tokens it does
+# not name keep the theme's values. 'recording::Brand' writes the mark and the
+# icon. The font is the file website/fonts holds.
 
 package screen
 
-use ui::{Color, Overlay, Token}
+use ui::{Color, FontFile, Overlay, Token}
 
 brand : Overlay {
     brand = "entaxis agents"
     logo = entaxisMark
+    icon = entaxisIcon
+    fonts = [brandFont]
     tokens = [brandFace, brandHeadingWeight, brandName, brandLogo, brandCorner, brandPanelCorner]
     dark = [brandBackground, brandSurface, brandLine, brandInk, brandMuted, brandAccent, brandOnAccent, brandAccentHover, brandControl, brandControlLine, brandControlHover, brandLink, brandFocus, brandCodeSurface, brandCodeInk, brandOk, brandOkSurface, brandInfo, brandInfoSurface, brandError]
+}
+
+brandFont : FontFile {
+    family = "Inter"
+    source = inter::variable
+    weight = 100
+    heaviest = 900
 }
 
 brandFace : Token {
