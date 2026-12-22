@@ -1,7 +1,7 @@
 version: '3'
 
 vars:
-  SPEC_REV: '02165911a0a83ac0aa54dadad5733fad4d2f4143'
+  SPEC_REV: '1442de23750ef4f2ea3d0c99dde2d7cd1baab623'
   SPEC_ROOT: '{{.TASKFILE_DIR}}/target/spec-tool/{{.SPEC_REV}}'
   SPEC: '{{.SPEC_ROOT}}/bin/spec'
   ENTAXIS_UI: 'entaxis-ui'
@@ -405,7 +405,7 @@ tasks:
     deps: [spec:tool]
     vars:
       OUT: build/derived/run
-      SOURCES: spec runtime/model cases/run/setups.spec
+      SOURCES: spec runtime/model/run.spec cases/run/setups.spec
       TRACE: '{{.OUT}}/cases/run'
     cmds:
       - mkdir -p {{.TRACE}}
