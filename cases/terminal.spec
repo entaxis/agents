@@ -25,6 +25,15 @@ extend system Terminal {
         expect { state.intent == Intent.interrupt; frame.asked == 2; !state.confirming; }
     }
 
+    /// A single step accepts no interrupt. The run takes a cancel at the revision on the screen.
+    scenario cancelDuringSingleStep {
+        step attach(progressed(2, runtime::Mode.single));
+        step press(Key.cancel);
+        step expect { state.confirming; frame.asked == 2; };
+        step press(Key.confirm);
+        expect { state.intent == Intent.cancel; frame.revision == 2; }
+    }
+
     scenario cancelFromChatWhileRunning {
         step attach(progressed(2, runtime::Mode.continuous));
         step press(Key.chat);

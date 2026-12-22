@@ -58,7 +58,7 @@ fn banner(snapshot: runtime::Status?) -> Row {
     if snapshot == null {
         row("New task   /   recorded model", Tone.heading)
     } else if snapshot.unresolved != null {
-        row("Blocked   /   receipt missing", Tone.bad)
+        row((if snapshot.pending == null { "Cancelled" } else { "Blocked" }) + "   /   receipt missing", Tone.bad)
     } else if snapshot.metrics.phase == agents::Phase.cancelled {
         row("Cancelled", Tone.bad)
     } else if snapshot.metrics.phase == agents::Phase.failed {
@@ -191,8 +191,8 @@ system Terminal {
     invariant state.snapshot == null || state.snapshot.run == params.run;
     invariant !state.confirming || active && state.asked > 0;
     invariant state.asked <= current;
-    invariant state.intent != Intent.cancel || active && paused;
-    invariant state.intent != Intent.interrupt || active && !paused;
+    invariant state.intent != Intent.cancel || active && !running;
+    invariant state.intent != Intent.interrupt || running;
 
     /// Automatic progress keeps an open cancel prompt. The host refuses the interrupt if
     /// another operator acted after the revision at which the prompt was opened.
@@ -221,7 +221,7 @@ system Terminal {
         let next = if key == Key.quit || question == Topic.quit {
             Intent.detach
         } else if state.confirming {
-            if key != Key.confirm { Intent.idle } else if paused { Intent.cancel } else { Intent.interrupt }
+            if key != Key.confirm { Intent.idle } else if running { Intent.interrupt } else { Intent.cancel }
         } else if move || !state.chat && (key == Key.enter || key == Key.step) {
             actionFor(paused, movable, question == Topic.step || key == Key.step)
         } else { Intent.idle };

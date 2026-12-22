@@ -61,10 +61,10 @@ fn sending(draft: String, paused: Bool, movable: Bool) -> coding::Intent {
 }
 
 /// What the terminal offers in its present state. Desk holds this list to the terminal's own line of keys.
-fn offers(frame: coding::Frame, confirming: Bool, details: Bool, movable: Bool, active: Bool, paused: Bool) -> List<Offer> {
+fn offers(frame: coding::Frame, confirming: Bool, details: Bool, movable: Bool, active: Bool, paused: Bool, running: Bool) -> List<Offer> {
     if confirming {
         [
-            Offer {key: coding::Key.confirm, stroke: "y", label: "Cancel run", intent: if paused { coding::Intent.cancel } else { coding::Intent.interrupt }},
+            Offer {key: coding::Key.confirm, stroke: "y", label: "Cancel run", intent: if running { coding::Intent.interrupt } else { coding::Intent.cancel }},
             Offer {key: coding::Key.escape, stroke: "Esc", label: "Keep run", intent: coding::Intent.idle},
         ]
     } else if frame.chat {

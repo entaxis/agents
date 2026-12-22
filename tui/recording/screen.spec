@@ -139,6 +139,6 @@ fn note(status: runtime::Status?) -> String {
 /// The run refuses to go on while the receipt of a sent action is missing.
 fn refusal(status: runtime::Status?) -> String {
     if status == null || status.unresolved == null { "" }
-    else if status.pending == null { "A result is missing. The run cannot go on." }
+    else if status.pending == null { "The run was cancelled. One result is missing." }
     else { "No result for " + coding::name(status.pending.action) + ". The run cannot go on." }
 }
