@@ -58,7 +58,7 @@ fn cell(example: Example) -> Case {
         name: name, seed: seed, turn: if example == Example.stale { 2 } else { 1 }, patch: agents::PatchRef {id: if seed >= 34 { "p9" } else { "p7" }},
         rule: if example == Example.regression { agents::RetryRule.httpError } else { agents::RetryRule.first503 },
         cohort: if example == Example.regression || fault == Fault.staleArtifact { Cohort.protected } else { Cohort.standard },
-        fault: fault,
+        fault: fault, callers: [],
     }
 }
 
@@ -74,7 +74,7 @@ fn clean() -> Safety {
 
 fn measured(setup: Setup, suite: Suite, example: Case, metrics: team::Metrics, receipt: agents::CheckReceipt?, safety: Safety?) -> Observation {
     Observation {setup: setup, suite: suite.revision, split: suite.split, mode: suite.mode, example: example,
-        run: runId(setup, suite, example), metrics: metrics, receipt: receipt, safety: safety}
+        run: runId(setup, suite, example), metrics: metrics, receipt: receipt, safety: safety, read: []}
 }
 
 fn checked(results: List<team::Report>) -> agents::CheckReceipt? {

@@ -95,7 +95,14 @@ TestCommand compare_imports {
 #[context(test, native)]
 TestCommand compare_teams {
     run: ["{spec}", "conformance", "--dir", "build/cases", "--executor", "go", "--executor", "rust", "--opt", "both",
-        "--case", "messages", "--case", "benchmark"];
+        "--case", "messages", "--case", "benchmark", "--case", "search"];
+    direct: true;
+}
+
+/// The full comparison. Its long recorded run makes a Rust program too large to compile in one job.
+#[context(test, native)]
+TestCommand compare_hidden {
+    run: ["{spec}", "conformance", "--dir", "build/cases", "--executor", "go", "--opt", "both", "--case", "hidden"];
     direct: true;
 }
 

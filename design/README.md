@@ -21,7 +21,7 @@ Retry a 503 once. Never retry a 404.
 Waiting for evidence    [d] Diff    [i] Inspect
 ```
 
-[Inspect call](coding.md#inspect-a-call) · [See diff](coding.md#review-a-patch) · [Bind a tool](tools.md#bind-an-existing-tool) · [Design a swarm](teams.md#bounded-swarm)
+[Inspect call](coding.md#inspect-a-call) · [See diff](coding.md#review-a-patch) · [Bind a tool](tools.md#bind-an-existing-tool) · [Design a swarm](swarm.md)
 
 The second example is a [Slack support agent](connectors.md). A mention
 starts a thread-scoped task. The agent can check an issue and propose
@@ -49,7 +49,7 @@ Use the [build prerequisites](../README.md#try-it) and `jq` from the repository 
 | [`task design:openrouter`](preview/native.spec) | Two model turns with a typed issue tool in between. |
 | [`task design:routing`](preview/routing.spec) | Fallback respects the same restrictions and holds an uncertain charge. |
 | [`task design:confine`](preview/confinement.spec) | Inherited filesystem restrictions deny a write to source. |
-| [`task design:swarm`](preview/swarm.spec) | An expired claim moves to another worker. A late result loses. |
+| [`task design:swarm`](preview/swarm.spec) | The question list grows while workers read. Two workers find the same caller once. |
 | [`task design:eval`](preview/evaluation.spec) | Compare two handoff policies with the same stale and current boards. |
 | [`task design:slack`](preview/slack.spec) | Two deliveries of one mention produce one run and one scoped Jira lookup. |
 | [`task design:connectors`](preview/connectors.spec) | Read a ticket, gate an issue draft and read back the created issue. |

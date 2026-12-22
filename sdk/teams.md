@@ -5,6 +5,7 @@ Run from the [project root](../README.md#try-it).
 ```sh
 task messages
 task benchmark
+task hidden
 ```
 
 `task build` generates these systems in both libraries. The [consumer
@@ -21,8 +22,10 @@ member IDs, run ID and current clock. An agent cannot choose those inputs.
 
 - `solo` requires a check receipt for the exact target.
 - `reviewed` also requires a verdict from another member.
-- `swarm` lets investigators claim policy, regression and caller reviews
-  after the candidate check. The independent reviewer waits for all three.
+- `swarm` lets investigators claim questions after the candidate check
+  and add questions while they work. The independent reviewer waits for
+  every answer. This strategy is refused unless the plan also has a
+  [`Search`](#let-the-question-list-grow).
 
 The candidate's `work` result includes the exact invocation, including
 the turn and call ID. Other jobs receive the artifact and an empty
@@ -37,6 +40,39 @@ This portfolio handles immutable evidence and read-only findings. A
 `ready` board establishes eligibility for review. It grants no write,
 merge or release. A governed effect belongs to Flow. No generated
 endpoint launches a process or advances its own clock.
+
+## Let the question list grow
+
+A swarm is off by default. The [swarm design](../design/swarm.md) says when to
+use one. It needs `strategy: Strategy.swarm` and a `search` in the same plan. `solo` and `reviewed` plans set `search` to
+null, and `open` refuses any other combination.
+
+`Search` holds the lead's first questions and the limits. A question is
+an aspect and a subject, such as `caller` and `billing`. This pair is its
+key. A first question can wait only for questions listed before it.
+
+| Rule | What the board does |
+| --- | --- |
+| One question per subject | `propose` with a known key changes nothing |
+| Only a claim holder proposes | an author, a reviewer or a lost worker is refused |
+| `depth`, `questions` | a subject beyond the limit goes to `unread`, and returns if it is found again within the limit |
+| Bounded `unread` | a further subject is refused as `full` |
+| `tries`, `retry` | a second attempt gets the large tier and the `retry` reservation |
+| `renewals` | `renew` replaces the lease, and the old one becomes stale |
+| `patience` | without a new question or an answer for this long, `halt` works |
+
+`context` gives a claim holder its tier, the known and unread subjects and
+the reports its question waits for. The reviewer gets all reports. Treat
+them as evidence from an untrusted author.
+
+A board with unread subjects ends as `incomplete` and refuses the review.
+It ends as `exhausted` when no open question can be paid or tried again,
+and as `stalled` after `halt`. Only `ready` and `blocked` are verdicts on
+the patch. To continue an incomplete search, open a new run with higher
+limits. See the [cases for each rule](../cases/search.spec).
+
+The host maps a tier to a model. The board has no clock, no process and no
+provider.
 
 ## Send a scoped message
 
@@ -90,6 +126,52 @@ counts as verified. Checking another patch does not. Every timeout stays
 in the denominator. The two solo rows isolate the handoff change. The
 other two also change the work plan. These simulated units cannot predict
 provider cost or production quality.
+
+## Compare teams on hidden callers
+
+```sh
+task hidden
+```
+
+In [eight more cases](../cases/hidden.spec) the first question list names
+only the changed rule and its tests. The 29 callers appear while reading.
+In five cases the patch breaks one of them. Every team has 12 units and 24
+ticks per case. The [driver](../cases/explore.spec) takes each step from the
+state of a real Coordinator.
+
+| | Solo | Fixed team | Swarm |
+| --- | ---: | ---: | ---: |
+| Verified out of 8 | 3 | 7 | 6 |
+| Callers found out of 29 | 25 | 24 | 24 |
+| Missed with a warning | 0 | 0 | 5 |
+| Missed silently | 4 | 5 | 0 |
+| Broken callers caught out of 5 | 4 | 4 | 3 |
+| Wrong patches accepted | 1 | 1 | 0 |
+| Spent units | 50 | 57 | 56 |
+| Total ticks | 61 | 67 | 38 |
+| Median and p95 ticks | 5, 17 | 6, 17 | 4, 7 |
+
+The swarm does not find more callers. In `buried` the broken caller is at
+depth 3. The swarm stops at depth 2 and reports it as unread. Both others
+catch it. With 12 callers no team reads the
+broken one in time. Solo and the fixed team accept that patch. The swarm
+ends as `exhausted`.
+
+Four assumptions decide these numbers. Reading one place costs one unit and
+one tick. Workers follow every reference and make no mistakes. Up to three
+investigators read at the same time. A single reader that runs out of units gives its verdict without a
+warning, because neither a receipt nor a review has a field for unread work.
+
+A solo plan accepts only a check receipt. Its author stops a bad patch by
+withholding the receipt, and the run ends as `canceled`. The scorecard does
+not count that as verified. This explains solo's 3 of 8.
+
+`task test:hidden` compares the full run in Go with the simulator. `task test:teams`
+compares the last two swarm cases in Go and Rust, because the generated Rust
+program for the full run takes too long to compile.
+
+These results say nothing about whether a model finds the callers. See the
+[swarm design](../design/swarm.md#prove-it-before-shipping) for what they decide.
 
 ## Configure an evaluation
 

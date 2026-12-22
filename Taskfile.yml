@@ -84,7 +84,7 @@ tasks:
 
   test:peers:
     desc: Compare both native SDKs with the Spec trace at O0 and O1
-    aliases: [test:private, test:inbound, test:imports, test:teams, test:support, test:deployment]
+    aliases: [test:private, test:inbound, test:imports, test:teams, test:hidden, test:support, test:deployment]
     vars:
       SUITE: '{{trimPrefix "test:" (.ALIAS | default .TASK)}}'
       INPUTS:
@@ -93,7 +93,8 @@ tasks:
           private: access
           inbound: inbox respond recovery
           imports: imported
-          teams: messages benchmark
+          teams: messages benchmark search
+          hidden: hidden
           support: support durability
           deployment: fleet timer residency
       RECORDS: '{{index .INPUTS .SUITE}}'
@@ -116,6 +117,28 @@ tasks:
       cases/native.json > build/cases/native/input.json
     - task: record
       vars: {ID: native, SOURCES: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec cases/support.spec cases/provider.spec', INPUT: build/cases/native/input.json}
+  hidden:
+    desc: Compare solo, a fixed team and a swarm on callers missing from the first list
+    aliases: [search]
+    vars:
+      ID: '{{.ALIAS | default .TASK}}'
+      RUNS:
+        map:
+          hidden: {from: 0, steps: 380, setups: '["solo","reviewed","swarm"]'}
+          search: {from: 22, steps: 53, setups: '["swarm"]'}
+      RUN:
+        ref: index .RUNS .ID
+    cmds:
+      - mkdir -p build/cases/{{.ID}}
+      - >-
+        jq -n '{name:"{{.ID}}",steps:(
+        ([{event:"open",args:{from:{{.RUN.from}}}}] + [range({{.RUN.steps}})|{event:"advance"}] + [{{.RUN.setups}}[]|{query:"result",args:{variant:.}}] | map(.instance="hidden"))
+        + ([{event:"start"},{event:"wait",args:{at:9}},{event:"extend"},{event:"wait",args:{at:18}},{event:"extend"},{event:"wait",args:{at:25}},
+        {event:"halt"},{event:"settle"}] | map(.instance="stalled")) + [{instance:"stalled.board",query:"measurements",args:{run:"r"}}])}'
+        > build/cases/{{.ID}}/input.json
+      - task: record
+        vars: {ID: '{{.ID}}', INPUT: 'build/cases/{{.ID}}/input.json',
+          SOURCES: 'spec sdk/team.spec sdk/evaluation.spec sdk/selection.spec cases/teams.spec cases/cohorts.spec cases/search.spec cases/hidden.spec cases/explore.spec cases/stalled.spec'}
   mcp:
     desc: Simulate an isolated example for both SDK targets
     aliases: [egress, inbox, a2a, harness, messages, benchmark, support, fleet, timer, residency, durability, respond, access, imported, recovery]
@@ -372,7 +395,7 @@ tasks:
         map:
           design: {file: coding, member: 'CodingDesk/{{.SCENE | default "retry"}}'}
           design:openrouter: {file: native, member: NativeLoop/openrouter}
-          design:swarm: {file: swarm, member: 'ReviewBoard/{{.SCENE | default "reassign"}}'}
+          design:swarm: {file: swarm, member: 'Swarm/{{.SCENE | default "discover"}}'}
           design:routing: {file: routing, member: ModelTurn/fallback}
           design:eval: {file: eval, member: CodingDesk/handoffs}
           design:connectors: {file: tickets, member: 'TicketDesk/{{.SCENE | default "escalate"}}'}

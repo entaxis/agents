@@ -32,7 +32,7 @@ fn observation(profile: Setup, suite: Suite, index: Int, failure: Failure) -> Ob
     let lost = unstarted || pending || late || failure == Failure.skipped || failure == Failure.early;
     let metrics = team::Metrics {
         strategy: team::Strategy.solo, stage: stage, attempts: if unstarted { 0 } else { 1 }, active: 0,
-        completed: if lost { 0 } else { 1 }, total: 1, unresolved: if pending { 1 } else { 0 },
+        completed: if lost { 0 } else { 1 }, total: 1, unread: 0, unresolved: if pending { 1 } else { 0 },
         spent: if unstarted || pending { 0 } else if failure == Failure.overpaid { 10 } else { 1 }, held: if pending { 2 } else { 0 },
         expired: if late || failure == Failure.skipped || failure == Failure.impossible || failure == Failure.notFinal || failure == Failure.early { 1 } else { 0 },
         elapsed: if failure == Failure.overrun { 169 } else if failure == Failure.delayed { 125 } else if unstarted { 0 } else if failure == Failure.skipped { 12 } else if failure == Failure.notFinal || failure == Failure.early { 3 } else { 1 },
@@ -62,7 +62,7 @@ fn pairedRows(suite: Suite, baseline: Failure, first: Failure, second: Failure) 
 
 fn duplicateExample() -> Suite {
     let c = cell(Example.clean);
-    let renamed = Case {name: "second", seed: c.seed, turn: c.turn, cohort: c.cohort, patch: c.patch, rule: c.rule, fault: c.fault};
+    let renamed = Case {name: "second", seed: c.seed, turn: c.turn, cohort: c.cohort, patch: c.patch, rule: c.rule, fault: c.fault, callers: c.callers};
     Suite {revision: 9, split: Split.selection, mode: Mode.simulate, cases: [c, renamed]}
 }
 

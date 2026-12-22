@@ -14,8 +14,22 @@ fn roster() -> List<Member> {
     ]
 }
 
+fn about(aspect: Aspect) -> Topic {
+    Topic {aspect: aspect, subject: "retry"}
+}
+
+/// The three reviews every swarm of the first benchmark starts with.
+fn topics() -> List<Topic> {
+    [about(Aspect.policy), about(Aspect.regression), about(Aspect.caller)]
+}
+
+fn listed() -> Search {
+    Search {first: map(topics(), |t| Seed {topic: t, needs: []}), questions: 3, depth: 0, tries: 2, renewals: 0, patience: 12, retry: 2}
+}
+
 fn example(strategy: Strategy, budget: Units) -> Plan {
-    Plan {revision: 1, strategy: strategy, members: roster(), parallel: 2, attempts: 6, duration: 12, lease: 3, budget: budget, reserve: 2}
+    Plan {revision: 1, strategy: strategy, members: roster(), parallel: 2, attempts: 6, duration: 12, lease: 3, budget: budget, reserve: 2,
+        search: if strategy == Strategy.swarm { listed() } else { null }}
 }
 
 fn subject(name: String) -> agents::CheckInvocation {
@@ -86,27 +100,27 @@ extend system Coordinator {
         step open("r", example(Strategy.swarm, 10), subject("p7"));
         step claim("r", "writer", Job.candidate, 0);
         step submit("r", "writer", proof(1), 0);
-        step claim("r", "one", Job.policy, 0);
-        step claim("r", "one", Job.callers, 0) refused(busy);
-        step claim("r", "two", Job.policy, 0) refused(unavailable);
-        step claim("r", "two", Job.regression, 0);
-        step claim("r", "three", Job.callers, 0) refused(busy);
+        step claim("r", "one", Job.question(about(Aspect.policy)), 0);
+        step claim("r", "one", Job.question(about(Aspect.caller)), 0) refused(busy);
+        step claim("r", "two", Job.question(about(Aspect.policy)), 0) refused(unavailable);
+        step claim("r", "two", Job.question(about(Aspect.regression)), 0);
+        step claim("r", "three", Job.question(about(Aspect.caller)), 0) refused(busy);
         step tick("r", 1);
-        step submit("r", "two", review(assigned("two", Job.regression, 3, 3), subject("p7"), Verdict.accept), 1);
-        step claim("r", "two", Job.callers, 1);
+        step submit("r", "two", review(assigned("two", Job.question(about(Aspect.regression)), 3, 3), subject("p7"), Verdict.accept), 1);
+        step claim("r", "two", Job.question(about(Aspect.caller)), 1);
         step tick("r", 3);
         step work("r", "one", 3) refused(unavailable);
-        step claim("r", "three", Job.policy, 3);
-        step submit("r", "one", review(assigned("one", Job.policy, 2, 3), subject("p7"), Verdict.changes), 3) refused(stale);
-        step submit("r", "one", review(assigned("three", Job.policy, 5, 6), subject("p7"), Verdict.accept), 3) refused(denied);
-        step submit("r", "three", review(assigned("three", Job.policy, 5, 6), subject("p7"), Verdict.accept), 3);
-        step submit("r", "two", review(assigned("two", Job.callers, 4, 4), subject("p7"), Verdict.accept), 3);
+        step claim("r", "three", Job.question(about(Aspect.policy)), 3);
+        step submit("r", "one", review(assigned("one", Job.question(about(Aspect.policy)), 2, 3), subject("p7"), Verdict.changes), 3) refused(stale);
+        step submit("r", "one", review(assigned("three", Job.question(about(Aspect.policy)), 5, 6), subject("p7"), Verdict.accept), 3) refused(denied);
+        step submit("r", "three", review(assigned("three", Job.question(about(Aspect.policy)), 5, 6), subject("p7"), Verdict.accept), 3);
+        step submit("r", "two", review(assigned("two", Job.question(about(Aspect.caller)), 4, 4), subject("p7"), Verdict.accept), 3);
         step claim("r", "review", Job.review, 3);
         step submit("r", "review", review(assigned("review", Job.review, 6, 6), subject("p7"), Verdict.accept), 3);
         step expect { stage == Stage.reconciling; metrics.completed == 5; metrics.unresolved == 1; held == 2; };
-        step reconcile("r", Settlement {lease: assigned("one", Job.policy, 2, 3), units: 1});
-        step reconcile("r", Settlement {lease: assigned("one", Job.policy, 2, 3), units: 1});
-        step reconcile("r", Settlement {lease: assigned("one", Job.policy, 2, 3), units: 2}) refused(stale);
+        step reconcile("r", Settlement {lease: assigned("one", Job.question(about(Aspect.policy)), 2, 3), units: 1});
+        step reconcile("r", Settlement {lease: assigned("one", Job.question(about(Aspect.policy)), 2, 3), units: 1});
+        step reconcile("r", Settlement {lease: assigned("one", Job.question(about(Aspect.policy)), 2, 3), units: 2}) refused(stale);
         expect { stage == Stage.ready; metrics.expired == 1; spent == 6; held == 0; metrics.attempts == 6; }
     }
 

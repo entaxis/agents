@@ -85,36 +85,11 @@ assuming a global order across peers.
 
 ## Bounded swarm
 
-Example policy for a codebase investigation. Three workers can investigate
-in parallel. Only the integrator can submit the candidate patch.
-
-1. The lead creates a board for one goal and a shared budget. Seed
-   tasks for the retry rule, failing examples and affected call sites.
-   Each item has a stable key, acceptance condition and allowed roles.
-2. A worker claims one compatible item with an expiring lease and a
-   monotonically increasing claim number. Reserve a share of the parent
-   budget atomically. Duplicate discoveries link to the same item.
-3. A worker can post findings or propose further items within the depth
-   and total-work limits. Give each writer a separate workspace.
-   Publish only immutable artifacts and attributed evidence.
-4. On worker loss, reconcile effects and outstanding reservations. After
-   expiry a new owner can claim the item. Reject stale results and writes
-   at the effect boundary using the claim number. Preserve late evidence
-   for inspection.
-5. The integrator resolves conflicts against one base. A verifier checks
-   the integrated candidate. Disagreement or missing mandatory evidence
-   blocks completion. More votes cannot override a required check.
-6. Stop when every required item is resolved and no producer can add more
-   work. Also stop admitting work on cancellation, deadline, budget or
-   stalled progress. Detect cycles in the wait graph. Cancel descendants,
-   reconcile effects and report unresolved items before claiming success.
-
-Try [the read-only board](preview/swarm.spec) with `task design:swarm`.
-Three investigators share two active claims and four attempts. A late
-answer from the original owner is refused. The new finding blocks
-integration. Use `SCENE=ready`, `SCENE=bounded` or `SCENE=cancelled` to
-compare the other outcomes. This simulation models the coordinator and
-the workers' observations. No processes start.
+Workers answer independent questions from a common board and can add new ones
+within fixed limits. An independent reviewer reads the answers and closes it.
+See the [swarm design](swarm.md) for its rules, outcomes and the test it has
+to pass. Replay it with `task design:swarm`. `SCENE=reassign`, `bounded`,
+`exhausted`, `stalled` and `cancelled` show the other outcomes.
 
 ## Context and recovery
 

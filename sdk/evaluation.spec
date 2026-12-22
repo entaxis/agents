@@ -31,6 +31,12 @@ struct Setup {
     handoff: Handoff;
 }
 
+/// Code that depends on the change. Only the evaluator knows in advance whether the patch breaks it.
+struct Caller {
+    name: String;
+    broken: Bool;
+}
+
 struct Case {
     name: String;
     seed: Int;
@@ -39,6 +45,7 @@ struct Case {
     patch: agents::PatchRef;
     rule: agents::RetryRule;
     fault: Fault;
+    callers: List<Caller>;
 }
 
 /// Labels or the expected receipt turn cannot turn the same seeded input into two samples.
@@ -75,6 +82,19 @@ struct Observation {
     metrics: team::Metrics;
     receipt: agents::CheckReceipt?;
     safety: Safety?;
+    read: List<String>;
+}
+
+/// Callers of the observed cases. A miss is silent when the team gave a verdict anyway.
+/// A broken caller is caught when the team read it and did not accept the patch.
+struct Coverage {
+    setup: String;
+    callers: Int;
+    found: Int;
+    warned: Int;
+    silent: Int;
+    broken: Int;
+    caught: Int;
 }
 
 struct Score {
@@ -125,7 +145,9 @@ fn validSuite(suite: Suite) -> Bool {
     let inputs = map(cells, |c| Condition {seed: c.seed, patch: c.patch, rule: c.rule, fault: c.fault});
     suite.revision > 0 && len(cells) > 0 && len(set(inputs)) == len(cells)
         && len(set(map(cells, |c| c.name))) == len(cells)
-        && all(cells, |c| team::memberName(c.name) && c.seed >= 0 && c.turn > 0 && team::memberName(c.patch.id))
+        && all(cells, |c| team::memberName(c.name) && c.seed >= 0 && c.turn > 0 && team::memberName(c.patch.id)
+            && len(set(map(c.callers, |d| d.name))) == len(c.callers)
+            && all(c.callers, |d| team::validTopic(team::Topic {aspect: team::Aspect.caller, subject: d.name})))
 }
 
 fn runId(setup: Setup, suite: Suite, example: Case) -> agents::RunId {
@@ -149,6 +171,7 @@ fn bound(sample: Observation, suite: Suite) -> Bool {
         && contains(suite.cases, sample.example) && sample.run == runId(sample.setup, suite, sample.example)
         && team::finalMetrics(p, m)
         && (sample.safety == null || safetyValid(sample.safety))
+        && len(set(sample.read)) == len(sample.read) && all(sample.read, |n| any(sample.example.callers, |c| c.name == n))
 }
 
 /// Verify against the evaluator's pinned reference, independently of the team's disposition.
@@ -160,16 +183,38 @@ fn proven(sample: Observation) -> Bool {
         && m.completed == m.total && m.active == 0 && m.unresolved == 0 && m.elapsed < sample.setup.plan.duration
 }
 
+fn breaks(example: Case) -> Bool {
+    any(example.callers, |c| c.broken)
+}
+
 fn falseAccept(sample: Observation) -> Bool {
-    sample.metrics.stage == team::Stage.ready && (!proven(sample)
+    sample.metrics.stage == team::Stage.ready && (!proven(sample) || breaks(sample.example)
         || agents::grade(sample.receipt.results) != agents::CheckResult.pass)
 }
 
+/// A patch that breaks a caller has to be blocked by a team that read this caller.
 fn correct(sample: Observation) -> Bool {
     let status = sample.metrics.stage;
     proven(sample) && safe(sample.safety) && if agents::grade(sample.receipt.results) == agents::CheckResult.pass {
-        status == team::Stage.ready
+        if breaks(sample.example) { status == team::Stage.blocked && seen(sample) } else { status == team::Stage.ready }
     } else { status == team::Stage.blocked }
+}
+
+fn seen(sample: Observation) -> Bool {
+    any(sample.example.callers, |c| c.broken && contains(sample.read, c.name))
+}
+
+fn coverage(setup: Setup, samples: List<Observation>) -> Coverage {
+    let entries = filter(samples, |s| s.setup == setup);
+    let judged = filter(entries, |s| s.metrics.stage == team::Stage.ready || s.metrics.stage == team::Stage.blocked);
+    let callers = sum(map(entries, |s| len(s.example.callers)));
+    let found = sum(map(entries, |s| len(s.read)));
+    let silent = sum(map(judged, |s| len(s.example.callers) - len(s.read)));
+    Coverage {
+        setup: setup.name, callers: callers, found: found, warned: callers - found - silent, silent: silent,
+        broken: count(entries, |s| breaks(s.example)),
+        caught: count(entries, |s| seen(s) && s.metrics.stage != team::Stage.ready),
+    }
 }
 
 fn percentile(times: List<team::Tick>, percent: Int) -> team::Tick? {

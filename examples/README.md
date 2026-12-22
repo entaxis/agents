@@ -97,6 +97,7 @@ writes a standard Spec report with 33 readings from 27 measures.
 
 `task messages` exercises request, reply and channel delivery.
 `task benchmark` scores solo, independent review and swarm runs.
+[`task hidden`](../sdk/teams.md#compare-teams-on-hidden-callers) compares them on callers missing from the first question list.
 It checks one frozen handoff change against two held-out cases.
 These are simulated evaluations with synthetic safety records.
 

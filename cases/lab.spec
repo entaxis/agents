@@ -116,13 +116,13 @@ system Benchmark {
         emit Claimed {run: id, owner: "writer", job: team::Job.candidate, at: start} when lost;
         emit Advanced {run: id, at: done} when !outage;
         emit Submitted {run: id, owner: "writer", report: author, at: done} when !outage;
-        emit Claimed {run: id, owner: "one", job: team::Job.policy, at: done} when swarm;
-        emit Claimed {run: id, owner: "two", job: team::Job.regression, at: done} when swarm;
+        emit Claimed {run: id, owner: "one", job: team::Job.question(team::about(team::Aspect.policy)), at: done} when swarm;
+        emit Claimed {run: id, owner: "two", job: team::Job.question(team::about(team::Aspect.regression)), at: done} when swarm;
         emit Advanced {run: id, at: done + 1} when swarm;
-        emit Submitted {run: id, owner: "one", report: evaluation::reviewed(target, "one", team::Job.policy, epoch + 1, done), at: done + 1} when swarm;
-        emit Submitted {run: id, owner: "two", report: evaluation::reviewed(target, "two", team::Job.regression, epoch + 2, done), at: done + 1} when swarm;
-        emit Claimed {run: id, owner: "three", job: team::Job.callers, at: done + 1} when swarm;
-        emit Submitted {run: id, owner: "three", report: evaluation::reviewed(target, "three", team::Job.callers, epoch + 3, done + 1), at: done + 1} when swarm;
+        emit Submitted {run: id, owner: "one", report: evaluation::reviewed(target, "one", team::Job.question(team::about(team::Aspect.policy)), epoch + 1, done), at: done + 1} when swarm;
+        emit Submitted {run: id, owner: "two", report: evaluation::reviewed(target, "two", team::Job.question(team::about(team::Aspect.regression)), epoch + 2, done), at: done + 1} when swarm;
+        emit Claimed {run: id, owner: "three", job: team::Job.question(team::about(team::Aspect.caller)), at: done + 1} when swarm;
+        emit Submitted {run: id, owner: "three", report: evaluation::reviewed(target, "three", team::Job.question(team::about(team::Aspect.caller)), epoch + 3, done + 1), at: done + 1} when swarm;
         emit Claimed {run: id, owner: "review", job: team::Job.review, at: sign - 1} when review;
         emit Advanced {run: id, at: sign} when review;
         emit Submitted {run: id, owner: "review", report: evaluation::reviewed(target, "review", team::Job.review,
