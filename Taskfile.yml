@@ -8,7 +8,7 @@ vars:
   UI_REV: '3ad176163e5bb24fab4cd5d9d4f7d1569d4f56aa'
   UI: '{{.TASKFILE_DIR}}/target/ui-source/{{.UI_REV}}'
 
-  PROFILE: 'spec evals examples design/preview runtime/model runtime/control runtime/authority tui/coding-agent tui/recording sdk cases'
+  PROFILE: 'spec evals examples design/preview runtime/model runtime/control runtime/authority runtime/workforce tui/coding-agent tui/recording sdk cases'
   LOOP: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec'
   PROVIDER: '{{.LOOP}} cases/support.spec cases/authorizations.spec'
   DESK: 'spec sdk/inbox.spec sdk/desk.spec sdk/outbox.spec cases/mentions.spec cases/desks.spec cases/escalation.spec'
@@ -35,7 +35,7 @@ tasks:
     deps: [spec:tool]
     cmds:
       - '{{.SPEC | shellQuote}} check'
-      - for: [authority, demo, local, resident, dispatch, worker]
+      - for: [authority, demo, local, resident, dispatch, worker, workforce, rehearsal]
         cmd: '{{.SPEC | shellQuote}} check --phase build --profile {{.ITEM}} .spec'
       - '{{.SPEC | shellQuote}} fmt --check {{.PROFILE}}'
       - mkdir -p build
@@ -305,6 +305,15 @@ tasks:
       - task: host:pair
         vars: {MODULE: 'build/{{.NAME}}/cir/agents.wasm', NAME: '{{.NAME}}', TRACE: '{{index .REFERENCES .NAME}}'}
 
+  rehearsal:
+    desc: Run the workforce program twice on one store and check every answer
+    deps: [spec:tool]
+    cmds:
+      - '{{.SPEC | shellQuote}} build --profile rehearsal --entry service --target Cir/WasiWasm32'
+      - mkdir -p "$HOME/.cache"
+      - task: host:pair
+        vars: {MODULE: build/rehearsal/cir/agents.wasm, NAME: rehearsal, BINDINGS: cases/rehearsal-bindings.json}
+
   host:pair:
     internal: true
     vars:
@@ -316,7 +325,7 @@ tasks:
       - >-
         jq --arg dir {{.D}} --arg digest {{.DIGEST | shellQuote}}
         '.digest=("sha256:"+($digest|split(" ")[0])) | .owner.dir=$dir | .capabilities.records.settings.root=($dir+"/store")'
-        cases/host-bindings.json > {{.D}}/bindings.json
+        {{.BINDINGS | default "cases/host-bindings.json"}} > {{.D}}/bindings.json
       - for: [first, second]
         cmd: entaxis-host-run --bindings {{.D}}/bindings.json {{.MODULE}} --record {{.D}}/{{.ITEM}}.calls > {{.D}}/{{.ITEM}}.trace
       - for: [first, second]

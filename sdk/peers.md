@@ -206,6 +206,7 @@ A caller that cannot wait names another workspace.
 
 An implementation must keep every key, end and running worker across a
 restart. `task crew` saves and restores the state after each step.
+The [served program](../runtime/workforce.md) keeps the state in a store.
 
 Only recorded replies are admitted. A supervised start is refused until a
 provider enforces confinement. In `recorded` mode a binding must not hand in a

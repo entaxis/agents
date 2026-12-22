@@ -132,6 +132,10 @@ fn valid(task: Task) -> Bool {
         && len(set(map(task.fields, |field| field.name))) == len(task.fields)
 }
 
+fn statusOf(worker: Worker) -> Status {
+    Status {key: worker.key, used: worker.used, measured: worker.measured, stopping: worker.end == null && worker.cause != null, end: worker.end}
+}
+
 /// Workers that reach their deadline and were not told to stop before.
 fn overdue(workers: List<Worker>, at: Tick) -> List<Key> {
     map(filter(workers, |worker| worker.cause == null && at >= worker.due), |worker| worker.key)
@@ -318,6 +322,6 @@ system Crew {
     query result(key: Key) -> Status {
         let known = first(filter(state.workers, |worker| worker.key == key));
         require known != null else unknown-key;
-        Status {key: key, used: known.used, measured: known.measured, stopping: known.end == null && known.cause != null, end: known.end}
+        statusOf(known)
     }
 }

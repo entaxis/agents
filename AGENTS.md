@@ -100,5 +100,6 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   persistence or clock also need `task resident` with `entaxis-host-run`
   on the path. For support reservations use `task support durability` and
   `task dispatch` to check recovery across two Host processes.
-  For the receive-only worker run `task worker`. Keep
+  For the receive-only worker run `task worker`. For the workforce program run
+  `task rehearsal`. Keep
   file-backed demonstrations bounded and synthetic.

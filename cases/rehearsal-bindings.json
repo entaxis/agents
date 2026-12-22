@@ -1,0 +1,79 @@
+{
+  "format": "entaxis-bindings/2",
+  "name": "agents",
+  "role": "run",
+  "args": [
+    "--for",
+    "3"
+  ],
+  "listen": "loopback",
+  "runner": {
+    "health": "127.0.0.1:0"
+  },
+  "capabilities": {
+    "stdio": {
+      "provider": "process"
+    },
+    "process": {
+      "provider": "runner",
+      "scope": {}
+    },
+    "clock": {
+      "provider": "system",
+      "scope": {}
+    },
+    "records": {
+      "provider": "file",
+      "scope": {
+        "collections": [
+          "instances"
+        ],
+        "mode": "ReadWrite"
+      },
+      "settings": {
+        "secret": false
+      }
+    },
+    "service": {
+      "provider": "runner",
+      "scope": {}
+    },
+    "streamIn": {
+      "provider": "local",
+      "scope": {
+        "listeners": [
+          "caller",
+          "supervisor"
+        ],
+        "secure": []
+      },
+      "settings": {
+        "secret": false,
+        "listeners": {
+          "caller": {
+            "address": "127.0.0.1:7541"
+          },
+          "supervisor": {
+            "address": "127.0.0.1:7542"
+          }
+        }
+      }
+    },
+    "streamOut": {
+      "provider": "local",
+      "scope": {
+        "peers": [
+          "127.0.0.1:7541",
+          "127.0.0.1:7542"
+        ]
+      },
+      "settings": {
+        "secret": false
+      }
+    }
+  },
+  "owner": {
+    "id": "5841529471284957",
+    "deploy": "local-agents"
+  }
+}

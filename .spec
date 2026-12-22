@@ -4,7 +4,7 @@ version = 2;
 
 Project project {
     name: "agents";
-    sources: ["spec", "evals", "examples", "design/preview", "runtime/model", "runtime/control", "runtime/authority", "tui/coding-agent", "tui/recording", "sdk", "cases"];
+    sources: ["spec", "evals", "examples", "design/preview", "runtime/model", "runtime/control", "runtime/authority", "runtime/workforce", "tui/coding-agent", "tui/recording", "sdk", "cases"];
 }
 
 Build agents {
@@ -54,6 +54,20 @@ amend agents {
     sources: ["spec", "sdk/gateway.spec", "sdk/grants.spec", "sdk/native.spec", "sdk/bindings.spec", "sdk/router.spec", "sdk/broker.spec", "cases/support.spec", "cases/authorizations.spec", "sdk/inbox.spec", "sdk/responder.spec", "cases/mentions.spec", "cases/responses.spec", "cases/triage.spec", "cases/prior.spec", "cases/worker.spec"];
     languages: [Language.Cir];
     out: "build/worker";
+}
+
+#[context(build, rehearsal)]
+amend agents {
+    sources: ["spec", "sdk/harness.spec", "sdk/workforce.spec", "runtime/workforce/service.spec", "cases/workforceRestart.spec"];
+    languages: [Language.Cir];
+    out: "build/rehearsal";
+}
+
+#[context(build, workforce)]
+amend agents {
+    sources: ["spec", "sdk/harness.spec", "sdk/workforce.spec", "runtime/workforce"];
+    languages: [Language.Cir];
+    out: "build/workforce";
 }
 
 // Spec checks the scenarios in cases/ before the separate native comparisons.

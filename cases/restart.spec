@@ -4,7 +4,7 @@ use agents;
 
 /// Host supplies the two process traces. Keep only the public identifiers
 /// needed to check the restart. Record contents never enter this system.
-enum ServiceKind { resident, dispatch, worker }
+enum ServiceKind { resident, dispatch, worker, rehearsal }
 enum MoveResult { moved, answered, refused }
 
 type RecordKey = String;
@@ -60,6 +60,16 @@ fn resumedDispatch(first: ProcessTrace, second: ProcessTrace) -> Bool {
         && all(second.steps, |s| s.event != "reserve" && s.event != "issue" && s.event != "confirm")
         && occurrences(second, outbox, "record") == 2 && occurrences(second, outbox, "returned") == 2
         && occurrences(second, "delivery.support", "audit") == 1
+}
+
+/// Each process asks its five questions and hears the right answers. The repeated start in the second one makes no new worker.
+fn resumedCrew(first: ProcessTrace, second: ProcessTrace) -> Bool {
+    let users = "workforce::rehearsal";
+    let crew = users + ".service.crew";
+    contains(second.loaded, users) && contains(second.loaded, crew)
+        && occurrences(first, users, "hear") == 5 && occurrences(second, users, "hear") == 5
+        && occurrences(first, crew, "start") == 2 && occurrences(second, crew, "start") == 1
+        && occurrences(first, users, "complete") == 0 && occurrences(second, users, "complete") == 1
 }
 
 fn runs(trace: ProcessTrace, event: OperationName) -> List<agents::RunId> {
@@ -161,6 +171,7 @@ system RestartAudit {
             ServiceKind.resident => resumedTeam(first, trace),
             ServiceKind.worker => resumedWorker(first, trace),
             ServiceKind.dispatch => resumedDispatch(first, trace),
+            ServiceKind.rehearsal => resumedCrew(first, trace),
         } else wrong-resume;
         update {};
     }
