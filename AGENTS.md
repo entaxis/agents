@@ -91,6 +91,12 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   1442de23 a time is in milliseconds and a duration in seconds. Divide by a
   named unit and round, as `occurrence` in `sdk/fleet.spec` does. The case
   `occurrenceKeepsItsIdentity` holds the stored form of its run ID.
+- Before moving `SPEC_REV` past 8675fd76 of Spec, write in the commit message:
+  end all open workers before the update, or start the workforce program with
+  an empty store. From that revision `to_json` writes a number in an enum
+  member as `2` where it wrote `2.0`. `replyDigest` in `sdk/workforce.spec`
+  then differs for an answer sent as `2.0`, and the program refuses the same
+  result when it is sent again. Released workers are not affected.
 - Keep role assignments, correspondence and evaluation in `sdk/`.
   The observer owns metrics and evidence. Keep scenarios, seeds and
   synthetic safety observations in `cases/`. A selection or a review

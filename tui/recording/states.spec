@@ -18,7 +18,7 @@ system Desk {
 
     let status: runtime::Status? = parts.run.let.status;
     let frame: coding::Frame = parts.terminal.let.frame;
-    let offered: List<Offer> = offers(frame, parts.terminal.confirming, parts.terminal.details, parts.terminal.let.movable,
+    let offered: List<Offer> = offersOf(frame, parts.terminal.confirming, parts.terminal.details, parts.terminal.let.movable,
         parts.terminal.let.active, parts.terminal.let.paused, parts.terminal.let.running);
     let source: agents::Patch = agents::retryPatch(runtime::codingSetup().candidate);
     let banner: List<String> = split(frame.banner.text, "   /   ");
