@@ -39,10 +39,12 @@ still uses the stored ones on that store.
 
 ## Requests
 
-Each entry is a TCP stream. A request is one line of JSON, at most 1048576
+Each entry is a TCP stream. A request is one line of JSON, at most 65536
 bytes long. A longer line closes the connection. Each request gets one line of
-JSON back, in the order of the requests. An entry serves one connection at a
-time, and other connections wait.
+JSON back, in the order of the requests. An answer has no such limit: `open`
+holds the whole task of every open worker. Nine open workers with the longest
+line fit in the default memory of the host, 256 MiB. An entry serves one
+connection at a time, and other connections wait.
 
 | Entry | Request | Answer |
 |---|---|---|
@@ -53,6 +55,7 @@ time, and other connections wait.
 | `supervisor` | `{"spent":{"key":"k1","used":200}}` | `"done"` |
 | `supervisor` | `{"finished":{"key":"k1","reply":{…},"used":300}}` | `"done"` |
 | `supervisor` | `{"lost":{"key":"k1"}}` | `"done"` |
+| `supervisor` | `{"open":{}}` | `{"open":[{…}]}` |
 
 A refused operation answers `{"refused":"busy"}` with the name of the refusal in
 the contract. A line that is not one of these requests answers
@@ -66,8 +69,35 @@ in a task is a number of seconds. No request carries a time. When a deadline
 passes, the program marks the worker as stopping without a request. A deadline
 that passed while the program was down counts at the next start.
 
-The program sends no notice to the supervisor. The supervisor learns from
-`result` on the entry of the caller that a worker has to stop.
+The program sends no notice to the supervisor. The supervisor asks with `open`.
+
+## Open workers
+
+`open` lists every worker whose end nobody has seen. A worker leaves the list
+with `finished`. The entry `caller` refuses the request as `supervisor-only`.
+
+```json
+{"open":[{"key":"k1","task":{…},"writes":true,"due":1797960000,"used":200,"stop":null,"lost":false}]}
+```
+
+- `task` is the whole task as it was started.
+- `due` is the tick of the deadline, `used` the last reported cost.
+- `stop` is `null`, or why the worker has to stop: `caller`, `deadline` or `ceiling`.
+- `lost` is true after the supervisor reported `lost`. The worker can still write,
+  so it stays in the list until `finished`.
+
+A supervisor compares the list with its own processes. A lost message or its own
+restart then costs nothing:
+
+1. A new worker without `stop`: write its key down, then start it.
+2. A worker with `stop` whose process runs: stop the process, then send `finished`.
+3. A new worker with `stop`: do not start it, send `finished` with `{"exited":true}`.
+4. A key that is written down, without a process: send `finished` if the end is
+   known, else `lost`. Never start it a second time.
+
+The notes have to outlive the process of the supervisor. `Crew` does not know
+whether a worker was started. When a stop and an answer cross, send what you saw:
+`Crew` decides by the stop, and the answer is no result.
 
 ## Values
 

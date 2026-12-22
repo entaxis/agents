@@ -200,6 +200,11 @@ The worker can still run and can have done its work, so the caller must not
 treat the task as not done. After a stop it is `abandoned` until its end is
 seen. Neither counts against the capacity.
 
+The supervisor asks with `open` which workers have no seen end, with their
+tasks and with the cause of a stop. It compares that list with its processes.
+The [supervisor of the scenarios](../cases/workforceSupervisor.spec) shows the
+rules, also for its own restart. It starts no worker twice.
+
 A worker can write in its workspace until its end is seen. A start in the same
 workspace is refused as `occupied`, also after a stop that was only asked for.
 A caller that cannot wait names another workspace.

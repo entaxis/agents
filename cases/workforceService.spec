@@ -15,8 +15,20 @@ fn begin(key: String, workspace: String) -> String {
         + "\",\"fields\":[{\"name\":\"summary\",\"kind\":\"text\",\"required\":true}],\"ceiling\":500,\"duration\":99}}}")
 }
 
+fn listed(stop: Cause?) -> String {
+    line(to_json_nulls(Told.open([Open {
+        key: "k1", writes: true, due: 99, used: 0, stop: stop, lost: false,
+        task: Task {role: "implementer", goal: "Fix the retry rule.", workspace: "copy-1", fields: [Field {name: "summary", kind: FieldType.text, required: true}], ceiling: 500, duration: 99},
+    }])))
+}
+
 fn answered(value: String) -> String {
     line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"answered\":{\"fields\":[{\"name\":\"summary\",\"value\":" + value + "}],\"change\":null}},\"used\":300}}")
+}
+
+/// The same line with a goal of 20000 characters.
+fn long(value: String) -> String {
+    replace(octets_text(value, "utf8"), "Fix the retry rule.", join_with(map(range(2000), |i| "0123456789"), ""))
 }
 
 /// Both entries of the program with recorded lines. The scenario gives what the network would give.
@@ -37,6 +49,37 @@ extend system Service {
         step supervisor.receive(data: answered("{\"text\":\"Two files changed.\"}"), closed: false, failure: "");
         step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
         step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(300, true, End.completed(Result {fields: [Entry {name: "summary", value: Answer.text("Two files changed.")}], change: null})); };
+    }
+
+    /// The supervisor reads what to start and what to stop from its own entry. The caller has no use for the list.
+    scenario openWorkers {
+        step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
+        step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
+        step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step supervisor.receive(data: line("{\"open\":{}}"), closed: false, failure: "") expect { parts.supervisor.output == line("{\"open\":[]}"); };
+        step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
+        step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: line("{\"open\":{}}"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"supervisor-only\"}"); };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step supervisor.receive(data: line("{\"open\":{}}"), closed: false, failure: "") expect { parts.supervisor.output == listed(null); };
+        step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
+        step caller.receive(data: line("{\"stop\":{\"key\":\"k1\"}}"), closed: false, failure: "");
+        step supervisor.receive(data: line("{\"open\":{}}"), closed: false, failure: "") expect { parts.supervisor.output == listed(Cause.caller); };
+    }
+
+    /// An answer longer than one piece leaves in order, also when the network takes only a part of a piece.
+    scenario longAnswer {
+        step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
+        step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
+        step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step caller.receive(data: octets(long(begin("k1", "copy-1")), "utf8"), closed: false, failure: "");
+        step supervisor.receive(data: line("{\"open\":{}}"), closed: false, failure: "") expect { parts.supervisor.output == octets(slice(long(listed(null)), 0, 16384), "utf8"); };
+        step supervisor.send(sent: 16000, failure: "", pending: false) expect { parts.supervisor.output == octets(slice(long(listed(null)), 16000, 16384), "utf8"); };
+        step supervisor.send(sent: 384, failure: "", pending: false) expect { parts.supervisor.output == octets(slice(long(listed(null)), 16384, len(long(listed(null)))), "utf8"); };
+        step supervisor.send(sent: len(long(listed(null))) - 16384, failure: "", pending: false) expect { parts.supervisor.output == ""; len(parts.supervisor.rest) == 0; };
     }
 
     /// A refusal of the contract comes back by its name.

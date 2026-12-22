@@ -97,6 +97,18 @@ struct Status {
     end: End?;
 }
 
+/// A worker whose end nobody saw, as its supervisor needs it. With `stop` it has to stop, and the first cause stays.
+/// With `lost` the supervisor already said that it did not see the end. Such a worker is never started again.
+struct Open {
+    key: Key;
+    task: Task;
+    writes: Bool;
+    due: Tick;
+    used: Cost;
+    stop: Cause?;
+    lost: Bool;
+}
+
 fn kindOf(value: Answer) -> FieldType {
     match value {
         Answer.text(content) => FieldType.text,
@@ -136,6 +148,12 @@ fn statusOf(worker: Worker) -> Status {
     Status {key: worker.key, used: worker.used, measured: worker.measured, stopping: worker.end == null && worker.cause != null, end: worker.end}
 }
 
+fn openOf(workers: List<Worker>) -> List<Open> {
+    map(filter(workers, |worker| worker.reply == null), |worker| Open {
+        key: worker.key, task: worker.task, writes: worker.writes, due: worker.due, used: worker.used, stop: worker.cause, lost: worker.end != null,
+    })
+}
+
 /// Workers that reach their deadline and were not told to stop before.
 fn overdue(workers: List<Worker>, at: Tick) -> List<Key> {
     map(filter(workers, |worker| worker.cause == null && at >= worker.due), |worker| worker.key)
@@ -167,13 +185,15 @@ contract Workforce {
     guarantee len(set(map(state.workers, |worker| worker.key))) == len(state.workers);
 }
 
-#[operations([spent, finished, lost, tick])]
+#[operations([spent, finished, lost, tick, open])]
 #[signatures({
     spent: {input: {key: Key, used: Cost, at: Tick}, refuses: [unknown-key, ended, stale]},
     finished: {input: {key: Key, reply: Reply, used: Cost?, at: Tick}, refuses: [unknown-key, ended, stale, no-cost]},
     lost: {input: {key: Key}, refuses: [unknown-key, ended]},
     tick: {input: {at: Tick}, refuses: [stale]},
+    open: {kind: query, input: {}, returns: List<Open>},
 })]
+/// A supervisor compares `open` with its own processes. So a lost message or a restart of the supervisor loses nothing.
 contract Supervision {
     guarantee state.clock >= 0;
 }
@@ -319,6 +339,10 @@ system Crew {
 
     query running() -> List<Key> {
         map(active, |worker| worker.key)
+    }
+
+    query open() -> List<Open> {
+        openOf(state.workers)
     }
 
     query result(key: Key) -> Status {

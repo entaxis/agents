@@ -50,6 +50,7 @@ system CrewSearch {
     let settled: Bool = one != null && one.reply != null;
     let completed: Bool = settled && match one.end { End.completed(entries) => true, _ => false };
     let stopping: Bool = running && one.cause == Cause.caller;
+    let listed: List<Open> = openOf(parts.crew.workers);
 
     operation start(key: Key, second: Bool, at: Tick) {
         emit Asked {key: key, task: small(second), at: at};
@@ -155,6 +156,18 @@ system CrewSearch {
 
     property a-lost-worker-can-have-a-result {
         formula: "EF ({let.unknown} && EX {let.completed})";
+    }
+
+    property the-list-is-every-worker-without-a-seen-end {
+        formula: "AG {map(let.listed, |open| open.key) == map(filter(parts.crew.workers, |worker| worker.end == null || workforce::unseen(worker.end)), |worker| worker.key)}";
+    }
+
+    property the-list-says-what-has-to-stop {
+        formula: "AG {all(let.listed, |open| any(parts.crew.workers, |worker| worker.key == open.key && worker.task == open.task && worker.cause == open.stop && (worker.end != null) == open.lost))}";
+    }
+
+    property a-listed-worker-can-leave {
+        formula: "AG ({len(let.listed) > 0} -> EF {len(let.listed) == 0})";
     }
 
     property a-worker-can-complete {
