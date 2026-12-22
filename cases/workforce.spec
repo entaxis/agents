@@ -185,6 +185,19 @@ extend system Crew {
         step result("k4") expect { result.end == End.failed(harness::Failure.invalidOutput); };
     }
 
+    /// The caller asked for the stop before the end was missed, so it does not have to ask again.
+    scenario lossAfterAStop {
+        step start("k1", job("Fix the retry rule."), 1);
+        step stop("k1");
+        step lost("k1");
+        step result("k1") expect { result.end == End.abandoned; !result.stopping; };
+        step start("item.3-2", placed("copy-1"), 5) refused(occupied);
+        step stop("k1");
+        step finished("k1", Reply.answered(done()), 250, 7);
+        step result("k1") expect { result.end == End.stopped; };
+        expect { map(filter(events, |e| e.event == "Ended"), |e| e.data.end) == [End.abandoned, End.stopped]; }
+    }
+
     /// A stop was asked for, then the end was missed. The caller can ask again and the first cause stays.
     scenario stopAgainAfterALoss {
         step start("k1", job("Fix the retry rule."), 1);

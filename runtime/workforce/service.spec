@@ -246,7 +246,13 @@ system SupervisorDoor {
 system Service {
     effects clock;
 
-    part crew: AnsweringCrew {};
+    /// The user of the program sets both in the instance. The defaults are those of `Crew`.
+    params {
+        limits: List<Limit> = [Limit {role: "implementer", ceiling: 1000000, duration: 3600, writes: true}];
+        capacity: Int = 1;
+    }
+
+    part crew: AnsweringCrew { limits: params.limits, capacity: params.capacity };
     part caller: CallerDoor {};
     part supervisor: SupervisorDoor {};
 

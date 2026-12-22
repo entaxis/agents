@@ -91,6 +91,18 @@ extend system Service {
         step caller.accept(stream: 13, peer: "127.0.0.1:5", failure: "") expect { parts.caller.stream == 13; !parts.caller.ending; };
     }
 
+    /// The user of the program sets the roles, their limits and the number of workers.
+    #[cases([{name: "two", params: {capacity: 2, limits: [Limit {role: "implementer", ceiling: 500, duration: 99, writes: true}, Limit {role: "reviewer", ceiling: 10, duration: 99, writes: false}]}}])]
+    scenario ownLimits {
+        step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
+        step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: begin("k2", "copy-2"), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); len(parts.crew.workers) == 2; };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: begin("k3", "copy-3"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"busy\"}"); };
+    }
+
     /// Nobody asks for the deadline. The clock of the program reaches it.
     scenario deadline {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");

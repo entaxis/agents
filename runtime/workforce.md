@@ -17,6 +17,26 @@ The bindings need the capability `streamIn` with the listeners `caller` and
 both listeners on localhost. The program checks no identity: who reaches a
 listener may use its entry.
 
+## Limits
+
+The defaults are those of `Crew`: one role `implementer`, one worker at a time.
+To set your own roles, limits and number of workers, replace
+[`program.spec`](workforce/program.spec) in your build with an instance of your own:
+
+```
+systems 2
+
+package workforce;
+
+instance service {
+    system: Service;
+    params: {capacity: 2, limits: [{role: "implementer", ceiling: 500, duration: 60, writes: true}]};
+}
+```
+
+A store keeps the limits of its first start. A later build with other limits
+still uses the stored ones on that store.
+
 ## Requests
 
 Each entry is a TCP stream. A request is one line of JSON, at most 1048576
@@ -64,6 +84,9 @@ The program sends no notice to the supervisor. The supervisor learns from
 The program sends an answer after the store has the change. A caller that got no
 answer sends the same request again: the same key with the same task starts
 nothing twice.
+
+The listeners open some seconds after the start of the process, also after a
+restart. A caller has to dial again until then.
 
 ```sh
 task rehearsal

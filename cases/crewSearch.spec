@@ -145,6 +145,10 @@ system CrewSearch {
         formula: "AG ({let.unknown} -> EX {let.abandoned})";
     }
 
+    property a-stop-outlives-a-loss {
+        formula: "AG ({let.stopping} -> AG {!let.unknown})";
+    }
+
     property an-abandoned-worker-is-never-unknown-again {
         formula: "AG ({let.abandoned} -> AG {!let.unknown && !let.completed})";
     }

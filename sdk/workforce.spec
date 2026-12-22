@@ -291,14 +291,16 @@ system Crew {
         };
     }
 
+    /// Nobody saw the end. After a stop by the caller the worker is `abandoned` at once.
     operation lost(key: Key) {
         let known = first(filter(state.workers, |worker| worker.key == key));
         require known != null else unknown-key;
         require known.end == null else ended;
-        emit Ended {key: key, end: End.unknown};
+        let end = if known.cause == Cause.caller { End.abandoned } else { End.unknown };
+        emit Ended {key: key, end: end};
         update {
             workers: map(state.workers, |worker| if worker.key == key {
-                Worker {key: key, task: worker.task, writes: worker.writes, due: worker.due, measured: false, used: worker.used, cause: worker.cause, reply: null, end: End.unknown}
+                Worker {key: key, task: worker.task, writes: worker.writes, due: worker.due, measured: false, used: worker.used, cause: worker.cause, reply: null, end: end}
             } else { worker }),
         };
     }
