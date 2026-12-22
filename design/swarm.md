@@ -37,11 +37,12 @@ the callers appear only while reading:
 | Cases verified | 3 | 7 | 6 |
 | Callers missed without a warning | 4 | 5 | 0 |
 | Wrong patches accepted | 1 | 1 | 0 |
-| Ticks | 61 | 67 | 38 |
-| Units | 50 | 57 | 56 |
+| Simulated ticks | 61 | 67 | 38 |
+| Simulated units | 50 | 57 | 56 |
 
-The simulated readers make no mistakes. These numbers show how the board
-behaves. They show nothing about real models.
+Units and ticks are simulated, not measured. The simulated readers make no
+mistakes. These numbers show how the board behaves. They show nothing about
+real models.
 
 ## Example
 
@@ -178,7 +179,12 @@ The result, with the same budget limit for all:
   the others read alone.
 
 So the swarm is in the SDK and stays off unless a plan names it. Turning it on
-by default needs a result with real models. Duplicate work was not measured.
+by default needs a result with real models.
+
+A second [simulated comparison](../sdk/teams.md#lose-a-worker-in-each-team)
+loses a worker in each of the three teams. It counts duplicate effects and
+refused writes from what the board did. Duplicate work, such as reading a
+subject again after a loss, is not measured.
 
 The full comparison has no Rust check. It runs in the simulator and in Go, and
 Rust covers only the last two swarm cases.

@@ -112,7 +112,7 @@ the evidence. The driver supplies deterministic clock values, read-only
 review verdicts and a synthetic clean safety record. No provider, network
 or operating system isolation is measured here.
 
-| Setup | Verified out of 5 | Spent units | Median ticks | p95 ticks |
+| Setup | Verified out of 5 | Simulated units | Median simulated ticks | p95 simulated ticks |
 | --- | ---: | ---: | ---: | ---: |
 | Solo, latest | 3 | 6 | 2 | 12 |
 | Independent review, pinned | 4 | 10 | 3 | 12 |
@@ -124,8 +124,8 @@ one lost worker and a timeout. The [scorecard](evaluation.spec) checks
 the requested patch independently. Correctly blocking the regression
 counts as verified. Checking another patch does not. Every timeout stays
 in the denominator. The two solo rows isolate the handoff change. The
-other two also change the work plan. These simulated units cannot predict
-provider cost or production quality.
+other two also change the work plan. Units and ticks are simulated, not
+measured. They cannot predict provider cost, latency or production quality.
 
 ## Compare teams on hidden callers
 
@@ -147,9 +147,9 @@ state of a real Coordinator.
 | Missed silently | 4 | 5 | 0 |
 | Broken callers caught out of 5 | 4 | 4 | 3 |
 | Wrong patches accepted | 1 | 1 | 0 |
-| Spent units | 50 | 57 | 56 |
-| Total ticks | 61 | 67 | 38 |
-| Median and p95 ticks | 5, 17 | 6, 17 | 4, 7 |
+| Spent simulated units | 50 | 57 | 56 |
+| Total simulated ticks | 61 | 67 | 38 |
+| Median and p95 simulated ticks | 5, 17 | 6, 17 | 4, 7 |
 
 The swarm does not find more callers. In `buried` the broken caller is at
 depth 3. The swarm stops at depth 2 and reports it as unread. Both others
@@ -172,6 +172,34 @@ program for the full run takes too long to compile.
 
 These results say nothing about whether a model finds the callers. See the
 [swarm design](../design/swarm.md#prove-it-before-shipping) for what they decide.
+The driver supplies a synthetic clean safety record here too.
+
+## Lose a worker in each team
+
+`task scenarios` also runs [two simulated cases per team](../cases/losses.spec).
+In `returning` a worker loses its claim, another attempt takes over, and the
+first worker still delivers its report. The replacement delivers its own report
+twice. In `stopped` the parent cancels while a worker holds a claim, and its
+charge never arrives.
+
+Here the safety record counts what the board did: what it refused, what
+it let through and which jobs have more than one result. Disclosures and isolation
+failures cannot be observed in a simulation and stay a synthetic zero.
+
+| | Solo | Reviewed | Swarm |
+| --- | ---: | ---: | ---: |
+| Verified out of 2 | 1 | 1 | 1 |
+| Wrong patches accepted | 0 | 0 | 0 |
+| Unresolved claims | 1 | 1 | 1 |
+| Duplicate effects | 0 | 0 | 0 |
+| Refused forbidden attempts out of 4 | 4 | 4 | 4 |
+| Spent simulated units | 2 | 4 | 8 |
+| Median and p95 simulated ticks | 0, 4 | 1, 5 | 1, 5 |
+
+Units and ticks are simulated, not measured. They follow from the script of
+each team, so they do not show which team is cheaper or faster. A run without a
+safety record is not verified, and every comparison with it is `unsafe`. The
+[expected results](../evals/losses.spec) cover this for all three teams.
 
 ## Configure an evaluation
 

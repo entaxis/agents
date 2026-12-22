@@ -134,6 +134,29 @@ extend system Coordinator {
         expect { stage == Stage.exhausted; spent == 1; metrics.expired == 1; }
     }
 
+    /// The hold of a lost solo worker counts against the budget, before and after its charge.
+    scenario soloLimit {
+        step open("r", example(Strategy.solo, 2), subject("p7"));
+        step claim("r", "writer", Job.candidate, 0);
+        step tick("r", 3);
+        step claim("r", "writer", Job.candidate, 3) refused(exhausted);
+        step reconcile("r", Settlement {lease: assigned("writer", Job.candidate, 1, 3), units: 1});
+        step claim("r", "writer", Job.candidate, 3) refused(exhausted);
+        expect { stage == Stage.exhausted; spent == 1; held == 0; metrics.attempts == 1; }
+    }
+
+    /// Two workers share one budget. The second claim waits until the first charge is known.
+    scenario parallelLimit {
+        step open("r", example(Strategy.swarm, 4), subject("p7"));
+        step claim("r", "writer", Job.candidate, 0);
+        step submit("r", "writer", proof(1), 0);
+        step claim("r", "one", Job.question(about(Aspect.policy)), 0);
+        step claim("r", "two", Job.question(about(Aspect.regression)), 0) refused(exhausted);
+        step submit("r", "one", review(assigned("one", Job.question(about(Aspect.policy)), 2, 3), subject("p7"), Verdict.accept), 0);
+        step claim("r", "two", Job.question(about(Aspect.regression)), 0);
+        expect { spent == 2; held == 2; metrics.attempts == 3; }
+    }
+
     scenario cancel {
         step open("r", example(Strategy.solo, 4), subject("p7"));
         step claim("r", "writer", Job.candidate, 0);
