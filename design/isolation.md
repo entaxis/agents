@@ -147,6 +147,14 @@ checks the declarations and simulates file refusals. It refuses both Go and Rust
 builds for this file policy. Native polling has separate support for
 network limits on static instances.
 
+Two more models are searched by `task states`. In [limitSearch.spec](../cases/limitSearch.spec)
+a coder and a reviewer inherit one ceiling and narrow it differently. Six
+rules hold for their simulated file calls. [hostSearch.spec](../cases/hostSearch.spec)
+models what a host must decide for both: whether a grant fits, who owns a
+handle, who gets a replayed answer and what a stop ends. Eleven rules hold
+in all of its states. Both are models. They start no process, open no file
+and enforce nothing.
+
 **Required before a live claim.** Exercise the real host with synthetic
 canaries in separate model and tool stores. Verify isolation across two
 simultaneous runs, nested agents, a failing child and a resumed run.

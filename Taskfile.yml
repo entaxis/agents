@@ -18,6 +18,7 @@ vars:
     deskSearch::DeskSearch deskSearch::HandoverSearch native::NativeSearch native::BrokerSearch native::RouterSearch
     team::ReviewedSearch team::GrowingSearch team::SlowSearch fleet::WorkSearch fleet::ReleaseSearch
     harness::SessionSearch runtime::RecordedRun coding::Terminal
+    limits::Coder limits::Reviewer limits::LimitHost
   WORKER: '{{.PROVIDER}} sdk/inbox.spec sdk/responder.spec cases/mentions.spec cases/responses.spec cases/triage.spec cases/prior.spec'
 
 tasks:
