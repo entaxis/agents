@@ -22,6 +22,13 @@ fn workspaceTools(access: WorkspaceAccess, role: Role) -> agents::ToolGrants {
     }
 }
 
+/// A caller can narrow a workspace to individual tools. Null selects the
+/// whole profile. An explicit empty list grants no workspace operations.
+fn selectedTools(access: WorkspaceAccess, role: Role, allowed: agents::ToolGrants?) -> agents::ToolGrants {
+    let tools = workspaceTools(access, role);
+    if allowed == null { tools } else { filter(tools, |t| contains(allowed, t)) }
+}
+
 struct Grant {
     actor: Actor;
     revision: Revision;
@@ -99,11 +106,11 @@ fn authorized(grants: List<Grant>, needs: Requirements, read: Read, now: Instant
 
 /// The last turn still sends prior tool results even when it offers no more tools.
 /// Revalidate the exact historical resources before sending or releasing a reply.
-fn reusable(history: List<agents::Exchange>, grants: List<Grant>, needs: Requirements, workspace: WorkspaceAccess, at: Instant) -> Bool {
+fn reusable(history: List<agents::Exchange>, grants: List<Grant>, needs: Requirements, workspace: agents::ToolGrants, at: Instant) -> Bool {
     all(history, |e| match e.call {
         agents::Call.issueStatus(issue) => authorized(grants, needs, Read.issue(issue), at) != null,
         agents::Call.lookup(order) => authorized(grants, needs, Read.order(order), at) != null,
-        agents::Call.workspace(call) => at < needs.expires && contains(workspaceTools(workspace, needs.actor.role), agents::workspaceTool(call.action)),
+        agents::Call.workspace(call) => at < needs.expires && contains(workspace, agents::workspaceTool(call.action)),
         _ => false,
     })
 }

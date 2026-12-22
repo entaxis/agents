@@ -95,6 +95,37 @@ extend system NativeSession {
         }
     }
 
+    scenario workspace-narrow {
+        given { params: {
+            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.write,
+            allowedWorkspace: [agents::Tool.read_file], maxTurns: 2,
+        } }
+        step start("r", "Read only the file.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step expect { modelRequest.tools == [agents::Tool.read_file]; };
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step receiveWorkspace(workspaceReply(1, "c1", listRoot()), 7, 4) refused(tool-denied);
+        step receiveWorkspace(workspaceReply(1, "c2", agents::WorkspaceAction.run_check(agents::RunCheck {task: agents::CheckTask.test})), 7, 4) refused(tool-denied);
+        step receiveWorkspace(workspaceReply(1, "c3", agents::WorkspaceAction.read_file(agents::ReadFile {path: "file", offset: 0, limit: 1})), 7, 4);
+    }
+
+    scenario workspace-widen {
+        given { params: {
+            needs: workspacePolicy(Role.reviewer), workspace: WorkspaceAccess.read,
+            allowedWorkspace: [agents::Tool.write_file], maxTurns: 2,
+        } }
+        step start("r", "Review.", 1) refused(invalid-grant);
+    }
+
+    scenario workspace-duplicate {
+        given { params: {
+            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.write,
+            allowedWorkspace: [agents::Tool.read_file, agents::Tool.read_file], maxTurns: 2,
+        } }
+        step start("r", "Read.", 1) refused(invalid-grant);
+    }
+
     scenario workspace-readonly {
         given { params: {needs: workspacePolicy(Role.reviewer), workspace: WorkspaceAccess.read, maxTurns: 3} }
         step start("r", "Review the change.", 1);

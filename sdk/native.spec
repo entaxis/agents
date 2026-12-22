@@ -17,12 +17,13 @@ system NativeSession {
         maxTurns: agents::Turn = 1;
         grants: List<Grant> = [];
         workspace: WorkspaceAccess = WorkspaceAccess.disabled;
+        allowedWorkspace: agents::ToolGrants? = null;
     }
 
     part agent: agents::AgentSession {
         model: params.needs.alias,
         instructions: params.instructions,
-        tools: offered(params.grants) + workspaceTools(params.workspace, params.needs.actor.role),
+        tools: offered(params.grants) + selectedTools(params.workspace, params.needs.actor.role, params.allowedWorkspace),
         maxTurns: params.maxTurns,
     };
 
@@ -47,8 +48,9 @@ system NativeSession {
     let phase: agents::Phase = parts.agent.phase;
     let active: Bool = phase == agents::Phase.waitingModel || phase == agents::Phase.waitingTool;
     let turn: agents::Turn = len(parts.agent.history) + 1;
+    let selected: agents::ToolGrants = selectedTools(params.workspace, params.needs.actor.role, params.allowedWorkspace);
     let workspaceEnabled: Bool = params.workspace != WorkspaceAccess.disabled;
-    let offering: Bool = turn < params.maxTurns && (len(params.grants) > 0 || workspaceEnabled);
+    let offering: Bool = turn < params.maxTurns && (len(params.grants) > 0 || len(selected) > 0);
     let modelRequest: agents::ModelRequest? = if state.stage == ModelStage.sent {
         match parts.agent.let.nextRequest { agents::Dispatch.model(input) => input, _ => null }
     } else { null };
@@ -142,6 +144,7 @@ system NativeSession {
         require type_problems(params.needs, Requirements) == [], configured(params.needs, at) else no-policy;
         require params.maxTurns > 0, len(params.grants) == 0 && !workspaceEnabled || params.maxTurns > 1 else invalid-limit;
         require !workspaceEnabled || len(params.grants) == 0 && len(workspaceTools(params.workspace, params.needs.actor.role)) > 0 else invalid-grant;
+        require params.allowedWorkspace == null || len(params.allowedWorkspace) == len(selected) else invalid-grant;
         require all(params.grants, |g| validGrant(g, params.needs, at)) else invalid-grant;
         require len(set(map(params.grants, |g| g.resource))) == len(params.grants) else duplicate-grant;
         require matches_regex(run, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"), trim(prompt) != "" else invalid-start;
@@ -155,7 +158,7 @@ system NativeSession {
         require state.stage == ModelStage.idle else outstanding;
         require at >= state.clock, at < params.needs.expires else expired;
         require !offering || all(params.grants, |g| validGrant(g, params.needs, at)) else expired;
-        require reusable(parts.agent.history, params.grants, params.needs, params.workspace, at) else expired;
+        require reusable(parts.agent.history, params.grants, params.needs, selected, at) else expired;
         require len(set(map(offers, |o| o.route))) == len(offers) else conflicting-offer;
         let choice = selectRoute(params.needs, offers, state.tried, offering, params.needs.budget - state.spent, at);
         require choice != null else no-route;
@@ -180,7 +183,7 @@ system NativeSession {
         require revision == params.needs.revision else revoked;
         require at >= state.clock, at < state.reservation.expires, at < params.needs.expires else expired;
         require !offering || all(params.grants, |g| validGrant(g, params.needs, at)) else expired;
-        require reusable(parts.agent.history, params.grants, params.needs, params.workspace, at) else expired;
+        require reusable(parts.agent.history, params.grants, params.needs, selected, at) else expired;
         let request = match parts.agent.let.nextRequest { agents::Dispatch.model(input) => input, _ => null };
         require request != null else not-waiting;
         emit ModelSent {needs: params.needs, at: at, reservation: state.reservation, request: request, messages: state.messages};
@@ -210,7 +213,7 @@ system NativeSession {
         require state.reservation.id == reply.id else wrong-attempt;
         require revision == params.needs.revision else revoked;
         require at >= state.clock, at < params.needs.expires else expired;
-        require at < state.reservation.expires, reusable(parts.agent.history, params.grants, params.needs, params.workspace, at) else expired;
+        require at < state.reservation.expires, reusable(parts.agent.history, params.grants, params.needs, selected, at) else expired;
         require reply.projection == Projection.accepted else unsafe-reply;
         require reply.complete else partial;
         require len(reply.calls) <= 1 else multiple-calls;
@@ -242,13 +245,13 @@ system NativeSession {
         require state.reservation.id == reply.id else wrong-attempt;
         require revision == params.needs.revision else revoked;
         require at >= state.clock, at < state.reservation.expires, at < params.needs.expires else expired;
-        require reusable(parts.agent.history, params.grants, params.needs, params.workspace, at) else expired;
+        require reusable(parts.agent.history, params.grants, params.needs, selected, at) else expired;
         require reply.projection == Projection.accepted else unsafe-reply;
         require reply.complete else partial;
         require len(reply.calls) == 1 else invalid-count;
         let call = reply.calls[0];
         require agents::validWorkspaceCall(call) else invalid-call;
-        require offering, contains(workspaceTools(params.workspace, params.needs.actor.role), agents::workspaceTool(call.action)) else tool-denied;
+        require offering, contains(selected, agents::workspaceTool(call.action)) else tool-denied;
         require !contains(agents::workspaceIds(parts.agent.history), call.id) else reused-id;
         let list_files = match call.action { agents::WorkspaceAction.list_files(details) => details, _ => null };
         let read_file = match call.action { agents::WorkspaceAction.read_file(details) => details, _ => null };

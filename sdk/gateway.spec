@@ -11,7 +11,7 @@ type Units = Int;
 type Tokens = Int;
 type FunctionId = String;
 enum Role { support, coder, reviewer }
-enum Region { eu, us }
+enum Region { eu, us, unrestricted }
 enum Classification { standard, restricted }
 enum Route { primary, secondary }
 enum Ceiling { guaranteed(Units), estimate(Units), unknown }
