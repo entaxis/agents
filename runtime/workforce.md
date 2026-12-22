@@ -35,12 +35,14 @@ instance service {
 ```
 
 A store keeps the limits of its first start. A later build with other limits
-still uses the stored ones on that store.
+still uses the stored ones on that store. To change the
+limits, start with an empty store.
 
 ## Requests
 
 Each entry is a TCP stream. A request is one line of JSON, at most 65536
-bytes long. A longer line closes the connection. Each request gets one line of
+bytes long on the entry `caller` and 262144 on `supervisor`. A longer line is
+dropped and answers `{"refused":"too-long"}`. Each request gets one line of
 JSON back, in the order of the requests. An answer has no such limit: `open`
 holds the whole task of every open worker. Nine open workers with the longest
 line fit in the default memory of the host, 256 MiB. An entry serves one
@@ -58,7 +60,8 @@ connection at a time, and other connections wait.
 | `supervisor` | `{"open":{}}` | `{"open":[{…}]}` |
 
 A refused operation answers `{"refused":"busy"}` with the name of the refusal in
-the contract. A line that is not one of these requests answers
+the contract. A request of the other entry answers `supervisor-only` or
+`caller-only`. A line that is not one of these requests answers
 `{"refused":"unreadable"}` and changes nothing. That includes a request with an
 unknown member, a wrong type or a missing member.
 
@@ -74,7 +77,7 @@ The program sends no notice to the supervisor. The supervisor asks with `open`.
 ## Open workers
 
 `open` lists every worker whose end nobody has seen. A worker leaves the list
-with `finished`. The entry `caller` refuses the request as `supervisor-only`.
+with `finished`.
 
 ```json
 {"open":[{"key":"k1","task":{…},"writes":true,"due":1797960000,"used":200,"stop":null,"lost":false}]}

@@ -28,8 +28,11 @@ struct Nothing {}
 struct Spending { key: Key; used: Cost; }
 struct Closing { key: Key; reply: ReplyForm; used: Cost?; }
 
-struct CallerForm { start: Begin?; stop: Named?; running: Nothing?; result: Named?; open: Nothing?; }
-struct SupervisorForm { spent: Spending?; finished: Closing?; lost: Named?; open: Nothing?; }
+/// Both entries read every request, so each can refuse by name what belongs to the other one.
+struct Form {
+    start: Begin?; stop: Named?; running: Nothing?; result: Named?;
+    spent: Spending?; finished: Closing?; lost: Named?; open: Nothing?;
+}
 
 enum Told { done, refused(String), running(List<Key>), status(Status), open(List<Open>) }
 
@@ -42,14 +45,17 @@ fn pieces(text: String) -> List<String> {
     map(range(floor((len(text) + 16383) / 16384)), |i| slice(text, i * 16384, min([(i + 1) * 16384, len(text)])))
 }
 
-fn callerForm(text: String) -> CallerForm? {
+fn formOf(text: String) -> Form? {
     let read = parse_json_result(text);
     if read.ok { read.value } else { null }
 }
 
-fn supervisorForm(text: String) -> SupervisorForm? {
-    let read = parse_json_result(text);
-    if read.ok { read.value } else { null }
+fn planned(form: Form) -> List<Bool> {
+    [form.start != null, form.stop != null, form.running != null, form.result != null]
+}
+
+fn supervised(form: Form) -> List<Bool> {
+    [form.spent != null, form.finished != null, form.lost != null, form.open != null]
 }
 
 fn answerOf(form: AnswerForm) -> Answer? {
@@ -153,35 +159,53 @@ system Door {
         open: Bool = false;
         /// The other side sends no more, or the connection failed. It closes after the last answer has left.
         ending: Bool = false;
+        /// The line is too long. Its octets are dropped until its line feed.
+        skipping: Bool = false;
     }
 
     /// The place of the first line feed in the octets received so far.
     let end: Int = octets_index_of(state.input, "Cg");
-    let full: Bool = octets_len(state.input) >= params.longest;
+    let long: Bool = state.skipping || (if end >= 0 { end } else { octets_len(state.input) }) > params.longest;
 
     operation accept() answers { stream: StreamHandle?, peer: String, failure: String }
         via boundary::tcp_try_accept { listener: if state.stream == null { state.listener } else { null } }
     {
         require answer.failure == "" else failed;
-        update { stream: answer.stream, input: "", output: "", rest: [], open: false, ending: false };
+        update { stream: answer.stream, input: "", output: "", rest: [], open: false, ending: false, skipping: false };
     }
 
     operation receive() answers { data: String, closed: Bool, failure: String }
-        via boundary::tcp_try_recv { stream: if full || state.ending { null } else { state.stream }, size: 0 }
+        via boundary::tcp_try_recv { stream: if end >= 0 || state.ending { null } else { state.stream }, size: 0 }
     {
-        update { ending: answer.closed || answer.failure != "", input: if octets_len(state.input) == 0 { answer.data } else {
-            bytes_octets(flatten([octets_bytes(state.input), octets_bytes(answer.data)]))
-        } };
+        update {
+            ending: answer.closed || answer.failure != "",
+            input: if octets_len(state.input) == 0 { answer.data } else { bytes_octets(flatten([octets_bytes(state.input), octets_bytes(answer.data)])) },
+        };
     }
 
     /// The next request waits until the answer to the one before has left.
     #[auto(true)]
     operation take() {
-        require state.stream != null && !state.open && octets_len(state.output) == 0 && end >= 0;
+        require state.stream != null && !state.open && octets_len(state.output) == 0 && end >= 0 && !long;
         let bytes = octets_bytes(state.input);
         let line = bytes_octets(slice(bytes, 0, end));
         emit Line {text: octets_text(line, "utf8")} when utf8_valid(line);
         update { open: true, input: bytes_octets(slice(bytes, end + 1, len(bytes))) };
+    }
+
+    /// Nothing of a line that is too long is kept.
+    #[auto(true)]
+    operation skip() {
+        require long && end < 0 && octets_len(state.input) > 0;
+        update { skipping: true, input: "" };
+    }
+
+    /// The answer comes after the whole line has arrived. The entry stays usable.
+    #[auto(true)]
+    operation refuseLong() {
+        require long && end >= 0 && !state.open && octets_len(state.output) == 0;
+        let bytes = octets_bytes(state.input);
+        update { skipping: false, input: bytes_octets(slice(bytes, end + 1, len(bytes))), output: octets(to_json_nulls(Told.refused("too-long")) + "\n", "utf8") };
     }
 
     /// Nothing answered in the step of the request, so the request was not readable. It changed nothing.
@@ -204,19 +228,13 @@ system Door {
         };
     }
 
-    #[auto(true)]
-    operation cut() {
-        require state.stream != null && full && end < 0;
-        update { ending: true, input: "" };
-    }
-
     /// Every answer leaves before the connection closes.
     #[auto(true)]
     operation close() answers { ok: Bool }
         via boundary::tcp_close { stream: state.stream }
     {
         require state.ending && !state.open && end < 0 && octets_len(state.output) == 0;
-        update { stream: null, input: "", output: "", rest: [], open: false, ending: false };
+        update { stream: null, input: "", output: "", rest: [], open: false, ending: false, skipping: false };
     }
 }
 
@@ -231,7 +249,7 @@ system CallerDoor {
         update { listener: answer.listener, bound: answer.bound };
     }
 
-    #[on([{system: AnsweringCrew, event: Planned, with: {told: event.told}}, {system: AnsweringCrew, event: PlanRefused, with: {told: Told.refused(event.reason)}}, {system: Service, event: Denied, with: {told: Told.refused("supervisor-only")}}])]
+    #[on([{system: AnsweringCrew, event: Planned, with: {told: event.told}}, {system: AnsweringCrew, event: PlanRefused, with: {told: Told.refused(event.reason)}}, {system: Service, event: SupervisorOnly, with: {told: Told.refused("supervisor-only")}}])]
     operation reply(told: Told) {
         require state.open;
         let all = pieces(to_json_nulls(told) + "\n");
@@ -250,7 +268,7 @@ system SupervisorDoor {
         update { listener: answer.listener, bound: answer.bound };
     }
 
-    #[on([{system: AnsweringCrew, event: Supervised, with: {told: event.told}}, {system: AnsweringCrew, event: ReportRefused, with: {told: Told.refused(event.reason)}}])]
+    #[on([{system: AnsweringCrew, event: Supervised, with: {told: event.told}}, {system: AnsweringCrew, event: ReportRefused, with: {told: Told.refused(event.reason)}}, {system: Service, event: CallerOnly, with: {told: Told.refused("caller-only")}}])]
     operation reply(told: Told) {
         require state.open;
         let all = pieces(to_json_nulls(told) + "\n");
@@ -269,10 +287,10 @@ system Service {
 
     part crew: AnsweringCrew { limits: params.limits, capacity: params.capacity };
     part caller: CallerDoor {};
-    part supervisor: SupervisorDoor {};
+    part supervisor: SupervisorDoor { longest: 262144 };
 
-    event Asked { form: CallerForm; }
-    event Reported { form: SupervisorForm; }
+    event Asked { form: Form; }
+    event Reported { form: Form; }
     event Start { key: Key; task: Task; at: Tick; }
     event Stop { key: Key; }
     event Running {}
@@ -281,7 +299,8 @@ system Service {
     event Finished { key: Key; reply: Reply; used: Cost?; at: Tick; }
     event Lost { key: Key; }
     event Listed {}
-    event Denied {}
+    event SupervisorOnly {}
+    event CallerOnly {}
     event Passed { at: Tick; }
 
     let second: Tick = floor(now);
@@ -289,37 +308,38 @@ system Service {
 
     #[on([{system: CallerDoor, event: Line, with: {text: event.text}}])]
     operation ask(text: String) {
-        let form = callerForm(text);
+        let form = formOf(text);
         require form != null;
         emit Asked {form: form};
     }
 
     #[on([{system: Service, event: Asked, with: {form: event.form}}])]
-    operation decide(form: CallerForm) {
-        require given([form.start != null, form.stop != null, form.running != null, form.result != null, form.open != null]);
+    operation decide(form: Form) {
+        require given(flatten([planned(form), supervised(form)]));
         emit Start {key: form.start.key, task: form.start.task, at: second} when form.start != null;
         emit Stop {key: form.stop.key} when form.stop != null;
         emit Running {} when form.running != null;
         emit Look {key: form.result.key} when form.result != null;
-        emit Denied {} when form.open != null;
+        emit SupervisorOnly {} when given(supervised(form));
     }
 
     #[on([{system: SupervisorDoor, event: Line, with: {text: event.text}}])]
     operation report(text: String) {
-        let form = supervisorForm(text);
+        let form = formOf(text);
         require form != null;
         emit Reported {form: form};
     }
 
     #[on([{system: Service, event: Reported, with: {form: event.form}}])]
-    operation observe(form: SupervisorForm) {
-        require given([form.spent != null, form.finished != null, form.lost != null, form.open != null]);
+    operation observe(form: Form) {
+        require given(flatten([planned(form), supervised(form)]));
         let reply = if form.finished == null { null } else { replyOf(form.finished.reply) };
         require form.finished == null || reply != null;
         emit Spent {key: form.spent.key, used: form.spent.used, at: second} when form.spent != null;
         emit Finished {key: form.finished.key, reply: reply, used: form.finished.used, at: second} when form.finished != null;
         emit Lost {key: form.lost.key} when form.lost != null;
         emit Listed {} when form.open != null;
+        emit CallerOnly {} when given(planned(form));
     }
 
     /// The deadline is kept by the program. No entry has to ask for it.

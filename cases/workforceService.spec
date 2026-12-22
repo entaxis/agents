@@ -82,6 +82,24 @@ extend system Service {
         step supervisor.send(sent: len(long(listed(null))) - 16384, failure: "", pending: false) expect { parts.supervisor.output == ""; len(parts.supervisor.rest) == 0; };
     }
 
+    /// A line over the limit arrives in three parts, the last one with the next request. Only the long one is refused.
+    scenario tooLong {
+        step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
+        step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.receive(data: octets(join_with(map(range(4000), |i| "0123456789"), ""), "utf8"), closed: false, failure: "") expect { parts.caller.output == ""; !parts.caller.skipping; };
+        step caller.receive(data: octets(join_with(map(range(4000), |i| "0123456789"), ""), "utf8"), closed: false, failure: "") expect { parts.caller.output == ""; parts.caller.skipping; octets_len(parts.caller.input) == 0; };
+        step caller.receive(data: octets("0\n{\"running\":{}}\n", "utf8"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"too-long\"}"); !parts.caller.skipping; };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false) expect { parts.caller.output == line("{\"running\":[]}"); };
+    }
+
+    /// A request that arrives in parts, cut inside a character, is read as one line.
+    scenario inParts {
+        step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
+        step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step supervisor.receive(data: bytes_octets(slice(octets_bytes(line("{\"lost\":{\"key\":\"ü\"}}")), 0, 17)), closed: false, failure: "") expect { parts.supervisor.output == ""; };
+        step supervisor.receive(data: bytes_octets(slice(octets_bytes(line("{\"lost\":{\"key\":\"ü\"}}")), 17, 22)), closed: false, failure: "") expect { parts.supervisor.output == line("{\"refused\":\"unknown-key\"}"); };
+    }
+
     /// A refusal of the contract comes back by its name.
     scenario refusalsComeBack {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
@@ -156,12 +174,43 @@ extend system Service {
     }
 }
 
+/// The entry of the caller cannot report an end, and the entry of the supervisor cannot start a worker. Each says so by name.
+system ForeignRequests {
+    params { text: String = "{}"; }
+    part service: Service {};
+
+    #[cases([
+        {name: "spent", params: {text: "{\"spent\":{\"key\":\"k1\",\"used\":1}}"}},
+        {name: "finished", params: {text: "{\"finished\":{\"key\":\"k1\",\"reply\":{\"exited\":true},\"used\":1}}"}},
+        {name: "lost", params: {text: "{\"lost\":{\"key\":\"k1\"}}"}},
+        {name: "open", params: {text: "{\"open\":{}}"}},
+    ])]
+    scenario supervisorOnly {
+        step service.caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
+        step service.caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step service.caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
+        step service.caller.send(sent: octets_len(parts.service.parts.caller.output), failure: "", pending: false);
+        step service.caller.receive(data: line(params.text), closed: false, failure: "") expect { parts.service.parts.caller.output == line("{\"refused\":\"supervisor-only\"}"); parts.service.parts.crew.workers[0].end == null; !parts.service.parts.crew.workers[0].measured; };
+    }
+
+    #[cases([
+        {name: "start", params: {text: octets_text(begin("k1", "copy-1"), "utf8")}},
+        {name: "stop", params: {text: "{\"stop\":{\"key\":\"k1\"}}"}},
+        {name: "running", params: {text: "{\"running\":{}}"}},
+        {name: "result", params: {text: "{\"result\":{\"key\":\"k1\"}}"}},
+    ])]
+    scenario callerOnly {
+        step service.supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
+        step service.supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step service.supervisor.receive(data: line(params.text), closed: false, failure: "") expect { parts.service.parts.supervisor.output == line("{\"refused\":\"caller-only\"}"); len(parts.service.parts.crew.workers) == 0; };
+    }
+}
+
 /// Lines that no entry can read. Each is answered, changes nothing and leaves the entry usable.
 system UnreadLines {
     params { text: String = "{}"; value: String = "{}"; }
     part service: Service {};
 
-    /// The entry of the caller cannot report an end, and the entry of the supervisor cannot start a worker.
     #[cases([
         {name: "noJson", params: {text: "{"}},
         {name: "list", params: {text: "[]"}},
@@ -170,7 +219,6 @@ system UnreadLines {
         {name: "unknownMember", params: {text: "{\"running\":{},\"other\":1}"}},
         {name: "wrongType", params: {text: "{\"stop\":{\"key\":7}}"}},
         {name: "missingMember", params: {text: "{\"start\":{\"key\":\"k1\"}}"}},
-        {name: "foreignEntry", params: {text: "{\"lost\":{\"key\":\"k1\"}}"}},
     ])]
     scenario unreadable {
         step service.caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
