@@ -166,7 +166,8 @@ private operations. This leaves the journal and replay digest unchanged.
   checks the invocation and results before the agent sees a verdict.
   An ordinary client has no operation to report an observation.
 - A missing result puts its ticket in `unresolved` and blocks another
-  dispatch. Cancellation preserves this obligation. Only a private,
+  dispatch. Cancellation preserves this obligation, also for a call that
+  was dispatched and has not returned yet. Only a private,
   matching readback can clear it. The recorded binding reconstructs
   the pure result in memory. An external provider would have to prove
   the outcome independently.
@@ -181,9 +182,11 @@ private operations. This leaves the journal and replay digest unchanged.
   detects accidental changes. The owner of the private directory is trusted.
 - Storage is local and unencrypted. Use only this synthetic example. The
   model digest pins stored runs to their build. The host also recognizes
-  the immediately preceding journal from the recorded client before
-  `interrupt`. It must replay to identical checkpoint bytes. A new
-  command then saves the current digest. Preserve the old binary
+  two earlier journals: the one before `interrupt`, and the one that
+  dropped a dispatched call on cancellation. Each run must replay to
+  identical checkpoint bytes. A run cancelled that way does not, so every
+  request for it is refused. Its record is kept and the other runs open. A
+  new command then saves the current digest. Preserve the old binary
   and store when switching revisions. Other model digests are refused.
 
 ## Verification

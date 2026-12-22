@@ -193,6 +193,7 @@ system RecordedRun {
             call: agents::Call.proposePatch(patch), reply: agents::ToolReply.proposePatch(agents::PatchRef {id: "p7"}),
         };
     let applying: Bool = state.stage == Stage.received;
+    let outstanding: Ticket? = if state.stage == Stage.dispatched { ticket } else { null };
     let status: Status? = if state.owner == null { null } else {
         Status {
             run: parts.agent.run,
@@ -266,8 +267,8 @@ system RecordedRun {
         require validName(request) else invalid-request;
         require all(state.events, |entry| entry.request != request) else used-request;
         require expected == revision else stale;
-        require state.unresolved == null else needs-reconciliation;
         require active, state.mode == Mode.paused else not-paused;
+        require state.unresolved == null else needs-reconciliation;
         update {
             mode: if single { Mode.single } else { Mode.continuous },
             events: append(state.events, RunEvent {cursor: revision + 1, kind: EventKind.resumed, request: request, ticket: ticket}),
@@ -285,6 +286,7 @@ system RecordedRun {
             mode: Mode.paused,
             stage: Stage.ready,
             observed: null,
+            unresolved: outstanding,
             events: append(state.events, RunEvent {cursor: revision + 1, kind: EventKind.cancelled, request: request, ticket: ticket}),
         };
     }
@@ -300,7 +302,7 @@ system RecordedRun {
         require active, state.mode == Mode.continuous else not-running;
         emit Cancelled {run: parts.agent.run};
         update {
-            mode: Mode.paused, stage: Stage.ready, observed: null,
+            mode: Mode.paused, stage: Stage.ready, observed: null, unresolved: outstanding,
             events: append(state.events, RunEvent {cursor: revision + 1, kind: EventKind.cancelled, request: request, ticket: ticket}),
         };
     }
@@ -318,6 +320,25 @@ system RecordedRun {
         step interrupt(7, "end", 2);
         step advance() refused(stopped);
         expect { revision == 5; status.metrics.phase == agents::Phase.cancelled; state.observed == null; }
+    }
+
+    // Work that was sent may have run. Cancelling the run does not settle it.
+    scenario cancelAfterDispatch {
+        step start(7, "begin", 0, "r", "Retry a 503 once. Never retry a 404.", false);
+        step advance();
+        step cancel(7, "stop", 2);
+        step expect { status.metrics.phase == agents::Phase.cancelled; status.pending == null; status.unresolved == ticketFor("r", 1, Action.baseline); };
+        step lost(ticketFor("r", 1, Action.baseline).call) refused(not-dispatched);
+        step readBack("other") refused(wrong-intent);
+        step readBack(ticketFor("r", 1, Action.baseline).call);
+        expect { status.unresolved == null; status.metrics.phase == agents::Phase.cancelled; revision == 4; }
+    }
+
+    scenario interruptAfterDispatch {
+        step start(7, "begin", 0, "r", "Retry a 503 once. Never retry a 404.", false);
+        step advance();
+        step interrupt(7, "stop", 1);
+        expect { status.unresolved == ticketFor("r", 1, Action.baseline); status.stage == Stage.ready; state.mode == Mode.paused; }
     }
 
     // A missing result blocks dispatch even after restart. Cancellation preserves this obligation.

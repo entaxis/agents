@@ -18,6 +18,8 @@ pub enum Error {
     Refused(String),
     Invalid,
     Incompatible,
+    /// An earlier version cancelled this run and dropped its open call.
+    DroppedCall,
     Missing,
     Conflict,
     Unavailable,
@@ -37,6 +39,9 @@ impl std::fmt::Display for Error {
             Self::Refused(reason) => reason,
             Self::Invalid => "invalid request",
             Self::Incompatible => "incompatible or damaged run",
+            Self::DroppedCall => {
+                "an earlier version cancelled this run and lost its open call; the record is kept"
+            }
             Self::Missing => "unknown run",
             Self::Conflict => "request ID conflict",
             Self::Unavailable => "local host unavailable",

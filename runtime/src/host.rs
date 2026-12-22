@@ -14,6 +14,10 @@ use crate::{Command, Error, Request, Result};
 // Only this known predecessor can migrate, after byte-for-byte replay under its own header.
 const PRE_INTERRUPT: &str = "0a58d3f1679f2dc45de0a929d9b7fbbc2e462badafad713a78993a91961e4993";
 
+// This predecessor dropped a dispatched call when its run was cancelled. Its other runs replay
+// to the same bytes. A run with a dropped call does not. It alone is refused, its record is kept.
+const PRE_KEPT_CALL: &str = "11643788345bc17ff4c95ed3a31e88305fbc1963106ae99f1c9d57731f480abb";
+
 static MODEL: LazyLock<String> = LazyLock::new(|| {
     format!(
         "{:x}",
@@ -72,11 +76,12 @@ impl Run {
         }
         let (header, _) = body.split_once('\n').ok_or(Error::Incompatible)?;
         let log: Journal = serde_json::from_str(header).map_err(|_| Error::Incompatible)?;
-        let predecessor = log.model == PRE_INTERRUPT
-            && !log
-                .inputs
-                .iter()
-                .any(|entry| matches!(entry, Input::Client(Command::Interrupt { .. })));
+        let predecessor = log.model == PRE_KEPT_CALL
+            || log.model == PRE_INTERRUPT
+                && !log
+                    .inputs
+                    .iter()
+                    .any(|entry| matches!(entry, Input::Client(Command::Interrupt { .. })));
         if log.format != 1
             || (log.model != *MODEL && !predecessor)
             || log.run != run
@@ -86,13 +91,24 @@ impl Run {
         {
             return Err(Error::Incompatible);
         }
+        let may_have_dropped = log.model == PRE_KEPT_CALL
+            && log.inputs.iter().any(|entry| {
+                matches!(
+                    entry,
+                    Input::Client(Command::Cancel { .. } | Command::Interrupt { .. })
+                )
+            });
         let mut current = Self::new(run, owner)?;
         current.log.model = log.model;
         for input in log.inputs {
             current.apply(input).map_err(|_| Error::Incompatible)?;
         }
         if current.encode()? != record.text {
-            return Err(Error::Incompatible);
+            return Err(if may_have_dropped {
+                Error::DroppedCall
+            } else {
+                Error::Incompatible
+            });
         }
         current.log.model = MODEL.clone();
         Ok(current)
@@ -159,7 +175,11 @@ impl Host {
         let mut ready = VecDeque::new();
         for id in store.ids()? {
             let record = store.load(&id)?.ok_or(Error::Incompatible)?;
-            let run = Run::recover(&id, owner, &record)?;
+            let run = match Run::recover(&id, owner, &record) {
+                // Every request for this run gets the same refusal. The other runs stay usable.
+                Err(Error::DroppedCall) => continue,
+                run => run?,
+            };
             if run.engine.runnable()? {
                 ready.push_back(id.clone());
             }
@@ -261,6 +281,12 @@ mod tests {
             run.engine.checkpoint().unwrap(),
             next.engine.checkpoint().unwrap()
         );
+        run.log.model = PRE_KEPT_CALL.into();
+        let earlier = Record {
+            text: run.encode().unwrap(),
+            version: 2,
+        };
+        assert_eq!(Run::recover("r", 7, &earlier).unwrap().log.model, *MODEL);
         run.log.model = "other".into();
         assert!(
             Run::recover(
@@ -290,6 +316,68 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_run_with_a_dropped_call_does_not_hold_up_the_store() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/test-dropped");
+        if path.exists() {
+            std::fs::remove_dir_all(&path).unwrap();
+        }
+        // SAFETY: geteuid has no preconditions.
+        let owner = unsafe { libc::geteuid() };
+        let start = || {
+            Input::Client(Command::Start {
+                request: "start".into(),
+                expected: 0,
+                prompt: "Retry a 503 once. Never retry a 404.".into(),
+                paused: false,
+            })
+        };
+        let mut good = Run::new("good", owner).unwrap();
+        good.apply(start()).unwrap();
+        good.log.model = PRE_KEPT_CALL.into();
+        let mut lost = Run::new("lost", owner).unwrap();
+        lost.apply(start()).unwrap();
+        lost.apply(Input::Advance).unwrap();
+        lost.apply(Input::Client(Command::Cancel {
+            request: "stop".into(),
+            expected: 2,
+        }))
+        .unwrap();
+        lost.log.model = PRE_KEPT_CALL.into();
+        // The earlier version wrote no open call. Any other checkpoint takes the same path.
+        let header = serde_json::to_string(&lost.log).unwrap();
+        let body = format!("{header}\n{}", good.engine.checkpoint().unwrap());
+        let dropped = format!("{:x}\n{body}", Sha256::digest(body.as_bytes()));
+        let mut store = Store::open(&path).unwrap();
+        store.save("good", 0, &good.encode().unwrap()).unwrap();
+        for version in 0..3 {
+            store.save("lost", version, &dropped).unwrap();
+        }
+        drop(store);
+
+        let mut host = Host::open(&path).unwrap();
+        assert!(host.drive().unwrap());
+        for command in [
+            Command::Inspect {},
+            Command::Start {
+                request: "again".into(),
+                expected: 0,
+                prompt: "Retry a 503 once. Never retry a 404.".into(),
+                paused: false,
+            },
+        ] {
+            let reply = host.request(Request {
+                run: "lost".into(),
+                command,
+            });
+            assert!(matches!(reply, Err(Error::DroppedCall)));
+        }
+        drop(host);
+        let mut store = Store::open(&path).unwrap();
+        let kept = store.load("lost").unwrap().unwrap();
+        assert_eq!((kept.text, kept.version), (dropped, 3));
     }
 
     #[test]
