@@ -81,7 +81,7 @@ TestCommand compare_inbound {
 #[context(test, native)]
 TestCommand compare_peers {
     run: ["{spec}", "conformance", "--dir", "build/cases", "--executor", "go", "--executor", "rust", "--opt", "both",
-        "--case", "mcp", "--case", "a2a", "--case", "harness"];
+        "--case", "mcp", "--case", "a2a", "--case", "harness", "--case", "crew"];
     direct: true;
 }
 

@@ -7,7 +7,8 @@ composition](../cases/pair.spec) connects the ports with links and supplies
 identity separately from message content. Both peers run in process. The hand-authored conformance cases
 are interim until Spec derives them directly from the contracts.
 
-Use `task mcp`, `task a2a` and `task harness` for the three conversations.
+Use `task mcp`, `task a2a` and `task harness` for the three conversations and
+`task crew` for bounded workers.
 `task test` also compiles and compares the same steps at O0 and O1 on
 both targets. The fixtures live under `cases/` and stay outside the SDK.
 To use the contracts, declare instances of the endpoint systems in the
@@ -166,6 +167,48 @@ tool restrictions, model policy, budget, cancellation and reconnection
 controls before releasing a prompt. Usage must be monotone. Missing
 controls, a changed lease or a forged check fail closed. See the
 [five additional scenarios](../cases/harnesses.spec).
+
+## Bounded workers
+
+[Workforce and Supervision](workforce.spec) describe one bounded call: one
+goal, one answer, no conversation. The caller decides what runs and judges
+the result. `Crew` starts the worker, stops it, lists what runs and returns
+a typed result. It holds no item, lane or claim and names no vendor.
+
+The caller supplies the key of a start. The same key with the same task
+starts nothing, also after the end. The same key with another task is
+refused. A task names its role, goal, workspace, expected fields, ceiling
+and running time. The host limits the last two for each role.
+The workspace is a name. The private binding resolves it to a directory, so
+no path of the machine reaches the caller.
+
+No new turn starts after the ceiling is reached. The turn that crosses it is
+paid in full, so the cost can be higher than the ceiling. The ceiling is
+held by the relay.
+
+A worker counts as running until its end is seen. A stop, a passed deadline
+or a spent ceiling asks for the end once, and that first cause decides the
+result. An answer that arrives over the ceiling or after the deadline is
+not a result. An answer must have each required field in its type and no
+field that nobody asked for. A change comes back as the text of a patch
+against a full commit id. The tree of the worker stays with its supervisor.
+
+A worker ended by a kill or its deadline can report no cost. The status then
+says `measured: false` and gives the last reported cost. A total that
+contains it is a lower bound. `unknown` means that nobody saw the end.
+The worker can still run and can have done its work, so the caller must not
+treat the task as not done. After a stop it is `abandoned` until its end is
+seen. Until then the caller must give its workspace to no other worker;
+`Crew` does not check this. Neither counts against the capacity.
+
+An implementation must keep every key, end and running worker across a
+restart. `task crew` saves and restores the state after each step.
+
+Only recorded replies are admitted. A supervised start is refused until a
+provider enforces confinement. In `recorded` mode a binding must not hand in a
+result that no recorded reply gave. `Crew` cannot see where a result comes
+from, so the binding has this duty. See the [scenarios](../cases/workforce.spec)
+and the [search](../cases/crewSearch.spec) over every order of two keys.
 
 ## Transport boundary
 

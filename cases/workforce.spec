@@ -1,0 +1,239 @@
+systems 2
+
+package workforce;
+
+use agents;
+use harness;
+
+fn job(goal: agents::Prompt) -> Task {
+    Task {
+        role: "implementer", goal: goal, workspace: "copy-1", ceiling: 500, duration: 99,
+        fields: [Field {name: "summary", kind: FieldType.text, required: true}, Field {name: "passed", kind: FieldType.flag, required: true},
+            Field {name: "note", kind: FieldType.text, required: false}],
+    }
+}
+
+fn asked(role: Role, ceiling: Cost, duration: Tick) -> Task {
+    let base = job("Read the change.");
+    Task {role: role, goal: base.goal, workspace: base.workspace, fields: base.fields, ceiling: ceiling, duration: duration}
+}
+
+fn answer() -> List<Entry> {
+    [Entry {name: "summary", value: Answer.text("Two files changed.")}, Entry {name: "passed", value: Answer.flag(true)}]
+}
+
+fn commit() -> Commit {
+    "0123456789abcdef0123456789abcdef01234567"
+}
+
+fn done() -> Result {
+    Result {fields: answer(), change: null}
+}
+
+fn change(base: Commit, patch: PatchText) -> Result {
+    Result {fields: answer(), change: Change {base: base, patch: patch}}
+}
+
+/// Recorded ends of a bounded worker. No program starts here.
+extend system Crew {
+    scenario resultComesBack {
+        step start("k1", job("Fix the retry rule."), 1);
+        step running() expect { result == ["k1"]; };
+        step spent("k1", 200, 5);
+        step result("k1") expect { result == Status {key: "k1", used: 200, measured: false, stopping: false, end: null}; };
+        step finished("k1", Reply.answered(done()), 300, 9);
+        step running() expect { result == []; };
+        step result("k1") expect { result == Status {key: "k1", used: 300, measured: true, stopping: false, end: End.completed(done())}; };
+        step finished("k1", Reply.answered(done()), 300, 12);
+        step finished("k1", Reply.exited, 300, 12) refused(ended);
+        step stop("k1") refused(ended);
+        step spent("k1", 400, 12) refused(ended);
+        step lost("k1") refused(ended);
+        expect { len(filter(events, |e| e.event == "Ended")) == 1; state.clock == 9; }
+    }
+
+    /// The caller asks again after a lost answer. The same key starts nothing, also after the end.
+    scenario sameKeyStartsNothing {
+        step start("k1", job("Fix the retry rule."), 1);
+        step start("k1", job("Fix the retry rule."), 2);
+        step start("k1", job("Fix another rule."), 2) refused(conflict);
+        step finished("k1", Reply.answered(done()), 300, 9);
+        step start("k1", job("Fix the retry rule."), 10);
+        step start("k1", job("Fix the retry rule."), 200);
+        expect { len(filter(events, |e| e.event == "Started")) == 1; len(state.workers) == 1; }
+    }
+
+    scenario stoppedByTheCaller {
+        step start("k1", job("Fix the retry rule."), 1);
+        step stop("k1");
+        step stop("k1");
+        step running() expect { result == ["k1"]; };
+        step result("k1") expect { result.stopping; result.end == null; };
+        step start("k2", job("Fix another rule."), 3) refused(busy);
+        step finished("k1", Reply.answered(done()), 100, 4);
+        step result("k1") expect { result.end == End.stopped; !result.stopping; };
+        step start("k2", job("Fix another rule."), 5);
+        expect { map(filter(events, |e| e.event == "Halted"), |e| e.data.keys) == [["k1"]]; }
+    }
+
+    scenario timeLimit {
+        step start("k1", job("Fix the retry rule."), 1);
+        step tick(99);
+        step tick(98) refused(stale);
+        step tick(100);
+        step tick(101);
+        step finished("k1", Reply.answered(done()), 100, 102);
+        step result("k1") expect { result.end == End.failed(harness::Failure.timeout); };
+        expect { map(filter(events, |e| e.event == "Halted"), |e| e.data.keys) == [["k1"]]; }
+    }
+
+    scenario lateResultWithoutTick {
+        step start("k1", job("Fix the retry rule."), 1);
+        step finished("k1", Reply.answered(done()), 100, 100);
+        step result("k1") expect { result.end == End.failed(harness::Failure.timeout); };
+    }
+
+    scenario spendingLimit {
+        step start("k1", job("Fix the retry rule."), 1);
+        step spent("k1", 500, 2);
+        step spent("k1", 501, 3);
+        step spent("k1", 520, 4);
+        step spent("k1", 519, 5) refused(stale);
+        step finished("k1", Reply.answered(done()), 530, 6);
+        step result("k1") expect { result == Status {key: "k1", used: 530, measured: true, stopping: false, end: End.failed(harness::Failure.overBudget)}; };
+        expect { map(filter(events, |e| e.event == "Halted"), |e| e.data.keys) == [["k1"]]; }
+    }
+
+    scenario overspentAtTheEnd {
+        step start("k1", job("Fix the retry rule."), 1);
+        step finished("k1", Reply.answered(done()), 501, 6);
+        step result("k1") expect { result.end == End.failed(harness::Failure.overBudget); result.used == 501; };
+    }
+
+    scenario endsWithAnError {
+        step start("k1", job("First goal."), 1);
+        step finished("k1", Reply.failed(harness::Failure.rateLimited), 100, 2);
+        step result("k1") expect { result.end == End.failed(harness::Failure.rateLimited); };
+        step start("k2", job("Second goal."), 3);
+        step finished("k2", Reply.exited, 100, 4);
+        step result("k2") expect { result.end == End.failed(harness::Failure.invalidOutput); };
+        step start("k3", job("Third goal."), 5);
+        step finished("k3", Reply.answered(Result {fields: [Entry {name: "summary", value: Answer.text("Done.")}], change: null}), 100, 6);
+        step result("k3") expect { result.end == End.failed(harness::Failure.invalidOutput); };
+        step start("k4", job("Fourth goal."), 7);
+        step finished("k4", Reply.answered(Result {fields: [Entry {name: "summary", value: Answer.text("Done.")}, Entry {name: "passed", value: Answer.text("yes")}], change: null}), 100, 8);
+        step result("k4") expect { result.end == End.failed(harness::Failure.invalidOutput); };
+    }
+
+    /// Nobody saw the end. The caller must not count the task as not done. The end can still arrive.
+    scenario endUnknown {
+        step start("k1", job("Fix the retry rule."), 1);
+        step lost("k1");
+        step running() expect { result == []; };
+        step result("k1") expect { result.end == End.unknown; };
+        step start("k1", job("Fix the retry rule."), 5);
+        step finished("k1", Reply.answered(done()), 250, 7);
+        step result("k1") expect { result.end == End.completed(done()); };
+        expect { len(filter(events, |e| e.event == "Started")) == 1; }
+    }
+
+    /// A worker that nobody saw end can still run. The caller stops it before the task gets a new key.
+    scenario stopAnUnknownWorker {
+        step start("k1", job("Fix the retry rule."), 1);
+        step lost("k1");
+        step stop("k1");
+        step stop("k1");
+        step result("k1") expect { result.end == End.abandoned; !result.stopping; };
+        step start("item.3-2", job("Fix the retry rule."), 5);
+        step finished("k1", Reply.answered(done()), 250, 7);
+        step result("k1") expect { result.end == End.stopped; };
+        expect { map(filter(events, |e| e.event == "Halted"), |e| e.data.keys) == [["k1"]]; }
+    }
+
+    /// A killed worker reports no cost. An answer without a cost is refused.
+    scenario costUnknown {
+        step start("k1", job("Fix the retry rule."), 1);
+        step spent("k1", 40, 2);
+        step stop("k1");
+        step finished("k1", Reply.answered(done()), null, 3) refused(no-cost);
+        step finished("k1", Reply.exited, null, 3);
+        step finished("k1", Reply.exited, null, 4);
+        step result("k1") expect { result == Status {key: "k1", used: 40, measured: false, stopping: false, end: End.stopped}; };
+        expect { len(filter(events, |e| e.event == "Ended")) == 1; }
+    }
+
+    /// A program writes its fields in any order. An optional field may be there or not. An extra or a double field is no answer.
+    #[cases([{name: "one", params: {capacity: 4}}])]
+    scenario fieldsOfTheAnswer {
+        step start("k1", job("First goal."), 1);
+        step finished("k1", Reply.answered(Result {fields: reverse(answer()), change: null}), 1, 2);
+        step result("k1") expect { result.end == End.completed(Result {fields: reverse(answer()), change: null}); };
+        step start("k2", job("Second goal."), 2);
+        step finished("k2", Reply.answered(Result {fields: append(answer(), Entry {name: "note", value: Answer.text("Read it.")}), change: null}), 1, 2);
+        step result("k2") expect { result.end != End.failed(harness::Failure.invalidOutput); result.end != null; };
+        step start("k3", job("Third goal."), 2);
+        step finished("k3", Reply.answered(Result {fields: append(answer(), Entry {name: "extra", value: Answer.text("Read it.")}), change: null}), 1, 2);
+        step result("k3") expect { result.end == End.failed(harness::Failure.invalidOutput); };
+        step start("k4", job("Fourth goal."), 2);
+        step finished("k4", Reply.answered(Result {fields: append(answer(), Entry {name: "passed", value: Answer.flag(false)}), change: null}), 1, 2);
+        step result("k4") expect { result.end == End.failed(harness::Failure.invalidOutput); };
+    }
+
+    /// A stop was asked for, then the end was missed. The caller can ask again and the first cause stays.
+    scenario stopAgainAfterALoss {
+        step start("k1", job("Fix the retry rule."), 1);
+        step tick(100);
+        step lost("k1");
+        step stop("k1");
+        step lost("k1") refused(ended);
+        step result("k1") expect { result.end == End.abandoned; };
+        step finished("k1", Reply.exited, null, 101);
+        step result("k1") expect { result.end == End.failed(harness::Failure.timeout); };
+        expect { map(filter(events, |e| e.event == "Halted"), |e| e.data.keys) == [["k1"], ["k1"]]; }
+    }
+
+    /// The change comes back as a patch against a full commit id. A role that only reads returns none.
+    #[cases([{name: "two", params: {limits: [Limit {role: "implementer", ceiling: 500, duration: 99, writes: true}, Limit {role: "reviewer", ceiling: 500, duration: 99, writes: false}]}}])]
+    scenario changeOfAWorker {
+        step start("k1", job("First goal."), 1);
+        step finished("k1", Reply.answered(change(commit(), "+ one line")), 1, 2);
+        step result("k1") expect { result.end == End.completed(change(commit(), "+ one line")); };
+        step start("k2", job("Second goal."), 2);
+        step finished("k2", Reply.answered(change("main", "+ one line")), 1, 2);
+        step result("k2") expect { result.end == End.failed(harness::Failure.invalidOutput); };
+        step start("k3", job("Third goal."), 2);
+        step finished("k3", Reply.answered(change(commit(), " ")), 1, 2);
+        step result("k3") expect { result.end == End.failed(harness::Failure.invalidOutput); };
+        step start("k4", asked("reviewer", 1, 1), 2);
+        step finished("k4", Reply.answered(change(commit(), "+ one line")), 1, 2);
+        step result("k4") expect { result.end == End.failed(harness::Failure.invalidOutput); };
+    }
+
+    scenario refusedStarts {
+        step start("", job("Fix the retry rule."), 1) refused(invalid);
+        step start("k1", job(" "), 1) refused(invalid);
+        step tick(10);
+        step start("k1", job("Fix the retry rule."), 9) refused(stale);
+        step stop("k1") refused(unknown-key);
+        step spent("k1", 1, 11) refused(unknown-key);
+        step finished("k1", Reply.exited, 1, 11) refused(unknown-key);
+        step lost("k1") refused(unknown-key);
+        step result("k1") refused(unknown-key);
+        expect { state.workers == []; events == []; }
+    }
+
+    #[cases([{name: "low", params: {limits: [Limit {role: "implementer", ceiling: 500, duration: 99, writes: true}, Limit {role: "reviewer", ceiling: 499, duration: 98, writes: false}]}}])]
+    scenario limitsOfTheRole {
+        step start("k1", asked("reviewer", 500, 98), 1) refused(over-ceiling);
+        step start("k1", asked("reviewer", 499, 99), 1) refused(over-duration);
+        step start("k1", asked("owner", 1, 1), 1) refused(unknown-role);
+        step start("k1", asked("reviewer", 499, 98), 1);
+    }
+
+    /// A supervised start waits for enforced confinement. It is refused here.
+    #[cases([{name: "supervised", params: {mode: harness::Mode.supervised}}])]
+    scenario noProgramStarts {
+        step start("k1", job("Fix the retry rule."), 1) refused(unavailable);
+        expect { events == []; }
+    }
+}

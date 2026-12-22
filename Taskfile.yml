@@ -17,7 +17,7 @@ vars:
     agents::AgentSession inbound::MentionInbox outboxSearch::OutboxSearch outboxSearch::OutboxPairSearch
     deskSearch::DeskSearch deskSearch::HandoverSearch native::NativeSearch native::BrokerSearch native::RouterSearch
     team::ReviewedSearch team::GrowingSearch team::SlowSearch fleet::WorkSearch fleet::ReleaseSearch
-    harness::SessionSearch runtime::RecordedRun coding::Terminal
+    harness::SessionSearch workforce::CrewSearch runtime::RecordedRun coding::Terminal
     limits::Coder limits::Reviewer limits::LimitHost
   WORKER: '{{.PROVIDER}} sdk/inbox.spec sdk/responder.spec cases/mentions.spec cases/responses.spec cases/triage.spec cases/prior.spec'
 
@@ -123,7 +123,7 @@ tasks:
       SUITE: '{{trimPrefix "test:" (.ALIAS | default .TASK)}}'
       INPUTS:
         map:
-          peers: mcp a2a harness
+          peers: mcp a2a harness crew
           private: access
           inbound: inbox respond recovery
           imports: imported
@@ -175,7 +175,7 @@ tasks:
           SOURCES: 'spec sdk/team.spec sdk/evaluation.spec sdk/selection.spec cases/teams.spec cases/cohorts.spec cases/search.spec cases/hidden.spec cases/explore.spec cases/stalled.spec'}
   mcp:
     desc: Simulate an isolated example for both SDK targets
-    aliases: [egress, inbox, a2a, harness, messages, benchmark, support, fleet, timer, residency, durability, respond, access, imported, recovery]
+    aliases: [egress, inbox, a2a, harness, crew, messages, benchmark, support, fleet, timer, residency, durability, respond, access, imported, recovery]
     vars:
       CASE: '{{.ALIAS | default .TASK}}'
       WORLDS:
@@ -185,6 +185,7 @@ tasks:
           mcp: {id: mcp, sources: 'spec sdk/mcp.spec cases/tools.spec cases/pair.spec'}
           a2a: {id: a2a, sources: 'spec sdk/a2a.spec cases/reviews.spec cases/delegation.spec'}
           harness: {id: harness, sources: 'spec sdk/harness.spec cases/harnesses.spec cases/runner.spec'}
+          crew: {id: crew, sources: 'spec sdk/harness.spec sdk/workforce.spec cases/crewSearch.spec', replay: 'yes'}
           messages: {id: messages, sources: 'spec sdk/team.spec sdk/messaging.spec cases/teams.spec cases/conversation.spec cases/room.spec'}
           benchmark: {id: benchmark, sources: 'spec sdk/team.spec sdk/evaluation.spec sdk/selection.spec cases/teams.spec cases/cohorts.spec cases/audit.spec cases/lab.spec'}
           support: {id: support, sources: '{{.DESK}} cases/replacement.spec', replay: 'yes'}
