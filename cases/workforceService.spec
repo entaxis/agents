@@ -51,6 +51,25 @@ extend system Service {
         step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(300, true, End.completed(Result {fields: [Entry {name: "summary", value: Answer.text("Two files changed.")}], change: null})); };
     }
 
+    /// The caller reads the result, then releases it. The answer after that has the cost and the kind of the end.
+    scenario releaseAfterReading {
+        step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
+        step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
+        step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: line("{\"release\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"unfinished\"}"); };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step supervisor.receive(data: answered("{\"text\":\"Two files changed.\"}"), closed: false, failure: "");
+        step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
+        step caller.receive(data: line("{\"release\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); len(parts.crew.workers) == 0; };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(300, true, End.released(Ending.completed)); };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); len(parts.crew.workers) == 0; };
+    }
+
     /// The supervisor reads what to start and what to stop from its own entry. The caller has no use for the list.
     scenario openWorkers {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
@@ -174,6 +193,19 @@ extend system Service {
     }
 }
 
+/// More places than the memory has room for are refused at the first start and not by the end of the program.
+system WideLimits {
+    params { held: Int = 40; answer: String = "\"done\""; }
+    part service: Service { capacity: 9, held: params.held };
+
+    #[cases([{name: "most", params: {held: 40}}, {name: "over", params: {held: 41, answer: "{\"refused\":\"invalid-limit\"}"}}, {name: "below", params: {held: 8, answer: "{\"refused\":\"invalid-limit\"}"}}])]
+    scenario heldIsBounded {
+        step service.caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
+        step service.caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step service.caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "") expect { parts.service.parts.caller.output == line(params.answer); };
+    }
+}
+
 /// The entry of the caller cannot report an end, and the entry of the supervisor cannot start a worker. Each says so by name.
 system ForeignRequests {
     params { text: String = "{}"; }
@@ -198,6 +230,7 @@ system ForeignRequests {
         {name: "stop", params: {text: "{\"stop\":{\"key\":\"k1\"}}"}},
         {name: "running", params: {text: "{\"running\":{}}"}},
         {name: "result", params: {text: "{\"result\":{\"key\":\"k1\"}}"}},
+        {name: "release", params: {text: "{\"release\":{\"key\":\"k1\"}}"}},
     ])]
     scenario callerOnly {
         step service.supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");

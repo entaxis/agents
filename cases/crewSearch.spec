@@ -25,7 +25,8 @@ fn small(second: Bool) -> Task {
 /// Every order of two keys, two tasks in two workspaces, a stop, a limit, a lost worker and an end that arrives late or twice.
 /// The search cannot write a task or a reply as an input. So this owner builds them.
 system CrewSearch {
-    part crew: Crew { limits: [Limit {role: "implementer", ceiling: 2, duration: 2, writes: true}] };
+    params { held: Int? = null; }
+    part crew: Crew { limits: [Limit {role: "implementer", ceiling: 2, duration: 2, writes: true}], held: params.held };
 
     event Asked { key: Key; task: Task; at: Tick; }
     event Stopped { key: Key; }
@@ -33,6 +34,7 @@ system CrewSearch {
     event Seen { key: Key; reply: Reply; used: Cost; at: Tick; }
     event Missed { key: Key; }
     event Passed { at: Tick; }
+    event Read { key: Key; }
 
     deliver {
         Asked: [crew.start];
@@ -41,14 +43,16 @@ system CrewSearch {
         Seen: [crew.finished];
         Missed: [crew.lost];
         Passed: [crew.tick];
+        Read: [crew.release];
     }
 
     let one: Worker? = first(filter(parts.crew.workers, |worker| worker.key == "k1"));
     let running: Bool = one != null && one.end == null;
     let unknown: Bool = one != null && one.end == End.unknown;
     let abandoned: Bool = one != null && one.end == End.abandoned;
-    let settled: Bool = one != null && one.reply != null;
-    let completed: Bool = settled && match one.end { End.completed(entries) => true, _ => false };
+    let gone: Past? = first(filter(parts.crew.past, |past| past.key == "k1"));
+    let settled: Bool = gone != null || one != null && one.reply != null;
+    let completed: Bool = if gone != null { gone.end == Ending.completed } else { one != null && match one.end { End.completed(entries) => true, _ => false } };
     let stopping: Bool = running && one.cause == Cause.caller;
     let listed: List<Open> = openOf(parts.crew.workers);
 
@@ -82,8 +86,13 @@ system CrewSearch {
         update {};
     }
 
+    operation release(key: Key) {
+        emit Read {key: key};
+        update {};
+    }
+
     explore {
-        actions: ["start", "stop", "spent", "finished", "lost", "tick"];
+        actions: ["start", "stop", "spent", "finished", "lost", "tick", "release"];
         inputs: {
             start: {key: ["k1", "k2"], second: [false, true], at: [0, 1]},
             stop: {key: ["k1", "k2"]},
@@ -91,6 +100,7 @@ system CrewSearch {
             finished: {key: ["k1", "k2"], what: ["fits", "misses", "failed", "exited"], used: [1, 3], at: [1, 2]},
             lost: {key: ["k1", "k2"]},
             tick: {at: [1, 2]},
+            release: {key: ["k1", "k2"]},
         };
     }
 
@@ -111,11 +121,11 @@ system CrewSearch {
     }
 
     property a-key-starts-once {
-        formula: "AG {len(parts.crew.workers) <= 2 && len(filter(parts.crew.workers, |worker| worker.key == \"k1\")) <= 1}";
+        formula: "AG {len(parts.crew.workers) + len(parts.crew.past) <= 2 && (let.one == null || let.gone == null)}";
     }
 
     property a-key-keeps-its-task {
-        formula: "AG ({let.one != null && let.one.task.goal == \"First goal.\"} -> AG {let.one != null && let.one.task.goal == \"First goal.\"})";
+        formula: "AG ({let.one != null && let.one.task.goal == \"First goal.\"} -> AG {if let.gone != null { let.gone.task == workforce::taskDigest(workforce::small(false)) } else { let.one != null && let.one.task.goal == \"First goal.\" }})";
     }
 
     property an-ended-worker-never-runs-again {
@@ -127,11 +137,11 @@ system CrewSearch {
     }
 
     property a-stopped-worker-has-no-result {
-        formula: "AG ({let.stopping} -> AG {!let.completed || let.one.cause == null}) && AG ({let.stopping} -> AG {!let.completed})";
+        formula: "AG ({let.stopping} -> AG {!let.completed || let.gone != null || let.one.cause == null}) && AG ({let.stopping} -> AG {!let.completed})";
     }
 
     property no-result-over-the-ceiling {
-        formula: "AG {!let.completed || let.one.used <= 2}";
+        formula: "AG {!let.completed || (if let.gone != null { let.gone.used } else { let.one.used }) <= 2}";
     }
 
     property every-running-worker-can-end {
@@ -170,10 +180,26 @@ system CrewSearch {
         formula: "AG ({len(let.listed) > 0} -> EF {len(let.listed) == 0})";
     }
 
+    property only-a-seen-end-is-released {
+        formula: "AG ({let.running || let.unknown || let.abandoned} -> AX {let.gone == null})";
+    }
+
+    property a-released-worker-never-comes-back {
+        formula: "AG ({let.gone != null} -> AG {let.gone != null && let.one == null})";
+    }
+
+    property a-release-keeps-the-cost {
+        formula: "AG ({let.one != null && let.one.reply != null && let.one.used == 1} -> AX {if let.gone != null { let.gone.used == 1 } else { let.one != null }})";
+    }
+
+    property every-ended-worker-can-be-released {
+        formula: "AG ({let.settled} -> EF {let.gone != null})";
+    }
+
     property a-worker-can-complete {
         formula: "EF {let.completed}";
     }
 }
 
-/// One crew for the comparison of the native programs.
-instance bounded { system: CrewSearch; }
+/// One crew for the comparison of the native programs. Its places are taken when the releases begin.
+instance bounded { system: CrewSearch; params: {held: 10}; }

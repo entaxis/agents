@@ -200,6 +200,15 @@ The worker can still run and can have done its work, so the caller must not
 treat the task as not done. After a stop it is `abandoned` until its end is
 seen. Neither counts against the capacity.
 
+The caller releases a worker with `release` after it has read the end. The goal
+and the result are then gone. The key, a digest of the task, the kind of the end
+and the cost stay, so the key still starts nothing twice. `result` then answers
+`released` with the kind of the end. A worker without a seen end cannot be
+released. `held` is the most workers whose content is kept, twice the capacity if you set
+none. At that number a new start is refused as `unreleased` until the caller
+releases one. A worker whose end nobody saw counts too, until the supervisor
+reports its end.
+
 The supervisor asks with `open` which workers have no seen end, with their
 tasks and with the cause of a stop. It compares that list with its processes.
 The [supervisor of the scenarios](../cases/workforceSupervisor.spec) shows the

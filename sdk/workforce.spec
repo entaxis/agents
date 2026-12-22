@@ -16,6 +16,8 @@ type Commit = String;
 type PatchText = String;
 /// Millionths of a dollar.
 type Cost = Int;
+type TaskDigest = String;
+type ReplyDigest = String;
 
 enum FieldType { text, number, flag, texts }
 enum Answer { text(String), number(Int), flag(Bool), texts(List<String>) }
@@ -73,7 +75,11 @@ enum Reply { answered(Result), failed(harness::Failure), exited }
 /// `unknown` is a worker whose end nobody saw. It can still run and can have done its work.
 /// `abandoned` is such a worker after the caller asked to stop it. `stopped` means that the end was seen.
 /// Until its end is seen it can write in its workspace, so no other worker starts there.
-enum End { completed(Result), failed(harness::Failure), stopped, unknown, abandoned }
+/// `released` is all that is left after the caller let go of the content.
+enum End { completed(Result), failed(harness::Failure), stopped, unknown, abandoned, released(Ending) }
+
+/// How a worker ended, without what it returned.
+enum Ending { completed, failed(harness::Failure), stopped }
 
 struct Worker {
     key: Key;
@@ -85,8 +91,18 @@ struct Worker {
     /// Then `used` is the last reported cost, and every total that contains it is a lower bound.
     measured: Bool;
     cause: Cause?;
-    reply: Reply?;
+    /// Tells a repeated end from another one. The content of the reply is only in `end`.
+    reply: ReplyDigest?;
     end: End?;
+}
+
+/// What stays of a worker after its release. Its key never starts another one.
+struct Past {
+    key: Key;
+    task: TaskDigest;
+    end: Ending;
+    used: Cost;
+    measured: Bool;
 }
 
 struct Status {
@@ -148,6 +164,39 @@ fn statusOf(worker: Worker) -> Status {
     Status {key: worker.key, used: worker.used, measured: worker.measured, stopping: worker.end == null && worker.cause != null, end: worker.end}
 }
 
+fn pastStatus(past: Past) -> Status {
+    Status {key: past.key, used: past.used, measured: past.measured, stopping: false, end: End.released(past.end)}
+}
+
+/// Null for a key that nobody started.
+fn lookup(workers: List<Worker>, past: List<Past>, key: Key) -> Status? {
+    let known = first(filter(workers, |worker| worker.key == key));
+    let gone = first(filter(past, |entry| entry.key == key));
+    if known != null { statusOf(known) } else if gone != null { pastStatus(gone) } else { null }
+}
+
+fn taskDigest(task: Task) -> TaskDigest {
+    sha256(to_json(task))
+}
+
+fn replyDigest(reply: Reply) -> ReplyDigest {
+    match reply {
+        Reply.answered(result) => sha256("answered\n" + to_json(result)),
+        Reply.failed(reason) => sha256("failed\n" + to_json(reason)),
+        Reply.exited => sha256("exited"),
+    }
+}
+
+/// Null while nobody saw the end.
+fn endingOf(end: End?) -> Ending? {
+    match end {
+        End.completed(result) => Ending.completed,
+        End.failed(reason) => Ending.failed(reason),
+        End.stopped => Ending.stopped,
+        _ => null,
+    }
+}
+
 fn openOf(workers: List<Worker>) -> List<Open> {
     map(filter(workers, |worker| worker.reply == null), |worker| Open {
         key: worker.key, task: worker.task, writes: worker.writes, due: worker.due, used: worker.used, stop: worker.cause, lost: worker.end != null,
@@ -173,13 +222,15 @@ fn judge(task: Task, writes: Bool, due: Tick, cause: Cause?, reply: Reply, used:
     }
 }
 
-#[operations([start, stop, running, result])]
+#[operations([start, stop, release, running, result])]
 #[signatures({
-    start: {input: {key: Key, task: Task, at: Tick}, refuses: [invalid, conflict, unavailable, unknown-role, over-ceiling, over-duration, busy, occupied, stale]},
+    start: {input: {key: Key, task: Task, at: Tick}, refuses: [invalid-limit, invalid, conflict, unavailable, unknown-role, over-ceiling, over-duration, unreleased, busy, occupied, stale]},
     stop: {input: {key: Key}, refuses: [unknown-key, ended]},
+    release: {input: {key: Key}, refuses: [unknown-key, unfinished]},
     running: {kind: query, input: {}, returns: List<Key>},
     result: {kind: query, input: {key: Key}, returns: Status, refuses: [unknown-key]},
 })]
+/// A caller releases a worker after it has read the end. Then the goal and the result are gone, and the key, the kind of the end and the cost stay.
 /// After a restart of an implementation every key, every end and every worker that runs is still there.
 contract Workforce {
     guarantee len(set(map(state.workers, |worker| worker.key))) == len(state.workers);
@@ -209,14 +260,19 @@ system Crew {
         mode: harness::Mode = harness::Mode.recorded;
         limits: List<Limit> = [Limit {role: "implementer", ceiling: 1000000, duration: 3600, writes: true}];
         capacity: Int = 1;
+        /// The most workers whose goal and result are kept, also those that still run. Null means twice the capacity.
+        /// It bounds the memory, because a caller can forget to release.
+        held: Int? = null;
     }
 
     event Started { key: Key; task: Task; }
     event Halted { keys: List<Key>; }
     event Ended { key: Key; end: End; }
+    event Released { key: Key; }
 
     state {
         workers: List<Worker> = [];
+        past: List<Past> = [];
         clock: Tick = 0;
     }
 
@@ -225,7 +281,12 @@ system Crew {
     /// Nobody saw the end of these, so each can still write in its workspace.
     let writing: List<Worker> = filter(state.workers, |worker| worker.reply == null);
 
+    let held: Int = if params.held == null { 2 * params.capacity } else { params.held };
+    let gone: List<Key> = map(state.past, |past| past.key);
+
     invariant len(active) <= params.capacity;
+    invariant len(state.workers) <= held;
+    invariant len(set(map(state.past, |past| past.key))) == len(state.past) && all(state.past, |past| past.used >= 0 && all(state.workers, |worker| worker.key != past.key));
     invariant len(set(map(writing, |worker| worker.task.workspace))) == len(writing);
     invariant params.mode == harness::Mode.recorded || len(state.workers) == 0;
     invariant all(state.workers, |worker| valid(worker.task) && worker.used >= 0 && any(params.limits, |limit| limit.role == worker.task.role
@@ -237,17 +298,20 @@ system Crew {
     });
     invariant all(active, |worker| worker.used <= worker.task.ceiling || worker.cause != null);
 
-    /// `busy` passes when a worker ends. `occupied` can last, so a caller that cannot wait names another workspace.
+    /// `unreleased` passes when the caller releases a worker whose end it has read, and `busy` when a worker ends. `occupied` can last, so a caller that cannot wait names another workspace.
     operation start(key: Key, task: Task, at: Tick) {
         let known = first(filter(state.workers, |worker| worker.key == key));
-        let repeat = known != null && known.task == task;
+        let past = first(filter(state.past, |past| past.key == key));
+        let repeat = known != null && known.task == task || past != null && past.task == taskDigest(task);
         let limit = first(filter(params.limits, |limit| limit.role == task.role));
+        require params.capacity > 0 && held >= params.capacity else invalid-limit;
         require keyed(key) && valid(task) else invalid;
-        require known == null || repeat else conflict;
+        require known == null && past == null || repeat else conflict;
         require repeat || params.mode == harness::Mode.recorded else unavailable;
         require repeat || limit != null else unknown-role;
         require repeat || task.ceiling <= limit.ceiling else over-ceiling;
         require repeat || task.duration <= limit.duration else over-duration;
+        require repeat || len(state.workers) < held else unreleased;
         require repeat || len(active) < params.capacity else busy;
         require repeat || all(writing, |worker| worker.task.workspace != task.workspace) else occupied;
         require repeat || at >= state.clock else stale;
@@ -264,7 +328,8 @@ system Crew {
     /// It can be stopped too and is then abandoned until its end is seen.
     operation stop(key: Key) {
         let known = first(filter(state.workers, |worker| worker.key == key));
-        require known != null else unknown-key;
+        require known != null || contains(gone, key) else unknown-key;
+        require known != null else ended;
         require known.end == null || unseen(known.end) else ended;
         let again = known.end == End.abandoned || known.end == null && known.cause != null;
         emit Halted {keys: [key]} when !again;
@@ -278,7 +343,8 @@ system Crew {
 
     operation spent(key: Key, used: Cost, at: Tick) {
         let known = first(filter(state.workers, |worker| worker.key == key));
-        require known != null else unknown-key;
+        require known != null || contains(gone, key) else unknown-key;
+        require known != null else ended;
         require known.end == null else ended;
         require used >= known.used && at >= state.clock else stale;
         let over = known.cause == null && used > known.task.ceiling;
@@ -294,10 +360,11 @@ system Crew {
     /// The end of a worker, also of one whose end was unknown. The same end twice changes nothing.
     operation finished(key: Key, reply: Reply, used: Cost?, at: Tick) {
         let known = first(filter(state.workers, |worker| worker.key == key));
-        require known != null else unknown-key;
+        require known != null || contains(gone, key) else unknown-key;
+        require known != null else ended;
         let total = if used == null { known.used } else { used };
         let answered = match reply { Reply.answered(result) => true, _ => false };
-        let repeat = known.reply == reply && known.used == total && known.measured == (used != null);
+        let repeat = known.reply == replyDigest(reply) && known.used == total && known.measured == (used != null);
         require repeat || known.reply == null else ended;
         require repeat || total >= known.used && at >= state.clock else stale;
         require !answered || used != null else no-cost;
@@ -305,7 +372,7 @@ system Crew {
         emit Ended {key: key, end: end} when !repeat;
         update {
             workers: map(state.workers, |worker| if worker.key == key && !repeat {
-                Worker {key: key, task: worker.task, writes: worker.writes, due: worker.due, used: total, measured: used != null, cause: worker.cause, reply: reply, end: end}
+                Worker {key: key, task: worker.task, writes: worker.writes, due: worker.due, used: total, measured: used != null, cause: worker.cause, reply: replyDigest(reply), end: end}
             } else { worker }),
             clock: if repeat { state.clock } else { at },
         };
@@ -314,7 +381,8 @@ system Crew {
     /// Nobody saw the end. After a stop by the caller the worker is `abandoned` at once.
     operation lost(key: Key) {
         let known = first(filter(state.workers, |worker| worker.key == key));
-        require known != null else unknown-key;
+        require known != null || contains(gone, key) else unknown-key;
+        require known != null else ended;
         require known.end == null else ended;
         let end = if known.cause == Cause.caller { End.abandoned } else { End.unknown };
         emit Ended {key: key, end: end};
@@ -322,6 +390,19 @@ system Crew {
             workers: map(state.workers, |worker| if worker.key == key {
                 Worker {key: key, task: worker.task, writes: worker.writes, due: worker.due, measured: false, used: worker.used, cause: worker.cause, reply: null, end: end}
             } else { worker }),
+        };
+    }
+
+    /// The caller has read the end. A worker whose end nobody saw cannot be released. A second release changes nothing.
+    operation release(key: Key) {
+        let known = first(filter(state.workers, |worker| worker.key == key));
+        require known != null || contains(gone, key) else unknown-key;
+        let ending = if known == null { null } else { endingOf(known.end) };
+        require known == null || ending != null else unfinished;
+        emit Released {key: key} when known != null;
+        update {
+            workers: filter(state.workers, |worker| worker.key != key),
+            past: if known == null { state.past } else { state.past + [Past {key: key, task: taskDigest(known.task), end: ending, used: known.used, measured: known.measured}] },
         };
     }
 
@@ -346,8 +427,8 @@ system Crew {
     }
 
     query result(key: Key) -> Status {
-        let known = first(filter(state.workers, |worker| worker.key == key));
-        require known != null else unknown-key;
-        statusOf(known)
+        let status = lookup(state.workers, state.past, key);
+        require status != null else unknown-key;
+        status
     }
 }

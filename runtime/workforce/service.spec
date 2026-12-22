@@ -30,7 +30,7 @@ struct Closing { key: Key; reply: ReplyForm; used: Cost?; }
 
 /// Both entries read every request, so each can refuse by name what belongs to the other one.
 struct Form {
-    start: Begin?; stop: Named?; running: Nothing?; result: Named?;
+    start: Begin?; stop: Named?; running: Nothing?; result: Named?; release: Named?;
     spent: Spending?; finished: Closing?; lost: Named?; open: Nothing?;
 }
 
@@ -51,7 +51,7 @@ fn formOf(text: String) -> Form? {
 }
 
 fn planned(form: Form) -> List<Bool> {
-    [form.start != null, form.stop != null, form.running != null, form.result != null]
+    [form.start != null, form.stop != null, form.running != null, form.result != null, form.release != null]
 }
 
 fn supervised(form: Form) -> List<Bool> {
@@ -91,12 +91,20 @@ system AnsweringCrew {
     #[override]
     #[on([{system: Service, event: Start, with: {key: event.key, task: event.task, at: event.at}, failure: PlanRefused}])]
     operation start(key: Key, task: Task, at: Tick) {
+        /// More results of the longest line are not proven to fit in the default memory of the host.
+        require held <= 40 else invalid-limit;
         emit Planned {told: Told.done};
     }
 
     #[override]
     #[on([{system: Service, event: Stop, with: {key: event.key}, failure: PlanRefused}])]
     operation stop(key: Key) {
+        emit Planned {told: Told.done};
+    }
+
+    #[override]
+    #[on([{system: Service, event: Release, with: {key: event.key}, failure: PlanRefused}])]
+    operation release(key: Key) {
         emit Planned {told: Told.done};
     }
 
@@ -107,9 +115,9 @@ system AnsweringCrew {
 
     #[on([{system: Service, event: Look, with: {key: event.key}, failure: PlanRefused}])]
     operation look(key: Key) {
-        let known = first(filter(state.workers, |worker| worker.key == key));
-        require known != null else unknown-key;
-        emit Planned {told: Told.status(statusOf(known))};
+        let status = lookup(state.workers, state.past, key);
+        require status != null else unknown-key;
+        emit Planned {told: Told.status(status)};
     }
 
     #[on([{system: Service, event: Listed}])]
@@ -282,10 +290,10 @@ system Service {
     /// The user of the program sets both in the instance. The defaults are those of `Crew`.
     params {
         limits: List<Limit> = [Limit {role: "implementer", ceiling: 1000000, duration: 3600, writes: true}];
-        capacity: Int = 1;
+        capacity: Int = 1; held: Int? = null;
     }
 
-    part crew: AnsweringCrew { limits: params.limits, capacity: params.capacity };
+    part crew: AnsweringCrew { limits: params.limits, capacity: params.capacity, held: params.held };
     part caller: CallerDoor {};
     part supervisor: SupervisorDoor { longest: 262144 };
 
@@ -295,6 +303,7 @@ system Service {
     event Stop { key: Key; }
     event Running {}
     event Look { key: Key; }
+    event Release { key: Key; }
     event Spent { key: Key; used: Cost; at: Tick; }
     event Finished { key: Key; reply: Reply; used: Cost?; at: Tick; }
     event Lost { key: Key; }
@@ -320,6 +329,7 @@ system Service {
         emit Stop {key: form.stop.key} when form.stop != null;
         emit Running {} when form.running != null;
         emit Look {key: form.result.key} when form.result != null;
+        emit Release {key: form.release.key} when form.release != null;
         emit SupervisorOnly {} when given(supervised(form));
     }
 

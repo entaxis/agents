@@ -45,6 +45,13 @@ fn questions() -> List<Question> {
         },
         Question {caller: true, request: "{\"open\":{}}", answer: "{\"refused\":\"supervisor-only\"}"},
         Question {caller: false, request: "{\"open\":{}}", answer: "{\"open\":[]}"},
+        Question {caller: true, request: "{\"release\":{\"key\":\"k1\"}}", answer: "\"done\""},
+        Question {
+            caller: true,
+            request: "{\"result\":{\"key\":\"k1\"}}",
+            answer: "{\"status\":{\"key\":\"k1\",\"used\":300,\"measured\":true,\"stopping\":false,\"end\":{\"released\":\"completed\"}}}",
+        },
+        Question {caller: true, request: starting("k1"), answer: "\"done\""},
     ]
 }
 

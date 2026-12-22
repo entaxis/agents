@@ -68,6 +68,80 @@ extend system Crew {
         expect { len(filter(events, |e| e.event == "Started")) == 1; len(state.workers) == 1; }
     }
 
+    /// The caller has read the end. The content goes, and the key, the cost and the kind of the end stay.
+    scenario releasedAfterReading {
+        step start("k1", job("Fix the retry rule."), 1);
+        step release("k1") refused(unfinished);
+        step finished("k1", Reply.answered(done()), 300, 9);
+        step release("k1") expect { len(state.workers) == 0; len(state.past) == 1; };
+        step release("k1");
+        step result("k1") expect { result == Status {key: "k1", used: 300, measured: true, stopping: false, end: End.released(Ending.completed)}; };
+        step start("k1", job("Fix the retry rule."), 10);
+        step start("k1", job("Fix another rule."), 10) refused(conflict);
+        step stop("k1") refused(ended);
+        step spent("k1", 400, 12) refused(ended);
+        step finished("k1", Reply.answered(done()), 300, 12) refused(ended);
+        step lost("k1") refused(ended);
+        step release("k2") refused(unknown-key);
+        step running() expect { result == []; };
+        step open() expect { result == []; };
+        expect { len(filter(events, |e| e.event == "Started")) == 1; len(filter(events, |e| e.event == "Released")) == 1; state.clock == 9; }
+    }
+
+    /// The kind of the end and an unknown cost stay after the release.
+    scenario releasedWithoutResult {
+        step start("k1", placed("copy-1"), 1);
+        step finished("k1", Reply.failed(harness::Failure.rateLimited), null, 2);
+        step release("k1");
+        step result("k1") expect { result == Status {key: "k1", used: 0, measured: false, stopping: false, end: End.released(Ending.failed(harness::Failure.rateLimited))}; };
+        step start("k2", placed("copy-1"), 3);
+        step stop("k2");
+        step finished("k2", Reply.answered(done()), 10, 4);
+        step release("k2");
+        step result("k2") expect { result.end == End.released(Ending.stopped); };
+    }
+
+    /// Nobody saw the end, so the worker can still write. Its goal and its workspace stay until the end is seen.
+    scenario unknownEndIsKept {
+        step start("k1", placed("copy-1"), 1);
+        step lost("k1");
+        step release("k1") refused(unfinished);
+        step stop("k1");
+        step release("k1") refused(unfinished);
+        step start("k2", placed("copy-1"), 2) refused(occupied);
+        step finished("k1", Reply.exited, 5, 3);
+        step release("k1");
+        step start("k2", placed("copy-1"), 4);
+    }
+
+    /// A caller that forgets to release cannot fill the memory. The known key is still answered.
+    #[cases([{name: "two", params: {held: 2}}])]
+    scenario unreleasedResultsBlockAStart {
+        step start("k1", placed("copy-1"), 1);
+        step finished("k1", Reply.answered(done()), 1, 2);
+        step start("k2", placed("copy-1"), 3);
+        step finished("k2", Reply.answered(done()), 1, 4);
+        step start("k3", placed("copy-1"), 5) refused(unreleased);
+        step start("k2", placed("copy-1"), 5);
+        step result("k3") refused(unknown-key);
+        step release("k1");
+        step start("k3", placed("copy-1"), 6);
+        expect { map(state.workers, |worker| worker.key) == ["k2", "k3"]; }
+    }
+
+    /// With fewer places than workers that may run, the capacity could never be reached.
+    #[cases([{name: "below", params: {capacity: 3, held: 2}}, {name: "none", params: {capacity: 0}}])]
+    scenario wrongLimits {
+        step start("k1", placed("copy-1"), 1) refused(invalid-limit);
+        expect { len(state.workers) == 0; }
+    }
+
+    #[cases([{name: "three", params: {capacity: 3}}])]
+    scenario twiceTheCapacityIsHeld {
+        step start("k1", placed("copy-1"), 1);
+        expect { let.held == 6; }
+    }
+
     scenario stoppedByTheCaller {
         step start("k1", job("Fix the retry rule."), 1);
         step stop("k1");
@@ -115,6 +189,7 @@ extend system Crew {
         step result("k1") expect { result.end == End.failed(harness::Failure.overBudget); result.used == 501; };
     }
 
+    #[cases([{name: "four", params: {held: 4}}])]
     scenario endsWithAnError {
         step start("k1", job("First goal."), 1);
         step finished("k1", Reply.failed(harness::Failure.rateLimited), 100, 2);
@@ -212,7 +287,7 @@ extend system Crew {
     }
 
     /// The change comes back as a patch against a full commit id. A role that only reads returns none.
-    #[cases([{name: "two", params: {limits: [Limit {role: "implementer", ceiling: 500, duration: 99, writes: true}, Limit {role: "reviewer", ceiling: 500, duration: 99, writes: false}]}}])]
+    #[cases([{name: "two", params: {held: 4, limits: [Limit {role: "implementer", ceiling: 500, duration: 99, writes: true}, Limit {role: "reviewer", ceiling: 500, duration: 99, writes: false}]}}])]
     scenario changeOfAWorker {
         step start("k1", job("First goal."), 1);
         step finished("k1", Reply.answered(change(commit(), "+ one line")), 1, 2);

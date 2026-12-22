@@ -54,6 +54,7 @@ connection at a time, and other connections wait.
 | `caller` | `{"stop":{"key":"k1"}}` | `"done"` |
 | `caller` | `{"running":{}}` | `{"running":["k1"]}` |
 | `caller` | `{"result":{"key":"k1"}}` | `{"status":{…}}` |
+| `caller` | `{"release":{"key":"k1"}}` | `"done"` |
 | `supervisor` | `{"spent":{"key":"k1","used":200}}` | `"done"` |
 | `supervisor` | `{"finished":{"key":"k1","reply":{…},"used":300}}` | `"done"` |
 | `supervisor` | `{"lost":{"key":"k1"}}` | `"done"` |
@@ -101,6 +102,29 @@ restart then costs nothing:
 The notes have to outlive the process of the supervisor. `Crew` does not know
 whether a worker was started. When a stop and an answer cross, send what you saw:
 `Crew` decides by the stop, and the answer is no result.
+
+## Release
+
+The program keeps the goal and the result of every worker until the caller
+releases it. Read the result, save it, then send `release`:
+
+```json
+{"status":{"key":"k1","used":300,"measured":true,"stopping":false,"end":{"released":"completed"}}}
+```
+
+This is the answer to `result` after a release. The content cannot be read again.
+A second `release` of the same key answers `"done"`. A worker whose end nobody saw
+answers `unfinished`.
+
+`held` is the most workers whose content is kept, with those that still run. It is
+twice `capacity` if you set none. Below `capacity` or above 40 every `start`
+answers `invalid-limit`. At that number a new `start` answers `unreleased` and
+stores nothing. Release an ended worker, then send the same start again. A
+`start` that repeats a known key is still answered.
+
+50 results of the longest line fit in the default memory of the host, 256 MiB.
+Each one makes every request slower, so release early. After a release the store
+still keeps a short entry for each key, without the goal and the result.
 
 ## Values
 
