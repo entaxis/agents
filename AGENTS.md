@@ -31,6 +31,10 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
 - Write pages, simulations, checks and tools as `.spec`. Do not add Python,
   shell, JavaScript or TypeScript files, or script bodies in the Taskfile.
   Report a missing capability to the owning project instead of scripting it.
+- Write programs as `.spec`, and as Rust where a binding needs it. This covers
+  engines, launchers, supervisors and test helpers. No JavaScript programs,
+  `.mjs` included. JSX components of a user interface, as in
+  `tui/screen/components`, are fine (the owner, 2026-12-22).
 - Keep proposed contracts and simulated inputs in `design/preview/`.
   The project checks them. The SDK and demo exclude them. Never bypass a
   refusal to compile `confine` or present simulation as host enforcement.
