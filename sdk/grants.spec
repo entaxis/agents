@@ -7,6 +7,20 @@ use agents;
 enum Read { issue(agents::IssueNumber), order(agents::OrderNumber) }
 enum Destination { issues, orders }
 enum Result { issue(agents::IssueStatus), order(agents::OrderStatus) }
+enum WorkspaceAccess { disabled, read, write }
+
+/// One workspace chosen by the trusted caller for the lifetime of a run.
+/// The model sees only the allowed tool names and paths inside that root.
+fn workspaceTools(access: WorkspaceAccess, role: Role) -> agents::ToolGrants {
+    let reads = [agents::Tool.list_files, agents::Tool.read_file, agents::Tool.search];
+    if access == WorkspaceAccess.write && role == Role.coder {
+        reads + [agents::Tool.edit_file, agents::Tool.write_file, agents::Tool.run_check]
+    } else if access == WorkspaceAccess.read && contains([Role.coder, Role.reviewer], role) {
+        reads
+    } else {
+        []
+    }
+}
 
 struct Grant {
     actor: Actor;
@@ -27,6 +41,19 @@ struct Completion {
     projection: Projection;
     calls: List<FunctionCall>;
     answer: agents::Answer?;
+}
+
+struct WorkspaceCompletion {
+    id: AttemptId;
+    complete: Bool;
+    projection: Projection;
+    calls: List<agents::WorkspaceCall>;
+}
+
+struct WorkspaceIntent {
+    id: AttemptId;
+    call: agents::WorkspaceCall;
+    stage: ToolStage;
 }
 
 struct ToolIntent {
@@ -72,10 +99,11 @@ fn authorized(grants: List<Grant>, needs: Requirements, read: Read, now: Instant
 
 /// The last turn still sends prior tool results even when it offers no more tools.
 /// Revalidate the exact historical resources before sending or releasing a reply.
-fn reusable(history: List<agents::Exchange>, grants: List<Grant>, needs: Requirements, at: Instant) -> Bool {
+fn reusable(history: List<agents::Exchange>, grants: List<Grant>, needs: Requirements, workspace: WorkspaceAccess, at: Instant) -> Bool {
     all(history, |e| match e.call {
         agents::Call.issueStatus(issue) => authorized(grants, needs, Read.issue(issue), at) != null,
         agents::Call.lookup(order) => authorized(grants, needs, Read.order(order), at) != null,
+        agents::Call.workspace(call) => at < needs.expires && contains(workspaceTools(workspace, needs.actor.role), agents::workspaceTool(call.action)),
         _ => false,
     })
 }

@@ -16,12 +16,13 @@ system NativeSession {
         instructions: agents::Instructions = "";
         maxTurns: agents::Turn = 1;
         grants: List<Grant> = [];
+        workspace: WorkspaceAccess = WorkspaceAccess.disabled;
     }
 
     part agent: agents::AgentSession {
         model: params.needs.alias,
         instructions: params.instructions,
-        tools: offered(params.grants),
+        tools: offered(params.grants) + workspaceTools(params.workspace, params.needs.actor.role),
         maxTurns: params.maxTurns,
     };
 
@@ -39,12 +40,19 @@ system NativeSession {
         pending: ToolIntent? = null;
         messages: List<ToolMessage> = [];
         stoppedRead: ToolIntent? = null;
+        workspacePending: WorkspaceIntent? = null;
+        stoppedWorkspace: WorkspaceIntent? = null;
     }
 
     let phase: agents::Phase = parts.agent.phase;
     let active: Bool = phase == agents::Phase.waitingModel || phase == agents::Phase.waitingTool;
     let turn: agents::Turn = len(parts.agent.history) + 1;
-    let offering: Bool = turn < params.maxTurns && len(params.grants) > 0;
+    let workspaceEnabled: Bool = params.workspace != WorkspaceAccess.disabled;
+    let offering: Bool = turn < params.maxTurns && (len(params.grants) > 0 || workspaceEnabled);
+    let modelRequest: agents::ModelRequest? = if state.stage == ModelStage.sent {
+        match parts.agent.let.nextRequest { agents::Dispatch.model(input) => input, _ => null }
+    } else { null };
+    let answer: agents::Answer? = parts.agent.answer;
     let reserved: Units = if state.reservation != null && state.stage != ModelStage.settled {
         state.reservation.ceiling
     } else { 0 };
@@ -70,10 +78,18 @@ system NativeSession {
     invariant len(set(state.tried)) == len(state.tried);
     invariant len(set(map(state.charges, |c| c.id))) == len(state.charges);
     invariant len(set(map(state.messages, |m| m.id))) == len(state.messages);
-    invariant len(state.messages) == len(parts.agent.history);
-    invariant phase != agents::Phase.waitingTool || state.pending != null;
+    invariant len(state.messages) == if workspaceEnabled { 0 } else { len(parts.agent.history) };
+    invariant len(agents::workspaceIds(parts.agent.history)) == if workspaceEnabled { len(parts.agent.history) } else { 0 };
+    invariant !workspaceEnabled || state.pending == null;
+    invariant phase != agents::Phase.waitingTool || state.pending != null || state.workspacePending != null;
     invariant state.pending == null || phase == agents::Phase.waitingTool && state.reservation == null;
     invariant state.stoppedRead == null || phase == agents::Phase.cancelled;
+    invariant state.workspacePending == null || workspaceEnabled && phase == agents::Phase.waitingTool && state.reservation == null
+        && state.workspacePending.id.run == state.run && state.workspacePending.id.turn == turn
+        && parts.agent.pending == agents::Call.workspace(state.workspacePending.call)
+        && !contains(agents::workspaceIds(parts.agent.history), state.workspacePending.call.id)
+        && contains(map(state.charges, |c| c.id), state.workspacePending.id);
+    invariant state.stoppedWorkspace == null || phase == agents::Phase.cancelled && state.stoppedWorkspace.stage != ToolStage.prepared;
     invariant state.reservation == null || state.reservation.id.run == parts.agent.run && state.reservation.id.turn == turn;
     invariant active || state.stage == ModelStage.idle || state.stage == ModelStage.uncertain;
 
@@ -82,6 +98,13 @@ system NativeSession {
     event OrderRequested { run: agents::RunId; turn: agents::Turn; order: agents::OrderNumber; }
     event IssueReported { run: agents::RunId; turn: agents::Turn; status: agents::IssueStatus; }
     event OrderReported { run: agents::RunId; turn: agents::Turn; status: agents::OrderStatus; }
+    event ListFilesRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::ListFiles; }
+    event ReadFileRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::ReadFile; }
+    event SearchRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::Search; }
+    event EditFileRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::EditFile; }
+    event WriteFileRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::WriteFile; }
+    event RunCheckRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::RunCheck; }
+    event WorkspaceReported { run: agents::RunId; turn: agents::Turn; id: FunctionId; report: agents::WorkspaceReport; }
     event Completed { run: agents::RunId; turn: agents::Turn; text: agents::Answer; }
     event Stopped { run: agents::RunId; }
 
@@ -91,6 +114,13 @@ system NativeSession {
         OrderRequested: [agent.requestLookup];
         IssueReported: [agent.reportIssue];
         OrderReported: [agent.reportLookup];
+        ListFilesRequested: [agent.requestListFiles];
+        ReadFileRequested: [agent.requestReadFile];
+        SearchRequested: [agent.requestSearch];
+        EditFileRequested: [agent.requestEditFile];
+        WriteFileRequested: [agent.requestWriteFile];
+        RunCheckRequested: [agent.requestRunCheck];
+        WorkspaceReported: [agent.reportWorkspace];
         Completed: [agent.finish];
         Stopped: [agent.cancel];
     }
@@ -110,7 +140,8 @@ system NativeSession {
     operation start(run: agents::RunId, prompt: agents::Prompt, at: Instant) {
         require phase == agents::Phase.idle else already-started;
         require type_problems(params.needs, Requirements) == [], configured(params.needs, at) else no-policy;
-        require params.maxTurns > 0, len(params.grants) == 0 || params.maxTurns > 1 else invalid-limit;
+        require params.maxTurns > 0, len(params.grants) == 0 && !workspaceEnabled || params.maxTurns > 1 else invalid-limit;
+        require !workspaceEnabled || len(params.grants) == 0 && len(workspaceTools(params.workspace, params.needs.actor.role)) > 0 else invalid-grant;
         require all(params.grants, |g| validGrant(g, params.needs, at)) else invalid-grant;
         require len(set(map(params.grants, |g| g.resource))) == len(params.grants) else duplicate-grant;
         require matches_regex(run, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"), trim(prompt) != "" else invalid-start;
@@ -124,7 +155,7 @@ system NativeSession {
         require state.stage == ModelStage.idle else outstanding;
         require at >= state.clock, at < params.needs.expires else expired;
         require !offering || all(params.grants, |g| validGrant(g, params.needs, at)) else expired;
-        require reusable(parts.agent.history, params.grants, params.needs, at) else expired;
+        require reusable(parts.agent.history, params.grants, params.needs, params.workspace, at) else expired;
         require len(set(map(offers, |o| o.route))) == len(offers) else conflicting-offer;
         let choice = selectRoute(params.needs, offers, state.tried, offering, params.needs.budget - state.spent, at);
         require choice != null else no-route;
@@ -149,7 +180,7 @@ system NativeSession {
         require revision == params.needs.revision else revoked;
         require at >= state.clock, at < state.reservation.expires, at < params.needs.expires else expired;
         require !offering || all(params.grants, |g| validGrant(g, params.needs, at)) else expired;
-        require reusable(parts.agent.history, params.grants, params.needs, at) else expired;
+        require reusable(parts.agent.history, params.grants, params.needs, params.workspace, at) else expired;
         let request = match parts.agent.let.nextRequest { agents::Dispatch.model(input) => input, _ => null };
         require request != null else not-waiting;
         emit ModelSent {needs: params.needs, at: at, reservation: state.reservation, request: request, messages: state.messages};
@@ -179,7 +210,7 @@ system NativeSession {
         require state.reservation.id == reply.id else wrong-attempt;
         require revision == params.needs.revision else revoked;
         require at >= state.clock, at < params.needs.expires else expired;
-        require at < state.reservation.expires, reusable(parts.agent.history, params.grants, params.needs, at) else expired;
+        require at < state.reservation.expires, reusable(parts.agent.history, params.grants, params.needs, params.workspace, at) else expired;
         require reply.projection == Projection.accepted else unsafe-reply;
         require reply.complete else partial;
         require len(reply.calls) <= 1 else multiple-calls;
@@ -202,6 +233,67 @@ system NativeSession {
                 ToolIntent {id: reply.id, call: call, grant: grant, stage: ToolStage.prepared}
             } else { null },
         };
+    }
+
+    /// Only a complete and billed answer can request an effect. The provider
+    /// has no operation to dispatch it or assert that it succeeded.
+    operation receiveWorkspace(reply: WorkspaceCompletion, revision: Revision, at: Instant) {
+        require phase == agents::Phase.waitingModel, state.stage == ModelStage.settled else not-settled;
+        require state.reservation.id == reply.id else wrong-attempt;
+        require revision == params.needs.revision else revoked;
+        require at >= state.clock, at < state.reservation.expires, at < params.needs.expires else expired;
+        require reusable(parts.agent.history, params.grants, params.needs, params.workspace, at) else expired;
+        require reply.projection == Projection.accepted else unsafe-reply;
+        require reply.complete else partial;
+        require len(reply.calls) == 1 else invalid-count;
+        let call = reply.calls[0];
+        require agents::validWorkspaceCall(call) else invalid-call;
+        require offering, contains(workspaceTools(params.workspace, params.needs.actor.role), agents::workspaceTool(call.action)) else tool-denied;
+        require !contains(agents::workspaceIds(parts.agent.history), call.id) else reused-id;
+        let list_files = match call.action { agents::WorkspaceAction.list_files(details) => details, _ => null };
+        let read_file = match call.action { agents::WorkspaceAction.read_file(details) => details, _ => null };
+        let search = match call.action { agents::WorkspaceAction.search(details) => details, _ => null };
+        let edit_file = match call.action { agents::WorkspaceAction.edit_file(details) => details, _ => null };
+        let write_file = match call.action { agents::WorkspaceAction.write_file(details) => details, _ => null };
+        let run_check = match call.action { agents::WorkspaceAction.run_check(details) => details, _ => null };
+        emit ListFilesRequested {run: reply.id.run, turn: turn, id: call.id, details: list_files} when list_files != null;
+        emit ReadFileRequested {run: reply.id.run, turn: turn, id: call.id, details: read_file} when read_file != null;
+        emit SearchRequested {run: reply.id.run, turn: turn, id: call.id, details: search} when search != null;
+        emit EditFileRequested {run: reply.id.run, turn: turn, id: call.id, details: edit_file} when edit_file != null;
+        emit WriteFileRequested {run: reply.id.run, turn: turn, id: call.id, details: write_file} when write_file != null;
+        emit RunCheckRequested {run: reply.id.run, turn: turn, id: call.id, details: run_check} when run_check != null;
+        update {
+            stage: ModelStage.idle, reservation: null, clock: at,
+            workspacePending: WorkspaceIntent {id: reply.id, call: call, stage: ToolStage.prepared},
+        };
+    }
+
+    operation sendWorkspace(id: AttemptId, call: FunctionId, revision: Revision, at: Instant) {
+        require state.workspacePending != null, state.workspacePending.stage == ToolStage.prepared else not-prepared;
+        require state.workspacePending.id == id, state.workspacePending.call.id == call else wrong-call;
+        require revision == params.needs.revision else revoked;
+        require at >= state.clock, at < params.needs.expires else expired;
+        update {
+            workspacePending: WorkspaceIntent {id: id, call: state.workspacePending.call, stage: ToolStage.sent},
+            clock: at,
+        };
+    }
+
+    operation missingWorkspace(id: AttemptId, call: FunctionId) {
+        require state.workspacePending != null, state.workspacePending.stage == ToolStage.sent else not-sent;
+        require state.workspacePending.id == id, state.workspacePending.call.id == call else wrong-call;
+        update { workspacePending: WorkspaceIntent {id: id, call: state.workspacePending.call, stage: ToolStage.uncertain} };
+    }
+
+    operation observeWorkspace(id: AttemptId, call: FunctionId, tool: agents::Tool, result: agents::WorkspaceResult, revision: Revision, at: Instant) {
+        require state.workspacePending != null, state.workspacePending.stage != ToolStage.prepared else not-sent;
+        require state.workspacePending.id == id, state.workspacePending.call.id == call else wrong-call;
+        require revision == params.needs.revision else revoked;
+        require at >= state.clock, at < params.needs.expires else expired;
+        require tool == agents::workspaceTool(state.workspacePending.call.action) else wrong-tool;
+        require type_problems(result, agents::WorkspaceResult) == [] else invalid-reply;
+        emit WorkspaceReported {run: id.run, turn: turn, id: call, report: agents::WorkspaceReport {tool: tool, result: result}};
+        update { workspacePending: null, tried: [], clock: at };
     }
 
     operation sendRead(id: AttemptId, call: FunctionId, current: Grant, at: Instant) {
@@ -246,7 +338,8 @@ system NativeSession {
             cancelled: true, reservation: if sent { state.reservation } else { null },
             stage: if sent { ModelStage.uncertain } else { ModelStage.idle },
             stoppedRead: if state.pending != null && state.pending.stage != ToolStage.prepared { state.pending } else { null },
-            pending: null,
+            stoppedWorkspace: if state.workspacePending != null && state.workspacePending.stage != ToolStage.prepared { state.workspacePending } else { null },
+            pending: null, workspacePending: null,
         };
     }
 
