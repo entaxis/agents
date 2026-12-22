@@ -54,7 +54,7 @@ system CrewSearch {
     let settled: Bool = gone != null || one != null && one.reply != null;
     let completed: Bool = if gone != null { gone.end == Ending.completed } else { one != null && match one.end { End.completed(entries) => true, _ => false } };
     let stopping: Bool = running && one.cause == Cause.caller;
-    let listed: List<Open> = openOf(parts.crew.workers);
+    let listed: List<Open> = openOf(parts.crew.workers, [], []);
 
     operation start(key: Key, second: Bool, at: Tick) {
         emit Asked {key: key, task: small(second), at: at};

@@ -20,18 +20,19 @@ use harness;
 struct AnswerForm { text: String?; number: Int?; flag: Bool?; texts: List<String>?; }
 struct EntryForm { name: FieldName; value: AnswerForm; }
 struct ResultForm { fields: List<EntryForm>; change: Change?; }
-struct ReplyForm { answered: ResultForm?; failed: harness::Failure?; exited: Bool?; }
+struct ReplyForm { answered: ResultForm?; failed: harness::Failure?; exited: Bool?; limited: Bound?; }
 
 struct Begin { key: Key; task: Task; }
 struct Named { key: Key; }
 struct Nothing {}
 struct Spending { key: Key; used: Cost; }
+struct Confining { key: Key; confinement: Confinement; }
 struct Closing { key: Key; reply: ReplyForm; used: Cost?; }
 
 /// Both entries read every request, so each can refuse by name what belongs to the other one.
 struct Form {
     start: Begin?; stop: Named?; running: Nothing?; result: Named?; release: Named?;
-    spent: Spending?; finished: Closing?; lost: Named?; open: Nothing?;
+    confined: Confining?; spent: Spending?; finished: Closing?; lost: Named?; open: Nothing?;
 }
 
 enum Told { done, refused(String), running(List<Key>), status(Status), open(List<Open>) }
@@ -55,7 +56,7 @@ fn planned(form: Form) -> List<Bool> {
 }
 
 fn supervised(form: Form) -> List<Bool> {
-    [form.spent != null, form.finished != null, form.lost != null, form.open != null]
+    [form.confined != null, form.spent != null, form.finished != null, form.lost != null, form.open != null]
 }
 
 fn answerOf(form: AnswerForm) -> Answer? {
@@ -67,8 +68,9 @@ fn answerOf(form: AnswerForm) -> Answer? {
 }
 
 fn replyOf(form: ReplyForm) -> Reply? {
-    if !given([form.answered != null, form.failed != null, form.exited != null]) { null }
+    if !given([form.answered != null, form.failed != null, form.exited != null, form.limited != null]) { null }
     else if form.failed != null { Reply.failed(form.failed) }
+    else if form.limited != null { Reply.limited(form.limited) }
     else if form.exited != null { if form.exited { Reply.exited } else { null } }
     else if any(form.answered.fields, |entry| answerOf(entry.value) == null) { null }
     else {
@@ -122,7 +124,13 @@ system AnsweringCrew {
 
     #[on([{system: Service, event: Listed}])]
     operation unfinished() {
-        emit Supervised {told: Told.open(openOf(state.workers))};
+        emit Supervised {told: Told.open(openOf(state.workers, if supervised { params.hazards } else { [] }, if supervised { params.bounds } else { [] }))};
+    }
+
+    #[override]
+    #[on([{system: Service, event: Confined, with: {key: event.key, confinement: event.confinement}, failure: ReportRefused}])]
+    operation confined(key: Key, confinement: Confinement) {
+        emit Supervised {told: Told.done};
     }
 
     #[override]
@@ -291,9 +299,12 @@ system Service {
     params {
         limits: List<Limit> = [Limit {role: "implementer", ceiling: 1000000, duration: 3600, writes: true}];
         capacity: Int = 1; held: Int? = null;
+        mode: harness::Mode = harness::Mode.recorded;
+        hazards: List<Hazard> = [];
+        bounds: List<Bound> = [];
     }
 
-    part crew: AnsweringCrew { limits: params.limits, capacity: params.capacity, held: params.held };
+    part crew: AnsweringCrew { limits: params.limits, capacity: params.capacity, held: params.held, mode: params.mode, hazards: params.hazards, bounds: params.bounds };
     part caller: CallerDoor {};
     part supervisor: SupervisorDoor { longest: 262144 };
 
@@ -304,6 +315,7 @@ system Service {
     event Running {}
     event Look { key: Key; }
     event Release { key: Key; }
+    event Confined { key: Key; confinement: Confinement; }
     event Spent { key: Key; used: Cost; at: Tick; }
     event Finished { key: Key; reply: Reply; used: Cost?; at: Tick; }
     event Lost { key: Key; }
@@ -345,6 +357,7 @@ system Service {
         require given(flatten([planned(form), supervised(form)]));
         let reply = if form.finished == null { null } else { replyOf(form.finished.reply) };
         require form.finished == null || reply != null;
+        emit Confined {key: form.confined.key, confinement: form.confined.confinement} when form.confined != null;
         emit Spent {key: form.spent.key, used: form.spent.used, at: second} when form.spent != null;
         emit Finished {key: form.finished.key, reply: reply, used: form.finished.used, at: second} when form.finished != null;
         emit Lost {key: form.lost.key} when form.lost != null;

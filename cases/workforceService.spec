@@ -17,13 +17,17 @@ fn begin(key: String, workspace: String) -> String {
 
 fn listed(stop: Cause?) -> String {
     line(to_json_nulls(Told.open([Open {
-        key: "k1", writes: true, due: 99, used: 0, stop: stop, lost: false,
+        key: "k1", writes: true, due: 99, used: 0, stop: stop, lost: false, hazards: [], bounds: [], confined: false,
         task: Task {role: "implementer", goal: "Fix the retry rule.", workspace: "copy-1", fields: [Field {name: "summary", kind: FieldType.text, required: true}], ceiling: 500, duration: 99},
     }])))
 }
 
 fn answered(value: String) -> String {
     line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"answered\":{\"fields\":[{\"name\":\"summary\",\"value\":" + value + "}],\"change\":null}},\"used\":300}}")
+}
+
+fn reported(stops: String, sets: String) -> String {
+    line("{\"confined\":{\"key\":\"k1\",\"confinement\":{\"stops\":[" + stops + "],\"sets\":[" + sets + "]}}}")
 }
 
 /// The same line with a goal of 20000 characters.
@@ -68,6 +72,25 @@ extend system Service {
         step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(300, true, End.released(Ending.completed)); };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); len(parts.crew.workers) == 0; };
+    }
+
+    /// The supervisor names the sandbox before it starts the worker. The caller reads which limit ended the worker.
+    #[cases([{name: "supervised", params: {mode: harness::Mode.supervised, hazards: ["write-outside-root"], bounds: ["memory"]}}])]
+    scenario sandboxOfAWorker {
+        step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
+        step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
+        step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step supervisor.receive(data: answered("{\"text\":\"Two files changed.\"}"), closed: false, failure: "") expect { parts.supervisor.output == line("{\"refused\":\"unconfined\"}"); };
+        step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
+        step supervisor.receive(data: reported("", "\"memory\""), closed: false, failure: "") expect { parts.supervisor.output == line("{\"refused\":\"open-hazard\"}"); };
+        step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
+        step supervisor.receive(data: reported("\"write-outside-root\"", "\"memory\""), closed: false, failure: "") expect { parts.supervisor.output == line("\"done\""); };
+        step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
+        step supervisor.receive(data: line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"limited\":\"memory\"},\"used\":300}}"), closed: false, failure: "") expect { parts.supervisor.output == line("\"done\""); };
+        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(300, true, End.limited("memory")); };
     }
 
     /// The supervisor reads what to start and what to stop from its own entry. The caller has no use for the list.
@@ -215,6 +238,7 @@ system ForeignRequests {
         {name: "spent", params: {text: "{\"spent\":{\"key\":\"k1\",\"used\":1}}"}},
         {name: "finished", params: {text: "{\"finished\":{\"key\":\"k1\",\"reply\":{\"exited\":true},\"used\":1}}"}},
         {name: "lost", params: {text: "{\"lost\":{\"key\":\"k1\"}}"}},
+        {name: "confined", params: {text: "{\"confined\":{\"key\":\"k1\",\"confinement\":{\"stops\":[],\"sets\":[]}}}"}},
         {name: "open", params: {text: "{\"open\":{}}"}},
     ])]
     scenario supervisorOnly {

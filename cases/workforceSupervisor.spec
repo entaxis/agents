@@ -86,7 +86,7 @@ system Shift {
 
     deliver { Asked: [crew.start]; Stopped: [crew.stop]; Passed: [crew.tick]; Shown: [supervisor.compare]; }
 
-    let open: List<Open> = openOf(parts.crew.workers);
+    let open: List<Open> = openOf(parts.crew.workers, [], []);
     let keys: List<Key> = map(let.open, |one| one.key);
 
     operation start(key: Key, at: Tick) {
@@ -148,7 +148,7 @@ system Shift {
 
     /// The supervisor learns the task from the list alone, starts it once and reports the answer.
     scenario startsFromTheList {
-        step start(key: "k1", at: 0) expect { let.open == [Open {key: "k1", task: small(false), writes: true, due: 2, used: 0, stop: null, lost: false}]; };
+        step start(key: "k1", at: 0) expect { let.open == [Open {key: "k1", task: small(false), writes: true, due: 2, used: 0, stop: null, lost: false, hazards: [], bounds: [], confined: false}]; };
         step look(key: "k1", at: 0);
         step supervisor.launch() expect { parts.supervisor.processes == ["k1"]; };
         step look(key: "k1", at: 0) expect { parts.supervisor.launches == ["k1"]; parts.supervisor.planned == []; };
@@ -160,7 +160,7 @@ system Shift {
         step start(key: "k1", at: 0);
         step look(key: "k1", at: 0);
         step supervisor.launch();
-        step stop(key: "k1") expect { let.open == [Open {key: "k1", task: small(false), writes: true, due: 2, used: 0, stop: Cause.caller, lost: false}]; };
+        step stop(key: "k1") expect { let.open == [Open {key: "k1", task: small(false), writes: true, due: 2, used: 0, stop: Cause.caller, lost: false, hazards: [], bounds: [], confined: false}]; };
         step look(key: "k1", at: 1) expect { parts.supervisor.processes == []; let.open == []; };
         expect { parts.crew.workers[0].end == End.stopped; }
     }

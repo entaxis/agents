@@ -3,8 +3,9 @@
 [`Service`](workforce/service.spec) serves the contracts `Workforce` and
 `Supervision` of the [bounded workers](../sdk/peers.md#bounded-workers) as a
 program of its own. It keeps the records of `Crew` in a store, so its state
-outlives the process. It takes the mode `recorded` only and starts no worker
-process. The supervisor reports what happened to a worker.
+outlives the process. It starts no worker process. The supervisor reports what
+happened to a worker. The default mode is `recorded`. See
+[supervised workers](#supervised-workers) for the other one.
 
 ```sh
 spec build --profile workforce --entry service --target Cir/WasiWasm32
@@ -55,6 +56,7 @@ connection at a time, and other connections wait.
 | `caller` | `{"running":{}}` | `{"running":["k1"]}` |
 | `caller` | `{"result":{"key":"k1"}}` | `{"status":{…}}` |
 | `caller` | `{"release":{"key":"k1"}}` | `"done"` |
+| `supervisor` | `{"confined":{"key":"k1","confinement":{…}}}` | `"done"` |
 | `supervisor` | `{"spent":{"key":"k1","used":200}}` | `"done"` |
 | `supervisor` | `{"finished":{"key":"k1","reply":{…},"used":300}}` | `"done"` |
 | `supervisor` | `{"lost":{"key":"k1"}}` | `"done"` |
@@ -81,7 +83,7 @@ The program sends no notice to the supervisor. The supervisor asks with `open`.
 with `finished`.
 
 ```json
-{"open":[{"key":"k1","task":{…},"writes":true,"due":1797960000,"used":200,"stop":null,"lost":false}]}
+{"open":[{"key":"k1","task":{…},"writes":true,"due":1797960000,"used":200,"stop":null,"lost":false,"hazards":[],"bounds":[],"confined":false}]}
 ```
 
 - `task` is the whole task as it was started.
@@ -89,6 +91,9 @@ with `finished`.
 - `stop` is `null`, or why the worker has to stop: `caller`, `deadline` or `ceiling`.
 - `lost` is true after the supervisor reported `lost`. The worker can still write,
   so it stays in the list until `finished`.
+- `hazards` and `bounds` are what its sandbox has to stop and to set. `confined` is
+  true after the supervisor has reported such a sandbox. In the mode `recorded`
+  the two lists are empty and `confined` is false.
 
 A supervisor compares the list with its own processes. A lost message or its own
 restart then costs nothing:
@@ -102,6 +107,50 @@ restart then costs nothing:
 The notes have to outlive the process of the supervisor. `Crew` does not know
 whether a worker was started. When a stop and an answer cross, send what you saw:
 `Crew` decides by the stop, and the answer is no result.
+
+## Supervised workers
+
+In the mode `supervised` each worker runs in a sandbox that the supervisor
+starts. The user of the program names what this sandbox has to do, in the words
+of the sandbox:
+
+```
+instance service {
+    system: Service;
+    params: {
+        mode: supervised, hazards: ["write-outside-root", "resource-exhaustion"],
+        bounds: ["memory", "cpu-time", "processes", "running-time"],
+    };
+}
+```
+
+- `hazards` are what the sandbox has to stop, `bounds` the limits it has to set.
+  With one of the two empty, every `start` answers `unavailable`.
+- A worker that needs a model cannot name `network-escape` as stopped.
+
+Before the supervisor starts a worker, it reports the sandbox:
+
+```json
+{"confined":{"key":"k1","confinement":{"stops":["write-outside-root","resource-exhaustion"],"sets":["memory","cpu-time","processes","running-time"]}}}
+```
+
+- `"done"`: start the worker.
+- `open-hazard` or `unset-limit`: the sandbox does not do all that `open` asks for.
+  Do not start the worker. Send `finished` with `{"exited":true}`.
+- `stopping`: the worker was told to stop in between. Do not start it.
+
+The program takes no answer from a worker without this report and refuses it as
+`unconfined`. When a limit ended the worker, send `finished` with
+`{"limited":"memory"}`. The caller then reads `{"limited":"memory"}` as the end. A
+limit that the report did not name is refused as `unset-limit`. When the deadline
+was already recorded and `open` shows it as `stop`, the caller reads
+`{"failed":"timeout"}` instead, whatever limit ended the worker.
+
+A changed `hazards` or `bounds` needs a new store.
+
+The report is the word of the supervisor. The program sees no process and cannot
+check it. It enforces no confinement itself. Give a worker no secret in its
+environment.
 
 ## Release
 

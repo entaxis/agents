@@ -39,6 +39,10 @@ fn change(base: Commit, patch: PatchText) -> Result {
     Result {fields: answer(), change: Change {base: base, patch: patch}}
 }
 
+fn sandbox(stops: List<Hazard>, sets: List<Bound>) -> Confinement {
+    Confinement {stops: stops, sets: sets}
+}
+
 /// Recorded ends of a bounded worker. No program starts here.
 extend system Crew {
     scenario resultComesBack {
@@ -354,10 +358,71 @@ extend system Crew {
         step start("k1", asked("reviewer", 499, 98), 1);
     }
 
-    /// A supervised start waits for enforced confinement. It is refused here.
-    #[cases([{name: "supervised", params: {mode: harness::Mode.supervised}}])]
-    scenario noProgramStarts {
+    /// A user who does not say what the sandbox has to stop and to limit gets no supervised worker.
+    #[cases([{name: "nothing", params: {mode: harness::Mode.supervised}}, {name: "no-limit", params: {mode: harness::Mode.supervised, hazards: ["write-outside-root"]}},
+        {name: "no-hazard", params: {mode: harness::Mode.supervised, bounds: ["memory"]}}])]
+    scenario nothingRequired {
         step start("k1", job("Fix the retry rule."), 1) refused(unavailable);
         expect { events == []; }
+    }
+
+    /// No answer counts before the sandbox is reported, and the report has to cover what the user requires.
+    #[cases([{name: "supervised", params: {mode: harness::Mode.supervised, hazards: ["write-outside-root", "read-hidden"], bounds: ["memory", "running-time"]}}])]
+    scenario sandboxBeforeTheAnswer {
+        step confined("k1", sandbox(["write-outside-root", "read-hidden"], ["memory", "running-time"])) refused(unknown-key);
+        step start("k1", job("Fix the retry rule."), 1);
+        step open() expect { result[0].hazards == ["write-outside-root", "read-hidden"]; result[0].bounds == ["memory", "running-time"]; !result[0].confined; };
+        step finished("k1", Reply.answered(done()), 300, 2) refused(unconfined);
+        step confined("k1", sandbox(["write-outside-root"], ["memory", "running-time"])) refused(open-hazard);
+        step confined("k1", sandbox(["write-outside-root", "read-hidden"], ["memory"])) refused(unset-limit);
+        step confined("k1", sandbox(["environment-leak", "read-hidden", "write-outside-root"], ["running-time", "memory"]));
+        step confined("k1", sandbox(["environment-leak", "read-hidden", "write-outside-root"], ["running-time", "memory"]));
+        step confined("k1", sandbox(["read-hidden", "write-outside-root"], ["running-time", "memory"])) refused(conflict);
+        step open() expect { result[0].confined; };
+        step finished("k1", Reply.answered(done()), 300, 9);
+        step result("k1") expect { result.end == End.completed(done()); };
+        step confined("k1", sandbox(["write-outside-root", "read-hidden"], ["memory", "running-time"])) refused(ended);
+    }
+
+    /// The caller reads which limit ended the worker, also after the deadline and after the release.
+    #[cases([{name: "memory", params: {mode: harness::Mode.supervised, hazards: ["write-outside-root"], bounds: ["memory"]}}])]
+    scenario endedByALimit {
+        step start("k1", job("Fix the retry rule."), 1);
+        step finished("k1", Reply.limited("memory"), null, 2) refused(unset-limit);
+        step confined("k1", sandbox(["write-outside-root"], ["memory"]));
+        step finished("k1", Reply.limited("processes"), null, 2) refused(unset-limit);
+        step finished("k1", Reply.limited("memory"), null, 100);
+        step result("k1") expect { result == Status {key: "k1", used: 0, measured: false, stopping: false, end: End.limited("memory")}; };
+        step release("k1");
+        step result("k1") expect { result.end == End.released(Ending.limited("memory")); };
+    }
+
+    /// A tick recorded the deadline and the worker was told to stop. That cause stays, whatever limit ends the worker later.
+    #[cases([{name: "memory", params: {mode: harness::Mode.supervised, hazards: ["write-outside-root"], bounds: ["memory"]}}])]
+    scenario limitAfterTheRecordedDeadline {
+        step start("k1", job("Fix the retry rule."), 1);
+        step confined("k1", sandbox(["write-outside-root"], ["memory"]));
+        step tick(100);
+        step open() expect { result[0].stop == Cause.deadline; };
+        step finished("k1", Reply.limited("memory"), null, 101);
+        step result("k1") expect { result.end == End.failed(harness::Failure.timeout); };
+    }
+
+    /// A worker that was told to stop before its sandbox was reported never starts.
+    #[cases([{name: "supervised", params: {mode: harness::Mode.supervised, hazards: ["write-outside-root"], bounds: ["memory"]}}])]
+    scenario stoppedBeforeTheSandbox {
+        step start("k1", job("Fix the retry rule."), 1);
+        step stop("k1");
+        step confined("k1", sandbox(["write-outside-root"], ["memory"])) refused(stopping);
+        step finished("k1", Reply.exited, null, 3);
+        step result("k1") expect { result.end == End.stopped; };
+    }
+
+    /// A recorded reply has no process, so there is no sandbox to report.
+    scenario recordedHasNoSandbox {
+        step start("k1", job("Fix the retry rule."), 1);
+        step confined("k1", sandbox(["write-outside-root"], ["memory"])) refused(unavailable);
+        step finished("k1", Reply.limited("memory"), null, 2) refused(unset-limit);
+        step open() expect { result[0].hazards == [] && result[0].bounds == [] && !result[0].confined; };
     }
 }

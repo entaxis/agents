@@ -222,11 +222,16 @@ An implementation must keep every key, end and running worker across a
 restart. `task crew` saves and restores the state after each step.
 The [served program](../runtime/workforce.md) keeps the state in a store.
 
-Only recorded replies are admitted. A supervised start is refused until a
-provider enforces confinement. In `recorded` mode a binding must not hand in a
-result that no recorded reply gave. `Crew` cannot see where a result comes
-from, so the binding has this duty. See the [scenarios](../cases/workforce.spec)
-and the [search](../cases/crewSearch.spec) over every order of two keys.
+In `recorded` mode a binding must not hand in a result that no recorded reply
+gave. `Crew` cannot see where a result comes from, so the binding has this duty.
+In `supervised` mode the supervisor runs each worker in a sandbox of its own.
+`hazards` and `bounds` name what the sandbox has to stop and which limits it has
+to set. With one of them empty every start is refused as `unavailable`. The
+supervisor reports the sandbox with `confined` before it starts the worker, and
+an answer without that report is refused as `unconfined`. The report is the word
+of the supervisor. `Crew` enforces nothing. See the [scenarios](../cases/workforce.spec)
+and the [search](../cases/crewSearch.spec) over every order of two keys. Supervised
+workers have a [search](../cases/confinedSearch.spec) of their own.
 
 ## Transport boundary
 
