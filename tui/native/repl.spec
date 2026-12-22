@@ -63,10 +63,10 @@ system Repl {
         require state.pending == null else busy;
         let end = len(state.draft);
         let at = state.cursor;
-        let prev = max(0, at - 1);
-        let next = min(end, at + 1);
+        let prev: Int = max(0, at - 1);
+        let next: Int = min(end, at + 1);
         let recall = key == Key.older || key == Key.newer;
-        let index = if key == Key.older { min(len(state.previous), state.recalled + 1) }
+        let index: Int = if key == Key.older { min(len(state.previous), state.recalled + 1) }
             else { max(0, state.recalled - 1) };
         let recalled = if index > 0 { state.previous[len(state.previous) - index].prompt } else { "" };
         let draft = if recall { recalled } else if key == Key.clear { "" }
@@ -118,6 +118,20 @@ system Repl {
         step insert("/reset");
         step enter();
         expect { len(state.previous) == 0; state.intent == Intent.clear; state.spent == 14; }
+    }
+
+    scenario editing-bounds {
+        step edit(Key.left);
+        step insert("ab");
+        step edit(Key.right) expect { state.cursor == 2; };
+        step edit(Key.left);
+        step edit(Key.delete) expect { state.draft == "a"; state.cursor == 1; };
+        step enter();
+        step finish("Yes", 1);
+        step edit(Key.older);
+        step edit(Key.older) expect { state.draft == "a"; state.recalled == 1; };
+        step edit(Key.newer);
+        step edit(Key.newer) expect { state.draft == ""; state.recalled == 0; };
     }
 
     scenario local {
