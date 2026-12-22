@@ -3,6 +3,9 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+#[path = "daemon/top.rs"]
+mod top;
+
 #[derive(Parser)]
 #[command(about = "Run a recorded coding session on a private local host")]
 struct Cli {
@@ -25,6 +28,12 @@ enum Action {
     },
     /// Read a run's committed revision and progress without the prompt or result.
     Status { run: String },
+    /// Show live progress across runs. Press q to detach.
+    Top {
+        /// Print a plain snapshot and exit. Redirected output also uses this mode.
+        #[arg(long)]
+        once: bool,
+    },
     /// Start the recorded retry example. Use a new run ID for a new session.
     Start {
         run: String,
@@ -73,6 +82,7 @@ enum Action {
 fn execute(cli: Cli) -> Result<()> {
     let (run, command) = match cli.action {
         Action::Serve => return serve(&cli.store),
+        Action::Top { once } => return top::show(&cli.store, once),
         Action::List { after } => {
             let page = agents_runtime::list(&cli.store, after.as_deref())?;
             println!(

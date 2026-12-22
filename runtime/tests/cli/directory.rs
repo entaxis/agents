@@ -2,6 +2,70 @@ use super::{Host, Op, PROMPT, Request, Server, call, refusal, root};
 use agents_runtime::{Action, Backend, RunPage, RunState, RunSummary, Stage, list, status};
 
 #[test]
+fn once_and_redirected_top_match_the_same_committed_status() {
+    let dir = root("top-once");
+    let _writer = Server::daemon(&dir);
+    assert!(call(&dir, &["top", "--once"]).contains("No runs"));
+    call(
+        &dir,
+        &[
+            "start",
+            "sample",
+            PROMPT,
+            "--paused",
+            "--request",
+            "private-request",
+        ],
+    );
+    let before = call(&dir, &["status", "sample"]);
+    let plain = call(&dir, &["top", "--once"]);
+    assert_eq!(plain, call(&dir, &["top"]));
+    assert!(plain.contains("sample") && plain.contains("1 paused"));
+    assert!(plain.contains("baseline") && plain.contains("ready") && plain.contains("recorded"));
+    assert!(!plain.contains(PROMPT) && !plain.contains("private-request"));
+    assert!(
+        plain
+            .chars()
+            .all(|c| c == '\n' || c == ' ' || c.is_ascii_graphic())
+    );
+    assert_eq!(before, call(&dir, &["status", "sample"]));
+}
+
+#[test]
+fn a_peer_cannot_print_terminal_controls_or_private_errors() {
+    use std::fs::{DirBuilder, File};
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::net::UnixListener;
+
+    let dir = root("top-invalid");
+    DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let handle = File::open(&dir).unwrap();
+    let socket = format!("/proc/self/fd/{}/run.sock", handle.as_raw_fd());
+    let listener = UnixListener::bind(socket).unwrap();
+    for reply in [
+        r#"{"runs":[{"run":"private\u001b[2J","backend":"recorded","revision":1,"state":"paused","stage":"ready","action":"baseline","modelTurns":1,"toolReplies":0,"verified":false,"unresolved":false}],"next":null}"#,
+        r#"{"runs":[],"next":"private"}"#,
+        r#"{"error":"private\u001b[2J"}"#,
+    ] {
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let (mut client, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                client.read_to_end(&mut request).unwrap();
+                client.write_all(reply.as_bytes()).unwrap();
+            });
+            let result = super::cli(&dir).args(["top", "--once"]).output().unwrap();
+            assert!(!result.status.success());
+            assert!(result.stdout.is_empty());
+            let error = String::from_utf8(result.stderr).unwrap();
+            assert!(!error.contains("private") && !error.contains('\x1b'));
+        });
+    }
+}
+
+#[test]
 fn separate_clients_share_a_redacted_directory() {
     let dir = root("directory");
     let _writer = Server::daemon(&dir);
