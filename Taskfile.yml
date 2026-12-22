@@ -342,10 +342,12 @@ tasks:
     desc: Build the website into build/website with Entaxis UI
     deps: [spec:tool]
     cmds:
-      - mkdir -p build/listings
+      - mkdir -p build/listings build/pages
+      - cp website/brand.spec website/picture.spec website/landing.spec build/pages/
+      - printf '{"system":"agents-website/Site"}' > build/pages/entaxis.ui.json
       - cp examples/lookup.spec build/listings/lookup.txt
       - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/lookup.json spec examples > build/listings/lookup.jsonl'
-      - '{{.ENTAXIS_UI | shellQuote}} build website --system agents-website/Site --out build/website'
+      - '{{.ENTAXIS_UI | shellQuote}} build build/pages --system agents-website/Site --out build/website'
 
   step:
     desc: Apply one EVENT to optional STATE in the lookup example

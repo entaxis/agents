@@ -1,9 +1,10 @@
 /// The public website of Entaxis Agents, one static landing page.
-#[reads_outside(["../build/listings/lookup.txt", "../build/listings/lookup.jsonl"])]
+#[reads_outside(["../listings/lookup.txt", "../listings/lookup.jsonl"])]
 package agents-website;
 layer world;
-use entaxis-ui, entaxis-ui-jsx, entaxis-ui-author, entaxis-ui-publication, entaxis-ui-document,
-    entaxis-ui-kit, entaxis-ui-kit-web, entaxis-ui-styles, html;
+use agents-brand, agents-picture, entaxis-ui, entaxis-ui-jsx, entaxis-ui-author,
+    entaxis-ui-publication, entaxis-ui-document, entaxis-ui-kit, entaxis-ui-kit-web,
+    entaxis-ui-styles, html;
 
 /// Static documents of this project.
 domain pages;
@@ -25,82 +26,53 @@ struct TraceLine {
     refusal: String?,
 }
 
-/// Both palettes come from the kit, which checks their contrast.
-fn site_theme(base: entaxis-ui-kit::KitTheme) -> entaxis-ui-kit::KitTheme {
-    put(base, "radius", 10)
-}
-
-/// The dark palette replaces the color tokens when the reader's system asks for it.
-fn dark_rules(theme: entaxis-ui-kit::KitTheme) -> String {
-    let colors = ["background", "surface", "ink", "accent", "on_accent"];
-    css_rule(
-        "@media (prefers-color-scheme:dark)",
-        css_rule(
-            ":root",
-            map(
-                colors,
-                |name| [
-                    "--kit-" + replace(name, "_", "-"),
-                    "rgb(" + join_with(map(theme[name], |c| str(c)), ",") + ")",
-                ],
-            ),
-        ),
-    )
-}
-
 /// Equal columns that wrap when one would be narrower than `least`.
 fn columns(least: String) -> List<String> {
     ["grid-template-columns", "repeat(auto-fit,minmax(min(" + least + ",100%),1fr))"]
 }
 
-/// The kit theme has colors, one space and one radius. These rules add what it has no setting for.
+/// The brand and the layout of this page.
 fn site_rules() -> List<String> {
-    region_rules() + header_rules() + section_rules() + card_rules() + code_rules()
+    brand_rules() + picture_rules() + still_rules() + region_rules() + header_rules()
+        + section_rules()
+        + card_rules()
+        + code_rules()
 }
 
 /// Page width and the space around the three regions.
 fn region_rules() -> List<String> {
     [
-        css_rule(
-            ":root",
-            [
-                ["color-scheme", "light dark"],
-                ["--line", "color-mix(in srgb,var(--kit-ink) 16%,transparent)"],
-            ],
-        ),
         css_rule("html", [["scroll-padding-top", "1rem"]]),
         css_rule(
-            "header,main,footer",
+            "main",
             [
                 ["box-sizing", "border-box"],
-                ["max-width", "72rem"],
+                ["width", "min(calc(100% - 2rem),76rem)"],
+                ["max-width", "none"],
                 ["margin-inline", "auto"],
-                ["padding", "1rem clamp(1rem,4vw,3rem)"],
+                ["padding", "clamp(1.5rem,4vw,3rem) 0"],
             ],
         ),
-        css_rule("main", [["padding-block", "clamp(1.5rem,4vw,3rem)"]]),
-        css_rule("footer", [["border-top", "1px solid var(--line)"]]),
     ]
 }
 
 /// The site bar, its links and the skip link that appears on keyboard focus.
 fn header_rules() -> List<String> {
     [
-        css_rule(".site-bar", [["justify-content", "space-between"], ["align-items", "center"]]),
         css_rule("#menu", [["gap", "0 1.5rem"]]),
         css_rule(
-            "#menu a,#brand,#back,#try",
+            "#menu a,#try",
             [["display", "inline-flex"], ["align-items", "center"], ["min-height", "44px"]],
         ),
         css_rule(
-            "#brand",
+            "#menu a",
             [
-                ["color", "var(--kit-ink)"],
-                ["font-weight", 700],
-                ["font-size", "1.25rem"],
+                ["color", "var(--muted)"],
+                ["font", "560 .9rem/1.35 var(--sans)"],
                 ["text-decoration", "none"],
             ],
         ),
+        css_rule("#menu a:hover", [["color", "var(--kit-ink)"]]),
         css_rule(
             "#skip",
             [
@@ -120,7 +92,7 @@ fn section_rules() -> List<String> {
     [
         css_rule("#content", [["gap", "clamp(3rem,7vw,5rem)"]]),
         css_rule("#content>.Column", [["width", "100%"]]),
-        css_rule("#hero", [columns("24rem"), ["gap", "2rem 3rem"], ["align-items", "center"]]),
+        css_rule("#hero", [columns("24rem"), ["gap", "2rem 3rem"], ["align-items", "start"]]),
         css_rule("#pitch", [["gap", "1.5rem"]]),
         css_rule("#title", [["font-size", "clamp(2.25rem,5vw,3.5rem)"], ["line-height", 1.08]]),
         css_rule("#lead", [["font-size", "1.2rem"]]),
@@ -134,7 +106,31 @@ fn section_rules() -> List<String> {
         css_rule("#example-code", [columns("26rem"), ["align-items", "stretch"]]),
         css_rule(
             "@media (min-width:64rem)",
-            css_rule("#example-code", [["grid-template-columns", "5fr 4fr"]]),
+            css_rule("#example-code", [["grid-template-columns", "5fr 4fr"]])
+                + css_rule("#start-body", [["grid-template-columns", "1fr 1fr"]])
+                + css_rule("#still", [["grid-template-columns", "minmax(0,2fr) 1fr"]]),
+        ),
+        css_rule("#start-body", [["gap", "1rem 3rem"], ["align-items", "start"]]),
+        css_rule(
+            "#still",
+            [["display", "grid"], ["gap", ".75rem 3rem"], ["width", "100%"], ["margin", "0"]],
+        ),
+        css_rule(
+            "#still .picture",
+            [
+                ["border", "1px solid var(--line)"],
+                ["border-radius", "var(--panel-radius)"],
+                ["overflow", "hidden"],
+            ],
+        ),
+        css_rule(
+            "#still figcaption",
+            [
+                ["align-self", "center"],
+                ["max-width", "68ch"],
+                ["text-wrap", "pretty"],
+                ["color", "var(--muted)"],
+            ],
         ),
         css_rule(".Grid>*,.Column>*", [["min-width", 0]]),
     ]
@@ -167,6 +163,10 @@ fn code_rules() -> List<String> {
         css_rule(
             ".code-panel .code",
             [["white-space", "pre"], ["overflow-x", "auto"], ["overflow-wrap", "normal"]],
+        ),
+        css_rule(
+            "@media (max-width:45.99rem)",
+            css_rule(".code-panel .code", [["font-size", ".72rem"], ["padding", "1rem .8rem"]]),
         ),
         css_rule(
             ".code-panel .code:focus-visible",
@@ -223,28 +223,28 @@ system Site {
     }
 
     operation build() {
-        let dark = site_theme(kit_dark_theme());
         let d = ui_document(
             "Entaxis Agents",
-            site_theme(kit_theme()),
-            filter(jsx_components("agents-website"), |c| c.name != "SitePage"),
+            brand_theme(),
+            filter(
+                jsx_components("agents-website"),
+                |c| c.name != "SitePage" && c.name != "Still",
+            ),
             "Landing",
             {listings: listings()},
         );
-        let light = kit_css(d.theme);
+        let theme = kit_css(d.theme);
         require d.view.code == "" && valid_page(d.view.root, [], []) else invalid-view;
         require document_supported(d.view.root) else unsupported-page;
-        require len(d.view.root.children) == 3 else missing-region;
-        require light.code == "" && kit_css(dark).code == "" else invalid-theme;
+        require len(d.view.root.children) == 2 else missing-region;
+        require theme.code == "" else invalid-theme;
         update {
             trees: {"index.html": d.view.root},
             definitions: {"index.html": d.view.definitions},
             files: {
                 "index.html": SitePage(d.title, summary(), d.view.root),
-                "theme.css": join_with(
-                    [light.css, document_layout(), dark_rules(dark)] + site_rules(),
-                    "\n",
-                ),
+                "theme.css": join_with([theme.css, document_layout()] + site_rules(), "\n"),
+                "mark.svg": brand_icon(),
             },
         }
     }
@@ -253,14 +253,16 @@ system Site {
         step build();
         expect {
             contains(state.files["index.html"], "<main>");
-            contains(state.files["theme.css"], "prefers-color-scheme:dark");
+            contains(state.files["index.html"], "class=\"mark\"");
+            !contains(state.files["theme.css"], "prefers-color-scheme");
             len(state.trees) == 1;
         }
     }
 }
 
-/// The three regions of the checked tree become the landmarks of the page.
+/// The menu and the content of the checked tree join the landmarks of the page.
 component SitePage(title: String, summary: String, root: entaxis-ui::PageNode) {
+    let parts = root.children[1].children;
     <doctype />
     {"\n"}
     <html lang="en">
@@ -269,35 +271,53 @@ component SitePage(title: String, summary: String, root: entaxis-ui::PageNode) {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="description" content={summary} />
         <title>{title}</title>
+        <link rel="icon" href="mark.svg" />
         <link rel="stylesheet" href="theme.css" />
       </head>
       <body>
         <header>
-          <nav aria-label="Page">
-            <DocumentNode n={root.children[0]} />
-          </nav>
+          <div class="bar">
+            <BrandName href="#content" />
+            <nav aria-label="Page">
+              <DocumentNode n={root.children[0]} />
+            </nav>
+          </div>
         </header>
         <main>
-          <DocumentNode n={root.children[1]} />
+          <div id="content" class="Column">
+            <DocumentNode n={let.parts[0]} />
+            <Still />
+            <Each of={range(len(let.parts) - 1)} as="i">
+              <DocumentNode n={let.parts[i + 1]} />
+            </Each>
+          </div>
         </main>
         <footer>
-          <DocumentNode n={root.children[2]} />
+          <BrandFooter href="#content" />
         </footer>
       </body>
     </html>
 }
 
-/// Header, content and footer in reading order.
+/// One moment of the crash simulation, drawn from the same source and without a program.
+component Still() {
+    <figure id="still">
+      <div class="picture still">
+        <Drawing l={wide_layout()} endings={[]} />
+        <Drawing l={tall_layout()} endings={[]} />
+      </div>
+      <figcaption>A moment from a simulation of a support agent. The process crashed during a tool call and started again from its stored records. The tool client refuses to make the same call a second time.</figcaption>
+    </figure>
+}
+
+/// The menu, then the content.
 component Landing(listings: Listings) {
     <Column id="page">
-      <Row id="top" variant="site-bar">
+      <Row id="menu">
         <TextLink id="skip" href="#content">Skip to content</TextLink>
-        <TextLink id="brand" href="#top">Entaxis Agents</TextLink>
-        <Row id="menu">
-          <TextLink id="to-example" href="#example">Example</TextLink>
-          <TextLink id="to-status" href="#status">What works</TextLink>
-          <TextLink id="to-start" href="#start">Start</TextLink>
-        </Row>
+        <TextLink id="to-example" href="#example">Example</TextLink>
+        <TextLink id="to-status" href="#status">What works</TextLink>
+        <TextLink id="to-start" href="#start">Start</TextLink>
       </Row>
       <Column id="content">
         <Hero review={listings.review} />
@@ -306,10 +326,6 @@ component Landing(listings: Listings) {
         <Status />
         <Start commands={listings.start} />
       </Column>
-      <Row id="bottom" variant="site-bar">
-        <Paragraph id="built">Entaxis Agents. Page built with Entaxis UI.</Paragraph>
-        <TextLink id="back" href="#top">Back to top</TextLink>
-      </Row>
     </Column>
 }
 
@@ -395,18 +411,22 @@ component Status() {
 component Start(commands: String) {
     <Stack id="start">
       <Subheading id="start-title">How to start</Subheading>
-      <Paragraph id="start-access">The source repository is private today, so you need access to it and to the other Entaxis repositories. You also need Task, jq, Go and Rust with Cargo. Run the commands from the repository root.</Paragraph>
-      <Code id="commands" filename="Terminal" language="Shell">{commands}</Code>
-      <Paragraph id="start-note">The first command builds and runs the order example. The other two build and open the coding demo on Linux. Press Tab, then Enter, and ask “Why 404?”. No model account or key is needed.</Paragraph>
+      <Grid id="start-body">
+        <Stack id="start-text">
+          <Paragraph id="start-access">The source repository is private today, so you need access to it and to the other Entaxis repositories. You also need Task, jq, Go and Rust with Cargo. Run the commands from the repository root.</Paragraph>
+          <Paragraph id="start-note">The first command builds and runs the order example. The other two build and open the coding demo on Linux. Press Tab, then Enter, and ask “Why 404?”. No model account or key is needed.</Paragraph>
+        </Stack>
+        <Code id="commands" filename="Terminal" language="Shell">{commands}</Code>
+      </Grid>
     </Stack>
 }
 
 /// `task website` copies examples/lookup.spec here.
 data-input lookup_source {
-    file: "../build/listings/lookup.txt";
+    file: "../listings/lookup.txt";
 }
 
 /// `task website` writes the trace of examples/lookup.json here.
 data-input lookup_trace {
-    file: "../build/listings/lookup.jsonl";
+    file: "../listings/lookup.jsonl";
 }
