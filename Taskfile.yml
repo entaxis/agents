@@ -348,6 +348,7 @@ tasks:
       - cp examples/lookup.spec build/listings/lookup.txt
       - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/lookup.json spec examples > build/listings/lookup.jsonl'
       - '{{.ENTAXIS_UI | shellQuote}} build build/pages --system agents-website/Site --out build/website'
+      - cp website/fonts/inter.woff2 website/fonts/OFL.txt build/website/
 
   step:
     desc: Apply one EVENT to optional STATE in the lookup example
