@@ -96,13 +96,17 @@ owner, a foreign owner, an empty request, a request used before, an old and
 a future revision, an unknown prompt and a wrong call. A second
 [setup](run/setups.spec) is one that the run does not support.
 
-The compiler finds 39 distinct paths. Each path gets its own run inside one
-program, and the query `whole` follows every step, so the comparison sees
-the outcome, the refusal and the state. The query exists only in this test.
+A second search starts [four commands before the end](run/nearEnd.json) of a
+run, and one of its paths finishes it. The compiler finds 62 distinct paths. A
+refused command changes nothing, so the refusals of one state share a run.
+This gives 19 derived runs inside one program. The query `whole` follows
+every step after the common lead, so the comparison sees the outcome, the
+refusal and the state. The query exists only in this test.
 Generated Go and Rust must write the same trace as the simulator at O0 and O1.
 
-Four refusals are not reached. `readBack` refuses a setup without recorded
-evidence, and `start` accepts only the recorded setup. `advance` checks its
-own stored result three times, and no path of this search stores a wrong
-one. No path here reaches a finished run; the scenario `recorded` in the
-model does.
+No command of a caller stores a wrong result, so the three checks that
+`advance` makes on its own stored result need a [damaged run](run/damaged.json).
+It changes the stored intent, evidence and patch, expects the refusal of each
+and then finishes. The refusal of `readBack` without recorded evidence is
+impossible by its type: `Backend` has one member, and `start` accepts only
+the recorded setup. The check stays for a later backend.

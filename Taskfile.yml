@@ -409,16 +409,30 @@ tasks:
         {{.SPEC | shellQuote}} derive {{.SOURCES}} --instance runtime::changed --domains cases/run/domains.json
         --event start --depth 1 > {{.OUT}}/changed.json
       - >-
-        jq -s '{instance:"verification",event:"runCoverage",args:{targets:([.[].scenarios[].derived.target]|unique),
-        paths:([.[].scenarios[]]|unique_by(.steps)|unique_by(.name)|map(.name))}}'
-        {{.OUT}}/recorded.json {{.OUT}}/changed.json > build/run-coverage.json
+        {{.SPEC | shellQuote}} derive {{.SOURCES}} --instance runtime::recorded --scenario cases/run/nearEnd.json
+        --domains cases/run/domains.json --event resume --event cancel --event interrupt --event lost --event readBack
+        --event advance --depth 6 > {{.OUT}}/late.json
+      - >-
+        jq -s '(.[2].scenarios[].name|="late-"+.)|[.[].scenarios[]]|unique_by(.steps)|unique_by(.name)'
+        {{.OUT}}/recorded.json {{.OUT}}/changed.json {{.OUT}}/late.json > {{.OUT}}/paths.json
+      - >-
+        jq -s '{instance:"verification",event:"runCoverage",
+        args:{targets:([.[0:3][].scenarios[].derived.target]|unique),paths:(.[3]|map(.name))}}'
+        {{.OUT}}/recorded.json {{.OUT}}/changed.json {{.OUT}}/late.json {{.OUT}}/paths.json > build/run-coverage.json
       - task: verify
         vars: {NAME: run-coverage}
       - >-
-        jq -s '[.[].scenarios[]]|unique_by(.steps)|unique_by(.name)|{name:"run",description:"Derived paths, each on its own run.",
+        jq --slurpfile lead cases/run/nearEnd.json --slurpfile damaged cases/run/damaged.json
+        '($lead[0].steps|length) as $skip|. as $all
+        |map(select(.steps as $s|any($all[];(.steps|length)>($s|length) and .steps[0:($s|length)]==$s)|not)
+        |.end=(if (.name|contains("-refused-")) then 1 else 0 end)|.lead=.steps[:(.steps|length)-.end])
+        |group_by([.end,.lead])|map({name:.[0].name,steps:(.[0].lead+map(select(.end==1).steps[-1]))})
+        |{name:"run",description:"Derived paths. The refusals of one state share a run.",
         instances:[.[]|select(.steps[0].instance=="runtime::recorded")|{name,type:"runtime::RecordedRun"}],
-        steps:[.[]|.name as $name|.steps[]|if .instance=="runtime::recorded" then .instance=$name else . end|.,{instance,query:"whole"}]}'
-        {{.OUT}}/recorded.json {{.OUT}}/changed.json > {{.TRACE}}/scenario.json
+        steps:([.[]|.name as $name|(if ($name|startswith("late-")) then $skip else 0 end) as $from|.steps|to_entries[]
+        |.key as $at|(.value|if .instance=="runtime::recorded" then .instance=$name else . end)
+        |.,(select($at>=$from)|{instance,query:"whole"})]+[$damaged[0].steps[]|.,{instance,query:"whole"}])}'
+        {{.OUT}}/paths.json > {{.TRACE}}/scenario.json
       - '{{.SPEC | shellQuote}} sim --v2 --scenario {{.TRACE}}/scenario.json {{.TRACE}}/model.v2.json > {{.TRACE}}/expected.v2.jsonl'
       - '{{.SPEC | shellQuote}} conformance --dir {{.OUT}}/cases --executor go --executor rust --opt both --case run'
 

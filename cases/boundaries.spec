@@ -39,7 +39,7 @@ system BoundaryChecks {
 
     /// Every refusal that a caller of a coding run can cause, and a sent call that outlives a cancel.
     operation runCoverage(targets: List<TargetName>, paths: List<PathName>) {
-        require len(set(targets)) >= 53 && len(set(paths)) >= 39 else incomplete;
+        require len(set(targets)) >= 55 && len(set(paths)) >= 62 else incomplete;
         require len(paths) == len(set(paths)) && all(paths, |name| matches_regex(name, "^[a-z0-9-]+$")) else invalid-name;
         require all([
             "start refused already-started", "start refused stale", "start refused invalid-request", "start refused unsupported-setup", "start refused unsupported-prompt",

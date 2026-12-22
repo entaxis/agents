@@ -63,6 +63,11 @@ extend system RecordedRun {
         formula: "AG {all(state.events, |entry| entry.kind != \"reconciled\" || entry.ticket.action != \"stage\")}";
     }
 
+    /// `advance` refuses a stored result without its check or its patch. No command stores one.
+    property a-stored-result-is-complete {
+        formula: "AG {state.observed == null || ((state.observed.receipt != null) == contains([\"checkBaseline\", \"checkPatch\"], str(let.action)) && (state.observed.patch != null) == (let.action == \"stage\"))}";
+    }
+
     property a-resume-needs-a-pause {
         formula: "AG {all(state.events, |entry| entry.kind != \"resumed\" || entry.cursor == 2 || state.events[entry.cursor - 2].kind == \"reconciled\")}";
     }

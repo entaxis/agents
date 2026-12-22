@@ -1,0 +1,24 @@
+{
+  "name": "nearEnd",
+  "description": "A run up to the last action.",
+  "steps": [
+    {"instance": "runtime::recorded", "event": "start", "args": {"owner": 7, "request": "begin", "expected": 0, "run": "r", "prompt": "Retry a 503 once. Never retry a 404.", "paused": false}},
+    {"instance": "runtime::recorded", "event": "advance"},
+    {"instance": "runtime::recorded", "event": "advance"},
+    {"instance": "runtime::recorded", "event": "advance"},
+    {"instance": "runtime::recorded", "event": "advance"},
+    {"instance": "runtime::recorded", "event": "advance"},
+    {"instance": "runtime::recorded", "event": "advance"},
+    {"instance": "runtime::recorded", "event": "advance"},
+    {"instance": "runtime::recorded", "event": "advance"},
+    {"instance": "runtime::recorded", "event": "advance"},
+    {"instance": "runtime::recorded", "event": "advance"},
+    {"instance": "runtime::recorded", "event": "advance"},
+    {"instance": "runtime::recorded", "event": "advance"},
+    {"instance": "runtime::recorded", "event": "advance"},
+    {"instance": "runtime::recorded", "event": "advance"},
+    {"instance": "runtime::recorded", "event": "advance"},
+    {"instance": "runtime::recorded", "event": "advance"},
+    {"instance": "runtime::recorded", "event": "advance"}
+  ]
+}
