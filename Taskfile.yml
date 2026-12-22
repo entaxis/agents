@@ -305,7 +305,7 @@ tasks:
   native:compile:
     desc: Compile the generated Linux clients, gateway, worker and host check
     cmds:
-      - cargo build --locked --manifest-path runtime/Cargo.toml --release --features gateway --bins --example native_check
+      - cargo build --locked --manifest-path runtime/Cargo.toml --release --features gateway,worker --bins --example native_check
       - mkdir -p build/bin
       - cp runtime/target/release/agents-gateway runtime/target/release/agents-tool runtime/target/release/agents-worker runtime/target/release/coding-agent runtime/target/release/examples/native_check build/bin/
 
@@ -318,8 +318,8 @@ tasks:
   native:test:
     desc: Test the Rust bindings after native:generate
     cmds:
-      - cargo test --locked --manifest-path runtime/Cargo.toml --features gateway
-      - cargo clippy --locked --manifest-path runtime/Cargo.toml --features gateway --all-targets -- -D warnings
+      - cargo test --locked --manifest-path runtime/Cargo.toml --features gateway,worker
+      - cargo clippy --locked --manifest-path runtime/Cargo.toml --features gateway,worker --all-targets -- -D warnings
 
   native:host-check:
     desc: Exercise one local gateway, three wires, bubblewrap tools and user units with synthetic data

@@ -56,6 +56,7 @@ fn local_native_round() {
         model: "code".into(),
         instructions: "Only answer.".into(),
         workspace: None,
+        #[cfg(feature = "worker")]
         task: None,
         allowed: None,
         reviewer: false,

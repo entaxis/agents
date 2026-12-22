@@ -426,6 +426,7 @@ pub(super) fn run(options: NativeOptions) -> Result<()> {
             .as_deref()
             .map(|p| Workspace::open(p, options.write))
             .transpose()?,
+        #[cfg(feature = "worker")]
         task: None,
         allowed: None,
         reviewer: !options.write,

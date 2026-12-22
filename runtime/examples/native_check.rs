@@ -466,6 +466,20 @@ fn main() {
         .read_line(&mut ready)
         .unwrap();
     assert!(ready.starts_with("ready "), "{ready}");
+    let probe = f
+        .program("agents-worker", "chat")
+        .env_remove("WORKER_STATE")
+        .arg("probe")
+        .output()
+        .unwrap();
+    assert_eq!(ok(probe), "ready");
+    let missing = f
+        .program("agents-worker", "not-configured")
+        .arg("probe")
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert_eq!(missing.stdout, b"model-unknown\n");
     for model in ["chat", "messages", "responses", "fallback"] {
         let result = ok(f
             .program("coding-agent", model)
