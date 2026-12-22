@@ -127,7 +127,7 @@ grants stay outside the generated library.
 | Use it as | local module `spec.local/agents` | Cargo path dependency `agents` |
 | Session prefix | `Agents_AgentSession_` | `agents_AgentSession_` |
 
-Both expose the [generated Spec library interface](https://github.com/entaxis/spec/blob/78ca33163297f98a7ee4e9fc4546ed7cfbafa99e/docs/build.md#L1420-L1505).
+Both expose the [generated Spec library interface](https://github.com/entaxis/spec/blob/02165911a0a83ac0aa54dadad5733fad4d2f4143/docs/build.md#L1593-L1680).
 This Go program starts a run, tries to start it again and prints the next
 request:
 
