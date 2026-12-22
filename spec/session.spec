@@ -160,6 +160,15 @@ system AgentSession {
     explore {
         inputs: {
             start: {run: ["r"], prompt: ["question"]},
+            requestListFiles: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{path: "."}]},
+            requestReadFile: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{path: "file", offset: 0, limit: 1}]},
+            requestSearch: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{path: ".", query: "term"}]},
+            requestEditFile: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{path: "file", before: "a", after: "b"}]},
+            requestWriteFile: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{path: "file", content: "value"}]},
+            requestRunCheck: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{task: "test"}]},
+            reportWorkspace: {run: ["r", "other"], turn: [1, 2], id: ["c1", "other"], report: [{
+                tool: "list_files", result: {ok: true, output: "file"},
+            }]},
             requestLookup: {run: ["r", "other"], turn: [1, 2], order: [42]},
             reportLookup: {run: ["r", "other"], turn: [1, 2]},
             requestPatch: {run: ["r", "other"], turn: [1, 2], change: [{file: "f", before: "a", after: "b"}]},
@@ -192,6 +201,11 @@ system AgentSession {
     property tool-needs-another-turn {
         params: {tools: [Tool.lookup], maxTurns: 2};
         formula: "AG ({state.phase == \"waitingTool\"} -> {let.currentTurn < params.maxTurns})";
+    }
+
+    property workspace-can-finish {
+        params: {tools: [Tool.list_files], maxTurns: 2};
+        formula: "EF {state.phase == \"waitingTool\"} && AG ({let.active} -> EF {state.phase == \"completed\"})";
     }
 
     variant lookup { params: {tools: [Tool.lookup]}; }

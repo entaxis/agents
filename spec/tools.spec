@@ -3,7 +3,7 @@ systems 2
 package agents;
 
 /// The closed set of operations in this SDK build. A deployment can bind or omit each one.
-enum Tool { lookup, proposePatch, retryMatrix, issueStatus }
+enum Tool { lookup, proposePatch, retryMatrix, issueStatus, list_files, read_file, search, edit_file, write_file, run_check }
 
 type OrderNumber = Int;
 type IssueNumber = Int;
@@ -21,10 +21,103 @@ struct PatchRef {
     id: String;
 }
 
-/// A lookup takes an order number. An issue query takes an issue number.
-enum Call { lookup(OrderNumber), proposePatch(Patch), retryMatrix(CheckInvocation), issueStatus(IssueNumber) }
+/// Paths are relative to the workspace bound by the caller. The host checks
+/// the resolved path and runs checks in the sandbox of that workspace.
+struct ListFiles {
+    path: String;
+}
 
-enum ToolReply { lookup(OrderStatus), proposePatch(PatchRef), retryMatrix(CheckResult), issueStatus(IssueStatus) }
+/// Offset counts lines from zero.
+struct ReadFile {
+    path: String;
+    offset: Int;
+    limit: Int;
+}
+
+struct Search {
+    path: String;
+    query: String;
+}
+
+struct EditFile {
+    path: String;
+    before: String;
+    after: String;
+}
+
+struct WriteFile {
+    path: String;
+    content: String;
+}
+
+enum CheckTask { check, test }
+
+struct RunCheck {
+    task: CheckTask;
+}
+
+enum WorkspaceAction {
+    list_files(ListFiles), read_file(ReadFile), search(Search), edit_file(EditFile), write_file(WriteFile), run_check(RunCheck)
+}
+
+struct WorkspaceCall {
+    id: String;
+    action: WorkspaceAction;
+}
+
+struct WorkspaceResult {
+    ok: Bool;
+    output: String;
+}
+
+struct WorkspaceReport {
+    tool: Tool;
+    result: WorkspaceResult;
+}
+
+fn workspaceTool(action: WorkspaceAction) -> Tool {
+    match action {
+        WorkspaceAction.list_files(details) => Tool.list_files,
+        WorkspaceAction.read_file(details) => Tool.read_file,
+        WorkspaceAction.search(details) => Tool.search,
+        WorkspaceAction.edit_file(details) => Tool.edit_file,
+        WorkspaceAction.write_file(details) => Tool.write_file,
+        WorkspaceAction.run_check(details) => Tool.run_check,
+    }
+}
+
+fn workspacePath(path: String) -> Bool {
+    let segments = split(path, "/");
+    trim(path) != "" && !contains(segments, "") && !contains(segments, "..") && !contains(segments, ".git")
+}
+
+fn validWorkspaceCall(call: WorkspaceCall) -> Bool {
+    type_problems(call, WorkspaceCall) == []
+        && matches_regex(call.id, "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$")
+        && match call.action {
+            WorkspaceAction.list_files(details) => type_problems(details, ListFiles) == [] && workspacePath(details.path),
+            WorkspaceAction.read_file(details) => type_problems(details, ReadFile) == [] && workspacePath(details.path)
+                && details.offset >= 0 && details.limit > 0 && details.limit <= 1000,
+            WorkspaceAction.search(details) => type_problems(details, Search) == [] && workspacePath(details.path) && trim(details.query) != "",
+            WorkspaceAction.edit_file(details) => type_problems(details, EditFile) == [] && workspacePath(details.path)
+                && details.before != "" && details.before != details.after,
+            WorkspaceAction.write_file(details) => type_problems(details, WriteFile) == [] && workspacePath(details.path),
+            WorkspaceAction.run_check(details) => type_problems(details, RunCheck) == [] && contains([CheckTask.check, CheckTask.test], details.task),
+        }
+}
+
+/// A lookup takes an order number. An issue query takes an issue number.
+enum Call { lookup(OrderNumber), proposePatch(Patch), retryMatrix(CheckInvocation), issueStatus(IssueNumber), workspace(WorkspaceCall) }
+
+enum ToolReply { lookup(OrderStatus), proposePatch(PatchRef), retryMatrix(CheckResult), issueStatus(IssueStatus), workspace(WorkspaceReport) }
+
+fn workspaceCall(call: Call) -> WorkspaceCall? {
+    match call { Call.workspace(value) => value, _ => null }
+}
+
+fn workspaceIds(history: List<Exchange>) -> List<String> {
+    map(filter(history, |e| workspaceCall(e.call) != null), |e| workspaceCall(e.call).id)
+}
 
 fn requested(call: Call) -> Tool {
     match call {
@@ -32,6 +125,7 @@ fn requested(call: Call) -> Tool {
         Call.proposePatch(change) => Tool.proposePatch,
         Call.retryMatrix(patch) => Tool.retryMatrix,
         Call.issueStatus(issue) => Tool.issueStatus,
+        Call.workspace(call) => workspaceTool(call.action),
     }
 }
 
@@ -41,11 +135,129 @@ fn answered(reply: ToolReply) -> Tool {
         ToolReply.proposePatch(patch) => Tool.proposePatch,
         ToolReply.retryMatrix(result) => Tool.retryMatrix,
         ToolReply.issueStatus(status) => Tool.issueStatus,
+        ToolReply.workspace(report) => report.tool,
     }
 }
 
 /// Each operation accepts its own input and reply type. The session owns ordering and grants.
 extend system AgentSession {
+    invariant len(set(workspaceIds(state.history))) == len(workspaceIds(state.history));
+
+    operation requestListFiles(run: RunId, turn: Turn, id: String, details: ListFiles) {
+        require state.phase == Phase.waitingModel else not-waiting-model;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        require contains(params.tools, Tool.list_files) else tool-denied;
+        require turn < params.maxTurns else turn-limit;
+        let call = WorkspaceCall {id: id, action: WorkspaceAction.list_files(details)};
+        require validWorkspaceCall(call) else invalid-call;
+        require !contains(workspaceIds(state.history), id) else reused-id;
+        update { phase: Phase.waitingTool, pending: Call.workspace(call) };
+    }
+
+    operation requestReadFile(run: RunId, turn: Turn, id: String, details: ReadFile) {
+        require state.phase == Phase.waitingModel else not-waiting-model;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        require contains(params.tools, Tool.read_file) else tool-denied;
+        require turn < params.maxTurns else turn-limit;
+        let call = WorkspaceCall {id: id, action: WorkspaceAction.read_file(details)};
+        require validWorkspaceCall(call) else invalid-call;
+        require !contains(workspaceIds(state.history), id) else reused-id;
+        update { phase: Phase.waitingTool, pending: Call.workspace(call) };
+    }
+
+    operation requestSearch(run: RunId, turn: Turn, id: String, details: Search) {
+        require state.phase == Phase.waitingModel else not-waiting-model;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        require contains(params.tools, Tool.search) else tool-denied;
+        require turn < params.maxTurns else turn-limit;
+        let call = WorkspaceCall {id: id, action: WorkspaceAction.search(details)};
+        require validWorkspaceCall(call) else invalid-call;
+        require !contains(workspaceIds(state.history), id) else reused-id;
+        update { phase: Phase.waitingTool, pending: Call.workspace(call) };
+    }
+
+    operation requestEditFile(run: RunId, turn: Turn, id: String, details: EditFile) {
+        require state.phase == Phase.waitingModel else not-waiting-model;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        require contains(params.tools, Tool.edit_file) else tool-denied;
+        require turn < params.maxTurns else turn-limit;
+        let call = WorkspaceCall {id: id, action: WorkspaceAction.edit_file(details)};
+        require validWorkspaceCall(call) else invalid-call;
+        require !contains(workspaceIds(state.history), id) else reused-id;
+        update { phase: Phase.waitingTool, pending: Call.workspace(call) };
+    }
+
+    operation requestWriteFile(run: RunId, turn: Turn, id: String, details: WriteFile) {
+        require state.phase == Phase.waitingModel else not-waiting-model;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        require contains(params.tools, Tool.write_file) else tool-denied;
+        require turn < params.maxTurns else turn-limit;
+        let call = WorkspaceCall {id: id, action: WorkspaceAction.write_file(details)};
+        require validWorkspaceCall(call) else invalid-call;
+        require !contains(workspaceIds(state.history), id) else reused-id;
+        update { phase: Phase.waitingTool, pending: Call.workspace(call) };
+    }
+
+    operation requestRunCheck(run: RunId, turn: Turn, id: String, details: RunCheck) {
+        require state.phase == Phase.waitingModel else not-waiting-model;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        require contains(params.tools, Tool.run_check) else tool-denied;
+        require turn < params.maxTurns else turn-limit;
+        let call = WorkspaceCall {id: id, action: WorkspaceAction.run_check(details)};
+        require validWorkspaceCall(call) else invalid-call;
+        require !contains(workspaceIds(state.history), id) else reused-id;
+        update { phase: Phase.waitingTool, pending: Call.workspace(call) };
+    }
+
+    operation reportWorkspace(run: RunId, turn: Turn, id: String, report: WorkspaceReport) {
+        require state.phase == Phase.waitingTool else not-waiting-tool;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        let call = workspaceCall(state.pending);
+        require call != null, requested(state.pending) == report.tool else wrong-tool;
+        require call.id == id else wrong-call;
+        require type_problems(report, WorkspaceReport) == [] else invalid-reply;
+        update {
+            phase: Phase.waitingModel,
+            history: append(state.history, Exchange {call: state.pending, reply: ToolReply.workspace(report)}),
+            pending: null,
+        };
+    }
+
+    scenario workspace-inputs {
+        given { params: {tools: [Tool.list_files, Tool.read_file, Tool.search, Tool.edit_file, Tool.write_file, Tool.run_check], maxTurns: 3} }
+        step start("r", "Check the change.");
+        step requestListFiles("r", 1, "c1", ListFiles {path: "/root"}) refused(invalid-call);
+        step requestReadFile("r", 1, "c1", ReadFile {path: "a/../file", offset: 0, limit: 1}) refused(invalid-call);
+        step requestReadFile("r", 1, "c1", ReadFile {path: "file", offset: -1, limit: 1}) refused(invalid-call);
+        step requestReadFile("r", 1, "c1", ReadFile {path: "file", offset: 0, limit: 1001}) refused(invalid-call);
+        step requestSearch("r", 1, "c1", Search {path: ".", query: ""}) refused(invalid-call);
+        step requestWriteFile("r", 1, "c1", WriteFile {path: ".git/config", content: ""}) refused(invalid-call);
+        step requestEditFile("r", 1, "c1", EditFile {path: "file", before: "a", after: "a"}) refused(invalid-call);
+        step requestEditFile("r", 1, "c1", EditFile {path: "file", before: "a", after: "b"});
+        step reportWorkspace("other", 1, "c1", WorkspaceReport {tool: Tool.edit_file, result: WorkspaceResult {ok: true, output: "updated"}}) refused(wrong-run);
+        step reportWorkspace("r", 2, "c1", WorkspaceReport {tool: Tool.edit_file, result: WorkspaceResult {ok: true, output: "updated"}}) refused(wrong-turn);
+        step reportWorkspace("r", 1, "c2", WorkspaceReport {tool: Tool.edit_file, result: WorkspaceResult {ok: true, output: "updated"}}) refused(wrong-call);
+        step reportWorkspace("r", 1, "c1", WorkspaceReport {tool: Tool.write_file, result: WorkspaceResult {ok: true, output: "updated"}}) refused(wrong-tool);
+        step reportWorkspace("r", 1, "c1", WorkspaceReport {tool: Tool.edit_file, result: WorkspaceResult {ok: true, output: "updated"}});
+        step requestRunCheck("r", 2, "c1", RunCheck {task: CheckTask.test}) refused(reused-id);
+        step requestRunCheck("r", 2, "c2", RunCheck {task: CheckTask.test});
+        step reportWorkspace("r", 2, "c2", WorkspaceReport {tool: Tool.run_check, result: WorkspaceResult {ok: false, output: "failed"}});
+        step requestListFiles("r", 3, "c3", ListFiles {path: "."}) refused(turn-limit);
+        step finish("r", 3, "The check failed.");
+        expect {
+            state.phase == Phase.completed;
+            workspaceIds(state.history) == ["c1", "c2"];
+            state.history[1].reply == ToolReply.workspace(WorkspaceReport {tool: Tool.run_check, result: WorkspaceResult {ok: false, output: "failed"}});
+        }
+    }
+
     operation requestLookup(run: RunId, turn: Turn, order: OrderNumber) {
         require state.phase == Phase.waitingModel else not-waiting-model;
         require run == state.run else wrong-run;
