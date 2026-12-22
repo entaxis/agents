@@ -69,9 +69,9 @@ system Swarm {
         stalled: Bool = false;
     }
 
-    let keys = map(state.items, |i| i.key);
-    let done = map(state.reports, |r| r.key);
-    let spent = state.settled + sum(map(state.reports, |r| r.units));
+    let keys: List<String> = map(state.items, |i| i.key);
+    let done: List<String> = map(state.reports, |r| r.key);
+    let spent: Int = state.settled + sum(map(state.reports, |r| r.units));
     let held = hold(state.claims) + hold(state.lost);
     let open = filter(state.items, |i| !contains(done, i.key));
     let affordable = filter(open, |i| {

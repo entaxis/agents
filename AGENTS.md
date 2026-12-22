@@ -39,6 +39,9 @@
   check the observations in `cases/boundaries.spec`. Keep cross-process
   Host assertions in `cases/restart.spec`. Declare native
   comparisons in the `.spec` manifest. `task scenarios` runs the Spec cases.
+  Put rules over all states and their small setups in `cases/*Search.spec`.
+  `task states` judges them. Add each new system to `SYSTEMS`. Repair a
+  broken rule in the model. Do not weaken the rule or shrink the setup.
 - `runtime/model` owns the recorded coding setup, progress and host
   observations. The `local` build adds that model to the SDK. Keep Rust
   limited to binding the generated world, storage, strict wire decoding,
@@ -59,7 +62,7 @@
   GitHub. Keep private records and credentials out of the checkout.
 - Document plain Task commands. Keep machine-specific build settings
   outside the repository.
-- Run `task check test build demo`. For design changes also run
+- Run `task check test states build demo`. For design changes also run
   the replay commands listed in [the product design](design/README.md).
   The formatter takes `spec evals examples design/preview runtime/model runtime/control tui/coding-agent sdk cases`. Check the manifest
   with `spec check`. The pinned formatter treats the manifest's version

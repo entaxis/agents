@@ -7,18 +7,21 @@ task check test build
 ```
 
 Use `task scenarios` for a quick check. Spec runs the typed scenarios
-and temporal properties and saves the results in `build/tests.json`.
+and saves the results in `build/tests.json`. `task states` judges the
+[rules over all reachable states](#search-all-states).
 The expectations live with the [systems](../spec/) and in the
 [scenarios](.) and [evaluations](../evals/). The [manifest](../.spec)
 selects the native comparisons and Linux tests.
 
+`task check` refuses an untyped value in the SDK and in every other source
+of the project. This includes declarations and inferred types in the
+previews and evaluations. See the [standard measurement
+metadata](../design/evaluation.md#measurement-metadata) for the distinction.
+
 `task test` also explores the default session and compares the generated
 Go and Rust traces with the simulator at O0 and O1. It runs the Linux
-host, read decoder and keyboard tests and checks the SDK,
-demo and local host models for untyped values. This includes declarations
-and inferred types in the previews and evaluations. See the [standard
-measurement metadata](../design/evaluation.md#measurement-metadata) for
-the distinction.
+host, read decoder and keyboard tests and checks the demo and local host
+models for untyped values.
 
 The [boundary checks](boundaries.spec) judge the observed decoder
 results independently of agreement between generators. The
@@ -34,7 +37,7 @@ separately. Each generates its inputs before checking both languages.
 
 | Task | What it checks |
 | --- | --- |
-| `task test:sessions` | the session, types and gateway |
+| `task test:sessions` | the session and gateway |
 | `task test:private` | the private owner |
 | `task test:inbound` | claims |
 | `task test:peers` | protocols |
@@ -44,6 +47,23 @@ separately. Each generates its inputs before checking both languages.
 | `task test:deployment` | schedules |
 | `task derive` | [derived cases](#derive-conformance-cases) |
 | `task runtime:test` | Linux clients |
+
+## Search all states
+
+A scenario follows one path. `task states` visits every state that a small
+setup can reach and judges the `property` rules there: what must never
+happen, and what must stay possible. The `*Search.spec` files hold the
+setups and the rules, outside the SDK. A setup has one or two workers,
+short leases and a few inputs, so the search ends. It says nothing about
+larger setups or about inputs the file does not list.
+
+A run fails if a rule is broken, if a search stops early, if a rule never
+applies, or if a declared rule was not judged. Results are in `build/states`.
+A file that needs a value with a payload wraps the system and builds the
+value in an operation, because `explore.inputs` cannot list one.
+
+`spec test` would repeat the whole search for each rule. `task scenarios`
+therefore leaves the rules out.
 
 ## Derive conformance cases
 

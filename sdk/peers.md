@@ -156,6 +156,11 @@ at the check cursor delivers the same receipt. An attached supervisor can
 also request it by lease, attachment and check sequence. Neither route
 issues a second check.
 
+The work itself is sent once. If the connection drops before the first
+report, the session cannot know whether the harness received it. Sending
+it again could run it twice, so a reconnect does not repeat it. Use
+`interrupt` to end such a session.
+
 A supervisor must establish the binding revision, effective isolation,
 tool restrictions, model policy, budget, cancellation and reconnection
 controls before releasing a prompt. Usage must be monotone. Missing

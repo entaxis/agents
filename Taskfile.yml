@@ -13,6 +13,11 @@ vars:
   PROVIDER: '{{.LOOP}} cases/support.spec cases/authorizations.spec'
   DESK: 'spec sdk/inbox.spec sdk/desk.spec sdk/outbox.spec cases/mentions.spec cases/desks.spec cases/escalation.spec'
   FLEET: 'spec sdk/inbox.spec sdk/fleet.spec'
+  SYSTEMS: >-
+    agents::AgentSession inbound::MentionInbox outboxSearch::OutboxSearch outboxSearch::OutboxPairSearch
+    deskSearch::DeskSearch deskSearch::HandoverSearch native::NativeSearch native::BrokerSearch native::RouterSearch
+    team::ReviewedSearch team::GrowingSearch team::SlowSearch fleet::WorkSearch fleet::ReleaseSearch
+    harness::SessionSearch runtime::RecordedRun coding::Terminal
   WORKER: '{{.PROVIDER}} sdk/inbox.spec sdk/responder.spec cases/mentions.spec cases/responses.spec cases/triage.spec cases/prior.spec'
 
 tasks:
@@ -25,23 +30,55 @@ tasks:
       - cargo install --git https://github.com/entaxis/spec.git --rev {{.SPEC_REV}} --locked --bin spec --root {{.SPEC_ROOT | shellQuote}} spec-cli
 
   check:
-    desc: Check types, profiles and formatting
+    desc: Check types, profiles, formatting and that every value has a type
     deps: [spec:tool]
     cmds:
       - '{{.SPEC | shellQuote}} check'
       - for: [authority, demo, local, resident, dispatch, worker]
         cmd: '{{.SPEC | shellQuote}} check --phase build --profile {{.ITEM}} .spec'
       - '{{.SPEC | shellQuote}} fmt --check {{.PROFILE}}'
+      - mkdir -p build
+      - '{{.SPEC | shellQuote}} model --v2 {{.PROFILE}} > build/project.v2.json'
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk > build/sdk-model.v2.json'
+      - >-
+        jq -se 'del(.[0].types[] | select(.name | startswith("std::measure::"))) |
+        all(..|objects; .kind!="named" or .name!="Any")' build/project.v2.json build/sdk-model.v2.json
 
   scenarios:
-    desc: Run the typed member scenarios and properties
+    desc: Run the typed member scenarios
     deps: [spec:tool]
     run: once
     cmds:
       - mkdir -p build
       - defer: jq '(.projects[].cases[] | select(.outcome!="pass")), {pass,fail,waiting}' build/tests.json
-      - '{{.SPEC | shellQuote}} test --json > build/tests.json'
+      - '{{.SPEC | shellQuote}} test --no-properties --json > build/tests.json'
       - jq -e '.fail == 0 and .waiting == 0' build/tests.json > /dev/null
+
+  states:
+    desc: Visit every reachable state of the bounded systems and judge their rules
+    deps:
+      - for: {var: SYSTEMS}
+        task: states:system
+        vars: {SYSTEM: '{{.ITEM}}'}
+    cmds:
+      - '{{.SPEC | shellQuote}} test --list --json > build/states/declared.list'
+      - >-
+        jq -se --slurpfile declared build/states/declared.list
+        '([.[].properties[] | "system:\(.system)/property:\(.property)"] | sort) as $judged |
+        ([$declared[].projects[].cases[] | select(.kind == "property") | .node] | sort) as $rules |
+        {judged: ($judged | length), missing: ($rules - $judged), unknown: ($judged - $rules)},
+        $judged == $rules' build/states/*.json
+
+  states:system:
+    internal: true
+    deps: [spec:tool]
+    requires: {vars: [SYSTEM]}
+    vars: {OUT: 'build/states/{{.SYSTEM | replace "::" "-"}}.json'}
+    cmds:
+      - mkdir -p build/states
+      - '{{.SPEC | shellQuote}} check-model {{.PROFILE}} --system {{.SYSTEM}} --no-reduce > {{.OUT}}'
+      - >-
+        jq -e 'all(.properties[]; .ok and .complete and (.vacuous | not) and ((.skipped // []) == []))' {{.OUT}} > /dev/null
 
   test:
     desc: Run Spec scenarios, native comparisons and Linux tests
@@ -55,11 +92,6 @@ tasks:
     deps: [scenarios]
     cmds:
       - '{{.SPEC | shellQuote}} explore spec > build/exploration.json'
-      - '{{.SPEC | shellQuote}} model --v2 {{.PROFILE}} > build/project.v2.json'
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk > build/sdk-model.v2.json'
-      - >-
-        jq -se 'del(.[0].types[] | select(.name | startswith("std::measure::"))) |
-        all(..|objects; .kind!="named" or .name!="Any")' build/project.v2.json build/sdk-model.v2.json
       - task: kpi
       - task: test:restore
       - for: [refusals, checks, retry]
