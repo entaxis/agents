@@ -118,8 +118,12 @@ of the sandbox:
 instance service {
     system: Service;
     params: {
-        mode: supervised, hazards: ["write-outside-root", "resource-exhaustion"],
-        bounds: ["memory", "cpu-time", "processes", "running-time"],
+        mode: "supervised",
+        hazards: [
+            "write-outside-root", "read-hidden", "read-unbound", "environment-leak",
+            "outlives-parent", "terminal-injection",
+        ],
+        bounds: ["memory", "processes", "running-time"],
     };
 }
 ```
@@ -131,7 +135,7 @@ instance service {
 Before the supervisor starts a worker, it reports the sandbox:
 
 ```json
-{"confined":{"key":"k1","confinement":{"stops":["write-outside-root","resource-exhaustion"],"sets":["memory","cpu-time","processes","running-time"]}}}
+{"confined":{"key":"k1","confinement":{"stops":["write-outside-root","read-hidden","read-unbound","environment-leak","outlives-parent","terminal-injection"],"sets":["memory","processes","running-time"]}}}
 ```
 
 - `"done"`: start the worker.
