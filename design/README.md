@@ -21,7 +21,7 @@ Retry a 503 once. Never retry a 404.
 Waiting for evidence    [d] Diff    [i] Inspect
 ```
 
-[Inspect call](coding.md#inspect-a-call) · [See diff](coding.md#review-a-patch) · [Bind a tool](tools.md#bind-an-existing-tool) · [Design a swarm](swarm.md)
+[Inspect call](coding.md#inspect-a-call) · [See diff](coding.md#review-a-patch) · [Bind a tool](tools.md#bind-an-existing-tool) · [Design a swarm](swarm.md) · [Generate the terminal and window](terminal.md)
 
 The second example is a [Slack support agent](connectors.md). A mention
 starts a thread-scoped task. The agent can check an issue and propose
