@@ -1,0 +1,70 @@
+//! Linux I/O for the native SDK. Only the gateway binary has an upstream client.
+mod engine;
+mod local;
+pub mod protocol;
+pub mod repl;
+pub mod sandbox;
+#[cfg(test)]
+mod tests;
+pub mod work;
+
+pub use engine::{Progress, Run, Usage};
+pub use local::{Socket, connect, default_socket, listen, peer, read_frame, write_frame};
+pub type Result<T> = std::result::Result<T, String>;
+
+// Each generated library owns its value type. Bind all three through the
+// same stable value constructors. No provider JSON enters the model.
+macro_rules! binding {
+    ($module:ident, $model:ident) => {
+        pub mod $module {
+            pub use $model::*;
+            pub fn key(s: &str) -> Str_ {
+                s.as_bytes().to_vec().into()
+            }
+            pub fn text(s: &str) -> Val {
+                ValText(&key(s))
+            }
+            pub fn member(ty: &str, name: &str) -> Val {
+                Val {
+                    kind: key("member"),
+                    s: key(&format!("{ty}.{name}")),
+                    ..Val::default()
+                }
+            }
+            pub fn none() -> Val {
+                Val {
+                    kind: key("null"),
+                    ..Val::default()
+                }
+            }
+            pub fn record(ty: &str, fields: &[(&str, Val)]) -> Val {
+                let (names, values) = fields.iter().map(|(k, v)| (key(k), v.clone())).unzip();
+                V2_RecOf(&key(ty), &names, &values)
+            }
+            pub fn strings(values: &[String]) -> Val {
+                V2_ListOf(&values.iter().map(|v| text(v)).collect())
+            }
+            pub fn args(fields: &[(&str, Val)]) -> Map_<Val> {
+                fields.iter().map(|(n, v)| (key(n), v.clone())).collect()
+            }
+            pub fn decode<T: serde::de::DeserializeOwned>(v: &Val) -> super::Result<T> {
+                serde_json::from_slice(&V2_ToJson(v, &Vec::new(), true))
+                    .map_err(|_| "invalid-model-output".into())
+            }
+            pub fn reason(value: &Str_) -> String {
+                if value.is_empty() {
+                    return "invalid-model-transition".to_string();
+                }
+                String::from_utf8_lossy(value).into_owned()
+            }
+        }
+    };
+}
+binding!(live, live_model);
+binding!(worker, work_model);
+#[cfg(feature = "gateway")]
+binding!(routing, routing_model);
+
+pub fn private_dir(path: &std::path::Path, create: bool) -> Result<std::path::PathBuf> {
+    crate::storage::private_directory(path, create).map_err(|_| "private-directory-required".into())
+}

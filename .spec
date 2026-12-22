@@ -4,7 +4,7 @@ version = 2;
 
 Project project {
     name: "agents";
-    sources: ["spec", "evals", "examples", "design/preview", "runtime/model", "runtime/control", "runtime/authority", "runtime/workforce", "tui/coding-agent", "tui/recording", "sdk", "cases"];
+    sources: ["spec", "evals", "examples", "design/preview", "runtime/model", "runtime/control", "runtime/authority", "runtime/workforce", "runtime/native", "tui/native", "tui/coding-agent", "tui/recording", "sdk", "cases"];
 }
 
 Build agents {
@@ -33,6 +33,13 @@ amend agents {
     sources: ["spec", "runtime/model", "runtime/control", "tui/coding-agent", "sdk/inbox.spec"];
     languages: [Language.Rust];
     out: "build/local";
+}
+
+#[context(build, interactive)]
+amend agents {
+    sources: ["spec", "sdk/gateway.spec", "sdk/grants.spec", "sdk/native.spec", "runtime/native", "tui/native"];
+    languages: [Language.Rust];
+    out: "build/native";
 }
 
 #[context(build, resident)]

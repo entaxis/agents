@@ -1,0 +1,466 @@
+//! Encode one normalized dialogue on the wire selected by agentic-dev.
+//! Provider bodies end here. Never forward a raw message or provider error.
+use super::config::{Route, Upstream, Wire};
+use agents_runtime::native::work::{Field, Fields, Given, Kind};
+use agents_runtime::native::{Result, protocol::*};
+use serde::{
+    Deserialize,
+    de::{Error, MapAccess, Visitor},
+};
+use serde_json::{Value, json};
+
+fn definition(tool: Tool) -> (&'static str, Value) {
+    let path = json!({"type":"string","description":"Path relative to the project root. Use . for the root."});
+    let string = json!({"type":"string"});
+    let (description, properties) = match tool {
+        Tool::ListFiles => ("List the entries of a directory.", json!({"path":path})),
+        Tool::ReadFile => (
+            "Read lines of a UTF-8 file. Offset starts at zero.",
+            json!({"path":path,
+            "offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}),
+        ),
+        Tool::Search => (
+            "Find literal text in a file or directory.",
+            json!({"path":path,"query":string}),
+        ),
+        Tool::EditFile => (
+            "Replace exactly one occurrence of before with after in an existing file.",
+            json!({"path":path,"before":string,"after":string}),
+        ),
+        Tool::WriteFile => (
+            "Create a new UTF-8 file in an existing directory. Never overwrites.",
+            json!({"path":path,"content":string}),
+        ),
+        Tool::RunCheck => (
+            "Run the project's check or test Task in its sandbox.",
+            json!({"task":{"type":"string","enum":["check","test"]}}),
+        ),
+    };
+    let required = properties.as_object().unwrap().keys().collect::<Vec<_>>();
+    (
+        description,
+        json!({"type":"object","properties":properties,"required":required,"additionalProperties":false}),
+    )
+}
+
+fn schema(wire: Wire, tool: Tool) -> Value {
+    let (description, parameters) = definition(tool);
+    function_schema(wire, tool.name(), description, parameters)
+}
+
+fn finish_schema(wire: Wire, fields: &[Field]) -> Value {
+    let properties = fields
+        .iter()
+        .map(|f| {
+            let ty = match f.kind {
+                Kind::Text => "string",
+                Kind::Flag => "boolean",
+                Kind::Number => "integer",
+            };
+            (f.name.clone(), json!({"type":ty}))
+        })
+        .collect::<serde_json::Map<_, _>>();
+    let required = fields
+        .iter()
+        .filter(|f| f.required)
+        .map(|f| &f.name)
+        .collect::<Vec<_>>();
+    function_schema(
+        wire,
+        "finish",
+        "Submit the required result to the runner and end this task.",
+        json!({"type":"object","properties":properties,"required":required,"additionalProperties":false}),
+    )
+}
+
+fn function_schema(wire: Wire, name: &str, description: &str, parameters: Value) -> Value {
+    match wire {
+        Wire::ChatCompletions => {
+            json!({"type":"function","function":{"name":name,"description":description,"parameters":parameters}})
+        }
+        Wire::Responses => {
+            json!({"type":"function","name":name,"description":description,"parameters":parameters})
+        }
+        Wire::Messages => json!({"name":name,"description":description,"input_schema":parameters}),
+    }
+}
+
+fn history(items: &mut Vec<Value>, wire: Wire, entry: &Exchange) -> Result<()> {
+    let id = &entry.call.id;
+    let name = entry.call.action.tool().name();
+    let action = serde_json::to_value(&entry.call.action).map_err(|_| "invalid-action")?;
+    let args = action.get(name).ok_or("missing-action")?;
+    let result = serde_json::to_string(&entry.result).map_err(|_| "invalid-observation")?;
+    match wire {
+        Wire::ChatCompletions => {
+            items.push(
+                json!({"role":"assistant","content":null,"tool_calls":[{"id":id,"type":"function",
+                "function":{"name":name,"arguments":args.to_string()}}]}),
+            );
+            items.push(json!({"role":"tool","tool_call_id":id,"content":result}));
+        }
+        Wire::Responses => {
+            items.push(json!({"type":"function_call","call_id":id,"name":name,"arguments":args.to_string()}));
+            items.push(json!({"type":"function_call_output","call_id":id,"output":result}));
+        }
+        Wire::Messages => {
+            items.push(json!({"role":"assistant","content":[{"type":"tool_use","id":id,"name":name,"input":args}]}));
+            items.push(json!({"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":result,"is_error":!entry.result.ok}]}));
+        }
+    }
+    Ok(())
+}
+
+pub fn encode(r: &Route, u: &Upstream, request: &Request) -> Result<Vec<u8>> {
+    let mut items = Vec::new();
+    if u.wire == Wire::ChatCompletions && !request.instructions.is_empty() {
+        items.push(json!({"role":"system","content":request.instructions}));
+    }
+    for round in &request.previous {
+        items.push(json!({"role":"user","content":round.prompt}));
+        items.push(json!({"role":"assistant","content":round.answer}));
+    }
+    items.push(json!({"role":"user","content":request.prompt}));
+    for entry in &request.history {
+        history(&mut items, u.wire, entry)?;
+    }
+    let mut tools = request.tools.clone();
+    for entry in &request.history {
+        let t = entry.call.action.tool();
+        if !tools.contains(&t) {
+            tools.push(t);
+        }
+    }
+    let mut schemas = tools.iter().map(|t| schema(u.wire, *t)).collect::<Vec<_>>();
+    let work = !request.fields.is_empty();
+    if work {
+        schemas.push(finish_schema(u.wire, &request.fields));
+    }
+    let choice = if work {
+        "required"
+    } else if request.tools.is_empty() {
+        "none"
+    } else {
+        "auto"
+    };
+    let mut body = match u.wire {
+        Wire::ChatCompletions => {
+            json!({"model":r.model,"messages":items,"max_tokens":r.output,"stream":false})
+        }
+        Wire::Responses => {
+            json!({"model":r.model,"input":items,"instructions":request.instructions,"max_output_tokens":r.output,"store":false,"stream":false})
+        }
+        Wire::Messages => {
+            json!({"model":r.model,"messages":items,"system":request.instructions,"max_tokens":r.output,"stream":false})
+        }
+    };
+    if !schemas.is_empty() {
+        body["tools"] = json!(schemas);
+        if u.wire == Wire::Messages {
+            body["tool_choice"] = if choice != "none" {
+                json!({"type":if work {"any"}else{"auto"},"disable_parallel_tool_use":true})
+            } else {
+                json!({"type":"none"})
+            };
+        } else {
+            body["tool_choice"] = json!(choice);
+            body["parallel_tool_calls"] = json!(false);
+        }
+    }
+    if u.openrouter() {
+        let provider = r.provider.as_ref().ok_or("provider-required")?;
+        body["provider"] = json!({
+            "order":[provider.slug],"only":[provider.slug],"allow_fallbacks":false,
+            "require_parameters":true,"data_collection":"deny","zdr":true,
+            "max_price":{"prompt":r.prompt_micros_per_million as f64/1e6,
+                "completion":r.completion_micros_per_million as f64/1e6,"request":0},
+        });
+    }
+    let data = serde_json::to_vec(&body).map_err(|_| "cannot-encode")?;
+    // The local profile reserves the whole context. Restrict plain-text
+    // input to a smaller byte bound before making a billable request.
+    if data.len() as i64 + 1024 + r.output > r.context {
+        return Err("context-full".into());
+    }
+    Ok(data)
+}
+
+#[derive(Deserialize)]
+struct Report {
+    usage: Usage,
+    model: Option<String>,
+    provider: Option<String>,
+}
+#[derive(Deserialize)]
+struct Usage {
+    prompt_tokens: Option<i64>,
+    completion_tokens: Option<i64>,
+    input_tokens: Option<i64>,
+    output_tokens: Option<i64>,
+    total_tokens: Option<i64>,
+    cache_creation_input_tokens: Option<i64>,
+    cache_read_input_tokens: Option<i64>,
+    cost: Option<f64>,
+}
+
+fn bill(u: &Usage, r: &Route, upstream: &Upstream) -> Option<Bill> {
+    let (mut input, mut output) = match upstream.wire {
+        Wire::ChatCompletions => (u.prompt_tokens?, u.completion_tokens?),
+        _ => (u.input_tokens?, u.output_tokens?),
+    };
+    if input < 0 || output < 0 {
+        return None;
+    }
+    if upstream.wire == Wire::Messages {
+        for extra in [u.cache_creation_input_tokens, u.cache_read_input_tokens]
+            .into_iter()
+            .flatten()
+        {
+            if extra < 0 {
+                return None;
+            }
+            input = input.checked_add(extra)?;
+        }
+    }
+    if let Some(total) = u.total_tokens {
+        if total < input.checked_add(output)? {
+            return None;
+        }
+        output = output.max(total - input);
+    }
+    if input == 0 || output > r.output || input > r.context - output {
+        return None;
+    }
+    let units = match u.cost {
+        Some(cost) if cost.is_finite() && cost >= 0.0 => (cost * 1e6).ceil() as i64,
+        None if !upstream.openrouter() => r.cost(input, output).ok()?,
+        _ => return None,
+    };
+    Some(Bill {
+        input,
+        output,
+        units,
+    })
+}
+
+#[derive(Deserialize)]
+struct Chat {
+    choices: Vec<Choice>,
+}
+#[derive(Deserialize)]
+struct Choice {
+    finish_reason: String,
+    message: Message,
+}
+#[derive(Deserialize)]
+struct Message {
+    role: String,
+    content: Option<String>,
+    tool_calls: Option<Vec<FunctionCall>>,
+    refusal: Option<String>,
+}
+#[derive(Deserialize)]
+struct FunctionCall {
+    id: String,
+    #[serde(rename = "type")]
+    kind: String,
+    function: Function,
+}
+#[derive(Deserialize)]
+struct Function {
+    name: String,
+    arguments: String,
+}
+
+struct UniqueFields;
+impl<'de> Visitor<'de> for UniqueFields {
+    type Value = Fields;
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("one result per field")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Fields, A::Error> {
+        let mut values = Fields::new();
+        while let Some((name, value)) = map.next_entry::<String, Given>()? {
+            if values.insert(name, value).is_some() {
+                return Err(A::Error::custom("duplicate-field"));
+            }
+        }
+        Ok(values)
+    }
+}
+
+fn function(id: String, name: String, args: &str) -> Option<Content> {
+    if !args.trim_start().starts_with('{') {
+        return None;
+    }
+    // The arguments are one JSON object. A literal name from our closed
+    // enum is the only discriminator. Parse once, preserving duplicate keys.
+    let mut decoder = serde_json::Deserializer::from_str(args);
+    if name == "finish" {
+        let fields = serde::Deserializer::deserialize_map(&mut decoder, UniqueFields).ok()?;
+        decoder.end().ok()?;
+        return Some(Content::Finish { id, fields });
+    }
+    let name: Tool = serde_json::from_value(Value::String(name)).ok()?;
+    let obj = Box::<serde_json::value::RawValue>::deserialize(&mut decoder).ok()?;
+    decoder.end().ok()?;
+    let raw = format!(r#"{{"{}":{}}}"#, name.name(), obj.get());
+    let action: Action = serde_json::from_str(&raw).ok()?;
+    Some(Content::Call(Call { id, action }))
+}
+
+fn chat(bytes: &[u8]) -> Option<Content> {
+    let response: Chat = serde_json::from_slice(bytes).ok()?;
+    let [choice]: [Choice; 1] = response.choices.try_into().ok()?;
+    let m = choice.message;
+    if m.role != "assistant" || m.refusal.is_some() {
+        return None;
+    }
+    let calls = m.tool_calls.unwrap_or_default();
+    match choice.finish_reason.as_str() {
+        "stop" if calls.is_empty() => Some(Content::Answer(m.content?)),
+        "tool_calls" if m.content.as_ref().is_none_or(|s| s.trim().is_empty()) => {
+            let [call]: [FunctionCall; 1] = calls.try_into().ok()?;
+            if call.kind != "function" {
+                return None;
+            }
+            function(call.id, call.function.name, &call.function.arguments)
+        }
+        _ => None,
+    }
+}
+
+#[derive(Deserialize)]
+struct Responses {
+    status: String,
+    output: Vec<Output>,
+}
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Output {
+    Message {
+        role: String,
+        content: Vec<Text>,
+    },
+    FunctionCall {
+        call_id: String,
+        name: String,
+        arguments: String,
+    },
+    Reasoning,
+}
+#[derive(Deserialize)]
+struct Text {
+    #[serde(rename = "type")]
+    kind: String,
+    text: String,
+}
+
+fn responses(bytes: &[u8]) -> Option<Content> {
+    let response: Responses = serde_json::from_slice(bytes).ok()?;
+    if response.status != "completed" {
+        return None;
+    }
+    let mut items = response
+        .output
+        .into_iter()
+        .filter(|o| !matches!(o, Output::Reasoning));
+    let item = items.next()?;
+    if items.next().is_some() {
+        return None;
+    }
+    match item {
+        Output::Message { role, content }
+            if role == "assistant" && content.iter().all(|c| c.kind == "output_text") =>
+        {
+            Some(Content::Answer(
+                content.into_iter().map(|c| c.text).collect(),
+            ))
+        }
+        Output::FunctionCall {
+            call_id,
+            name,
+            arguments,
+        } => function(call_id, name, &arguments),
+        _ => None,
+    }
+}
+
+#[derive(Deserialize)]
+struct Messages {
+    role: String,
+    stop_reason: String,
+    content: Vec<Block>,
+}
+#[derive(Deserialize)]
+struct Block {
+    #[serde(rename = "type")]
+    kind: String,
+    id: Option<String>,
+    name: Option<String>,
+    input: Option<Box<serde_json::value::RawValue>>,
+    text: Option<String>,
+}
+fn messages(bytes: &[u8]) -> Option<Content> {
+    let response: Messages = serde_json::from_slice(bytes).ok()?;
+    if response.role != "assistant" {
+        return None;
+    }
+    match response.stop_reason.as_str() {
+        "end_turn" if response.content.iter().all(|b| b.kind == "text") => Some(Content::Answer(
+            response
+                .content
+                .into_iter()
+                .map(|b| b.text)
+                .collect::<Option<String>>()?,
+        )),
+        "tool_use" => {
+            let mut blocks = response.content.into_iter().filter(|b| {
+                b.kind != "text" || b.text.as_ref().is_none_or(|s| !s.trim().is_empty())
+            });
+            let b = blocks.next()?;
+            if blocks.next().is_some() || b.kind != "tool_use" {
+                return None;
+            }
+            function(b.id?, b.name?, b.input?.get())
+        }
+        _ => None,
+    }
+}
+
+pub fn decode(r: &Route, u: &Upstream, bytes: &[u8]) -> Response {
+    let Ok(report) = serde_json::from_slice::<Report>(bytes) else {
+        return Response::Uncertain("missing-usage".into());
+    };
+    let Some(bill) = bill(&report.usage, r, u) else {
+        return Response::Uncertain("invalid-usage".into());
+    };
+    let model_ok = report.model.as_ref().is_some_and(|id| {
+        id == &r.model
+            || id.strip_prefix(&r.model).is_some_and(|suffix| {
+                suffix.len() == 11
+                    && suffix.starts_with('-')
+                    && suffix[1..].bytes().all(|c| c.is_ascii_digit() || c == b'-')
+            })
+    });
+    let pinned = !u.openrouter()
+        || r.provider
+            .as_ref()
+            .is_some_and(|p| Some(&p.name) == report.provider.as_ref());
+    let content = if model_ok && pinned {
+        match u.wire {
+            Wire::ChatCompletions => chat(bytes),
+            Wire::Messages => messages(bytes),
+            Wire::Responses => responses(bytes),
+        }
+    } else {
+        None
+    };
+    let content = match content {
+        Some(Content::Answer(answer)) if !answer.trim().is_empty() => Content::Answer(answer),
+        Some(Content::Call(c)) => Content::Call(c),
+        Some(Content::Finish { id, fields }) => Content::Finish { id, fields },
+        _ => Content::Invalid,
+    };
+    Response::Billed { bill, content }
+}

@@ -1,0 +1,461 @@
+//! Drive the generated NativeSession and its AgentSession part. Only
+//! settled, delivered workspace intents can reach the private tool runner.
+use super::{Result, connect, live::*, protocol::*, read_frame, sandbox::Workspace, write_frame};
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+
+const SESSION: &str = "live::codingSession";
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Usage {
+    pub units: i64,
+    pub input: i64,
+    pub output: i64,
+    pub turns: i64,
+}
+
+#[derive(Debug)]
+pub enum Progress {
+    Reserved { turn: i64, ceiling: i64 },
+    Charged(Usage),
+    Tool { tool: Tool, target: String },
+    Observed { ok: bool },
+    Completed(super::work::Fields),
+}
+
+#[derive(Clone)]
+pub struct Run {
+    pub gateway: PathBuf,
+    pub model: String,
+    pub instructions: String,
+    pub workspace: Option<Workspace>,
+    pub allowed: Option<Vec<Tool>>,
+    pub task: Option<super::work::Task>,
+    pub reviewer: bool,
+    pub max_turns: i64,
+    pub budget: i64,
+    pub timeout: Duration,
+}
+
+fn request(path: &std::path::Path, command: Command) -> Result<Response> {
+    let mut connection = connect(path)?;
+    write_frame(&mut connection, &command)?;
+    read_frame(&mut connection)
+}
+
+fn checked(result: V2_Ck) -> Result<()> {
+    if result.unknown.is_empty() && result.open.is_empty() && result.violations.is_empty() {
+        Ok(())
+    } else {
+        Err("native-invariant".into())
+    }
+}
+
+struct Engine {
+    world: V2_W,
+    handle: V2_H,
+    offer: Val,
+    run: Val,
+    revision: Val,
+    started: Instant,
+}
+
+impl Engine {
+    fn new(options: &Run, quote: &Quote) -> Result<Self> {
+        let role = member(
+            "native::Role",
+            if options.reviewer {
+                "reviewer"
+            } else {
+                "coder"
+            },
+        );
+        let workspace = member(
+            "native::WorkspaceAccess",
+            match &options.workspace {
+                None => "disabled",
+                Some(w) if w.writes => "write",
+                Some(_) => "read",
+            },
+        );
+        let mut profile = client(
+            "profile",
+            &[
+                ("quote", quote.value()),
+                ("role", role),
+                ("budget", V2_Int(options.budget)),
+                (
+                    "expires",
+                    V2_Int(
+                        options
+                            .timeout
+                            .as_millis()
+                            .try_into()
+                            .map_err(|_| "invalid-deadline")?,
+                    ),
+                ),
+            ],
+        )?;
+        let mut world = V2_World();
+
+        let params = args(&[
+            (
+                "needs",
+                profile.remove(b"needs".as_slice()).ok_or("no-policy")?,
+            ),
+            (
+                "allowedWorkspace",
+                options.allowed.as_ref().map_or_else(none, |tools| {
+                    V2_ListOf(&tools.iter().map(|t| t.value()).collect())
+                }),
+            ),
+            ("workspace", workspace),
+            ("instructions", text(&options.instructions)),
+            ("maxTurns", V2_Int(options.max_turns)),
+        ]);
+        world.i0 = native_NativeSession_New(&params, &Map_::default(), &world, &V2_None());
+        world.made = 1;
+        let handle = V2_Find(&world, &key(SESSION));
+        if handle.k < 0 {
+            return Err("missing-native-session".into());
+        }
+        // The four generated part parameter expressions, in declaration order.
+        let agent_params = ["model", "instructions", "tools", "maxTurns"]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                (
+                    key(name),
+                    native_NativeSession_Expr(
+                        &world.i0,
+                        &world,
+                        &handle,
+                        &Map_::default(),
+                        i as i64,
+                        &Val::default(),
+                        &Val::default(),
+                    ),
+                )
+            })
+            .collect();
+        world.i1 = agents_AgentSession_New(&agent_params, &Map_::default(), &world, &V2_None());
+        world.made = 2;
+        let mut bytes = [0u8; 16];
+        getrandom::getrandom(&mut bytes).map_err(|_| "no-run-id")?;
+        let engine = Self {
+            world: V2_Carry(world),
+            handle,
+            offer: profile.remove(b"offer".as_slice()).ok_or("no-offer")?,
+            run: text(&format!("r{:032x}", u128::from_be_bytes(bytes))),
+            revision: V2_Int(quote.revision),
+            started: Instant::now(),
+        };
+        engine.verify()?;
+        Ok(engine)
+    }
+
+    fn verify(&self) -> Result<()> {
+        for name in [SESSION, "live::codingSession.agent"] {
+            let h = V2_Find(&self.world, &key(name));
+            if h.k < 0 {
+                return Err("missing-native-part".into());
+            }
+            checked(V2_CkAt(
+                &self.world,
+                &h,
+                &Map_::default(),
+                false,
+                &key(""),
+                &Map_::default(),
+                &Map_::default(),
+            ))?;
+        }
+        Ok(())
+    }
+
+    fn field(&self, name: &str) -> Val {
+        native_NativeSession_Let(&self.world.i0, &key(name), &self.world, &self.handle)
+    }
+    fn at(&self) -> Val {
+        V2_Int(self.started.elapsed().as_millis() as i64)
+    }
+
+    fn step(&mut self, operation: &str, fields: &[(&str, Val)]) -> Result<()> {
+        let before = V2_Hold(&self.world);
+        let facts = Map_::default();
+        let op = key(operation);
+        let values = args(fields);
+        let ran = V2_RunAt(
+            V2_Ran {
+                w: self.world.clone(),
+                ..Default::default()
+            },
+            &self.handle,
+            &op,
+            &facts,
+            &values,
+            &Map_::default(),
+            &Val::default(),
+        );
+        if &*ran.line.outcome != b"moved" {
+            return Err(reason(&ran.line.refusal));
+        }
+        let deliveries = V2_Queue(Vec::new(), &ran, 0);
+        let result = V2_Transition(
+            V2_Tr {
+                w: ran.w,
+                es: vec![V2_E {
+                    line: ran.line,
+                    ..Default::default()
+                }],
+            },
+            deliveries,
+            &before,
+            &facts,
+        );
+        if let Some(failed) = result.es.iter().find(|e| &*e.line.outcome != b"moved") {
+            return Err(reason(&failed.line.refusal));
+        }
+        self.world = V2_Clear(V2_Carry(result.w));
+        checked(V2_CkAt(
+            &self.world,
+            &self.handle,
+            &facts,
+            true,
+            &op,
+            &values,
+            &ran.after,
+        ))?;
+        self.verify()
+    }
+
+    fn reserve(&mut self) -> Result<(Val, i64)> {
+        let turn = self.field("turn");
+        self.step(
+            "reserve",
+            &[
+                ("run", self.run.clone()),
+                ("forTurn", turn.clone()),
+                ("offers", V2_ListOf(&vec![self.offer.clone()])),
+                ("at", self.at()),
+            ],
+        )?;
+        let id = V2_MemberOf(&self.world.i0.s_reservation, &key("id"));
+        self.step(
+            "sendModel",
+            &[
+                ("id", id.clone()),
+                ("revision", self.revision.clone()),
+                ("at", self.at()),
+            ],
+        )?;
+        Ok((id, turn.n))
+    }
+
+    fn settle(&mut self, id: &Val, bill: &Bill) -> Result<()> {
+        let charge = record(
+            "native::Charge",
+            &[
+                ("id", id.clone()),
+                ("route", member("native::Route", "primary")),
+                ("input", V2_Int(bill.input)),
+                ("output", V2_Int(bill.output)),
+                ("units", V2_Int(bill.units)),
+            ],
+        );
+        self.step("settle", &[("charge", charge)])
+    }
+
+    fn receive(&mut self, id: &Val, content: Content) -> Result<Option<String>> {
+        let (op, reply) = match content {
+            Content::Answer(s) => (
+                "receive",
+                record(
+                    "native::Completion",
+                    &[
+                        ("id", id.clone()),
+                        ("complete", ValBool(true)),
+                        ("projection", member("native::Projection", "accepted")),
+                        ("calls", V2_ListOf(&Vec::new())),
+                        ("answer", text(&s)),
+                    ],
+                ),
+            ),
+            Content::Call(c) => (
+                "receiveWorkspace",
+                record(
+                    "native::WorkspaceCompletion",
+                    &[
+                        ("id", id.clone()),
+                        ("complete", ValBool(true)),
+                        ("projection", member("native::Projection", "accepted")),
+                        ("calls", V2_ListOf(&vec![c.value()])),
+                    ],
+                ),
+            ),
+            Content::Invalid | Content::Finish { .. } => {
+                return Err("invalid-provider-result".into());
+            }
+        };
+        self.step(
+            op,
+            &[
+                ("reply", reply),
+                ("revision", self.revision.clone()),
+                ("at", self.at()),
+            ],
+        )?;
+        decode(&self.field("answer"))
+    }
+
+    fn cancel(&mut self) -> Result<()> {
+        self.step("cancel", &[("run", self.run.clone())])?;
+        Err("cancelled".into())
+    }
+}
+
+impl Run {
+    pub fn perform(
+        &self,
+        prompt: &str,
+        prior: &[Round],
+        cancel: &AtomicBool,
+        mut emit: impl FnMut(Progress) -> Result<()>,
+    ) -> Result<String> {
+        if !(1..=128).contains(&self.max_turns) || self.budget < 0 {
+            return Err("invalid-limits".into());
+        }
+        let quote = match request(
+            &self.gateway,
+            Command::Quote {
+                alias: self.model.clone(),
+            },
+        )? {
+            Response::Quote(q) if q.alias == self.model => q,
+            Response::Refused(reason) => return Err(reason),
+            _ => return Err("invalid-quote".into()),
+        };
+        let mut engine = Engine::new(self, &quote)?;
+        engine.step(
+            "start",
+            &[
+                ("run", engine.run.clone()),
+                ("prompt", text(prompt)),
+                ("at", engine.at()),
+            ],
+        )?;
+        let mut usage = Usage::default();
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                engine.cancel()?;
+            }
+            let (id, turn) = engine.reserve()?;
+            let body = Request::project(
+                engine.field("modelRequest"),
+                &quote,
+                prior,
+                self.task.as_ref().map_or(&[], |t| t.returns.as_slice()),
+            )?;
+            emit(Progress::Reserved {
+                turn,
+                ceiling: quote.ceiling,
+            })?;
+            let (bill, content) = match request(&self.gateway, Command::Infer(body.clone())) {
+                Ok(Response::Billed { bill, content }) => (bill, content),
+                Ok(Response::Refused(reason)) => {
+                    // Only a positively unsent or explicitly unbilled rejection can release this reservation.
+                    engine.settle(
+                        &id,
+                        &Bill {
+                            input: 0,
+                            output: 0,
+                            units: 0,
+                        },
+                    )?;
+                    emit(Progress::Charged(usage))?;
+                    return Err(reason);
+                }
+                failed => {
+                    engine.step("missingCharge", &[("id", id)])?;
+                    return Err(match failed {
+                        Ok(Response::Uncertain(reason)) => reason,
+                        _ => "charge-unknown".into(),
+                    });
+                }
+            };
+            engine.settle(&id, &bill)?;
+            usage = Usage {
+                turns: turn,
+                units: engine.world.i0.s_spent.n,
+                input: usage.input + bill.input,
+                output: usage.output + bill.output,
+            };
+            emit(Progress::Charged(usage))?;
+            if cancel.load(Ordering::Acquire) {
+                engine.cancel()?;
+            }
+            match content {
+                Content::Finish {
+                    id: call_id,
+                    fields,
+                } => {
+                    body.finish(&call_id)?;
+                    self.task.as_ref().ok_or("tool-denied")?.accept(&fields)?;
+                    let answer = engine
+                        .receive(&id, Content::Answer("Task completed".into()))?
+                        .ok_or("not-completed")?;
+                    emit(Progress::Completed(fields))?;
+                    return Ok(answer);
+                }
+                Content::Answer(_) if self.task.is_some() => return Err("missing-finish".into()),
+                other => {
+                    if let Some(answer) = engine.receive(&id, other)? {
+                        return Ok(answer);
+                    }
+                }
+            }
+            let pending = &engine.world.i0.s_workspacePending;
+            let call: Call = decode(&V2_MemberOf(pending, &key("call")))?;
+            let workspace = self.workspace.as_ref().ok_or("no-workspace")?;
+            let tool = call.action.tool();
+            if cancel.load(Ordering::Acquire) {
+                engine.cancel()?;
+            }
+            engine.step(
+                "sendWorkspace",
+                &[
+                    ("id", id.clone()),
+                    ("call", text(&call.id)),
+                    ("revision", engine.revision.clone()),
+                    ("at", engine.at()),
+                ],
+            )?;
+            emit(Progress::Tool {
+                tool,
+                target: call.action.target().to_owned(),
+            })?;
+            let observation = match workspace.execute(&call.action) {
+                Ok(result) => result,
+                Err(reason) => {
+                    engine.step("missingWorkspace", &[("id", id), ("call", text(&call.id))])?;
+                    return Err(reason);
+                }
+            };
+            engine.step(
+                "observeWorkspace",
+                &[
+                    ("id", id),
+                    ("call", text(&call.id)),
+                    ("tool", tool.value()),
+                    ("result", observation.value()),
+                    ("revision", engine.revision.clone()),
+                    ("at", engine.at()),
+                ],
+            )?;
+            emit(Progress::Observed { ok: observation.ok })?;
+        }
+    }
+}

@@ -1,0 +1,492 @@
+//! Host integration check. A loopback-only HTTP fixture drives the installed
+//! Linux executables, tool sandboxes and transient user units. No live key.
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    os::unix::fs::{PermissionsExt, symlink},
+    path::{Path, PathBuf},
+    process::{Child, Command, Output, Stdio},
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
+
+const SAMPLE: &str = "blue-sand-947";
+const MODELS: &[&str] = &[
+    "chat",
+    "messages",
+    "responses",
+    "fallback",
+    "work",
+    "review",
+    "invalid",
+    "narrow",
+    "deny",
+    "missing",
+    "check",
+    "history",
+    "hold",
+    "again",
+    "usage",
+];
+
+struct Service(Child);
+impl Drop for Service {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn request(stream: &TcpStream) -> (String, Value) {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let path = line.split_whitespace().nth(1).unwrap().to_string();
+    let mut len = None;
+    loop {
+        line.clear();
+        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+        let (key, value) = line.trim().split_once(':').unwrap();
+        assert!(!matches!(
+            key.to_lowercase().as_str(),
+            "authorization" | "x-api-key"
+        ));
+        if key.eq_ignore_ascii_case("content-length") {
+            len = Some(value.trim().parse::<usize>().unwrap());
+        }
+    }
+    let body: Value = serde_json::from_reader(reader.take(len.unwrap() as u64)).unwrap();
+    (path, body)
+}
+
+fn send(stream: &mut TcpStream, status: &str, body: Value) {
+    let data = body.to_string();
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{data}",
+        data.len()
+    );
+}
+
+fn tool(id: &str, name: &str, args: Value) -> Value {
+    json!({"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}})
+}
+
+fn answer(model: &str, path: &str, body: &Value) -> Value {
+    let chat = path == "/v1/chat/completions";
+    let messages = path == "/v1/messages";
+    assert!(chat || messages || path == "/v1/responses");
+    let items = body[if chat || messages {
+        "messages"
+    } else {
+        "input"
+    }]
+    .as_array()
+    .unwrap();
+    let last = items.last().unwrap();
+    let result = if chat && last["role"] == "tool" {
+        assert_eq!(
+            last["tool_call_id"],
+            items[items.len() - 2]["tool_calls"][0]["id"]
+        );
+        last["content"].as_str()
+    } else if messages && last["content"].is_array() {
+        assert_eq!(
+            last["content"][0]["tool_use_id"],
+            items[items.len() - 2]["content"][0]["id"]
+        );
+        last["content"][0]["content"].as_str()
+    } else if last["type"] == "function_call_output" {
+        assert_eq!(last["call_id"], items[items.len() - 2]["call_id"]);
+        last["output"].as_str()
+    } else {
+        None
+    };
+    let names: Vec<_> = body["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| {
+            if chat {
+                t["function"]["name"].as_str().unwrap()
+            } else {
+                t["name"].as_str().unwrap()
+            }
+        })
+        .collect();
+    let read = || {
+        tool(
+            "read_37",
+            "read_file",
+            json!({"path":"sample.txt","offset":0,"limit":1}),
+        )
+    };
+    let finish = |args| tool("finish_98", "finish", args);
+    let mut text = "observed";
+    let call = match model {
+        "chat" | "messages" | "responses" | "fallback" => {
+            if let Some(result) = result {
+                assert!(result.contains(SAMPLE), "{result}");
+                text = SAMPLE;
+                None
+            } else {
+                assert_eq!(names, ["list_files", "read_file", "search"]);
+                Some(read())
+            }
+        }
+        "history" => {
+            assert!(names.is_empty());
+            if last["content"] == "second" {
+                assert!(
+                    items
+                        .iter()
+                        .any(|m| m["role"] == "assistant" && m["content"] == "observed")
+                );
+                text = "remembered";
+            } else if last["content"] == "third" {
+                assert!(!items.iter().any(|m| m["role"] == "assistant"));
+                text = "cleared";
+            }
+            None
+        }
+        "work" | "check" => {
+            assert!(
+                names.contains(&"finish")
+                    && names.contains(&"run_check")
+                    && names.contains(&"write_file")
+            );
+            if let Some(result) = result {
+                let observation: Value = serde_json::from_str(result).unwrap();
+                assert_eq!(observation["ok"], true, "{observation}");
+                if model == "check" {
+                    assert!(result.contains("check-passed"), "{result}");
+                }
+                Some(finish(json!({"summary":"done","closing_test":"fixture"})))
+            } else if model == "check" {
+                Some(tool("check_84", "run_check", json!({"task":"check"})))
+            } else {
+                Some(tool(
+                    "write_11",
+                    "write_file",
+                    json!({"path":"created.txt","content":"new"}),
+                ))
+            }
+        }
+        "review" | "narrow" => {
+            if model == "review" {
+                assert_eq!(names, ["list_files", "read_file", "search", "finish"]);
+            } else {
+                assert_eq!(names, ["read_file", "finish"]);
+            }
+            if let Some(result) = result {
+                assert!(result.contains(SAMPLE), "{result}");
+                Some(finish(json!({"passed":true,"note":"observed"})))
+            } else {
+                Some(read())
+            }
+        }
+        "invalid" => Some(finish(json!({"passed":"yes","note":"wrong type"}))),
+        "deny" => Some(tool(
+            "bad_1",
+            "write_file",
+            json!({"path":"forbidden.txt","content":"bad"}),
+        )),
+        "missing" | "hold" => None,
+        "again" => {
+            if result.is_none() {
+                Some(read())
+            } else {
+                Some(tool(
+                    "read_37",
+                    "finish",
+                    json!({"passed":true,"note":"bad id"}),
+                ))
+            }
+        }
+        "usage" => return json!({"model":model,"choices":[]}),
+        _ => panic!("unexpected model"),
+    };
+    let usage = json!({"input_tokens":91,"output_tokens":9});
+    if chat {
+        let message = if let Some(call) = &call {
+            json!({"role":"assistant","content":null,"tool_calls":[call]})
+        } else {
+            json!({"role":"assistant","content":text})
+        };
+        json!({"model":model,"usage":{"prompt_tokens":91,"completion_tokens":9,"total_tokens":100},
+            "choices":[{"finish_reason":if call.is_some(){"tool_calls"}else{"stop"},"message":message}]})
+    } else if messages {
+        let block = if let Some(c) = &call {
+            let args: Value =
+                serde_json::from_str(c["function"]["arguments"].as_str().unwrap()).unwrap();
+            json!({"type":"tool_use","id":c["id"],"name":c["function"]["name"],"input":args})
+        } else {
+            json!({"type":"text","text":text})
+        };
+        json!({"model":model,"usage":usage,"role":"assistant","stop_reason":if call.is_some(){"tool_use"}else{"end_turn"},"content":[block]})
+    } else {
+        let item = if let Some(c) = call {
+            json!({"type":"function_call","call_id":c["id"],"name":c["function"]["name"],"arguments":c["function"]["arguments"]})
+        } else {
+            json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]})
+        };
+        json!({"model":model,"usage":usage,"status":"completed","output":[item]})
+    }
+}
+
+fn table(port: u16) -> Value {
+    let upstream = |name: &str, wire: &str, path: &str| {
+        json!({
+            "name":name,"wire":wire,"base_url":format!("http://127.0.0.1:{port}/{path}"),"credential":{"kind":"local"}
+        })
+    };
+    let routes:Vec<_>=MODELS.iter().map(|alias|{
+        let upstreams=match *alias {
+            "messages"|"responses"=>vec![*alias],
+            "fallback"=>vec!["busy","responses"],
+            _=>vec!["chat"],
+        };
+        json!({"alias":alias,"model":alias,"upstreams":upstreams,"context":32768,"output":1024,"limit":0,
+            "prompt_micros_per_million":100000,"completion_micros_per_million":200000})
+    }).collect();
+    json!({"version":1,"routes":routes,"upstreams":[upstream("chat","chat-completions","v1"),
+        upstream("responses","responses","v1"),upstream("messages","messages","v1"),upstream("busy","chat-completions","busy")]})
+}
+
+fn ok(output: Output) -> String {
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_string()
+}
+
+struct Fixture {
+    bin: PathBuf,
+    base: PathBuf,
+    workspace: PathBuf,
+    roles: PathBuf,
+    socket: PathBuf,
+}
+
+impl Fixture {
+    fn program(&self, name: &str, model: &str) -> Command {
+        let mut cmd = Command::new(self.bin.join(name));
+        cmd.current_dir(&self.base)
+            .env("AGENTS_GATEWAY", &self.socket)
+            .env("AGENTS_MODEL", model)
+            .env("WORKER_STATE", self.base.join("workers"))
+            .env("WORKER_ROLES", &self.roles)
+            .env_remove("WORKER_THEN")
+            .env_remove("ANTHROPIC_BASE_URL");
+        cmd
+    }
+
+    fn task(&self, key: &str, author: bool) -> PathBuf {
+        let path = self.base.join(format!("{key}.json"));
+        let fields = if author {
+            json!([{"name":"summary","type":"text","required":true},{"name":"closing_test","type":"text","required":true}])
+        } else {
+            json!([{"name":"passed","type":"flag","required":true},{"name":"note","type":"text","required":true}])
+        };
+        let task = json!({"key":key,"role":if author{"agent"}else{"reviewer"},"goal":"Use only offered tools.",
+            "directory":self.workspace,"returns":fields,"ceiling":1,"deadline":45});
+        fs::write(&path, task.to_string()).unwrap();
+        path
+    }
+
+    fn worker(&self, model: &str, verb: &str, arg: &Path) -> Output {
+        self.program("agents-worker", model)
+            .arg(verb)
+            .arg(arg)
+            .output()
+            .unwrap()
+    }
+
+    fn outcome(&self, model: &str, author: bool) -> Value {
+        let path = self.task(model, author);
+        let value = ok(self.worker(model, "run", &path));
+        println!("{model} {value}");
+        let result = serde_json::from_str(&value).unwrap();
+        assert_eq!(ok(self.worker(model, "outcome", Path::new(model))), value);
+        let duplicate = self.worker(model, "start", &path);
+        assert_eq!(duplicate.status.code(), Some(1));
+        assert_eq!(duplicate.stdout, b"already-started\n");
+        result
+    }
+}
+
+fn main() {
+    let args: Vec<_> = env::args_os().skip(1).map(PathBuf::from).collect();
+    let [bin, roles] = args.as_slice() else {
+        panic!("native_check BIN_DIR WORKER_ROLES")
+    };
+    let temp = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(PathBuf::from(env::var_os("HOME").unwrap()).join(".cache"))
+        .unwrap();
+    let base = temp.path();
+    let workspace = base.join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    fs::write(workspace.join(".git"), "unavailable metadata").unwrap();
+    fs::write(workspace.join("sample.txt"), format!("{SAMPLE}\n")).unwrap();
+    fs::write(
+        workspace.join("Taskfile.yml"),
+        "version: '3'\ntasks:\n  check:\n    cmds: ['test ! -s .git', 'echo check-passed']\n",
+    )
+    .unwrap();
+    symlink("../fixture.json", workspace.join("outside")).unwrap();
+    let socket = base.join("gateway.sock");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let config = base.join("fixture.json");
+    fs::write(&config, table(addr.port()).to_string()).unwrap();
+    let (held, arrived) = mpsc::channel();
+    let (resume, release) = mpsc::channel();
+    let fixture = thread::spawn(move || {
+        let mut busy = 0;
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            if stream.peek(&mut [0]).unwrap() == 0 {
+                break;
+            }
+            let (path, body) = request(&stream);
+            let model = body["model"].as_str().unwrap();
+            if path == "/busy/chat/completions" {
+                assert_eq!(model, "fallback");
+                busy += 1;
+                send(&mut stream, "429 Too Many Requests", json!({}));
+                continue;
+            }
+            if model == "hold" {
+                held.send(()).unwrap();
+                release.recv_timeout(Duration::from_secs(30)).unwrap();
+            }
+            send(&mut stream, "200 OK", answer(model, &path, &body));
+        }
+        assert_eq!(busy, 2);
+    });
+    let mut f = Fixture {
+        bin: bin.canonicalize().unwrap(),
+        base: base.into(),
+        roles: roles.canonicalize().unwrap(),
+        workspace,
+        socket,
+    };
+    let mut gateway = Service(
+        f.program("agents-gateway", "chat")
+            .arg("--config")
+            .arg(&config)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut ready = String::new();
+    BufReader::new(gateway.0.stdout.take().unwrap())
+        .read_line(&mut ready)
+        .unwrap();
+    assert!(ready.starts_with("ready "), "{ready}");
+    for model in ["chat", "messages", "responses", "fallback"] {
+        let result = ok(f
+            .program("coding-agent", model)
+            .args(["--native", "--max-turns", "2", "--workspace"])
+            .arg(&f.workspace)
+            .args(["-p", "read"])
+            .output()
+            .unwrap());
+        assert_eq!(result, SAMPLE);
+        println!("{model} read_file + answer");
+    }
+    let mut lines = f
+        .program("coding-agent", "history")
+        .arg("--native")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    lines
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"first\nsecond\n/reset\nthird\n/usage\n/quit\n")
+        .unwrap();
+    let result = ok(lines.wait_with_output().unwrap());
+    assert!(
+        result.starts_with("observed\nremembered\ncleared\nUSD 0.000033 spent"),
+        "{result}"
+    );
+    println!("REPL context, reset and spend");
+    let result = f
+        .program("coding-agent", "usage")
+        .args(["--native", "-p", "accounting"])
+        .output()
+        .unwrap();
+    assert!(
+        !result.status.success()
+            && String::from_utf8_lossy(&result.stderr).contains("charge unknown"),
+        "{result:?}"
+    );
+    assert_eq!(f.outcome("review", false)["fields"]["passed"], true);
+    assert_eq!(f.outcome("work", true)["fields"]["summary"], "done");
+    assert_eq!(
+        fs::read_to_string(f.workspace.join("created.txt")).unwrap(),
+        "new"
+    );
+    assert_eq!(f.outcome("deny", false)["reason"], "tool-denied");
+    assert!(!f.workspace.join("forbidden.txt").exists());
+    assert_eq!(f.outcome("invalid", false)["reason"], "bad-answer");
+    assert_eq!(f.outcome("missing", false)["reason"], "missing-finish");
+    assert_eq!(f.outcome("again", false)["reason"], "reused-id");
+    assert_eq!(f.outcome("usage", false)["cents"], Value::Null);
+    assert_eq!(f.outcome("check", true)["is"], "completed");
+    let hold = f.task("hold", false);
+    assert!(ok(f.worker("hold", "start", &hold)).is_empty());
+    arrived.recv_timeout(Duration::from_secs(15)).unwrap();
+    assert_eq!(
+        ok(f.program("agents-worker", "hold")
+            .arg("running")
+            .output()
+            .unwrap()),
+        r#"["hold"]"#
+    );
+    let status = ok(f.worker("hold", "outcome", Path::new("hold")));
+    assert!(
+        status.contains("running") && status.contains("\"cents\":null"),
+        "{status}"
+    );
+    assert!(ok(f.worker("hold", "stop", Path::new("hold"))).is_empty());
+    resume.send(()).unwrap();
+    let result = ok(f.worker("hold", "outcome", Path::new("hold")));
+    assert!(result.contains("stopped"), "{result}");
+    assert_eq!(
+        ok(f.program("agents-worker", "hold")
+            .arg("running")
+            .output()
+            .unwrap()),
+        "[]"
+    );
+    println!("start, running, in-flight stop, outcome");
+    let mut narrow: Value = serde_json::from_slice(&fs::read(&f.roles).unwrap()).unwrap();
+    f.roles = base.join("narrow-roles.json");
+    narrow["reviewer"]["tools"] = json!(["finish", "read_file"]);
+    fs::write(&f.roles, narrow.to_string()).unwrap();
+    assert_eq!(f.outcome("narrow", false)["is"], "completed");
+    narrow["reviewer"]["tools"] = json!(["finish", "Bash"]);
+    fs::write(&f.roles, narrow.to_string()).unwrap();
+    let refused = f.worker("narrow", "start", &f.task("bad-role", false));
+    assert_eq!(refused.stdout, b"bad-role\n");
+    assert_eq!(refused.status.code(), Some(1));
+    let unknown = f.worker("narrow", "outcome", Path::new("bad-role"));
+    assert_eq!(unknown.stdout, b"unknown-worker\n");
+    drop(gateway);
+    drop(TcpStream::connect(addr).unwrap());
+    fixture.join().unwrap();
+    println!("native host check passed");
+}

@@ -1,0 +1,442 @@
+//! The private protocol between trusted local processes, never the upstream wire.
+use super::{
+    Result,
+    live::*,
+    work::{Field, Fields},
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Quote {
+    pub alias: String,
+    pub context: i64,
+    pub output: i64,
+    pub ceiling: i64,
+    pub revision: i64,
+}
+
+impl Quote {
+    pub(crate) fn value(&self) -> Val {
+        record(
+            "live::Quote",
+            &[
+                ("alias", text(&self.alias)),
+                ("context", V2_Int(self.context)),
+                ("output", V2_Int(self.output)),
+                ("ceiling", V2_Int(self.ceiling)),
+                ("revision", V2_Int(self.revision)),
+            ],
+        )
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Round {
+    pub prompt: String,
+    pub answer: String,
+}
+
+fn previous(rounds: &[Round]) -> Val {
+    V2_ListOf(
+        &rounds
+            .iter()
+            .map(|r| {
+                record(
+                    "live::Round",
+                    &[("prompt", text(&r.prompt)), ("answer", text(&r.answer))],
+                )
+            })
+            .collect(),
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tool {
+    ListFiles,
+    ReadFile,
+    Search,
+    EditFile,
+    WriteFile,
+    RunCheck,
+}
+
+impl Tool {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ListFiles => "list_files",
+            Self::ReadFile => "read_file",
+            Self::Search => "search",
+            Self::EditFile => "edit_file",
+            Self::WriteFile => "write_file",
+            Self::RunCheck => "run_check",
+        }
+    }
+    pub(crate) fn value(self) -> Val {
+        member("agents::Tool", self.name())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Task {
+    Check,
+    Test,
+}
+impl Task {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Check => "check",
+            Self::Test => "test",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub enum Action {
+    ListFiles {
+        path: String,
+    },
+    ReadFile {
+        path: String,
+        offset: i64,
+        limit: i64,
+    },
+    Search {
+        path: String,
+        query: String,
+    },
+    EditFile {
+        path: String,
+        before: String,
+        after: String,
+    },
+    WriteFile {
+        path: String,
+        content: String,
+    },
+    RunCheck {
+        task: Task,
+    },
+}
+
+impl Action {
+    pub fn tool(&self) -> Tool {
+        match self {
+            Self::ListFiles { .. } => Tool::ListFiles,
+            Self::ReadFile { .. } => Tool::ReadFile,
+            Self::Search { .. } => Tool::Search,
+            Self::EditFile { .. } => Tool::EditFile,
+            Self::WriteFile { .. } => Tool::WriteFile,
+            Self::RunCheck { .. } => Tool::RunCheck,
+        }
+    }
+
+    pub fn target(&self) -> &str {
+        match self {
+            Self::ListFiles { path }
+            | Self::ReadFile { path, .. }
+            | Self::Search { path, .. }
+            | Self::EditFile { path, .. }
+            | Self::WriteFile { path, .. } => path,
+            Self::RunCheck { task } => task.name(),
+        }
+    }
+
+    fn value(&self) -> Val {
+        let data = match self {
+            Self::ListFiles { path } => record("agents::ListFiles", &[("path", text(path))]),
+            Self::ReadFile {
+                path,
+                offset,
+                limit,
+            } => record(
+                "agents::ReadFile",
+                &[
+                    ("path", text(path)),
+                    ("offset", V2_Int(*offset)),
+                    ("limit", V2_Int(*limit)),
+                ],
+            ),
+            Self::Search { path, query } => record(
+                "agents::Search",
+                &[("path", text(path)), ("query", text(query))],
+            ),
+            Self::EditFile {
+                path,
+                before,
+                after,
+            } => record(
+                "agents::EditFile",
+                &[
+                    ("path", text(path)),
+                    ("before", text(before)),
+                    ("after", text(after)),
+                ],
+            ),
+            Self::WriteFile { path, content } => record(
+                "agents::WriteFile",
+                &[("path", text(path)), ("content", text(content))],
+            ),
+            Self::RunCheck { task } => record(
+                "agents::RunCheck",
+                &[("task", member("agents::CheckTask", task.name()))],
+            ),
+        };
+        V2_Ctor(
+            &key("agents::WorkspaceAction"),
+            &key(self.tool().name()),
+            &data,
+        )
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Call {
+    pub id: String,
+    pub action: Action,
+}
+impl Call {
+    pub(crate) fn value(&self) -> Val {
+        record(
+            "agents::WorkspaceCall",
+            &[("id", text(&self.id)), ("action", self.action.value())],
+        )
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Observation {
+    pub ok: bool,
+    pub output: String,
+}
+impl Observation {
+    pub(crate) fn value(&self) -> Val {
+        record(
+            "agents::WorkspaceResult",
+            &[("ok", ValBool(self.ok)), ("output", text(&self.output))],
+        )
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Exchange {
+    pub call: Call,
+    pub result: Observation,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub version: i64,
+    pub quote: Quote,
+    pub previous: Vec<Round>,
+    pub fields: Vec<Field>,
+    pub instructions: String,
+    pub prompt: String,
+    pub tools: Vec<Tool>,
+    pub history: Vec<Exchange>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    Quote { alias: String },
+    Infer(Request),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bill {
+    pub input: i64,
+    pub output: i64,
+    pub units: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Content {
+    Answer(String),
+    Call(Call),
+    Finish { id: String, fields: Fields },
+    Invalid,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Response {
+    Quote(Quote),
+    Billed { bill: Bill, content: Content },
+    Refused(String),
+    Uncertain(String),
+}
+
+pub(crate) fn client(op: &str, values: &[(&str, Val)]) -> Result<Map_<Val>> {
+    let (w, h) = (V2_World(), V2_None());
+    let client = live_ModelClient_New(&Map_::default(), &Map_::default(), &w, &h);
+    let response = live_ModelClient_Call(
+        &client,
+        &key(op),
+        &Map_::default(),
+        &args(values),
+        &Map_::default(),
+        &Val::default(),
+        &w,
+        &h,
+    );
+    if &*response.outcome != b"answered" {
+        return Err(reason(&response.refusal));
+    }
+    Ok(response.after)
+}
+
+fn ingress(op: &str, values: &[(&str, Val)]) -> Result<Val> {
+    let (w, h) = (V2_World(), V2_None());
+    let service = live_ModelIngress_New(&Map_::default(), &Map_::default(), &w, &h);
+    let mut response = live_ModelIngress_Call(
+        &service,
+        &key(op),
+        &Map_::default(),
+        &args(values),
+        &Map_::default(),
+        &Val::default(),
+        &w,
+        &h,
+    );
+    if &*response.outcome != b"answered" {
+        return Err(reason(&response.refusal));
+    }
+    response
+        .after
+        .remove(b"returns".as_slice())
+        .ok_or("missing-gateway-result".into())
+}
+
+pub fn price(input: i64, output: i64, prompt_rate: i64, completion_rate: i64) -> Result<i64> {
+    decode(&ingress(
+        "price",
+        &[
+            ("promptTokens", V2_Int(input)),
+            ("output", V2_Int(output)),
+            ("promptRate", V2_Int(prompt_rate)),
+            ("completionRate", V2_Int(completion_rate)),
+        ],
+    )?)
+}
+
+fn schema(fields: &[Field]) -> Val {
+    V2_ListOf(
+        &fields
+            .iter()
+            .map(|f| {
+                record(
+                    "live::Field",
+                    &[
+                        ("name", text(&f.name)),
+                        ("kind", member("live::Kind", f.kind.name())),
+                        ("required", ValBool(f.required)),
+                    ],
+                )
+            })
+            .collect(),
+    )
+}
+
+impl Request {
+    pub(crate) fn project(
+        request: Val,
+        quote: &Quote,
+        prior: &[Round],
+        fields: &[Field],
+    ) -> Result<Self> {
+        let mut fields = client(
+            "project",
+            &[
+                ("request", request),
+                ("quote", quote.value()),
+                ("previous", previous(prior)),
+                ("fields", schema(fields)),
+            ],
+        )?;
+        let names = [
+            "version",
+            "quote",
+            "previous",
+            "fields",
+            "instructions",
+            "prompt",
+            "tools",
+            "history",
+        ]
+        .map(key)
+        .to_vec();
+        let values = names
+            .iter()
+            .map(|k| fields.remove(k).ok_or("missing-projection".into()))
+            .collect::<Result<Vec<_>>>()?;
+        decode(&V2_RecOf(&key("live::Request"), &names, &values))
+    }
+
+    fn exchanges(&self) -> Val {
+        V2_ListOf(
+            &self
+                .history
+                .iter()
+                .map(|e| {
+                    record(
+                        "live::Exchange",
+                        &[("call", e.call.value()), ("result", e.result.value())],
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    pub fn finish(&self, id: &str) -> Result<()> {
+        if decode::<bool>(&ingress(
+            "finish",
+            &[
+                ("fields", schema(&self.fields)),
+                ("history", self.exchanges()),
+                ("id", text(id)),
+            ],
+        )?)? {
+            Ok(())
+        } else {
+            Err("invalid-finish".into())
+        }
+    }
+
+    pub fn admit(&self, current: &Quote) -> Result<()> {
+        let body = record(
+            "live::Request",
+            &[
+                ("version", V2_Int(self.version)),
+                ("quote", self.quote.value()),
+                ("previous", previous(&self.previous)),
+                ("fields", schema(&self.fields)),
+                ("instructions", text(&self.instructions)),
+                ("prompt", text(&self.prompt)),
+                (
+                    "tools",
+                    V2_ListOf(&self.tools.iter().map(|t| t.value()).collect()),
+                ),
+                ("history", self.exchanges()),
+            ],
+        );
+        if decode::<bool>(&ingress(
+            "admit",
+            &[("body", body), ("current", current.value())],
+        )?)? {
+            Ok(())
+        } else {
+            Err("rejected".into())
+        }
+    }
+}

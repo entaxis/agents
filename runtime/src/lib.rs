@@ -2,6 +2,8 @@
 mod engine;
 mod host;
 pub mod inbox;
+#[cfg(feature = "native")]
+pub mod native;
 mod protocol;
 pub mod reads;
 mod socket;

@@ -1,0 +1,149 @@
+systems 2
+
+package live;
+
+use agents;
+use native;
+
+/// One generated world per user prompt or headless task. The host supplies
+/// its private parameters before the first operation, never from a reply.
+instance codingSession {
+    system: native::NativeSession;
+}
+
+struct Round {
+    prompt: String;
+    answer: String;
+}
+
+/// A quote is denominated in millionths of a US dollar. The model service
+/// alone sees the configured upstream, wire, prices and credential handle.
+struct Quote {
+    alias: String;
+    context: Int;
+    output: Int;
+    ceiling: Int;
+    revision: Int;
+}
+
+struct Profile {
+    needs: native::Requirements;
+    offer: native::Offer;
+}
+
+struct Exchange {
+    call: agents::WorkspaceCall;
+    result: agents::WorkspaceResult;
+}
+
+enum Kind { text, number, flag }
+
+/// The runner supplies the declaration of a terminal tool. It is absent
+/// from interactive chat. The work contract judges its typed result.
+struct Field {
+    name: String;
+    kind: Kind;
+    required: Bool;
+}
+
+struct Request {
+    version: Int;
+    quote: Quote;
+    previous: List<Round>;
+    fields: List<Field>;
+    instructions: String;
+    prompt: String;
+    tools: agents::ToolGrants;
+    history: List<Exchange>;
+}
+
+fn validQuote(q: Quote) -> Bool {
+    matches_regex(q.alias, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+        && q.output > 0 && q.output < q.context && q.context <= 4194304
+        && q.ceiling >= 0 && q.revision > 0
+}
+
+fn resultOf(entry: agents::Exchange) -> agents::WorkspaceResult? {
+    match entry.reply { agents::ToolReply.workspace(report) => report.result, _ => null }
+}
+
+fn admissible(body: Request) -> Bool {
+    let ids = map(body.history, |e| e.call.id);
+    let allowed = native::workspaceTools(native::WorkspaceAccess.write, native::Role.coder);
+    body.version == 1 && validQuote(body.quote)
+        && len(body.fields) <= 64 && len(set(map(body.fields, |f| f.name))) == len(body.fields)
+        && all(body.fields, |f| trim(f.name) != "")
+        && trim(body.prompt) != "" && len(body.previous) <= 32
+        && all(body.previous, |r| trim(r.prompt) != "" && trim(r.answer) != "")
+        && len(set(body.tools)) == len(body.tools) && all(body.tools, |t| contains(allowed, t))
+        && len(body.history) < 128 && len(set(ids)) == len(ids)
+        && all(body.history, |e| agents::validWorkspaceCall(e.call))
+}
+
+/// Resolve the local role and budget independently of the provider. A
+/// single SDK route pins the gateway quote, not an individual provider.
+system ModelClient {
+    query profile(quote: Quote, role: native::Role, budget: Int, expires: Int) -> Profile {
+        require validQuote(quote), budget >= 0, expires > 0 else bad-quote;
+        require contains([native::Role.coder, native::Role.reviewer], role) else bad-role;
+        let actor = native::Actor {tenant: 1, role: role};
+        Profile {
+            needs: native::Requirements {
+                actor: actor, revision: quote.revision, alias: quote.alias, region: native::Region.unrestricted,
+                classification: native::Classification.standard, context: quote.context, maxOutput: quote.output,
+                structured: false, routes: [native::Route.primary], budget: budget, expires: expires,
+            },
+            offer: native::Offer {
+                actor: actor, revision: quote.revision, alias: quote.alias, route: native::Route.primary,
+                region: native::Region.unrestricted, restricted: false, tools: true, structured: false, pinned: true,
+                context: quote.context, output: quote.output, ceiling: native::Ceiling.guaranteed(quote.ceiling),
+                expires: expires,
+            },
+        }
+    }
+
+    /// Keep ownership, attempt numbers and policy outside the dialogue.
+    query project(request: agents::ModelRequest, quote: Quote, previous: List<Round>, fields: List<Field>) -> Request {
+        require request.model == quote.alias, validQuote(quote) else bad-quote;
+        require all(request.history, |e| agents::workspaceCall(e.call) != null && resultOf(e) != null) else wrong-history;
+        let body = Request {
+            version: 1, quote: quote, previous: previous, fields: fields, instructions: request.instructions, prompt: request.prompt,
+            tools: request.tools, history: map(request.history, |e| Exchange {
+                call: agents::workspaceCall(e.call), result: resultOf(e),
+            }),
+        };
+        require admissible(body) else bad-request;
+        body
+    }
+}
+
+/// One local, owner-authenticated ingress. Admission uses a freshly
+/// resolved quote. A restarted gateway cannot inherit a pending call.
+system ModelIngress {
+    query admit(body: Request, current: Quote) -> Bool {
+        require admissible(body) else bad-request;
+        require body.quote == current else stale-quote;
+        true
+    }
+
+    query finish(fields: List<Field>, history: List<Exchange>, id: String) -> Bool {
+        require len(fields) > 0 else tool-denied;
+        require matches_regex(id, "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$") else invalid-id;
+        require !any(history, |e| e.call.id == id) else reused-id;
+        true
+    }
+
+    query price(promptTokens: Int, output: Int, promptRate: Int, completionRate: Int) -> Int {
+        require promptTokens >= 0, promptTokens <= 4194304, output >= 0, output <= 4194304 else invalid-usage;
+        require promptRate >= 0, promptRate <= 1000000000, completionRate >= 0, completionRate <= 1000000000 else invalid-price;
+        let scaled = promptTokens * promptRate + output * completionRate;
+        floor((scaled + 999999) / 1000000)
+    }
+
+    scenario metering {
+        step price(100, 8, 400000, 1600000) expect { result == 53; };
+        step price(0, 0, 400000, 1600000) expect { result == 0; };
+        step price(-1, 0, 0, 0) refused(invalid-usage);
+        step price(1, 0, -1, 0) refused(invalid-price);
+    }
+}

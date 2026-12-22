@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "upstreams": [
+    {
+      "name": "openrouter",
+      "base_url": "https://openrouter.ai/api/v1",
+      "wire": "chat-completions",
+      "credential": {
+        "kind": "keychain",
+        "service": "entaxis",
+        "account": "openrouter"
+      }
+    }
+  ],
+  "routes": [
+    {
+      "alias": "code",
+      "upstreams": [
+        "openrouter"
+      ],
+      "model": "openai/gpt-4.1-mini",
+      "provider": {
+        "slug": "openai",
+        "name": "OpenAI"
+      },
+      "context": 32768,
+      "output": 2048,
+      "limit": 0,
+      "prompt_micros_per_million": 400000,
+      "completion_micros_per_million": 1600000
+    }
+  ]
+}

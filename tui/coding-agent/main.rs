@@ -19,9 +19,15 @@ use crossterm::{
 };
 use serde::Deserialize;
 
+#[cfg(feature = "native")]
+mod native;
+
 #[derive(Parser)]
-#[command(about = "Chat with a recorded coding example or attach to a running host")]
+#[command(about = "Chat with a coding agent or attach to a recorded run")]
 struct Options {
+    #[cfg(feature = "native")]
+    #[command(flatten)]
+    native: native::NativeOptions,
     /// Connect to an existing host. Omit for a standalone recorded chat.
     #[arg(long)]
     store: Option<PathBuf>,
@@ -511,7 +517,18 @@ fn run(options: Options) -> Result<()> {
 }
 
 fn main() -> ExitCode {
-    match run(Options::parse()) {
+    let options = Options::parse();
+    #[cfg(feature = "native")]
+    if options.native.native {
+        return match native::run(options.native) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(reason) => {
+                eprintln!("{reason}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    match run(options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");

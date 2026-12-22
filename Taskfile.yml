@@ -8,7 +8,7 @@ vars:
   UI_REV: '3ad176163e5bb24fab4cd5d9d4f7d1569d4f56aa'
   UI: '{{.TASKFILE_DIR}}/target/ui-source/{{.UI_REV}}'
 
-  PROFILE: 'spec evals examples design/preview runtime/model runtime/control runtime/authority runtime/workforce tui/coding-agent tui/recording sdk cases'
+  PROFILE: 'spec evals examples design/preview runtime/model runtime/control runtime/authority runtime/workforce runtime/native tui/native tui/coding-agent tui/recording sdk cases'
   LOOP: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec'
   PROVIDER: '{{.LOOP}} cases/support.spec cases/authorizations.spec'
   DESK: 'spec sdk/inbox.spec sdk/desk.spec sdk/outbox.spec cases/mentions.spec cases/desks.spec cases/escalation.spec'
@@ -35,7 +35,7 @@ tasks:
     deps: [spec:tool]
     cmds:
       - '{{.SPEC | shellQuote}} check'
-      - for: [authority, demo, local, resident, dispatch, worker, workforce, rehearsal]
+      - for: [authority, demo, local, interactive, resident, dispatch, worker, workforce, rehearsal]
         cmd: '{{.SPEC | shellQuote}} check --phase build --profile {{.ITEM}} .spec'
       - '{{.SPEC | shellQuote}} fmt --check {{.PROFILE}}'
       - mkdir -p build
@@ -269,7 +269,7 @@ tasks:
   authority:build:
     deps: [spec:tool]
     cmds: ['{{.SPEC | shellQuote}} build --profile authority --entry library']
-  runtime:generate:
+  runtime:inputs:
     run: once
     deps: [spec:tool]
     cmds:
@@ -278,10 +278,58 @@ tasks:
       - '{{.SPEC | shellQuote}} model --v2 spec runtime/model runtime/control > build/control-model.v2.json'
       - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec > build/inbox-model.v2.json'
       - '{{.SPEC | shellQuote}} model --v2 spec runtime/model runtime/control tui/coding-agent sdk/inbox.spec > build/terminal-model.v2.json'
+  runtime:generate:
+    run: once
+    deps: [runtime:inputs]
+    cmds:
       - >-
         jq -se 'all(..|objects; .kind!="named" or .name!="Any")'
         build/local-model.v2.json build/control-model.v2.json build/inbox-model.v2.json build/terminal-model.v2.json
       - '{{.SPEC | shellQuote}} build --profile local --entry library'
+  native:generate:
+    desc: Generate the local client, native session, shared routing and Work bindings
+    requires:
+      vars: [SYSTEMS_REPO, WORK_REPO]
+    deps: [runtime:inputs]
+    cmds:
+      - '{{.SPEC | shellQuote}} build --profile local --entry library'
+      - '{{.SPEC | shellQuote}} build --profile interactive --entry library'
+      - >-
+        {{.SPEC | shellQuote}} build --entry library --target rust --opt O0 --name routing
+        --out build/routing {{.SYSTEMS_REPO | shellQuote}}/specs/domains/agentic/agentic-dev/routing.spec
+      - >-
+        {{.SPEC | shellQuote}} build --entry library --target rust --opt O0 --name work_native
+        --out build/work-native {{.WORK_REPO | shellQuote}}/worker/sandbox.spec
+        {{.WORK_REPO | shellQuote}}/worker/task.spec {{.WORK_REPO | shellQuote}}/worker/native.spec
+
+  native:compile:
+    desc: Compile the generated Linux clients, gateway, worker and host check
+    cmds:
+      - cargo build --locked --manifest-path runtime/Cargo.toml --release --features gateway --bins --example native_check
+      - mkdir -p build/bin
+      - cp runtime/target/release/agents-gateway runtime/target/release/agents-tool runtime/target/release/agents-worker runtime/target/release/coding-agent runtime/target/release/examples/native_check build/bin/
+
+  native:build:
+    desc: Build the native Linux tools from the two caller-supplied checkouts
+    cmds:
+      - task: native:generate
+      - task: native:compile
+
+  native:test:
+    desc: Test the Rust bindings after native:generate
+    cmds:
+      - cargo test --locked --manifest-path runtime/Cargo.toml --features gateway
+      - cargo clippy --locked --manifest-path runtime/Cargo.toml --features gateway --all-targets -- -D warnings
+
+  native:host-check:
+    desc: Exercise one local gateway, three wires, bubblewrap tools and user units with synthetic data
+    requires:
+      vars: [WORK_REPO]
+    vars:
+      BIN_DIR: '{{.TASKFILE_DIR}}/build/bin'
+    cmds:
+      - 'timeout 125 {{.BIN_DIR | shellQuote}}/native_check {{.BIN_DIR | shellQuote}} {{.WORK_REPO | shellQuote}}/worker/native-roles.json'
+
   runtime:test:
     - task: runtime:generate
     - '{{.SPEC | shellQuote}} test --profile linux --command rustStyle --command rustLint --command rustTests'
