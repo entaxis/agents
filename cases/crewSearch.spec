@@ -17,12 +17,12 @@ fn seen(what: Seen) -> Reply {
 
 fn small(second: Bool) -> Task {
     Task {
-        role: "implementer", goal: if second { "Second goal." } else { "First goal." }, workspace: "copy-1",
+        role: "implementer", goal: if second { "Second goal." } else { "First goal." }, workspace: if second { "copy-2" } else { "copy-1" },
         fields: [Field {name: "passed", kind: FieldType.flag, required: true}], ceiling: 2, duration: 2,
     }
 }
 
-/// Every order of two keys, two tasks, a stop, a limit, a lost worker and an end that arrives late or twice.
+/// Every order of two keys, two tasks in two workspaces, a stop, a limit, a lost worker and an end that arrives late or twice.
 /// The search cannot write a task or a reply as an input. So this owner builds them.
 system CrewSearch {
     part crew: Crew { limits: [Limit {role: "implementer", ceiling: 2, duration: 2, writes: true}] };
@@ -99,6 +99,14 @@ system CrewSearch {
 
     property one-worker-at-a-time {
         formula: "AG {len(filter(parts.crew.workers, |worker| worker.end == null)) <= 1}";
+    }
+
+    property one-writer-in-a-workspace {
+        formula: "AG {len(parts.crew.workers) < 2 || any(parts.crew.workers, |worker| worker.reply != null) || len(set(map(parts.crew.workers, |worker| worker.task.workspace))) == 2}";
+    }
+
+    property an-unseen-worker-keeps-its-workspace {
+        formula: "EF ({let.unknown} && EX {len(parts.crew.workers) == 2 && let.unknown})";
     }
 
     property a-key-starts-once {

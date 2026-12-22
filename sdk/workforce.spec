@@ -72,7 +72,7 @@ enum Reply { answered(Result), failed(harness::Failure), exited }
 
 /// `unknown` is a worker whose end nobody saw. It can still run and can have done its work.
 /// `abandoned` is such a worker after the caller asked to stop it. `stopped` means that the end was seen.
-/// Until its end is seen it can write in its workspace, so the caller gives that workspace to no other worker.
+/// Until its end is seen it can write in its workspace, so no other worker starts there.
 enum End { completed(Result), failed(harness::Failure), stopped, unknown, abandoned }
 
 struct Worker {
@@ -153,7 +153,7 @@ fn judge(task: Task, writes: Bool, due: Tick, cause: Cause?, reply: Reply, used:
 
 #[operations([start, stop, running, result])]
 #[signatures({
-    start: {input: {key: Key, task: Task, at: Tick}, refuses: [invalid, conflict, unavailable, unknown-role, over-ceiling, over-duration, busy, stale]},
+    start: {input: {key: Key, task: Task, at: Tick}, refuses: [invalid, conflict, unavailable, unknown-role, over-ceiling, over-duration, busy, occupied, stale]},
     stop: {input: {key: Key}, refuses: [unknown-key, ended]},
     running: {kind: query, input: {}, returns: List<Key>},
     result: {kind: query, input: {key: Key}, returns: Status, refuses: [unknown-key]},
@@ -198,7 +198,11 @@ system Crew {
 
     let active: List<Worker> = filter(state.workers, |worker| worker.end == null);
 
+    /// Nobody saw the end of these, so each can still write in its workspace.
+    let writing: List<Worker> = filter(state.workers, |worker| worker.reply == null);
+
     invariant len(active) <= params.capacity;
+    invariant len(set(map(writing, |worker| worker.task.workspace))) == len(writing);
     invariant params.mode == harness::Mode.recorded || len(state.workers) == 0;
     invariant all(state.workers, |worker| valid(worker.task) && worker.used >= 0 && any(params.limits, |limit| limit.role == worker.task.role
         && worker.task.ceiling <= limit.ceiling && worker.task.duration <= limit.duration));
@@ -209,6 +213,7 @@ system Crew {
     });
     invariant all(active, |worker| worker.used <= worker.task.ceiling || worker.cause != null);
 
+    /// `busy` passes when a worker ends. `occupied` can last, so a caller that cannot wait names another workspace.
     operation start(key: Key, task: Task, at: Tick) {
         let known = first(filter(state.workers, |worker| worker.key == key));
         let repeat = known != null && known.task == task;
@@ -220,6 +225,7 @@ system Crew {
         require repeat || task.ceiling <= limit.ceiling else over-ceiling;
         require repeat || task.duration <= limit.duration else over-duration;
         require repeat || len(active) < params.capacity else busy;
+        require repeat || all(writing, |worker| worker.task.workspace != task.workspace) else occupied;
         require repeat || at >= state.clock else stale;
         emit Started {key: key, task: task} when !repeat;
         update {

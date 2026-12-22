@@ -198,8 +198,11 @@ says `measured: false` and gives the last reported cost. A total that
 contains it is a lower bound. `unknown` means that nobody saw the end.
 The worker can still run and can have done its work, so the caller must not
 treat the task as not done. After a stop it is `abandoned` until its end is
-seen. Until then the caller must give its workspace to no other worker;
-`Crew` does not check this. Neither counts against the capacity.
+seen. Neither counts against the capacity.
+
+A worker can write in its workspace until its end is seen. A start in the same
+workspace is refused as `occupied`, also after a stop that was only asked for.
+A caller that cannot wait names another workspace.
 
 An implementation must keep every key, end and running worker across a
 restart. `task crew` saves and restores the state after each step.

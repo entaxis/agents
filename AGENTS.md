@@ -1,5 +1,9 @@
 # Entaxis Agents
 
+Read the rules of the organization to the end before you work: `docs/rules/agent-rules.md` of the
+private repository `entaxis/org`, checked out beside this one as `../org`. They bind every session and
+every sub-agent here, and a brief to a sub-agent starts with `docs/rules/wave-brief.md` of the same place.
+
 - Keep the agent protocol, policy, dispatch, invariants and scenarios in
   `spec/session.spec` and `spec/tools.spec`. Keep the retry rules and check
   evidence in `spec/checks.spec`. Session metrics belong in

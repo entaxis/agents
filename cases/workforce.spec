@@ -18,6 +18,11 @@ fn asked(role: Role, ceiling: Cost, duration: Tick) -> Task {
     Task {role: role, goal: base.goal, workspace: base.workspace, fields: base.fields, ceiling: ceiling, duration: duration}
 }
 
+fn placed(workspace: Workspace) -> Task {
+    let base = job("Fix the retry rule.");
+    Task {role: base.role, goal: base.goal, workspace: workspace, fields: base.fields, ceiling: base.ceiling, duration: base.duration}
+}
+
 fn answer() -> List<Entry> {
     [Entry {name: "summary", value: Answer.text("Two files changed.")}, Entry {name: "passed", value: Answer.flag(true)}]
 }
@@ -144,7 +149,8 @@ extend system Crew {
         step stop("k1");
         step stop("k1");
         step result("k1") expect { result.end == End.abandoned; !result.stopping; };
-        step start("item.3-2", job("Fix the retry rule."), 5);
+        step start("item.3-2", placed("copy-1"), 5) refused(occupied);
+        step start("item.3-2", placed("copy-2"), 5);
         step finished("k1", Reply.answered(done()), 250, 7);
         step result("k1") expect { result.end == End.stopped; };
         expect { map(filter(events, |e| e.event == "Halted"), |e| e.data.keys) == [["k1"]]; }
@@ -207,6 +213,36 @@ extend system Crew {
         step start("k4", asked("reviewer", 1, 1), 2);
         step finished("k4", Reply.answered(change(commit(), "+ one line")), 1, 2);
         step result("k4") expect { result.end == End.failed(harness::Failure.invalidOutput); };
+    }
+
+    /// A second worker never starts where another one can still write. A stop that was only asked for does not free the workspace.
+    #[cases([{name: "free", params: {capacity: 2}}])]
+    scenario workspaceOfARunningWorker {
+        step start("k1", placed("copy-1"), 1);
+        step start("k2", placed("copy-1"), 1) refused(occupied);
+        step stop("k1");
+        step start("k2", placed("copy-1"), 1) refused(occupied);
+        step start("k2", placed("copy-2"), 1);
+        step finished("k1", Reply.exited, null, 2);
+        step start("k3", placed("copy-1"), 2);
+        step start("k1", placed("copy-1"), 3);
+    }
+
+    scenario workspaceOfAnUnknownWorker {
+        step start("k1", placed("copy-1"), 1);
+        step lost("k1");
+        step start("k2", placed("copy-1"), 2) refused(occupied);
+        step finished("k1", Reply.answered(done()), 1, 3);
+        step start("k2", placed("copy-1"), 3);
+    }
+
+    scenario workspaceOfAnAbandonedWorker {
+        step start("k1", placed("copy-1"), 1);
+        step lost("k1");
+        step stop("k1");
+        step start("k2", placed("copy-1"), 2) refused(occupied);
+        step finished("k1", Reply.exited, null, 3);
+        step start("k2", placed("copy-1"), 3);
     }
 
     scenario refusedStarts {
