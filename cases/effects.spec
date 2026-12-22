@@ -18,6 +18,39 @@ fn receiptFor(number: agents::IssueNumber) -> Receipt {
     createReceipt(Outcome.success(Proof.created(issue("OPS", number))))
 }
 
+/// Two mentions in one channel, each held by its own worker.
+fn twoMentions() -> inbound::Snapshot {
+    let later = inbound::mention("E2", "U1", inbound::Origin.member, "10.250", "10.240");
+    let entry = inbound::Entry {message: later, position: 2, run: inbound::runId(inbound::support(), later)};
+    let one = snapshot(1);
+    inbound::Snapshot {
+        subscription: one.subscription, entries: append(one.entries, entry),
+        claims: append(one.claims, inbound::Lease {event: "E2", worker: "other", generation: 1, expires: 6}),
+        results: [], clock: 1, expired: 0, revoked: false,
+    }
+}
+
+fn scopeOf(event: inbound::EventId) -> Context {
+    context(twoMentions(), event, if event == "E1" { "triage" } else { "other" }, 7, 1, support())
+}
+
+fn issueFor(event: inbound::EventId) -> Review {
+    Review {intent: intent(scopeOf(event), creation("OPS", IssueKind.bug)), allowed: true, expires: 5}
+}
+
+fn replyFor(event: inbound::EventId) -> Review {
+    let scope = scopeOf(event);
+    Review {intent: intent(scope, Action.post(Reply {destination: scope.thread, issue: projection(agents::IssueStatus.open)})), allowed: true, expires: 5}
+}
+
+fn proven(review: Review, proof: Proof) -> Receipt {
+    Receipt {intent: review.intent, outcome: Outcome.success(proof)}
+}
+
+fn noAnswer(review: Review) -> Receipt {
+    Receipt {intent: review.intent, outcome: Outcome.unknown}
+}
+
 extend system Outbox {
     scenario noInstallation {
         step reserve("E1", approval(), snapshot(1), 2) refused(denied);
@@ -73,6 +106,36 @@ extend system Outbox {
             result.readback == receiptFor(43);
         };
         expect { verified == 1; len(used) == 1; len(state.reconciled) == 1; }
+    }
+
+    scenario oneIssueProvesOneEffect {
+        given { params: {subscription: inbound::support()} }
+        step reserve("E1", issueFor("E1"), twoMentions(), 2);
+        step reserve("E2", issueFor("E2"), twoMentions(), 2);
+        step issue(issueFor("E1").intent.id, twoMentions(), support(), 3);
+        step issue(issueFor("E2").intent.id, twoMentions(), support(), 3);
+        step record(proven(issueFor("E1"), Proof.created(issue("OPS", 43))));
+        step record(proven(issueFor("E2"), Proof.created(issue("OPS", 43)))) refused(conflict);
+        step totals() expect { result.confirmed == 1; result.unresolved == 1; };
+        step record(noAnswer(issueFor("E2")));
+        step returned(proven(issueFor("E2"), Proof.created(issue("OPS", 43)))) refused(conflict);
+        step confirm(proven(issueFor("E2"), Proof.created(issue("OPS", 43))), support(), 4) refused(conflict);
+        step totals() expect { result.confirmed == 1; result.unresolved == 1; };
+        step confirm(proven(issueFor("E2"), Proof.created(issue("OPS", 44))), support(), 4);
+        step totals() expect { result.confirmed == 2; result.unresolved == 0; };
+        expect { len(evidence) == 3; }
+    }
+
+    scenario onePostProvesOneEffect {
+        given { params: {subscription: inbound::support()} }
+        step reserve("E1", replyFor("E1"), twoMentions(), 2);
+        step reserve("E2", replyFor("E2"), twoMentions(), 2);
+        step issue(replyFor("E1").intent.id, twoMentions(), support(), 3);
+        step issue(replyFor("E2").intent.id, twoMentions(), support(), 3);
+        step record(proven(replyFor("E1"), Proof.posted("10.300")));
+        step record(proven(replyFor("E2"), Proof.posted("10.3"))) refused(conflict);
+        step record(proven(replyFor("E2"), Proof.posted("10.301")));
+        expect { verified == 2; outstanding == 0; }
     }
 
     scenario revokeBeforeIssue {

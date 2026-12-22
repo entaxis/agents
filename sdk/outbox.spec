@@ -115,6 +115,7 @@ system Outbox {
         + count(state.arrivals, |r| outcomeStage(r.outcome) == Stage.confirmed && receiptOf(state.reconciled, r.intent.id) == null);
     let failed: Int = count(state.observations + state.arrivals, |r| r.outcome == Outcome.failed);
     let outstanding: Int = len(used) - verified - failed;
+    let evidence: List<Receipt> = state.observations + state.arrivals + state.reconciled;
 
     invariant len(set(ids)) == len(ids) && (len(ids) == 0 || len(ids) <= params.capacity);
     invariant len(set(used)) == len(used) && all(used, |id| contains(ids, id));
@@ -134,6 +135,7 @@ system Outbox {
     invariant all(state.reconciled, |r| receiptOf(state.observations, r.intent.id).outcome == Outcome.unknown
         && outcomeStage(r.outcome) == Stage.confirmed && agrees(r, reservationOf(state.reservations, r.intent.id).review.intent));
     invariant verified + failed <= len(used);
+    invariant all(evidence, |r| !taken(evidence, r));
 
     /// Release only this projection to the matching connector after a durable commit.
     event Issued { id: EffectId; action: Action; template: Int; }
@@ -181,13 +183,14 @@ system Outbox {
         update { issued: append(state.issued, Attempt {id: id, at: at}), clock: at };
     }
 
+    /// A proof that another effect already used is refused, and this effect stays unresolved.
     operation record(receipt: Receipt) {
         let id = receipt.intent.id;
         let row = reservationOf(state.reservations, id);
         require row != null && contains(used, id) else unissued;
         require agrees(receipt, row.review.intent) else mismatch;
         let prior = receiptOf(state.observations, id);
-        require prior == null || prior == receipt else conflict;
+        require (prior == null || prior == receipt) && !taken(evidence, receipt) else conflict;
         update { observations: if prior == null { append(state.observations, receipt) } else { state.observations } };
     }
 
@@ -200,7 +203,7 @@ system Outbox {
         require receipt.outcome != Outcome.unknown && agrees(receipt, observation.intent) else mismatch;
         let prior = receiptOf(state.arrivals, id);
         let read = receiptOf(state.reconciled, id);
-        require (prior == null || prior == receipt) && (read == null || read == receipt) else conflict;
+        require (prior == null || prior == receipt) && (read == null || read == receipt) && !taken(evidence, receipt) else conflict;
         update { arrivals: if prior == null { append(state.arrivals, receipt) } else { state.arrivals } };
     }
 
@@ -214,7 +217,7 @@ system Outbox {
         require agrees(receipt, row.review.intent) && outcomeStage(receipt.outcome) == Stage.confirmed else mismatch;
         let prior = receiptOf(state.reconciled, id);
         require receiptOf(state.arrivals, id) == null || prior != null else unresolved;
-        require prior == null || prior == receipt else conflict;
+        require (prior == null || prior == receipt) && !taken(evidence, receipt) else conflict;
         update { reconciled: if prior == null { append(state.reconciled, receipt) } else { state.reconciled }, clock: at };
     }
 

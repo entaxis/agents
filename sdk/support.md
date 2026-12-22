@@ -108,6 +108,8 @@ At capacity, new effects fail closed. No record is removed to admit one.
    leaves an unresolved effect even if no bytes were sent. Record an
    unknown outcome. Await an authenticated late return or use a separately
    authorized read for confirmation. Do not send again. Missing evidence cannot prove a failed write.
+5. One created issue or posted message proves one effect. A second effect
+   with the same proof is refused with `conflict` and stays unresolved.
 
 The journal limits attempts. It cannot prove a remote effect occurred.
 The [cases](../cases/effects.spec) include lost receipts, duplicate

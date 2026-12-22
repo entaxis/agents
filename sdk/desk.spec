@@ -245,6 +245,24 @@ fn agrees(receipt: Receipt, request: Intent) -> Bool {
     }
 }
 
+/// Two proofs name the same remote record. One timestamp can have two spellings.
+fn sameProof(a: Proof, b: Proof) -> Bool {
+    match a {
+        Proof.created(x) => match b { Proof.created(y) => x == y, _ => false },
+        Proof.posted(x) => match b { Proof.posted(y) => stampKey(x) == stampKey(y), _ => false },
+    }
+}
+
+fn proofOf(receipt: Receipt) -> Proof? {
+    match receipt.outcome { Outcome.success(proof) => proof, _ => null }
+}
+
+/// One remote record can prove only one effect.
+fn taken(rows: List<Receipt>, receipt: Receipt) -> Bool {
+    let proof = proofOf(receipt);
+    proof != null && !all(rows, |r| r.intent.id == receipt.intent.id || proofOf(r) == null || !sameProof(proofOf(r), proof))
+}
+
 fn created(receipt: Receipt?) -> IssueRef? {
     if receipt == null { null } else {
         match receipt.outcome {
