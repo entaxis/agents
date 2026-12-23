@@ -530,7 +530,8 @@ mod tests {
             let folder = Some(dir.path().to_owned());
             let mut prefs = Preferences::at(folder, None, &[], &[]).unwrap();
             let chats = [Chat::new(sample(), "native".into())];
-            prefs.show(&chats[0], Some(&remote), String::new()).unwrap();
+            let shown = prefs.show(&chats[0], Some(&remote), String::new(), Default::default());
+            shown.unwrap();
             let page = sight(Vec::new());
             // Calls and budget up, both down, and everything to the defaults.
             for (keys, code, control, calls, raises) in [

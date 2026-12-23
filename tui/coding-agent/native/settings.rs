@@ -3,6 +3,7 @@
 use super::{Chat, Result, Theme, drive::Remote, problem, visible};
 use agents_runtime::native::{
     RouteInfo,
+    audio::Devices,
     protocol::{Action, Task},
     report, routes,
     sandbox::Workspace,
@@ -35,6 +36,9 @@ pub(super) struct Values {
     pub motion: bool,
     /// The size of the text in the window, in percent.
     pub text: i64,
+    /// The names of the chosen devices, or the word for the system's default.
+    pub microphone: String,
+    pub output: String,
 }
 
 impl Values {
@@ -49,6 +53,8 @@ impl Values {
             effects: rules.on(Setting::Effects)?,
             motion: rules.on(Setting::Motion)?,
             text: rules.number(Setting::Text)?,
+            microphone: rules.text(Setting::Microphone)?,
+            output: rules.text(Setting::Output)?,
         })
     }
 }
@@ -194,7 +200,12 @@ fn shortened(walls: Walls) -> Walls {
 
 /// Ask the running app, not a text about it. The sandboxes are those that
 /// the next turn of this chat starts its tools in.
-fn measure(chat: &Chat, remote: Option<&Remote>, renderer: String) -> Result<Facts> {
+fn measure(
+    chat: &Chat,
+    remote: Option<&Remote>,
+    renderer: String,
+    devices: Devices,
+) -> Result<Facts> {
     let run = chat.next()?;
     let workspace = run.workspace.as_ref();
     let asks = !run.reviewer && workspace.is_some_and(Workspace::asks);
@@ -218,6 +229,7 @@ fn measure(chat: &Chat, remote: Option<&Remote>, renderer: String) -> Result<Fac
         agent: chat.agent.clone(),
         alias: run.model.clone(),
         routes: routes(gateway).unwrap_or_default(),
+        devices,
         socket: short(&gateway.to_string_lossy()),
         gateway: report(gateway, &run.model).unwrap_or_default(),
         version: env!("CARGO_PKG_VERSION").into(),
@@ -236,6 +248,7 @@ fn refusal(reason: &str, facts: &Facts) -> String {
         "started-read-only" => "This app was started with --read-only".into(),
         "no-route" if facts.routes.is_empty() => "The gateway names no route".into(),
         "no-route" => "The gateway has no route for this agent".into(),
+        "no-device" => "No device found".into(),
         RAISES => "Only a person can raise this".into(),
         _ => problem(reason),
     }
@@ -284,8 +297,8 @@ impl Preferences {
         Ok(folder.is_some_and(|folder| store(folder, &kept).is_ok()))
     }
 
-    /// Change how the app looks. This works without the page too. The answer
-    /// tells whether the file has it.
+    /// Change how the app looks or sounds. This works without the page too.
+    /// The answer tells whether the file has it.
     pub fn look(&mut self, setting: Setting, text: &str) -> Result<bool> {
         let free = Around {
             floor: 0,
@@ -299,8 +312,14 @@ impl Preferences {
     }
 
     /// Open the page with the facts of one chat.
-    pub fn show(&mut self, chat: &Chat, remote: Option<&Remote>, renderer: String) -> Result<()> {
-        let facts = measure(chat, remote, renderer)?;
+    pub fn show(
+        &mut self,
+        chat: &Chat,
+        remote: Option<&Remote>,
+        renderer: String,
+        devices: Devices,
+    ) -> Result<()> {
+        let facts = measure(chat, remote, renderer, devices)?;
         self.open = Some(Open {
             page: self.rules.page(&facts)?,
             selected: 0,
@@ -345,12 +364,15 @@ impl Preferences {
                     return Ok(());
                 };
                 let routes = open.facts.routes.clone();
-                let done = match self.rules.next(setting, up, &routes)? {
+                let done = match self.rules.next(setting, up, &open.facts)? {
                     Some(text) => {
                         let around = around(chats, &routes, remote.as_deref())?;
                         self.rules.change(setting, &text, &around).map(|()| "")
                     }
                     None if setting == Setting::Model => Err("no-route".into()),
+                    None if matches!(setting, Setting::Microphone | Setting::Output) => {
+                        Err("no-device".into())
+                    }
                     None if up => Ok("This is the highest value"),
                     None => Ok("This is the lowest value"),
                 };
@@ -396,11 +418,17 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::{super::sample, *};
+    use agents_runtime::native::audio::Device;
 
     fn opened(folder: &Path) -> (Preferences, Vec<Chat>) {
+        opened_with(folder, Devices::default())
+    }
+
+    fn opened_with(folder: &Path, devices: Devices) -> (Preferences, Vec<Chat>) {
         let mut prefs = Preferences::at(Some(folder.into()), None, &[], &[]).unwrap();
         let chats = vec![Chat::new(sample(), "native".into())];
-        prefs.show(&chats[0], None, "a test".into()).unwrap();
+        let renderer = "a test".into();
+        prefs.show(&chats[0], None, renderer, devices).unwrap();
         (prefs, chats)
     }
 
@@ -440,6 +468,43 @@ mod tests {
         assert_eq!(prefs.now, first);
         assert_eq!(read(&folder.join("settings")), "");
         assert!(!folder.join("theme").exists());
+    }
+
+    #[test]
+    fn a_chosen_device_is_kept_by_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let select = |prefs: &mut Preferences, setting| {
+            let open = prefs.open.as_mut().unwrap();
+            let mut rows = open.page.rows();
+            open.selected = rows.position(|row| row.setting == Some(setting)).unwrap();
+        };
+        let devices = Devices {
+            inputs: vec![Device {
+                name: "usb.mic".into(),
+                label: "Desk microphone".into(),
+                preferred: false,
+            }],
+            outputs: Vec::new(),
+        };
+        let (mut prefs, chats) = opened_with(dir.path(), devices);
+        select(&mut prefs, Setting::Output);
+        let said = press(&mut prefs, &chats, &[KeyCode::Right]);
+        assert_eq!(said, "No device found");
+        select(&mut prefs, Setting::Microphone);
+        press(&mut prefs, &chats, &[KeyCode::Right]);
+        let kept = read(&dir.path().join("settings"));
+        assert_eq!(kept, "microphone usb.mic\n");
+        let open = prefs.open.as_ref().unwrap();
+        let row = open.page.rows().nth(open.selected).unwrap();
+        assert_eq!(row.value, "Desk microphone");
+
+        // The device is gone at the next start. It is named, not replaced.
+        let (mut prefs, _) = opened(dir.path());
+        assert_eq!(prefs.now.microphone, "usb.mic");
+        select(&mut prefs, Setting::Microphone);
+        let open = prefs.open.as_ref().unwrap();
+        let row = open.page.rows().nth(open.selected).unwrap();
+        assert_eq!(row.value, "usb.mic, not found");
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! Settings. This binding carries values, and the client applies them.
 use super::{
     Report, Result, RouteInfo,
+    audio::{Devices, listed},
     live::*,
     protocol::{Quote, RouteDetail},
     repl::catalog,
@@ -21,6 +22,8 @@ pub enum Setting {
     Effects,
     Motion,
     Text,
+    Microphone,
+    Output,
 }
 
 impl Setting {
@@ -35,6 +38,8 @@ impl Setting {
             Self::Effects => "effects",
             Self::Motion => "motion",
             Self::Text => "text",
+            Self::Microphone => "microphone",
+            Self::Output => "output",
         }
     }
 
@@ -153,6 +158,7 @@ pub struct Facts {
     pub agent: String,
     pub alias: String,
     pub routes: Vec<RouteInfo>,
+    pub devices: Devices,
     pub socket: String,
     pub gateway: Report,
     pub version: String,
@@ -211,6 +217,8 @@ impl Facts {
                 ("agent", member("live::Engine", &self.agent)),
                 ("alias", text(&self.alias)),
                 ("routes", catalog(&self.routes)),
+                ("microphones", listed(&self.devices.inputs)),
+                ("outputs", listed(&self.devices.outputs)),
                 ("socket", text(&self.socket)),
                 (
                     "quote",
@@ -279,11 +287,11 @@ impl Settings {
         Ok(self.text(setting)? == "on")
     }
 
-    pub fn next(&self, setting: Setting, up: bool, routes: &[RouteInfo]) -> Result<Option<String>> {
+    pub fn next(&self, setting: Setting, up: bool, facts: &Facts) -> Result<Option<String>> {
         let fields = [
             ("setting", setting.value()),
             ("up", ValBool(up)),
-            ("routes", catalog(routes)),
+            ("facts", facts.value()),
         ];
         decode(&self.returned("next", &fields)?)
     }

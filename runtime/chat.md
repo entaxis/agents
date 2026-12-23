@@ -212,6 +212,7 @@ defaults. Esc goes back.
 | Agent, Model route | the routes the gateway names | Native, `code` | in the next chat |
 | Access | Ask before changes, Read only | Ask before changes | in the next chat |
 | Theme, Effects, Motion, Text size | | `terminal`, on, on, 100 % | at once |
+| Microphone, Sound output | the connected devices | the system's default | from the next recording or sound |
 
 The budget cannot go below what a chat has spent and reserved. No value lets
 an agent change a file without asking. Effects, motion and text size belong to
@@ -235,7 +236,7 @@ until that gateway is restarted with a newer build.
 In an open chat, in the window or the terminal:
 
 1. Enter `/audio` and choose a microphone and an output. Without a choice the
-   client uses the system's default.
+   client uses the system's default. The [settings](#settings) keep the choice.
 2. Press Ctrl+R, or click `Record` beside `Send`, and speak.
 3. Press Ctrl+R again, or click `Stop`.
 4. Enter `/audio` and choose `Play the recording`. `Play a test tone` tries the

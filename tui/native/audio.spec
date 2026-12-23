@@ -45,10 +45,16 @@ fn clock(ms: Int) -> String {
     str(minutes) + (if rest < 10 { ":0" } else { ":" }) + str(rest)
 }
 
+/// The word for the default of the system in the place of a device's name. The
+/// settings hold the choice.
+fn systemDevice() -> String {
+    "default"
+}
+
 /// The chosen device, or the default of the system. A chosen device that is
 /// not connected gets no substitute.
-fn resolved(choice: String?, devices: List<AudioDevice>) -> List<AudioDevice> {
-    filter(devices, |d| if choice == null { d.preferred } else { d.name == choice })
+fn resolved(choice: String, devices: List<AudioDevice>) -> List<AudioDevice> {
+    filter(devices, |d| if choice == systemDevice() { d.preferred } else { d.name == choice })
 }
 
 fn resting(length: Int) -> AudioPhase {
@@ -78,16 +84,14 @@ fn marked(chosen: Bool) -> String {
     if chosen { "  · current" } else { "" }
 }
 
-fn offered(action: AudioAction, kind: String, chosen: String?, devices: List<AudioDevice>) -> List<AudioChoice> {
-    [AudioChoice {action: action, label: kind + " · System default" + marked(chosen == null), device: null}]
+fn offered(action: AudioAction, kind: String, chosen: String, devices: List<AudioDevice>) -> List<AudioChoice> {
+    [AudioChoice {action: action, label: kind + " · System default" + marked(chosen == systemDevice()), device: systemDevice()}]
         + map(devices, |d| AudioChoice {action: action, label: kind + " · " + d.label + marked(chosen == d.name), device: d.name})
 }
 
 system Recorder {
     state {
         phase: AudioPhase = AudioPhase.idle;
-        input: String? = null;
-        output: String? = null;
         target: String = "";
         label: String = "";
         speaking: Bool = false;
@@ -128,21 +132,21 @@ system Recorder {
     }
 
     /// The menu of `/audio`.
-    query choices(inputs: List<AudioDevice>, outputs: List<AudioDevice>) -> List<AudioChoice> {
+    query choices(microphone: String, speaker: String, inputs: List<AudioDevice>, outputs: List<AudioDevice>) -> List<AudioChoice> {
         require !open else still-open;
         let kept: List<AudioChoice> = if state.length == 0 { [] } else { [
             AudioChoice {action: AudioAction.play, label: "Play the recording · " + clock(state.length), device: null},
             AudioChoice {action: AudioAction.delete, label: "Delete the recording", device: null},
         ] };
         kept + [AudioChoice {action: AudioAction.tone, label: "Play a test tone", device: null}]
-            + offered(AudioAction.input, "Microphone", state.input, inputs)
-            + offered(AudioAction.output, "Output", state.output, outputs)
+            + offered(AudioAction.input, "Microphone", microphone, inputs)
+            + offered(AudioAction.output, "Output", speaker, outputs)
     }
 
     /// A new recording replaces the last one.
-    operation record(driven: Bool, inputs: List<AudioDevice>) {
+    operation record(driven: Bool, device: String, inputs: List<AudioDevice>) {
         require !open else still-open;
-        let found = if driven { [] } else { resolved(state.input, inputs) };
+        let found = if driven { [] } else { resolved(device, inputs) };
         let ready = len(found) > 0;
         update {
             phase: if ready { AudioPhase.recording } else { AudioPhase.failed },
@@ -150,7 +154,7 @@ system Recorder {
             label: if ready { found[0].label } else { "" },
             length: if ready { 0 } else { state.length },
             peak: if ready { 0 } else { state.peak },
-            problem: if ready { null } else if driven { AudioProblem.driven } else if state.input == null { AudioProblem.absent } else { AudioProblem.missing },
+            problem: if ready { null } else if driven { AudioProblem.driven } else if device == systemDevice() { AudioProblem.absent } else { AudioProblem.missing },
             speaking: false, tone: false, level: 0,
         };
     }
@@ -170,16 +174,16 @@ system Recorder {
         };
     }
 
-    operation play(tone: Bool, outputs: List<AudioDevice>) {
+    operation play(tone: Bool, device: String, outputs: List<AudioDevice>) {
         require !open else still-open;
         require tone || state.length > 0 else nothing-recorded;
-        let found = resolved(state.output, outputs);
+        let found = resolved(device, outputs);
         let ready = len(found) > 0;
         update {
             phase: if ready { AudioPhase.playing } else { AudioPhase.failed },
             target: if ready { found[0].name } else { "" },
             label: if ready { found[0].label } else { "" },
-            problem: if ready { null } else if state.output == null { AudioProblem.absent } else { AudioProblem.missing },
+            problem: if ready { null } else if device == systemDevice() { AudioProblem.absent } else { AudioProblem.missing },
             speaking: true, tone: tone,
         };
     }
@@ -205,21 +209,11 @@ system Recorder {
         update { phase: AudioPhase.idle, problem: null, length: 0, peak: 0 };
     }
 
-    /// `null` follows the default of the system.
-    operation choose(speaker: Bool, device: String?) {
-        require !open else still-open;
-        update {
-            input: if speaker { state.input } else { device },
-            output: if speaker { device } else { state.output },
-            phase: resting(state.length), problem: null,
-        };
-    }
-
     scenario record-and-play {
         step page(false) expect { result.phase == AudioPhase.idle; result.line == ""; result.control.label == "Record"; };
         step finish() refused(not-open);
-        step play(false, []) refused(nothing-recorded);
-        step record(false, [{name: "usb", label: "Desk", preferred: false}, {name: "pci", label: "Built-in", preferred: true}]);
+        step play(false, "default", []) refused(nothing-recorded);
+        step record(false, "default", [{name: "usb", label: "Desk", preferred: false}, {name: "pci", label: "Built-in", preferred: true}]);
         step page(false) expect {
             result.target == "pci"; result.control.label == "Stop";
             result.line == "Recording 0:00 of 2:00 · Ctrl+R stops · Built-in";
@@ -230,7 +224,7 @@ system Recorder {
         step page(false) expect { result.level == 48; result.line == "Recording 1:05 of 2:00 · Ctrl+R stops · Built-in"; };
         step finish();
         step page(false) expect { result.phase == AudioPhase.recorded; result.target == ""; result.level == 0; result.line == "Recorded 1:05 · /audio to play or delete"; };
-        step play(false, [{name: "hdmi", label: "Screen", preferred: true}]);
+        step play(false, "default", [{name: "hdmi", label: "Screen", preferred: true}]);
         step page(false) expect { result.target == "hdmi"; result.line == "Playing 1:05 · Ctrl+R stops · Screen"; };
         step finish();
         step delete();
@@ -238,21 +232,20 @@ system Recorder {
     }
 
     scenario one-stream-at-a-time {
-        step record(false, [{name: "mic", label: "Desk", preferred: true}]);
-        step record(false, [{name: "mic", label: "Desk", preferred: true}]) refused(still-open);
-        step play(true, [{name: "out", label: "Desk", preferred: true}]) refused(still-open);
-        step choose(false, "other") refused(still-open);
-        step choices([], []) refused(still-open);
+        step record(false, "default", [{name: "mic", label: "Desk", preferred: true}]);
+        step record(false, "default", [{name: "mic", label: "Desk", preferred: true}]) refused(still-open);
+        step play(true, "default", [{name: "out", label: "Desk", preferred: true}]) refused(still-open);
+        step choices("default", "default", [], []) refused(still-open);
         step delete() refused(still-open);
         step dismiss() refused(still-open);
         step finish() expect { state.phase == AudioPhase.idle; };
-        step play(true, [{name: "out", label: "Desk", preferred: true}]);
-        step record(false, [{name: "mic", label: "Desk", preferred: true}]) refused(still-open);
+        step play(true, "default", [{name: "out", label: "Desk", preferred: true}]);
+        step record(false, "default", [{name: "mic", label: "Desk", preferred: true}]) refused(still-open);
         step heard(10, 1) refused(not-recording);
     }
 
     scenario closes-at-the-limit {
-        step record(false, [{name: "mic", label: "Desk", preferred: true}]);
+        step record(false, "default", [{name: "mic", label: "Desk", preferred: true}]);
         step heard(119999, 9) expect { state.phase == AudioPhase.recording; };
         step heard(120040, 9) expect { state.phase == AudioPhase.recorded; state.target == ""; state.length == 120000; };
         step heard(120080, 9) refused(not-recording);
@@ -260,7 +253,7 @@ system Recorder {
     }
 
     scenario a-silent-microphone-is-named-while-it-records {
-        step record(false, [{name: "mic", label: "Desk", preferred: true}]);
+        step record(false, "default", [{name: "mic", label: "Desk", preferred: true}]);
         step heard(2900, 12);
         step page(false) expect { result.line == "Recording 0:02 of 2:00 · Ctrl+R stops · Desk"; };
         step heard(3000, 12);
@@ -271,39 +264,38 @@ system Recorder {
     }
 
     scenario a-lost-device-keeps-what-was-heard {
-        step record(false, [{name: "mic", label: "Desk", preferred: true}]);
+        step record(false, "default", [{name: "mic", label: "Desk", preferred: true}]);
         step heard(7000, 60);
         step fail(AudioProblem.gone);
         step page(false) expect { result.phase == AudioPhase.failed; result.target == ""; result.line == "The microphone went away · kept 0:07"; };
         step dismiss() expect { state.phase == AudioPhase.recorded; };
-        step play(false, []);
+        step play(false, "default", []);
         step page(false) expect { result.line == "No output found · connect one or choose one with /audio · kept 0:07"; };
-        step record(false, []);
+        step record(false, "default", []);
         step page(false) expect { result.line == "No microphone found · connect one or choose one with /audio · kept 0:07"; };
     }
 
     scenario a-chosen-device-has-no-substitute {
-        step choose(false, "usb");
-        step choose(true, "hdmi");
-        step choices([{name: "usb", label: "Desk", preferred: false}], [{name: "hdmi", label: "Screen", preferred: true}]) expect {
+        step choices("usb", "default", [{name: "usb", label: "Desk", preferred: false}], [{name: "hdmi", label: "Screen", preferred: true}]) expect {
             map(result, |c| c.label) == ["Play a test tone", "Microphone · System default", "Microphone · Desk  · current",
-                "Output · System default", "Output · Screen  · current"];
+                "Output · System default  · current", "Output · Screen"];
+            map(result, |c| c.device) == [null, "default", "usb", "default", "hdmi"];
         };
-        step record(false, [{name: "pci", label: "Built-in", preferred: true}]) expect { state.phase == AudioPhase.failed; state.target == ""; };
+        step record(false, "usb", [{name: "pci", label: "Built-in", preferred: true}]) expect { state.phase == AudioPhase.failed; state.target == ""; };
         step page(false) expect { result.line == "The chosen microphone is not connected · /audio to choose another"; };
-        step choose(false, null) expect { state.phase == AudioPhase.idle; };
-        step record(false, [{name: "pci", label: "Built-in", preferred: true}]) expect { state.target == "pci"; };
+        step dismiss() expect { state.phase == AudioPhase.idle; };
+        step record(false, "default", [{name: "pci", label: "Built-in", preferred: true}]) expect { state.target == "pci"; };
     }
 
     scenario a-client-open-to-a-program-does-not-record {
-        step record(true, [{name: "mic", label: "Desk", preferred: true}]) expect { state.phase == AudioPhase.failed; state.target == ""; };
+        step record(true, "default", [{name: "mic", label: "Desk", preferred: true}]) expect { state.phase == AudioPhase.failed; state.target == ""; };
         step page(false) expect { result.line == "Only a person can record · start a client without --drive"; };
         step heard(10, 1) refused(not-recording);
     }
 
     scenario a-review-leaves-room-for-stop-only {
         step page(true) expect { result.control == null; };
-        step record(false, [{name: "mic", label: "Desk", preferred: true}]);
+        step record(false, "default", [{name: "mic", label: "Desk", preferred: true}]);
         step page(true) expect { result.control.label == "Stop"; };
     }
 }

@@ -1,6 +1,7 @@
 use super::*;
 use agents_runtime::native::{
     Report, RouteInfo,
+    audio::{Device, Devices},
     protocol::{Quote, RouteDetail},
     repl::Need,
     settings::{Entry, Facts, Setting, Settings},
@@ -57,6 +58,11 @@ pub(super) fn settings(older: bool) -> SettingsPage {
         codex,
         claude,
     };
+    let device = |name: &str, label: &str, preferred| Device {
+        name: name.into(),
+        label: label.into(),
+        preferred,
+    };
     let tools = [
         "list_files",
         "read_file",
@@ -100,6 +106,13 @@ pub(super) fn settings(older: bool) -> SettingsPage {
         agent: "native".into(),
         alias: "code".into(),
         routes: vec![route("code", false, false), route("large", true, true)],
+        devices: Devices {
+            inputs: vec![
+                device("mic", "Desk microphone", false),
+                device("pci", "Built-in Audio", true),
+            ],
+            outputs: vec![device("hdmi", "Screen", true)],
+        },
         socket: "~/.local/share/entaxis/gateway/agents.sock".into(),
         gateway: Report {
             quote: Some(quote),
@@ -114,6 +127,7 @@ pub(super) fn settings(older: bool) -> SettingsPage {
     let stored = [
         Entry::new(Setting::Budget, "50"),
         Entry::new(Setting::Text, "7"),
+        Entry::new(Setting::Microphone, "mic"),
     ];
     let given = [Entry::new(Setting::Motion, "off")];
     let mut rules = Settings::default();

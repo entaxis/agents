@@ -1,7 +1,9 @@
 //! Interactive and line-based clients of the same native controller.
 use super::Terminal;
 use agents_runtime::native::{
-    Progress, Result, Run, default_socket,
+    Progress, Result, Run,
+    audio::Devices,
+    default_socket,
     protocol::Tool,
     repl::{Deed, Intent, Need, Repl, Screen, Sessions},
     sandbox::Workspace,
@@ -844,6 +846,9 @@ fn problem(error: &str) -> String {
         }
         "vendor-needs-read-only" => "Reopen without --write for this agent".into(),
         "no-output" => "No tool output yet".into(),
+        "settings-not-saved" => {
+            "This holds until the app ends · could not save the settings".into()
+        }
         "nothing-waits" => "No other chat needs you".into(),
         "approval-timeout" => "Approval expired · action skipped".into(),
         "invalid-provider-result" => {
@@ -1386,12 +1391,15 @@ impl Controller {
                 let attend = ctrl && key.code == KeyCode::Char('g');
                 if covered && !attend {
                     prefs.key(*key, chats, remote.as_mut())?;
+                    // A failure can name the device that was chosen until now.
+                    voice.dismiss()?;
                     continue;
                 }
                 if key.code == KeyCode::F(5) {
                     notice.clear();
                     let chat = &mut chats[focus.selected];
-                    match prefs.show(chat, remote.as_ref(), painter.renderer()) {
+                    let devices = Devices::scan().unwrap_or_default();
+                    match prefs.show(chat, remote.as_ref(), painter.renderer(), devices) {
                         Ok(()) => {}
                         Err(error) if focus.browsing => *notice = problem(&error),
                         Err(error) => chat.status = problem(&error),
@@ -1455,7 +1463,7 @@ impl Controller {
                     continue;
                 }
                 if ctrl && key.code == KeyCode::Char('r') {
-                    voice.toggle(remote.is_some())?;
+                    voice.toggle(remote.is_some(), &prefs.now.microphone)?;
                     let chat = &mut chats[focus.active];
                     if matches!(chat.picker, Picker::Audio(_)) {
                         chat.reset_picker();
@@ -1575,12 +1583,12 @@ impl Controller {
                     }
                 }
                 Intent::Audio if matches!(chat.picker, Picker::Audio(_)) => {
-                    let chosen = voice.choose(chat.selected);
+                    let chosen = voice.choose(chat.selected, prefs);
                     chat.reset_picker();
                     chat.status = chosen.err().map(|e| problem(&e)).unwrap_or_default();
                 }
                 Intent::Audio => {
-                    let items = voice.menu()?;
+                    let items = voice.menu(&prefs.now)?;
                     if !items.is_empty() {
                         chat.picker = Picker::Audio(items);
                         chat.status = "Choose a sound or a device".into();
@@ -1596,7 +1604,9 @@ impl Controller {
                     sessions.navigate("browse")?;
                 }
                 Intent::Settings => {
-                    if let Err(error) = prefs.show(chat, remote.as_ref(), painter.renderer()) {
+                    let devices = Devices::scan().unwrap_or_default();
+                    let shown = prefs.show(chat, remote.as_ref(), painter.renderer(), devices);
+                    if let Err(error) = shown {
                         chat.status = problem(&error);
                     }
                 }
