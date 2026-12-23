@@ -351,6 +351,68 @@ fn a_note_stands_behind_the_tool_results() {
 }
 
 #[test]
+fn a_read_without_a_range_takes_the_whole_file_on_every_wire() {
+    let mut cfg = example();
+    let mut request = Request {
+        version: 1,
+        quote: cfg.quote("code").unwrap(),
+        previous: vec![],
+        instructions: "Read".into(),
+        prompt: "What does it say?".into(),
+        fields: vec![],
+        tools: vec![Tool::ReadFile, Tool::Search],
+        history: vec![],
+    };
+    // A chat and a worker get the same description.
+    let returns = Field {
+        name: "summary".into(),
+        kind: Kind::Text,
+        required: true,
+    };
+    for fields in [vec![], vec![returns]] {
+        request.fields = fields;
+        for (wire, at) in [
+            (Wire::ChatCompletions, "/function/parameters"),
+            (Wire::Responses, "/parameters"),
+            (Wire::Messages, "/input_schema"),
+        ] {
+            cfg.upstreams[0].wire = wire;
+            let data = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &request, false).unwrap();
+            let sent: Value = serde_json::from_slice(&data).unwrap();
+            let read = sent["tools"][0].pointer(at).unwrap();
+            assert_eq!(read["required"], json!(["path"]));
+            assert_eq!(read["properties"].as_object().unwrap().len(), 3);
+            let search = sent["tools"][1].pointer(at).unwrap();
+            assert_eq!(search["required"], json!(["path", "query"]));
+        }
+    }
+
+    let decode = |args: &str| {
+        let content = wire::function("c1".into(), "read_file".into(), args)?;
+        let Content::Call(call) = &content else {
+            panic!("no call")
+        };
+        // Both numbers go to the client. One from before this rule needs them.
+        Some(serde_json::to_value(&call.action).unwrap()["read_file"].take())
+    };
+    let whole = json!({"path":"AGENTS.md","offset":0,"limit":1000});
+    assert_eq!(decode(r#"{"path":"AGENTS.md"}"#).unwrap(), whole);
+    let null = r#"{"path":"AGENTS.md","offset":null,"limit":null}"#;
+    assert_eq!(decode(null).unwrap(), whole);
+    assert_eq!(
+        decode(r#"{"path":"AGENTS.md","offset":126}"#).unwrap(),
+        json!({"path":"AGENTS.md","offset":126,"limit":1000})
+    );
+    let part = r#"{"path":"AGENTS.md","offset":3,"limit":20}"#;
+    assert_eq!(
+        decode(part).unwrap(),
+        json!({"path":"AGENTS.md","offset":3,"limit":20})
+    );
+    assert!(decode(r#"{"path":"AGENTS.md","offset":"3"}"#).is_none());
+    assert!(decode(r#"{"offset":3,"limit":20}"#).is_none());
+}
+
+#[test]
 fn final_worker_turn_only_offers_finish() {
     let cfg = example();
     let route = &cfg.routes[0];

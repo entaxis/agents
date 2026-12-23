@@ -1,7 +1,7 @@
 //! One typed workspace operation on stdin. The trusted parent starts this
 //! binary inside work's networkless namespace with Git metadata hidden.
 use agents_runtime::native::{
-    protocol::{Action, Observation},
+    protocol::{Action, Observation, READ_LINES, extent},
     sandbox::rules,
 };
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, ResolveFlags};
@@ -14,6 +14,7 @@ use std::{
 type Result<T> = std::result::Result<T, &'static str>;
 const MAX_FILE: usize = 1024 * 1024;
 const MAX_OUTPUT: usize = 16 * 1024;
+const MAX_READ: usize = 32 * 1024;
 const MAX_ENTRIES: usize = 4096;
 
 fn allowed(path: &Path) -> bool {
@@ -80,6 +81,29 @@ fn bounded(mut text: String) -> String {
         text.push_str("\n[output truncated]");
     }
     text
+}
+
+/// Whole lines below a first line that says which ones they are. Only a line
+/// that is longer than one result is cut itself.
+fn passage(content: &str, offset: i64, limit: i64) -> Result<String> {
+    if offset < 0 || !(1..=READ_LINES).contains(&limit) {
+        return Err("bad-range");
+    }
+    let (mut text, mut shown, mut split) = (String::new(), 0, false);
+    for line in content.lines().skip(offset as usize).take(limit as usize) {
+        split = shown == 0 && line.len() >= MAX_READ;
+        if !split && text.len() + line.len() >= MAX_READ {
+            break;
+        }
+        text.push('\n');
+        text.push_str(&line[..line.floor_char_boundary(MAX_READ - 1)]);
+        shown += 1;
+        if split {
+            break;
+        }
+    }
+    let first = extent(offset, shown, content.lines().count(), split).map_err(|_| "bad-range")?;
+    Ok(first + &text)
 }
 
 fn read(path: &Path) -> Result<(String, u32)> {
@@ -268,28 +292,19 @@ fn search(root: &Path, query: &str) -> Result<String> {
 
 fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
     let output = match action {
-        Action::ListFiles { path } => entries(Path::new(&path))?
-            .into_iter()
-            .map(|(p, dir)| format!("{}{}", p.display(), if dir { "/" } else { "" }))
-            .collect::<Vec<_>>()
-            .join("\n"),
+        Action::ListFiles { path } => bounded(
+            entries(Path::new(&path))?
+                .into_iter()
+                .map(|(p, dir)| format!("{}{}", p.display(), if dir { "/" } else { "" }))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
         Action::ReadFile {
             path,
             offset,
             limit,
-        } => {
-            if offset < 0 || !(1..=1000).contains(&limit) {
-                return Err("bad-range");
-            }
-            read(Path::new(&path))?
-                .0
-                .lines()
-                .skip(offset as usize)
-                .take(limit as usize)
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-        Action::Search { path, query } => search(Path::new(&path), &query)?,
+        } => passage(&read(Path::new(&path))?.0, offset, limit)?,
+        Action::Search { path, query } => bounded(search(Path::new(&path), &query)?),
         Action::EditFile {
             path,
             before,
@@ -307,10 +322,7 @@ fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
         Action::RunCheck { .. } => return Err("no-checks"),
         Action::DeleteFile { path } => return delete(Path::new(&path), version.ok_or(CHANGED)?),
     };
-    Ok(Observation {
-        ok: true,
-        output: bounded(output),
-    })
+    Ok(Observation { ok: true, output })
 }
 
 fn main() {
@@ -332,6 +344,62 @@ fn main() {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn a_read_takes_the_whole_file_and_says_where_a_cut_one_goes_on() {
+        let base = std::env::current_dir().unwrap();
+        let workspace = tempfile::tempdir_in(&base).unwrap();
+        let root = workspace.path().strip_prefix(&base).unwrap();
+        let file = root.join("text");
+        let call = |range: &str| {
+            let path = file.display();
+            let action = format!(r#"{{"read_file":{{"path":"{path}"{range}}}}}"#);
+            execute(serde_json::from_str(&action).unwrap(), None).unwrap()
+        };
+        let read = |range: &str| {
+            let result = call(range);
+            assert!(result.ok);
+            result.output
+        };
+        fs::write(&file, "one\ntwo\n\nfour").unwrap();
+        for range in ["", r#","offset":null,"limit":null"#] {
+            assert_eq!(read(range), "[lines 1 to 4 of 4]\none\ntwo\n\nfour");
+        }
+        // A call from before this rule names both numbers.
+        assert_eq!(
+            read(r#","offset":1,"limit":2"#),
+            "[lines 2 to 3 of 4. The rest starts at offset 3]\ntwo\n"
+        );
+        assert_eq!(
+            read(r#","offset":9,"limit":1000"#),
+            "[no line after offset 9. Lines in the file: 4]"
+        );
+        fs::write(&file, "").unwrap();
+        assert_eq!(read(""), "[the file is empty]");
+
+        // 126 lines of 100 bytes and one break fit. 900 do not.
+        let line = "é".repeat(50);
+        let lines = |n| vec![line.as_str(); n].join("\n");
+        fs::write(&file, lines(126)).unwrap();
+        assert_eq!(read(""), format!("[lines 1 to 126 of 126]\n{}", lines(126)));
+        fs::write(&file, lines(900)).unwrap();
+        let first = "[lines 1 to 324 of 900. The rest starts at offset 324]";
+        assert_eq!(read(""), format!("{first}\n{}", lines(324)));
+        let last = "[lines 649 to 900 of 900]";
+        let rest = read(r#","offset":648"#);
+        assert_eq!(rest, format!("{last}\n{}", lines(252)));
+
+        // One line that is longer than a result. The next one still has an offset.
+        fs::write(&file, format!("{}\nlast", "é".repeat(MAX_READ))).unwrap();
+        let output = read("");
+        let (first, text) = output.split_once('\n').unwrap();
+        assert_eq!(
+            first,
+            "[lines 1 to 1 of 2. Line 1 is cut. The rest starts at offset 1]"
+        );
+        assert_eq!(text.len(), MAX_READ - 2);
+        assert_eq!(read(r#","offset":1"#), "[lines 2 to 2 of 2]\nlast");
+    }
 
     #[test]
     fn a_file_goes_only_in_the_version_that_the_agent_wrote() {

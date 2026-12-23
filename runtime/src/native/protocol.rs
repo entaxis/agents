@@ -115,15 +115,36 @@ fn task_name<'de, D: serde::Deserializer<'de>>(decoder: D) -> std::result::Resul
     Task::deserialize(serde::de::value::StringDeserializer::new(name))
 }
 
+/// The lines that one read takes at most, and takes when a call names no limit.
+pub const READ_LINES: i64 = 1000;
+
+fn whole<const N: i64>() -> i64 {
+    N
+}
+
+// Some endpoints make a parameter that can be left out one that can be null.
+fn or_whole<'de, D: serde::Deserializer<'de>, const N: i64>(
+    decoder: D,
+) -> std::result::Result<i64, D::Error> {
+    Ok(Option::deserialize(decoder)?.unwrap_or(N))
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum Action {
     ListFiles {
         path: String,
     },
+    /// A model that names no range asks for the whole file. The gateway fills
+    /// in both numbers, so a client from before this rule can read the call.
     ReadFile {
         path: String,
+        #[serde(default = "whole::<0>", deserialize_with = "or_whole::<_, 0>")]
         offset: i64,
+        #[serde(
+            default = "whole::<READ_LINES>",
+            deserialize_with = "or_whole::<_, READ_LINES>"
+        )]
         limit: i64,
     },
     Search {
@@ -478,6 +499,32 @@ fn ingress(op: &str, values: &[(&str, Val)]) -> Result<Val> {
         .after
         .remove(b"returns".as_slice())
         .ok_or("missing-gateway-result".into())
+}
+
+/// The first line of a read. It stands before the text of the file.
+pub fn extent(offset: i64, shown: usize, total: usize, split: bool) -> Result<String> {
+    let mut answer = client(
+        "extent",
+        &[
+            ("offset", V2_Int(offset)),
+            ("shown", V2_Int(shown as i64)),
+            ("total", V2_Int(total as i64)),
+            ("split", ValBool(split)),
+        ],
+    )?;
+    decode(
+        &answer
+            .remove(b"returns".as_slice())
+            .ok_or("missing-extent")?,
+    )
+}
+
+/// The lines that a read holds, in the words of `extent`, and their text.
+pub fn held(output: &str) -> Option<(&str, &str)> {
+    let (line, text) = output.split_once('\n')?;
+    let line = line.strip_prefix('[')?.strip_suffix(']')?;
+    let lines = line.split(". ").next()?;
+    (lines.starts_with("lines ") && lines.contains(" of ")).then_some((lines, text))
 }
 
 pub fn prior_start(budget: usize, preview: usize, pairs: &[usize]) -> Result<usize> {

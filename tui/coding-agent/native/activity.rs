@@ -1,7 +1,10 @@
 //! Timings are local monotonic observations. Tokens come only from the
 //! gateway's cumulative charge for this prompt, never from counting text.
 use super::{Duration, Instant, LIMIT, Message, Progress, Result, dollars, permission, visible};
-use agents_runtime::native::{Usage, protocol::Tool};
+use agents_runtime::native::{
+    Usage,
+    protocol::{Tool, held},
+};
 use std::collections::VecDeque;
 
 pub(super) fn tool_label(tool: Tool, target: &str) -> String {
@@ -270,8 +273,12 @@ impl Activity {
                     }
                     let mark = if *ok { "✓" } else { "failed" };
                     let elapsed = duration(step.time(self.observed));
-                    call.text.push_str(&format!("  {mark}  {elapsed}"));
-                    call.output = printed(output);
+                    let read = held(output).filter(|_| *ok && native);
+                    let (lines, text) = read.unwrap_or(("", output));
+                    let gap = if lines.is_empty() { "" } else { "  " };
+                    call.text
+                        .push_str(&format!("  {mark}  {lines}{gap}{elapsed}"));
+                    call.output = printed(text);
                 }
             }
             Progress::Refused { call, why, .. } => {
@@ -540,6 +547,50 @@ fn program_output_keeps_its_text_and_no_escape_sequence() {
     let raw = "\n\u{1b}[1;31merror\u{1b}[0m: a\tb\r\n\u{1b}]8;;file://x\u{7}link\u{1b}]8;;\u{1b}\\ 1%\r 99%\n  done\n\n";
     assert_eq!(printed(raw).as_deref(), Some("error: a    b\n 99%\n  done"));
     assert_eq!(printed("\u{1b}[2K\r\n"), None);
+}
+
+#[test]
+fn a_read_shows_its_lines_in_its_row_and_only_the_text_below() {
+    let mut activity = Activity::default();
+    let mut log = Vec::new();
+    activity.start("Read a.md");
+    let results = [
+        "[lines 1 to 2 of 3. The rest starts at offset 2]\none\ntwo",
+        "[lines 3 to 3 of 3]\nthree",
+        "[no line after offset 9. Lines in the file: 3]",
+    ];
+    for (native, output) in results
+        .map(|output| (true, output))
+        .into_iter()
+        .chain([(false, "[lines 1 to 1 of 1]\na vendor wrote this")])
+    {
+        let tool = Progress::Tool {
+            tool: Tool::ReadFile,
+            target: "a.md".into(),
+        };
+        activity.observe(&tool, native, &mut log);
+        let (ok, output) = (true, output.into());
+        activity.observe(&Progress::Observed { ok, output }, native, &mut log);
+    }
+    let rows: Vec<_> = log
+        .iter()
+        .map(|message| match message {
+            Message::Tool(call) => (call.text.as_str(), call.output.as_deref().unwrap()),
+            _ => panic!("not a tool"),
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("read_file  a.md  ✓  lines 1 to 2 of 3  0ms", "one\ntwo"),
+            ("read_file  a.md  ✓  lines 3 to 3 of 3  0ms", "three"),
+            ("read_file  a.md  ✓  0ms", results[2]),
+            (
+                "read_file  a.md  ✓  0ms",
+                "[lines 1 to 1 of 1]\na vendor wrote this"
+            ),
+        ]
+    );
 }
 
 #[test]

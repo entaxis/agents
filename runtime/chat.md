@@ -233,6 +233,19 @@ responses. Timings use the local clock and include gateway latency.
 Use `/agents`, `/new` and `/stats` for the same controls while idle.
 F3 opens the overview and F2 toggles activity.
 
+## Read a file
+
+`read_file` takes a path and returns the whole file, up to 1,000 lines or
+32 KiB. A result ends with a whole line. Its first line is not part of the
+file and says what follows, for example `[lines 1 to 126 of 126]`. When more
+lines follow, it names the offset of the rest. A read past the end says how
+many lines the file has. A line that is longer than a result is cut, and the
+first line says so.
+
+The row of a read shows the lines that it got, for example
+`read_file  AGENTS.md  ✓  lines 1 to 126 of 126  4ms`. Workers read the
+same way.
+
 ## Read several files at once
 
 On a compatible Chat Completions route, ask Native to read several

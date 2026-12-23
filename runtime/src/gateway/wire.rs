@@ -15,9 +15,10 @@ fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
     let (description, properties) = match tool {
         Tool::ListFiles => ("List the entries of a directory.", json!({"path":path})),
         Tool::ReadFile => (
-            "Read lines of a UTF-8 file. Offset starts at zero.",
+            "Read a UTF-8 file. Give only the path: one call returns the whole file, up to 1000 lines or 32 KiB. The first line of the result is not file text. It says which lines follow and how many the file has. Give an offset only when that line names where the rest starts.",
             json!({"path":path,
-            "offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}),
+            "offset":{"type":"integer","minimum":0,"description":"Lines to skip. Leave it out to start at the first line."},
+            "limit":{"type":"integer","minimum":1,"maximum":READ_LINES,"description":"Leave it out to read as much as fits."}}),
         ),
         Tool::Search => (
             "Find literal text in a file or directory.",
@@ -40,7 +41,12 @@ fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
             json!({"path":path}),
         ),
     };
-    let required = properties.as_object().unwrap().keys().collect::<Vec<_>>();
+    let required = properties
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|name| !matches!(name.as_str(), "offset" | "limit"))
+        .collect::<Vec<_>>();
     (
         description,
         json!({"type":"object","properties":properties,"required":required,"additionalProperties":false}),
