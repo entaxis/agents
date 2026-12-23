@@ -1,6 +1,8 @@
 //! Timings are local monotonic observations. Tokens come only from the
 //! gateway's cumulative charge for this prompt, never from counting text.
-use super::{Duration, Instant, LIMIT, Message, Progress, Result, permission, price, visible};
+use super::{
+    Duration, FORGOTTEN, Instant, LIMIT, Message, Progress, Result, permission, price, visible,
+};
 use agents_runtime::native::{
     Usage,
     protocol::{Tool, held, structure},
@@ -335,6 +337,7 @@ impl Activity {
                 log.push(Message::Tool(row.into()));
                 log.push(Message::Note(note));
             }
+            Progress::Forgotten => log.push(Message::Note(FORGOTTEN.into())),
             Progress::Delta(_) | Progress::Completed(_) => {}
         }
     }
@@ -542,6 +545,15 @@ fn the_wait_for_a_decision_is_no_time_of_the_tool() {
     );
     assert_eq!(activity.times, [Duration::from_millis(1700)]);
     assert!(activity.summary().starts_with("50.9s  ·  49.2s waiting"));
+}
+
+#[test]
+fn the_page_says_that_the_oldest_prompts_are_gone() {
+    let mut activity = Activity::default();
+    let mut log = Vec::new();
+    activity.start("Go on");
+    activity.observe(&Progress::Forgotten, true, &mut log);
+    assert!(matches!(&log[..], [Message::Note(text)] if text == FORGOTTEN));
 }
 
 #[test]

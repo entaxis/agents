@@ -324,6 +324,85 @@ fn a_prompt_reads_that_its_calls_run_out() {
     assert_eq!(answer.unwrap_err(), "over-budget");
 }
 
+/// The chat keeps its answers and hands them on as the client does. The page
+/// gets one event for a prompt, and each request of it has the line.
+#[test]
+fn a_long_chat_goes_on_and_says_that_its_oldest_prompts_are_gone() {
+    let dir = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir_in(std::env::current_dir().unwrap())
+        .unwrap();
+    let gateway = dir.path().join("model.sock");
+    let socket = listen(&gateway).unwrap();
+    let service = std::thread::spawn(move || {
+        let mut sent: Vec<Request> = Vec::new();
+        while sent.len() < 37 {
+            let (mut client, _) = socket.listener.accept().unwrap();
+            let reply = match read_frame(&mut client).unwrap() {
+                Command::Infer(body) => {
+                    body.admit(&quote()).unwrap();
+                    sent.push(body);
+                    let bill = Bill {
+                        input: 20,
+                        output: 4,
+                        units: 30,
+                    };
+                    // The last prompt needs a second request.
+                    let content = match sent.len() {
+                        36 => Content::Invalid,
+                        n => Content::Answer(format!("Answer {n}")),
+                    };
+                    Response::Billed { bill, content }
+                }
+                _ => Response::Quote(quote()),
+            };
+            write_frame(&mut client, &reply).unwrap();
+        }
+        sent
+    });
+    let run = Run {
+        gateway,
+        model: "code".into(),
+        instructions: "Only answer.".into(),
+        workspace: None,
+        #[cfg(feature = "worker")]
+        task: None,
+        allowed: None,
+        reviewer: false,
+        max_turns: 8,
+        budget: 50000,
+        timeout: std::time::Duration::from_secs(30),
+    };
+    let mut chat = repl::Repl::default();
+    let mut told = Vec::new();
+    for n in 1..=36 {
+        chat.insert(&format!("Prompt {n}")).unwrap();
+        let screen = chat.enter().unwrap();
+        let prompt = screen.pending.unwrap();
+        let answer = run.perform(
+            &prompt,
+            &screen.previous,
+            &AtomicBool::new(false),
+            |event| {
+                if matches!(event, Progress::Forgotten) {
+                    told.push(n);
+                }
+                Ok(())
+            },
+        );
+        let answer = answer.unwrap_or_else(|why| panic!("prompt {n}: {why}"));
+        chat.finish(Some(&answer), 30).unwrap();
+    }
+    assert_eq!(told, [34, 35, 36]);
+    let sent = service.join().unwrap();
+    let line = "\n\n[Removed to save room: the oldest prompts and answers of this chat.]";
+    for (before, body) in sent.iter().enumerate() {
+        assert_eq!(body.previous.len(), before.min(32));
+        assert_eq!(body.prompt.contains(line), before > 32, "{}", body.prompt);
+    }
+    assert_eq!(sent[36].previous[0].prompt, "Prompt 4");
+}
+
 /// Each call of a task offers its tools. The last one asks for the finish.
 #[cfg(feature = "worker")]
 #[test]
@@ -551,18 +630,27 @@ fn a_chat_larger_than_its_route_gives_up_its_oldest_results() {
     let within = |request: &Request, room: i64| {
         let mut request = request.clone();
         request.quote.context = room + 512 + 1024 + 1024 + 512;
-        request.framed().unwrap()
+        request.framed(false).unwrap()
     };
 
     let same = within(&request, 20_000);
     assert_eq!(outputs(&same), outputs(&request));
-    assert_eq!(same.previous.len(), 1);
+    assert_eq!((same.previous.len(), same.prompt.as_str()), (1, "Go on"));
     let less = within(&request, 8000);
     assert!(size(&less) <= 8000);
     let (before, after) = (outputs(&request), outputs(&less));
     assert_eq!(before[8], after[8]);
     let line = "[Removed to save room: read_file 0.txt, lines 1 to 9 of 9. Call it again if you still need it.]";
     assert_eq!(after[0], line);
+    let gone = "[Removed to save room: the oldest prompts and answers of this chat.]";
+    assert!(less.previous.is_empty());
+    assert_eq!(less.prompt, format!("Go on\n\n{gone}"));
+    // A chat with more of them than a request takes says so without a cut here.
+    let mut many = request.clone();
+    many.history.clear();
+    let many = many.framed(true).unwrap();
+    assert_eq!(many.previous.len(), 1);
+    assert_eq!(many.prompt, format!("Go on\n\n{gone}"));
 
     // The gateway removes more by the same rule. A line stays as it is.
     let again = within(&less, 6000);
@@ -586,7 +674,7 @@ fn a_chat_larger_than_its_route_gives_up_its_oldest_results() {
     assert_eq!(
         few.prompt,
         format!(
-            "Go on\n\n[Removed to save room: the oldest rounds of tool calls for this prompt. Rounds removed: {}.]\n\n[Note: Now.]",
+            "Go on\n\n{gone}\n\n[Removed to save room: the oldest rounds of tool calls for this prompt. Rounds removed: {}.]\n\n[Note: Now.]",
             9 - few.history.len()
         )
     );

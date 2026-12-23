@@ -46,6 +46,9 @@ pub enum Progress {
         why: &'static str,
     },
     Completed(super::work::Fields),
+    /// The oldest prompts and answers of the chat have no room. It comes once
+    /// for a prompt.
+    Forgotten,
 }
 
 #[derive(Clone)]
@@ -643,6 +646,7 @@ impl Run {
             ],
         )?;
         let mut usage = Usage::default();
+        let mut forgotten = false;
         // Why the last reply was refused. The history does not hold that
         // reply, so only the attempt that replaces it carries the reason.
         let mut refusal = String::new();
@@ -664,6 +668,10 @@ impl Run {
             let asked = engine.field("modelRequest");
             let body = Request::project(asked, &quote, prior, fields, self.max_turns, &refusal)?;
             refusal.clear();
+            if !forgotten && body.previous.len() < prior.len() {
+                forgotten = true;
+                emit(Progress::Forgotten)?;
+            }
             emit(Progress::Reserved {
                 turn,
                 ceiling: quote.ceiling,

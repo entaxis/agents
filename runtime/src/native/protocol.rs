@@ -597,6 +597,16 @@ pub fn spoken(prompt: &str) -> Result<Vec<String>> {
     decode(&ingress("spoken", &[("prompt", text(prompt))])?)
 }
 
+/// The earlier exchanges that one request takes.
+pub fn recent(prior: &[Round]) -> &[Round] {
+    &prior[prior.len().saturating_sub(32)..]
+}
+
+/// The line that stands for the oldest prompts and answers when they are gone.
+pub fn forgotten() -> Result<String> {
+    decode(&ingress("forgotten", &[])?)
+}
+
 /// The line that stands for the oldest rounds when they are gone.
 pub fn removed(rounds: usize) -> Result<String> {
     decode(&ingress("removed", &[("rounds", V2_Int(rounds as i64))])?)
@@ -661,12 +671,13 @@ impl Request {
         limit: i64,
         refusal: &str,
     ) -> Result<Self> {
+        let sent = recent(prior);
         let mut fields = client(
             "project",
             &[
                 ("request", request),
                 ("quote", quote.value()),
-                ("previous", previous(prior)),
+                ("previous", previous(sent)),
                 ("fields", schema(fields)),
                 ("limit", V2_Int(limit)),
                 ("refusal", text(refusal)),
@@ -688,7 +699,8 @@ impl Request {
             .iter()
             .map(|k| fields.remove(k).ok_or("missing-projection".into()))
             .collect::<Result<Vec<_>>>()?;
-        decode::<Self>(&V2_RecOf(&key("live::Request"), &names, &values))?.framed()
+        decode::<Self>(&V2_RecOf(&key("live::Request"), &names, &values))?
+            .framed(sent.len() < prior.len())
     }
 
     /// The bytes that this request can fill on its route. The gateway defines
@@ -716,16 +728,18 @@ impl Request {
     /// A chat that has outgrown its route gives up its oldest results here, by
     /// the rule that the gateway applies. A gateway from before that rule cuts
     /// every result to one short length, so it must get a request that fits.
-    pub fn framed(mut self) -> Result<Self> {
+    /// `older` says that the chat has exchanges before those of this request.
+    pub fn framed(mut self, older: bool) -> Result<Self> {
         if !self.fields.is_empty() {
             return Ok(self);
         }
         let budget = self.room()?;
         let mut previous = take(&mut self.previous);
         let mut history = take(&mut self.history);
+        let line = forgotten()?;
         let room = Room {
             budget,
-            base: cost(&self)?,
+            base: cost(&self)? + cost(&line)?,
             note: if history.is_empty() {
                 0
             } else {
@@ -744,21 +758,28 @@ impl Request {
             }
         }
         // Without room even for the prompt, the gateway refuses the request.
-        if size > room.budget
-            && let Ok(fit) = room.fit(&history, calls, packed)
-        {
+        let fit = if size > room.budget {
+            room.fit(&history, calls, packed).ok()
+        } else {
+            None
+        };
+        let mut lines = String::new();
+        if older || fit.as_ref().is_some_and(|fit| fit.earlier > 0) {
+            lines.push_str(&format!("\n\n{line}"));
+        }
+        if let Some(fit) = fit {
             previous.drain(..fit.earlier);
             history.drain(..fit.rounds);
             if fit.rounds > 0 {
-                let said = spoken(&self.prompt)?[0].len();
-                let line = format!("\n\n{}", removed(fit.rounds)?);
-                self.prompt.insert_str(said, &line);
+                lines.push_str(&format!("\n\n{}", removed(fit.rounds)?));
             }
             let entries = history.iter_mut().flat_map(ToolRound::entries_mut);
             for (entry, shown) in entries.zip(fit.shown) {
                 entry.result = shown.result(entry);
             }
         }
+        let said = spoken(&self.prompt)?[0].len();
+        self.prompt.insert_str(said, &lines);
         (self.previous, self.history) = (previous, history);
         Ok(self)
     }
