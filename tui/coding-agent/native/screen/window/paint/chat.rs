@@ -165,13 +165,16 @@ impl Page<'_> {
                 }
                 x += 38.;
             }
-            fit(
-                &self.p,
-                area(x, rect.top(), rect.right() - x - 12., rect.height()),
-                &describe(item),
-                FontId::proportional(15.5),
-                if chosen { c.accent } else { c.text },
-            );
+            for (column, text) in [0., 104., 270.].into_iter().zip(describe(item)) {
+                let room = rect.right() - x - column - 12.;
+                fit(
+                    &self.p,
+                    area(x + column, rect.top(), room, rect.height()),
+                    text,
+                    FontId::proportional(15.5),
+                    if chosen { c.accent } else { c.text },
+                );
+            }
             if r.clicked() {
                 self.canvas
                     .move_to(selected, index, KeyCode::Up, KeyCode::Down);

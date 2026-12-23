@@ -276,6 +276,9 @@ Use `/chats`, `/new` and `/activity` for the same controls while idle.
 F3 opens the overview and F2 toggles activity. The old names `/agents` and
 `/stats` still work.
 
+A cost shows two digits below one cent and whole cents above. The activity
+panel and `/usage` show it in full.
+
 ## Read a file
 
 `read_file` takes a path and returns the whole file, up to 1,000 lines or

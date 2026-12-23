@@ -171,7 +171,7 @@ impl Page<'_> {
                 &p,
                 state + vec2(0., 24.),
                 Align2::RIGHT_CENTER,
-                &dollars(s.spent),
+                &price(s.spent),
                 13.5,
                 c.muted,
             );

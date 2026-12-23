@@ -686,6 +686,31 @@ system Person {
         step sees(Sign.text("2 chats  ·  none running"));
     }
 
+    /// A cost has no more digits than a person needs. A proposal shows its
+    /// lines and says it when the last one has no line break.
+    scenario short-costs-and-changes {
+        step sees(Sign.text("USD 0.00"));
+        step sees(Sign.lacks("USD 0.000000"));
+        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "draft.txt", content: "one\n\ntwo\n"})));
+        step answers(Script.text("The draft is there."));
+        step types("Write a draft");
+        step presses("Enter");
+        step sees(Sign.review);
+        step sees(Sign.text("+ \"one\"\n+ \"\"\n+ \"two\"\nwrite_file"));
+        step clicks("Allow once");
+        step sees(Sign.answered);
+        step finds("draft.txt", "one\n\ntwo\n");
+        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "other.txt", content: "one"})));
+        step answers(Script.text("No other file."));
+        step types("Write another one");
+        step presses("Enter");
+        step sees(Sign.review);
+        step sees(Sign.text("no line break at the end of the file"));
+        step clicks("Deny");
+        step sees(Sign.answered);
+        step misses("other.txt");
+    }
+
     scenario approval-stays-with-the-person {
         given { params: {trial: false} }
         step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));

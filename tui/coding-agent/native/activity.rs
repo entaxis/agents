@@ -1,6 +1,6 @@
 //! Timings are local monotonic observations. Tokens come only from the
 //! gateway's cumulative charge for this prompt, never from counting text.
-use super::{Duration, Instant, LIMIT, Message, Progress, Result, dollars, permission, visible};
+use super::{Duration, Instant, LIMIT, Message, Progress, Result, permission, price, visible};
 use agents_runtime::native::{
     Usage,
     protocol::{Tool, held},
@@ -367,7 +367,7 @@ impl Activity {
                 "  ·  {} in  {} out  ·  {}",
                 self.usage.input,
                 self.usage.output,
-                dollars(self.usage.units)
+                price(self.usage.units)
             ));
         }
         text

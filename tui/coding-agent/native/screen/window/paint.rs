@@ -7,7 +7,7 @@ mod transcript;
 
 use super::super::super::{
     activity::{DENIED, Kind, Step, duration},
-    describe, dollars,
+    describe, dollars, price,
 };
 use super::super::{
     Activity, Button, Call, Ink, Landmark, Layout, LivePage, Message, PageFocus, ScreenAction,

@@ -82,8 +82,21 @@ fn visible(text: &str) -> String {
         .collect()
 }
 
+/// The exact cost, for the details.
 fn dollars(micros: i64) -> String {
     format!("USD {}.{:06}", micros / 1_000_000, micros % 1_000_000)
+}
+
+/// A cost at a glance: whole cents, and two digits below one cent.
+fn price(micros: i64) -> String {
+    let (step, digits) = match micros {
+        1..=99 => (1, 6),
+        100..=994 => (10, 5),
+        995..=9_949 => (100, 4),
+        _ => (10_000, 2),
+    };
+    let (parts, whole) = ((micros + step / 2) / step, 1_000_000 / step);
+    format!("USD {}.{:0digits$}", parts / whole, parts % whole)
 }
 fn usage(screen: &Screen, run: &Run) -> String {
     format!(
@@ -118,7 +131,7 @@ impl Turn {
                 self.pending = None;
                 self.units = u.units;
                 self.replies = u.turns;
-                format!("{} in · {} out · {}", u.input, u.output, dollars(u.units))
+                format!("{} in · {} out · {}", u.input, u.output, price(u.units))
             }
             Progress::Tool { tool, target } => {
                 self.tools.push(Deed {
@@ -350,22 +363,23 @@ enum Picker {
     Models(String, Vec<String>),
 }
 
-fn describe(command: &str) -> String {
-    let help = match command {
-        "/agent" => "Choose an agent",
-        "/chats" => "Switch chats       Ctrl+O",
-        "/new" => "New chat           Ctrl+N",
-        "/activity" => "Show activity      Ctrl+T",
-        "/model" => "Choose a route",
-        "/theme" => "Choose a theme     F4",
-        "/settings" => "Settings           F5",
-        "/usage" => "Show spend and context",
-        "/reset" => "Clear this chat",
-        "/help" => "View shortcuts",
-        "/quit" => "Exit",
-        _ => return command.into(),
+/// The columns of a menu row: the command, what it does and its key.
+fn describe(command: &str) -> [&str; 3] {
+    let (help, key) = match command {
+        "/agent" => ("Choose an agent", ""),
+        "/chats" => ("Switch chats", "Ctrl+O"),
+        "/new" => ("New chat", "Ctrl+N"),
+        "/activity" => ("Show activity", "Ctrl+T"),
+        "/model" => ("Choose a route", ""),
+        "/theme" => ("Choose a theme", "F4"),
+        "/settings" => ("Settings", "F5"),
+        "/usage" => ("Spend and context", ""),
+        "/reset" => ("Clear this chat", ""),
+        "/help" => ("View shortcuts", ""),
+        "/quit" => ("Exit", ""),
+        _ => ("", ""),
     };
-    format!("{command:<10}{help}")
+    [command, help, key]
 }
 
 const AGENTS: [&str; 3] = ["native", "codex", "claude"];
@@ -1012,6 +1026,20 @@ fn the_next_prompt_carries_the_error_of_a_failed_turn() {
 }
 
 #[test]
+fn a_price_has_two_digits_below_one_cent_and_whole_cents_above() {
+    for (micros, text) in [
+        (0, "USD 0.00"),
+        (14, "USD 0.000014"),
+        (996, "USD 0.0010"),
+        (1_234, "USD 0.0012"),
+        (9_960, "USD 0.01"),
+        (1_996_000, "USD 2.00"),
+    ] {
+        assert_eq!(price(micros), text);
+    }
+}
+
+#[test]
 fn a_page_returns_to_its_place_when_an_output_closes() {
     let run = Run {
         gateway: PathBuf::new(),
@@ -1286,7 +1314,7 @@ impl Controller {
                 chat.items(&models, themes)?
             };
             if redraw && painter.ready() {
-                let cost = dollars(state.spent + chat.turn.units);
+                let cost = price(state.spent + chat.turn.units);
                 let mut scroll = chat.scroll;
                 let status = chat.status(&state);
                 let mut view = chat.view(&state, &menu, &cost, &status);

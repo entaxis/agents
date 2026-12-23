@@ -524,6 +524,32 @@ fn wide_characters_combining_marks_and_newlines_keep_the_cursor_in_view() {
 }
 
 #[test]
+fn the_menu_has_the_same_columns_in_every_row() {
+    let menu = ["/new", "/chats", "/activity"].map(str::to_owned);
+    let view = View {
+        draft: "/",
+        cursor: 1,
+        menu: &menu,
+        ..sample()
+    };
+    let text = plain(&view, 80, 24);
+    let row = |command: &str| text.lines().find(|row| row.contains(command));
+    let at = |command: &str, word: &str| {
+        let (before, _) = row(command)?.split_once(word)?;
+        Some(before.chars().count())
+    };
+    for (command, help) in [
+        ("/new ", "New"),
+        ("/chats ", "Switch"),
+        ("/activity ", "Show"),
+    ] {
+        assert_eq!(at(command, help), at("/new ", "New"), "{text}");
+        assert_eq!(at(command, "Ctrl+"), at("/new ", "Ctrl+"), "{text}");
+    }
+    assert!(at("/new ", "Ctrl+").is_some());
+}
+
+#[test]
 fn the_cursor_stays_in_the_draft_during_an_answer_and_an_approval() {
     for approval in [false, true] {
         let view = View {

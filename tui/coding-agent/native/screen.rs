@@ -671,7 +671,9 @@ fn menu_rows(view: &View<'_>, layout: &Layout) -> Vec<Line> {
             let chosen = selected == i;
             let tone = if chosen { Selected } else { Quiet };
             let mut row = line(if chosen { "› " } else { "  " }, tone);
-            row.add(&super::describe(item), tone);
+            let [command, help, key] = super::describe(item);
+            let text = format!("{command:<11}{help:<19}{key}");
+            row.add(text.trim_end(), tone);
             row.clipped(layout.width)
         })
         .collect()

@@ -1,7 +1,7 @@
 //! Local session summaries. Nothing drawn here enters a model prompt.
 use super::super::{
     activity::{Kind, Step, duration},
-    dollars,
+    dollars, price,
 };
 use super::{
     Activity, Frame,
@@ -205,7 +205,7 @@ pub(super) fn counts(sessions: &[SessionRow<'_>]) -> String {
 }
 
 pub(super) fn spent(sessions: &[SessionRow<'_>], compact: bool) -> String {
-    let sum = dollars(sessions.iter().map(|s| s.spent).sum());
+    let sum = price(sessions.iter().map(|s| s.spent).sum());
     let whose = if compact { "" } else { " in all chats" };
     format!("{sum}{whose}")
 }
@@ -393,7 +393,7 @@ pub(super) fn board(
             duration(a.elapsed())
         };
         if !compact && !a.title.is_empty() {
-            detail = format!("{}  ·  {}  ·  {detail}", tokens(a), dollars(session.spent));
+            detail = format!("{}  ·  {}  ·  {detail}", tokens(a), price(session.spent));
         }
         lines[y + 1] = route.right(line(&detail, Quiet), width);
         y += 2;
