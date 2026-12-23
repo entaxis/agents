@@ -5,6 +5,15 @@ use egui::text::LayoutSection;
 use markdown::{Kind, Lead, Marker, Rich, columns, notice};
 use pulldown_cmark::Alignment;
 
+/// How a tool call ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum End {
+    Done,
+    Failed,
+    /// The user runs it.
+    Handed,
+}
+
 pub(super) enum Piece {
     Text {
         at: Vec2,
@@ -30,7 +39,7 @@ pub(super) enum Piece {
     /// A tool call: `None` while it has no result.
     State {
         at: Pos2,
-        ok: Option<bool>,
+        end: Option<End>,
         /// Length of the line to the call above.
         rail: f32,
     },
@@ -601,7 +610,7 @@ impl Page<'_> {
     /// The output of a call on a card below its row.
     pub(super) fn output(&self, call: &Call, width: f32) -> Option<Section> {
         let output = call.output.as_deref()?;
-        let (size, text) = excerpt(call, output, 120);
+        let (size, text) = excerpt(output, 120);
         let mut words = call.text.split("  ");
         let language = match (words.next(), words.next()) {
             (Some("read_file"), Some(path)) if !call.failed() => {
@@ -615,23 +624,34 @@ impl Page<'_> {
         Some(section)
     }
 
+    /// The command of a check on a card below its row.
+    pub(super) fn command(&self, call: &Call, width: f32) -> Option<Section> {
+        let command = call.command.as_deref()?;
+        let lines = highlight::lines(command, "sh");
+        let mut section = self.code(GUTTER + 4., "Terminal", command, lines, width);
+        section.gap = 4.;
+        Some(section)
+    }
+
     /// One tool call on one row. Calls that follow each other share a rail.
     pub(super) fn tool(&self, call: &Call, joined: bool, open: bool, width: f32) -> Section {
         let c = self.colors;
         let text = call.text.as_str();
-        let (head, result) = if let Some((head, time)) = text.rsplit_once("  ✓  ") {
-            (head, Some((true, time)))
+        let (head, end, note) = if let Some((head, time)) = text.rsplit_once("  ✓  ") {
+            (head, Some(End::Done), time.to_owned())
         } else if let Some((head, time)) = text.rsplit_once("  failed  ") {
-            (head, Some((false, time)))
+            (head, Some(End::Failed), format!("failed  {time}"))
+        } else if let (Some(_), Some((head, note))) = (&call.command, text.rsplit_once("  ")) {
+            (head, Some(End::Handed), note.to_owned())
         } else {
-            (text, None)
+            (text, None, String::new())
         };
         let (name, target) = head.split_once("  ").unwrap_or((head, ""));
         let height = 30.;
         let mid = |galley: &Galley| (height - galley.size().y) / 2.;
         let mut pieces = Vec::new();
         let rect = area(GUTTER - 4., 1., width - GUTTER + 4., height - 2.);
-        if let Some((false, _)) = result {
+        if end == Some(End::Failed) {
             let tint = c.error.gamma_multiply(0.09);
             pieces.push(fill(rect, 8, tint, Color::TRANSPARENT));
         }
@@ -640,7 +660,7 @@ impl Page<'_> {
         }
         pieces.push(Piece::State {
             at: pos2(13., height / 2.),
-            ok: result.map(|(ok, _)| ok),
+            end,
             rail: if joined { height - 14. } else { 0. },
         });
         let title = self
@@ -650,25 +670,23 @@ impl Page<'_> {
         let at = vec2(x, mid(&title));
         x += title.size().x + 14.;
         pieces.push(plain(at, title));
-        let mut end = width - 28.;
-        if let Some((ok, time)) = result {
-            let note = if ok {
-                time.to_owned()
-            } else {
-                format!("failed  {time}")
+        let mut right = width - 28.;
+        if let Some(end) = end {
+            let tone = match end {
+                End::Done => c.muted,
+                End::Failed => c.error,
+                End::Handed => c.warning,
             };
-            let galley = self.p.layout_no_wrap(
-                clean(&note),
-                FontId::proportional(13.5),
-                if ok { c.muted } else { c.error },
-            );
-            end -= galley.size().x;
-            pieces.push(plain(vec2(end, mid(&galley)), galley));
+            let galley = self
+                .p
+                .layout_no_wrap(clean(&note), FontId::proportional(13.5), tone);
+            right -= galley.size().x;
+            pieces.push(plain(vec2(right, mid(&galley)), galley));
         }
-        if !target.is_empty() && end - x > 40. {
+        if !target.is_empty() && right - x > 40. {
             let mut job =
                 LayoutJob::simple_singleline(clean(target), FontId::monospace(14.), c.blue);
-            job.wrap.max_width = end - x - 14.;
+            job.wrap.max_width = right - x - 14.;
             job.wrap.max_rows = 1;
             let galley = self.p.layout_job(job);
             pieces.push(plain(vec2(x, mid(&galley)), galley));

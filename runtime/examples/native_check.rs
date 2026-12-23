@@ -657,6 +657,16 @@ fn approvals(f: &Fixture) {
             writer.write_all(b"\x04").unwrap();
         },
     );
+    let check = f
+        .program("coding-agent", "approval")
+        .args(["--native", "--write", "--workspace"])
+        .arg(&f.workspace)
+        .args(["-p", "check"])
+        .output()
+        .unwrap();
+    // The client finds the command in the result and reports no failed tool.
+    let log = String::from_utf8_lossy(&check.stderr);
+    assert!(log.contains("\nRun this yourself: task check\n"), "{log}");
     println!(
         "terminal one-shot approval, denied edit, cancelled edit, checks handed over and read-only grants"
     );

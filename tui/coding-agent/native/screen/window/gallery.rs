@@ -272,6 +272,8 @@ impl Studio {
     }
 }
 
+const HANDED: &str = "The app runs no checks. Run this yourself: task test";
+
 enum Beat {
     Event(Progress),
     Text,
@@ -350,13 +352,17 @@ fn work(stage: Stage, log: &mut Vec<Message>) -> Activity {
         }
         Stage::Checked => {
             step(6100, usage(2));
-            step(6150, tool(Tool::RunCheck, "test"));
+            step(6150, tool(Tool::EditFile, "src/client/retry.rs"));
             step(6160, Beat::Ask);
             step(12_300, Beat::Decide);
-            step(13_100, result(false, "1 test failed"));
-            step(13_150, call(3));
-            step(14_000, Beat::Text);
-            step(16_500, usage(3));
+            step(12_340, result(true, "Replaced one match"));
+            step(12_350, call(3));
+            step(13_900, usage(3));
+            step(13_910, tool(Tool::RunCheck, "test"));
+            step(13_911, result(false, HANDED));
+            step(13_950, call(4));
+            step(14_800, Beat::Text);
+            step(16_500, usage(4));
             step(16_500, Beat::End);
         }
         Stage::Done => {
@@ -528,29 +534,6 @@ fn pages_as_pictures() {
             },
         );
     }
-    let errors: String = (1..=300)
-        .map(|n| format!("test client::retry::case_{n} ... ok\n"))
-        .chain(["test client::retry::keeps_the_deadline ... FAILED\n".into()])
-        .collect();
-    let failed = [
-        Message::User("Run the tests.".into()),
-        Message::Tool(Call {
-            text: "run_check  test  failed  8.4s".into(),
-            output: Some(errors),
-        }),
-        Message::Agent("One test fails: `keeps_the_deadline`.".into()),
-    ];
-    studio.take(
-        Shot {
-            size: Vec2::new(900., 640.),
-            ..shot("output-failed")
-        },
-        &View {
-            messages: &failed,
-            opened: Some(0),
-            ..sample()
-        },
-    );
 
     // A long chat has to stay cheap: compare its layout time with the others.
     let long: Vec<Message> = (0..60)
@@ -628,10 +611,10 @@ fn pages_as_pictures() {
         },
     );
 
-    let mut checks = vec![Message::User("Run the tests.".into())];
+    let mut checks = vec![Message::User("Rename it, then run the tests.".into())];
     let checked = work(Stage::Checked, &mut checks);
     checks.push(Message::Agent(
-        "One test fails: `keeps_the_deadline`.".into(),
+        "`delay` is now `backoff`. Please run the tests and tell me what fails.".into(),
     ));
     checks.push(Message::Summary(checked.summary()));
     for (name, theme, size) in [

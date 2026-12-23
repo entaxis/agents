@@ -25,15 +25,21 @@ use std::io::{self, Write};
 pub(super) use theme::Theme;
 use unicode_width::UnicodeWidthChar;
 
-/// A tool call on one row, and the text that came back from it.
+/// A tool call on one row, and what came back from it.
+#[derive(Default)]
 pub(super) struct Call {
     pub text: String,
     pub output: Option<String>,
+    /// The command of a check, which the user runs.
+    pub command: Option<String>,
 }
 
 impl From<String> for Call {
     fn from(text: String) -> Self {
-        Self { text, output: None }
+        Self {
+            text,
+            ..Self::default()
+        }
     }
 }
 
@@ -43,25 +49,18 @@ impl Call {
     }
 }
 
-/// The part of an output that a page shows. A failure explains itself at its
-/// end.
-fn excerpt<'a>(call: &'a Call, output: &'a str, most: usize) -> (String, &'a str) {
+/// The part of an output that a page shows.
+fn excerpt(output: &str, most: usize) -> (String, &str) {
     let total = output.lines().count();
     if total <= most {
         let plural = if total == 1 { "" } else { "s" };
         return (format!("{total} line{plural}"), output);
     }
-    let failed = call.failed();
-    let skip = if failed { total - most } else { most };
-    let at = output
+    let end = output
         .match_indices('\n')
-        .nth(skip - 1)
+        .nth(most - 1)
         .map_or(output.len(), |(at, _)| at);
-    if failed {
-        (format!("last {most} of {total} lines"), &output[at + 1..])
-    } else {
-        (format!("first {most} of {total} lines"), &output[..at])
-    }
+    (format!("first {most} of {total} lines"), &output[..end])
 }
 
 /// The indexes of the tool calls that have an output to read.
@@ -419,6 +418,7 @@ impl Landmark {
             Message::Proposal(_) => Some(Self::Action),
             Message::Error(_) => Some(Self::Failure),
             Message::Tool(call) if call.failed() => Some(Self::Failure),
+            Message::Tool(call) if call.command.is_some() => Some(Self::Action),
             _ => None,
         }
     }
@@ -520,7 +520,7 @@ fn transcript(messages: &[Message], width: usize, opened: Option<usize>) -> Log 
                     calls.push((lines.len(), calls.len()));
                     lines.push(row.clipped(width));
                     if open {
-                        let (size, text) = excerpt(call, output, 40);
+                        let (size, text) = excerpt(output, 40);
                         lines.push(line(&format!("    {size}"), Quiet).clipped(width));
                         for part in text.lines() {
                             let mut row = line("    │ ", Quiet);
@@ -530,6 +530,9 @@ fn transcript(messages: &[Message], width: usize, opened: Option<usize>) -> Log 
                     }
                 } else {
                     lines.push(row.clipped(width));
+                }
+                if let Some(command) = &call.command {
+                    lines.push(line(&format!("    {command}"), Strong).clipped(width));
                 }
             }
         }

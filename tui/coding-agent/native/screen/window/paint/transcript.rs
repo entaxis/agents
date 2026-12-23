@@ -1,4 +1,4 @@
-use super::document::{Piece, Section};
+use super::document::{End, Piece, Section};
 use super::*;
 
 /// What a message takes from the ones around it.
@@ -20,6 +20,7 @@ impl Page<'_> {
             Message::User(text) => vec![self.user(text, width)],
             Message::Tool(call) => {
                 let mut rows = vec![self.tool(call, place.joined, place.open, width)];
+                rows.extend(self.command(call, width));
                 rows.extend(place.open.then(|| self.output(call, width)).flatten());
                 rows
             }
@@ -41,9 +42,9 @@ impl Page<'_> {
             .enumerate()
             .map(|(n, message)| {
                 let open = opened == Some(n);
-                let next = matches!(message, Message::Tool(_)) && !open;
+                let row = matches!(message, Message::Tool(call) if call.command.is_none());
                 let place = Place {
-                    joined: std::mem::replace(&mut tool, next),
+                    joined: std::mem::replace(&mut tool, row && !open),
                     open,
                     call: calls,
                 };
@@ -363,7 +364,7 @@ impl Page<'_> {
                         if caret { self.pulse } else { 0.3 },
                     );
                 }
-                Piece::State { at, ok, rail } => self.state(p, at + origin, ok, rail),
+                Piece::State { at, end, rail } => self.state(p, at + origin, end, rail),
                 Piece::Toggle { rect, open } => {
                     let rect = rect.translate(origin);
                     let top = at.y - section.gap;
@@ -387,17 +388,23 @@ impl Page<'_> {
         }
     }
 
-    fn state(&self, p: &Painter, at: Pos2, ok: Option<bool>, rail: f32) {
+    fn state(&self, p: &Painter, at: Pos2, end: Option<End>, rail: f32) {
         let c = self.colors;
         if rail > 0. {
             p.vline(at.x, at.y - 8. - rail..=at.y - 8., (1.5, c.edge));
         }
-        match ok {
-            Some(true) => {
+        match end {
+            Some(End::Done) => {
                 p.circle_filled(at, 8., c.accent.gamma_multiply(0.16));
                 check(p, at, 3.4, c.accent);
             }
-            Some(false) => {
+            Some(End::Handed) => {
+                p.circle_filled(at, 8., c.warning.gamma_multiply(0.18));
+                let points = [(-1.6, -3.4), (1.8, 0.), (-1.6, 3.4)];
+                let points = points.map(|(x, y)| at + vec2(x, y)).to_vec();
+                p.add(Shape::line(points, Stroke::new(1.7_f32, c.warning)));
+            }
+            Some(End::Failed) => {
                 p.circle_filled(at, 8., c.error.gamma_multiply(0.20));
                 for side in [-1., 1.] {
                     p.line_segment(

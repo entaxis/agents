@@ -8,6 +8,12 @@ pub(super) fn tool_label(tool: Tool, target: &str) -> String {
     format!("{}  {}", tool.name(), visible(target))
 }
 
+/// The command of a check. The session runs none and hands it to the user.
+pub(super) fn handed(ok: bool, output: &str) -> Option<&str> {
+    let command = output.strip_prefix("The app runs no checks. Run this yourself: ")?;
+    (!ok).then_some(command)
+}
+
 /// The text of a tool result without the escape sequences of a program. A row
 /// that a program wrote again shows its last state. Empty results have none.
 fn printed(text: &str) -> Option<String> {
@@ -250,13 +256,20 @@ impl Activity {
                 // Without a decision the wait ends here, and nothing ran.
                 self.resume();
                 self.phase = "Processing";
-                self.failed += usize::from(!ok);
+                let command = handed(*ok, output);
+                let failed = !ok && command.is_none();
+                self.failed += usize::from(failed);
                 if let Some((index, step)) = self.pending.pop_front()
                     && let Some(Message::Tool(call)) = log.get_mut(index)
                     && let Some(step) = self.steps.get_mut(step)
                 {
                     step.end = Some(self.observed);
-                    step.failed = !ok;
+                    step.failed = failed;
+                    if let Some(command) = command {
+                        call.text.push_str("  run it yourself");
+                        call.command = Some(visible(command));
+                        return;
+                    }
                     let mark = if *ok { "✓" } else { "failed" };
                     let elapsed = duration(step.time(self.observed));
                     call.text.push_str(&format!("  {mark}  {elapsed}"));
@@ -380,7 +393,7 @@ fn timing_and_usage_follow_worker_events_across_turns() {
 fn the_wait_for_a_decision_is_no_time_of_the_tool() {
     let mut activity = Activity::default();
     let mut log = Vec::new();
-    activity.start("Run the tests");
+    activity.start("Change the file");
     let start = activity.started.unwrap();
     let at = |ms| start + Duration::from_millis(ms);
     activity.stamp(at(10));
@@ -398,8 +411,8 @@ fn the_wait_for_a_decision_is_no_time_of_the_tool() {
     };
     activity.observe(&Progress::Charged(usage), true, &mut log);
     let tool = || Progress::Tool {
-        tool: Tool::RunCheck,
-        target: "test".into(),
+        tool: Tool::EditFile,
+        target: "a.rs".into(),
     };
     let result = |ok| Progress::Observed {
         ok,
@@ -429,8 +442,8 @@ fn the_wait_for_a_decision_is_no_time_of_the_tool() {
     assert_eq!(
         rows,
         [
-            "run_check  test  failed  700ms",
-            "run_check  test  failed  0ms"
+            "edit_file  a.rs  failed  700ms",
+            "edit_file  a.rs  failed  0ms"
         ]
     );
     let now = activity.now();
@@ -443,13 +456,39 @@ fn the_wait_for_a_decision_is_no_time_of_the_tool() {
         [
             ("Model call 1", 890, 7),
             ("Waiting for you", 47_200, 0),
-            ("run_check test", 700, 0),
+            ("edit_file a.rs", 700, 0),
             ("Waiting for you", 2000, 0),
-            ("run_check test", 0, 0),
+            ("edit_file a.rs", 0, 0),
         ]
     );
     assert_eq!(activity.times, [Duration::from_millis(1700)]);
     assert!(activity.summary().starts_with("50.9s  ·  49.2s waiting"));
+}
+
+#[test]
+fn a_check_is_handed_over_and_has_not_failed() {
+    let mut activity = Activity::default();
+    let mut log = Vec::new();
+    activity.start("Run the tests");
+    let output = "The app runs no checks. Run this yourself: task test";
+    for ok in [false, true] {
+        let tool = Progress::Tool {
+            tool: Tool::RunCheck,
+            target: "test".into(),
+        };
+        activity.observe(&tool, true, &mut log);
+        let output = output.into();
+        activity.observe(&Progress::Observed { ok, output }, true, &mut log);
+    }
+    let [Message::Tool(handed), Message::Tool(other)] = &log[..] else {
+        panic!("not two tools")
+    };
+    assert_eq!(handed.text, "run_check  test  run it yourself");
+    assert_eq!(handed.command.as_deref(), Some("task test"));
+    assert_eq!(handed.output, None);
+    assert_eq!(other.command, None);
+    assert_eq!((activity.tools, activity.failed), (2, 0));
+    assert!(activity.steps.iter().all(|step| !step.failed));
 }
 
 #[test]

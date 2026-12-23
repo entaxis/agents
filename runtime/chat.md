@@ -92,8 +92,8 @@ action. Ctrl+X denies it and tells the model. The window also offers
 another conversation leaves the decision with its original chat.
 
 The app runs no checks. When Native asks for one, you get no question and
-nothing starts. Native gets the command to hand to you, and you run it in a
-terminal:
+nothing starts. The command stands below the row of the call, with a `Copy`
+button in the window. Run it in a terminal:
 
 - `check`: `task check`
 - `test`: `task test`

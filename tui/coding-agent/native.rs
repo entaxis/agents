@@ -96,7 +96,8 @@ struct Turn {
     pending: Option<i64>,
     /// Model replies that were paid for in this turn.
     replies: i64,
-    tools: Vec<(String, Option<bool>)>,
+    /// Each tool call and how it ended.
+    tools: Vec<(String, Option<&'static str>)>,
     refused: Option<String>,
 }
 
@@ -125,15 +126,18 @@ impl Turn {
                 });
                 "Reply refused · asking again".into()
             }
-            Progress::Observed { ok, .. } => {
-                if let Some(tool) = self.tools.iter_mut().find(|(_, ok)| ok.is_none()) {
-                    tool.1 = Some(ok);
-                }
-                if ok {
-                    "Tool completed".into()
+            Progress::Observed { ok, output } => {
+                let (end, label) = if let Some(command) = activity::handed(ok, &output) {
+                    ("not run", format!("Run this yourself: {command}"))
+                } else if ok {
+                    ("done", "Tool completed".into())
                 } else {
-                    "Tool returned an error".into()
+                    ("failed", "Tool returned an error".into())
+                };
+                if let Some(tool) = self.tools.iter_mut().find(|(_, end)| end.is_none()) {
+                    tool.1 = Some(end);
                 }
+                label
             }
             Progress::Delta(_) => "Responding…".into(),
             Progress::Completed(_) => "Completed".into(),
@@ -176,20 +180,15 @@ impl Turn {
         const SHOWN: usize = 16;
         let mut text = format!("Error: {error}.");
         let skip = self.tools.len().saturating_sub(SHOWN);
-        for (i, (tool, ok)) in self.tools.iter().skip(skip).enumerate() {
+        for (i, (tool, end)) in self.tools.iter().skip(skip).enumerate() {
             text.push_str(if i > 0 {
                 ", "
             } else if skip > 0 {
-                " Last tool calls that ran in it: "
+                " Last tool calls in it: "
             } else {
-                " Tool calls that ran in it: "
+                " Tool calls in it: "
             });
-            text.push_str(tool);
-            text.push_str(match ok {
-                Some(true) => " (done)",
-                Some(false) => " (failed)",
-                None => " (no result)",
-            });
+            text.push_str(&format!("{tool} ({})", end.unwrap_or("no result")));
         }
         if !self.tools.is_empty() {
             text.push('.');
@@ -809,6 +808,10 @@ fn the_next_prompt_carries_the_error_of_a_failed_turn() {
     turn.update(Progress::Tool { tool, target });
     let output = String::new();
     turn.update(Progress::Observed { ok: true, output });
+    let (tool, target) = (Tool::RunCheck, "test".into());
+    turn.update(Progress::Tool { tool, target });
+    let output = "The app runs no checks. Run this yourself: task test".into();
+    turn.update(Progress::Observed { ok: false, output });
     turn.update(Progress::Charged(usage(2)));
     let (tool, target) = edit();
     let why = "the old and the new text are the same";
@@ -821,7 +824,7 @@ fn the_next_prompt_carries_the_error_of_a_failed_turn() {
     assert_eq!(screen.spent, 9);
     assert_eq!(screen.previous[0].prompt, "Shorten the README");
     assert!(screen.previous[0].answer.ends_with(&format!(
-        "Error: {error}. Tool calls that ran in it: edit_file README.md (done).]"
+        "Error: {error}. Tool calls in it: edit_file README.md (done), run_check test (not run).]"
     )));
 
     // A cancelled prompt and one that no model has read leave no trace.

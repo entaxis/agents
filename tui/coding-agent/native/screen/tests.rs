@@ -373,8 +373,9 @@ fn an_open_tool_output_comes_into_view_and_a_click_names_its_row() {
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     let call = |name: &str, state: &str, lines: usize| {
         Message::Tool(Call {
-            text: format!("run_check  {name}  {state}  10ms"),
+            text: format!("search  {name}  {state}  10ms"),
             output: Some((1..=lines).map(|n| format!("{name} {n}\n")).collect()),
+            ..Call::default()
         })
     };
     let messages = [
@@ -398,16 +399,14 @@ fn an_open_tool_output_comes_into_view_and_a_click_names_its_row() {
     let mut scroll = 0;
     let (rows, closed) = show(None, &mut scroll, 0);
     assert!(closed.calls.is_empty());
-    assert!(!rows.concat().contains("run_check"));
+    assert!(!rows.concat().contains("search"));
     assert!(rows.last().unwrap().contains("^E output"));
 
-    // A failure shows its last lines, and the rows before them say so.
     let (rows, late) = show(Some(1), &mut scroll, closed.overflow);
     let text = rows.join("\n");
-    assert!(text.contains("  ▾ run_check  late  failed  10ms"), "{text}");
-    assert!(text.contains("last 40 of 90 lines"), "{text}");
-    assert!(text.contains("│ late 51"), "{text}");
-    assert!(!text.contains("late 50"));
+    assert!(text.contains("  ▾ search  late  failed  10ms"), "{text}");
+    assert!(text.contains("first 40 of 90 lines"), "{text}");
+    assert!(text.contains("│ late 1"), "{text}");
     assert!(scroll > 0);
 
     let (rows, early) = show(Some(0), &mut scroll, late.overflow);
@@ -416,7 +415,7 @@ fn an_open_tool_output_comes_into_view_and_a_click_names_its_row() {
     assert!(text.contains("  ↳ read_file"));
     assert_eq!(early.calls.len(), 2);
     let row = early.calls[1].0;
-    assert!(rows[row].contains("▸ run_check  late"));
+    assert!(rows[row].contains("▸ search  late"));
     let mut painter = Painter {
         frame: early,
         ..Painter::default()
@@ -432,6 +431,23 @@ fn an_open_tool_output_comes_into_view_and_a_click_names_its_row() {
     };
     assert_eq!(click(row), (true, Some(1)));
     assert_eq!(click(row + 1), (false, None));
+}
+
+#[test]
+fn a_check_shows_its_command_on_a_row_of_its_own() {
+    let messages = [Message::Tool(Call {
+        text: "run_check  test  run it yourself".into(),
+        command: Some("task test".into()),
+        ..Call::default()
+    })];
+    let view = View {
+        messages: &messages,
+        ..sample()
+    };
+    let text = plain(&view, 80, 24);
+    let mut rows = text.lines().skip_while(|row| !row.contains("run_check"));
+    assert!(rows.next().unwrap().contains("↳ run_check  test  run it"));
+    assert_eq!(rows.next().unwrap().trim(), "task test");
 }
 
 #[test]

@@ -276,6 +276,7 @@ fn a_click_on_a_tool_row_opens_its_output_and_the_row_stays_in_place() {
         Message::Tool(Call {
             text: text.into(),
             output: Some(output.into()),
+            ..Call::default()
         })
     };
     let messages = [
