@@ -185,12 +185,19 @@ private operations. This leaves the journal and replay digest unchanged.
   detects accidental changes. The owner of the private directory is trusted.
 - Storage is local and unencrypted. Use only this synthetic example. The
   model digest pins stored runs to their build. The host also recognizes
-  two earlier journals: the one before `interrupt`, and the one that
+  the models in [digests.json](model/digests.json) and two earlier
+  journals: the one before `interrupt`, and the one that
   dropped a dispatched call on cancellation. Each run must replay to
   identical checkpoint bytes. A run cancelled that way does not, so every
   request for it is refused. Its record is kept and the other runs open. A
   new command then saves the current digest. Preserve the old binary
   and store when switching revisions. Other model digests are refused.
+- `models` in that file holds every model that stood on `main`, oldest
+  first, and ends with the model of this tree. `main` is the last one that
+  stood there. `task check` fails when the model changes and the list does
+  not end with it, or when the list lacks `main`. Add the new digest at the
+  end and keep the others, so that a stored run survives the update. Whoever
+  lands the change then sets `main` to its digest.
 
 ## Verification
 

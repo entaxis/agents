@@ -78,8 +78,8 @@ serving clients. Paused runs stay paused. Runnable sessions continue from
 their committed stages. Reuse the request ID for a command whose reply
 was lost.
 
-The writer recognizes the recorded model digests immediately before and
-after workspace actions entered the SDK, along with the earlier migrations
+The writer recognizes the models in [digests.json](model/digests.json),
+along with the earlier migrations
 in [the host](src/host.rs). Every byte of the header and checkpoint must
 match replay under the original digest. An unknown digest is refused.
 

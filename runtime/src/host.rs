@@ -20,12 +20,17 @@ const PRE_INTERRUPT: &str = "0a58d3f1679f2dc45de0a929d9b7fbbc2e462badafad713a789
 // to the same bytes. A run with a dropped call does not. It alone is refused, its record is kept.
 const PRE_KEPT_CALL: &str = "11643788345bc17ff4c95ed3a31e88305fbc1963106ae99f1c9d57731f480abb";
 
-// Recorded models before and after the workspace actions entered the SDK.
-// The header and checkpoint must still replay to the original bytes under the named digest.
-const BEFORE_WORKSPACE: &str = "0fa642aea2e8385f928666560ba8cd23f0e5e7d3a4a8e2b3c00a858c438aaa23";
-const WORKSPACE: &str = "83307522a881c81689aeb7ad1d741e66e9e5301d829605f1f0256282242a6385";
-// The model before delete_file. The new tool changes no event and no state of an earlier run.
-const BEFORE_DELETE: &str = "2b022842d0ad7c14edd66c3736a409c258781f5bbde3c3f94ffddefa79b92196";
+// Every model that stood on main since the kept call, oldest first, then the one of this build.
+// The header and checkpoint of a run must still replay to the original bytes under its own digest.
+// `task check` refuses a changed model until its digest is added.
+#[derive(Deserialize)]
+struct Digests {
+    models: Vec<String>,
+}
+
+static DIGESTS: LazyLock<Digests> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../model/digests.json")).expect("a list of digests")
+});
 
 static MODEL: LazyLock<String> = LazyLock::new(|| {
     format!(
@@ -93,14 +98,13 @@ impl Run {
         }
         let (header, _) = body.split_once('\n').ok_or(Error::Incompatible)?;
         let log: Journal = serde_json::from_str(header).map_err(|_| Error::Incompatible)?;
-        let predecessor = matches!(
-            log.model.as_str(),
-            BEFORE_WORKSPACE | WORKSPACE | BEFORE_DELETE | PRE_KEPT_CALL
-        ) || log.model == PRE_INTERRUPT
-            && !log
-                .inputs
-                .iter()
-                .any(|entry| matches!(entry, Input::Client(Command::Interrupt { .. })));
+        let predecessor = DIGESTS.models.contains(&log.model)
+            || log.model == PRE_KEPT_CALL
+            || log.model == PRE_INTERRUPT
+                && !log
+                    .inputs
+                    .iter()
+                    .any(|entry| matches!(entry, Input::Client(Command::Interrupt { .. })));
         if log.format != 1
             || (log.model != *MODEL && !predecessor)
             || log.run != run
@@ -187,9 +191,12 @@ pub struct Host {
 
 impl Host {
     pub fn open(path: &Path) -> Result<Self> {
-        let mut store = Store::open(path)?;
         // SAFETY: geteuid has no preconditions.
-        let owner = unsafe { libc::geteuid() };
+        Self::open_as(path, unsafe { libc::geteuid() })
+    }
+
+    fn open_as(path: &Path, owner: u32) -> Result<Self> {
+        let mut store = Store::open(path)?;
         let mut runs = BTreeMap::new();
         let mut ready = VecDeque::new();
         for id in store.ids()? {
@@ -361,29 +368,41 @@ mod tests {
 
     #[test]
     fn recorded_builds_need_the_original_header_and_checkpoint() {
-        let mut run = Run::new("migration", 7).unwrap();
-        run.apply(Input::Client(Command::Start {
-            request: "one".into(),
-            expected: 0,
-            prompt: "Retry a 503 once. Never retry a 404.".into(),
-            paused: true,
-        }))
-        .unwrap();
-        for paused in [true, false] {
-            if !paused {
-                run.apply(Input::Client(Command::Resume {
-                    request: "two".into(),
-                    expected: 1,
-                    single: false,
-                }))
-                .unwrap();
-                for _ in 0..21 {
-                    run.apply(Input::Advance).unwrap();
-                }
-                assert!(!run.engine.runnable().unwrap());
-            }
-            for model in [BEFORE_WORKSPACE, WORKSPACE, BEFORE_DELETE] {
-                run.log.model = model.into();
+        let start = |paused| {
+            let mut run = Run::new("migration", 7).unwrap();
+            run.apply(Input::Client(Command::Start {
+                request: "one".into(),
+                expected: 0,
+                prompt: "Retry a 503 once. Never retry a 404.".into(),
+                paused,
+            }))
+            .unwrap();
+            run
+        };
+        let mut completed = start(true);
+        completed
+            .apply(Input::Client(Command::Resume {
+                request: "two".into(),
+                expected: 1,
+                single: false,
+            }))
+            .unwrap();
+        for _ in 0..21 {
+            completed.apply(Input::Advance).unwrap();
+        }
+        assert!(!completed.engine.runnable().unwrap());
+        // Each of these models keeps a call open that was sent before its run was cancelled.
+        let mut cancelled = start(false);
+        cancelled.apply(Input::Advance).unwrap();
+        cancelled
+            .apply(Input::Client(Command::Cancel {
+                request: "two".into(),
+                expected: 2,
+            }))
+            .unwrap();
+        for mut run in [start(true), completed, cancelled] {
+            for model in &DIGESTS.models {
+                run.log.model = model.clone();
                 let mut record = Record {
                     text: run.encode().unwrap(),
                     version: run.log.inputs.len() as i64,
@@ -406,48 +425,64 @@ mod tests {
         }
     }
 
+    // The files are the ones that program left in its store. Its host and model are those of
+    // acf36944, where no `agentsd` was built. One run was left while a check was out, the other
+    // was cancelled while a call was out.
     #[test]
-    fn an_update_opens_continues_and_closes_a_run_from_before_delete_file() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/test-update");
+    fn records_written_by_the_coding_agent_of_16553bc_open_continue_and_close() {
+        const OWNER: u32 = 1000;
+        const WRITER: &str = "2b022842d0ad7c14edd66c3736a409c258781f5bbde3c3f94ffddefa79b92196";
+        const CALL: &str =
+            "sha256:d1519a3436f21de6592a0dc96a27dbabc994b670375860c3bbd4736f71a1f080";
+        assert_ne!(*MODEL, WRITER);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let path = root.join("../target/test-update");
         if path.exists() {
             std::fs::remove_dir_all(&path).unwrap();
         }
-        // SAFETY: geteuid has no preconditions.
-        let owner = unsafe { libc::geteuid() };
-        let mut old = Run::new("old", owner).unwrap();
-        old.log.model = BEFORE_DELETE.into();
+        drop(Store::open(&path).unwrap());
+        std::fs::create_dir_all(path.join("runs")).unwrap();
+        for entry in std::fs::read_dir(root.join("tests/runs-16553bc")).unwrap() {
+            let entry = entry.unwrap();
+            std::fs::copy(entry.path(), path.join("runs").join(entry.file_name())).unwrap();
+        }
         let mut store = Store::open(&path).unwrap();
-        old.transact(
-            &mut store,
-            Input::Client(Command::Start {
-                request: "start".into(),
-                expected: 0,
-                prompt: "Retry a 503 once. Never retry a 404.".into(),
-                paused: false,
-            }),
-        )
-        .unwrap();
-        for _ in 0..4 {
-            old.transact(&mut store, Input::Advance).unwrap();
+        assert_eq!(store.ids().unwrap(), ["cancelled", "open"]);
+        for id in ["cancelled", "open"] {
+            assert!(store.load(id).unwrap().unwrap().text.contains(WRITER));
         }
         drop(store);
 
-        let mut host = Host::open(&path).unwrap();
-        while host.drive().unwrap() {}
-        let request = |command| Request {
-            run: "old".into(),
-            command,
+        let inspect = |host: &mut Host, run: &str| {
+            host.request(Request {
+                run: run.into(),
+                command: Command::Inspect {},
+            })
+            .unwrap()
         };
-        let state = host.request(request(Command::Inspect {})).unwrap();
-        assert!(state.contains("\"phase\":\"completed\""), "{state}");
+        let mut host = Host::open_as(&path, OWNER).unwrap();
+        assert!(inspect(&mut host, "open").contains("\"stage\":\"dispatched\""));
+        while host.drive().unwrap() {}
+        let completed = inspect(&mut host, "open");
+        assert!(completed.contains("\"phase\":\"completed\""), "{completed}");
+        assert!(inspect(&mut host, "cancelled").contains(CALL));
+        host.execute("cancelled".into(), Input::ReadBack { call: CALL.into() })
+            .unwrap();
+        let cancelled = inspect(&mut host, "cancelled");
+        assert!(cancelled.contains("\"unresolved\":null"), "{cancelled}");
         drop(host);
 
-        // The closed run carries the new header, and the next start reads it.
-        let record = Store::open(&path).unwrap().load("old").unwrap().unwrap();
-        assert!(record.text.contains(MODEL.as_str()) && !record.text.contains(BEFORE_DELETE));
-        let mut host = Host::open(&path).unwrap();
+        // Both runs carry the new header now, and the next start reads them.
+        let mut store = Store::open(&path).unwrap();
+        for id in ["cancelled", "open"] {
+            let text = store.load(id).unwrap().unwrap().text;
+            assert!(text.contains(MODEL.as_str()) && !text.contains(WRITER));
+        }
+        drop(store);
+        let mut host = Host::open_as(&path, OWNER).unwrap();
         assert!(!host.has_work());
-        assert_eq!(host.request(request(Command::Inspect {})).unwrap(), state);
+        assert_eq!(inspect(&mut host, "open"), completed);
+        assert_eq!(inspect(&mut host, "cancelled"), cancelled);
     }
 
     #[test]

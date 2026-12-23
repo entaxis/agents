@@ -44,6 +44,7 @@ tasks:
       - >-
         jq -se 'del(.[0].types[] | select(.name | startswith("std::measure::"))) |
         all(..|objects; .kind!="named" or .name!="Any")' build/project.v2.json build/sdk-model.v2.json
+      - task: runtime:digest
 
   scenarios:
     desc: Run the typed member scenarios
@@ -280,6 +281,16 @@ tasks:
       - '{{.SPEC | shellQuote}} model --v2 spec runtime/model runtime/control > build/control-model.v2.json'
       - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec > build/inbox-model.v2.json'
       - '{{.SPEC | shellQuote}} model --v2 spec runtime/model runtime/control tui/coding-agent sdk/inbox.spec > build/terminal-model.v2.json'
+  runtime:digest:
+    desc: Refuse a changed durable model whose predecessor on main is not named
+    deps: [runtime:inputs]
+    cmds:
+      - >-
+        sha256sum build/local-model.v2.json | jq -Rre --slurpfile file runtime/model/digests.json
+        '.[:64] as $now | $file[0] as {$main, $models} |
+        if $models[-1] != $now then error("runtime/model/digests.json does not end with this model: \($now)")
+        elif $models | index($main) == null then error("runtime/model/digests.json does not name the last model of main: \($main)")
+        else "durable model \($now)" end'
   runtime:generate:
     run: once
     deps: [runtime:inputs]
