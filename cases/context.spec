@@ -20,6 +20,22 @@ fn editOf(path: String, size: Int) -> Weight {
     weighed(agents::WorkspaceAction.edit_file(agents::EditFile {path: path, before: "x", after: "y"}), size)
 }
 
+fn outlineOfFile(path: String, size: Int) -> Weight {
+    weighed(agents::WorkspaceAction.outline(agents::Outline {path: path}), size)
+}
+
+fn listOf(path: String, size: Int) -> Weight {
+    weighed(agents::WorkspaceAction.list_files(agents::ListFiles {path: path}), size)
+}
+
+fn createOf(path: String) -> Weight {
+    weighed(agents::WorkspaceAction.write_file(agents::WriteFile {path: path, content: "x"}), 10)
+}
+
+fn deleteOf(path: String) -> Weight {
+    weighed(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: path}), 10)
+}
+
 fn failedCall(round: Weight) -> Weight {
     let entry = round.results[0];
     Weight {calls: round.calls, results: [Piece {action: entry.action, ok: false, whole: entry.whole, line: entry.line}]}
@@ -76,6 +92,35 @@ extend system ModelIngress {
         // A read after the change holds the new text.
         step fit(125, 10, 5, [], [editOf("a", 10), readOf("b", 50), readOf("a", 50)])
             expect { result.shown == [Shown.whole, Shown.room, Shown.whole]; };
+    }
+
+    /// An outline is a read of its file.
+    scenario an-outline-gets-old-like-a-read {
+        step fit(145, 10, 5, [], [outlineOfFile("a", 50), readOf("b", 50), outlineOfFile("a", 50)])
+            expect { result.shown == [Shown.newer, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], [readOf("b", 50), outlineOfFile("a", 50), editOf("a", 10), readOf("c", 50)])
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+        // An outline and a read of the same file are two calls. Both stay.
+        step fit(145, 10, 5, [], [readOf("b", 50), outlineOfFile("a", 50), readOf("a", 50)])
+            expect { result.shown == [Shown.room, Shown.whole, Shown.whole]; };
+    }
+
+    scenario a-listing-is-old-when-a-file-below-it-comes-or-goes {
+        step fit(165, 10, 5, [], [readOf("b", 50), listOf("src", 50), createOf("src/deep/new"), readOf("c", 50)])
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], [readOf("b", 50), listOf(".", 50), deleteOf("src/old"), readOf("c", 50)])
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], [readOf("b", 50), listOf("./src", 50), deleteOf("src/old"), readOf("c", 50)])
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+        // Another folder, an edit, a refused call and an earlier one leave it.
+        step fit(165, 10, 5, [], [readOf("b", 50), listOf("src", 50), createOf("srcs/new"), readOf("c", 50)])
+            expect { result.shown == [Shown.room, Shown.whole, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], [readOf("b", 50), listOf("src", 50), editOf("src/a", 10), readOf("c", 50)])
+            expect { result.shown == [Shown.room, Shown.whole, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], [readOf("b", 50), listOf("src", 50), failedCall(createOf("src/new")), readOf("c", 50)])
+            expect { result.shown == [Shown.room, Shown.whole, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], [readOf("b", 50), createOf("src/new"), listOf("src", 50), readOf("c", 50)])
+            expect { result.shown == [Shown.room, Shown.whole, Shown.whole, Shown.whole]; };
     }
 
     /// The agent reads that it has to ask for less, and does not ask again.

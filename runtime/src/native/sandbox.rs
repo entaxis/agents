@@ -184,7 +184,10 @@ impl Workspace {
         let mut version = None;
         if !matches!(
             action,
-            Action::ListFiles { .. } | Action::ReadFile { .. } | Action::Search { .. }
+            Action::ListFiles { .. }
+                | Action::ReadFile { .. }
+                | Action::Search { .. }
+                | Action::Outline { .. }
         ) {
             if !self.writes {
                 return Err("read-only".into());

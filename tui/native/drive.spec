@@ -447,6 +447,27 @@ system Person {
         step sees(Sign.lacks("\nfirst"));
     }
 
+    /// The row of an outline tells how much there is, and its rows name lines.
+    scenario outline-of-a-file {
+        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "guide.md", content: "# Guide\n\n## Install\nRun it.\n"})));
+        step answers(Script.text("The guide is there."));
+        step types("Write a guide");
+        step presses("Enter");
+        step sees(Sign.review);
+        step clicks("Allow once");
+        step sees(Sign.answered);
+        step answers(Script.call(agents::WorkspaceAction.outline(agents::Outline {path: "guide.md"})));
+        step answers(Script.text("The guide has one part."));
+        step types("What is in the guide?");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("outline  guide.md  ✓  2 items"));
+        step sees(Sign.lacks("3 to 4  2  2    ## Install"));
+        step clicks("Output 2");
+        step sees(Sign.text("1 to 4  0  4  # Guide"));
+        step sees(Sign.text("3 to 4  2  2    ## Install"));
+    }
+
     scenario chat-that-needs-you {
         step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));
         step answers(Script.text("The note stays."));

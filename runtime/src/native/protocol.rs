@@ -64,10 +64,11 @@ pub enum Tool {
     WriteFile,
     RunCheck,
     DeleteFile,
+    Outline,
 }
 
 impl Tool {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::ListFiles,
         Self::ReadFile,
         Self::Search,
@@ -75,6 +76,7 @@ impl Tool {
         Self::WriteFile,
         Self::RunCheck,
         Self::DeleteFile,
+        Self::Outline,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -85,6 +87,7 @@ impl Tool {
             Self::WriteFile => "write_file",
             Self::RunCheck => "run_check",
             Self::DeleteFile => "delete_file",
+            Self::Outline => "outline",
         }
     }
     pub(crate) fn value(self) -> Val {
@@ -169,6 +172,9 @@ pub enum Action {
     DeleteFile {
         path: String,
     },
+    Outline {
+        path: String,
+    },
 }
 
 impl Action {
@@ -181,6 +187,7 @@ impl Action {
             Self::WriteFile { .. } => Tool::WriteFile,
             Self::RunCheck { .. } => Tool::RunCheck,
             Self::DeleteFile { .. } => Tool::DeleteFile,
+            Self::Outline { .. } => Tool::Outline,
         }
     }
 
@@ -191,7 +198,8 @@ impl Action {
             | Self::Search { path, .. }
             | Self::EditFile { path, .. }
             | Self::WriteFile { path, .. }
-            | Self::DeleteFile { path } => path,
+            | Self::DeleteFile { path }
+            | Self::Outline { path } => path,
             Self::RunCheck { task } => task.name(),
         }
     }
@@ -212,6 +220,7 @@ impl Action {
             | Self::EditFile { path, .. }
             | Self::WriteFile { path, .. }
             | Self::DeleteFile { path }
+            | Self::Outline { path }
                 if outside(path) =>
             {
                 "the path must be relative to the project, without `..`, `.git` or a slash at its start or end"
@@ -266,6 +275,7 @@ impl Action {
                 &[("task", member("agents::CheckTask", task.name()))],
             ),
             Self::DeleteFile { path } => record("agents::DeleteFile", &[("path", text(path))]),
+            Self::Outline { path } => record("agents::Outline", &[("path", text(path))]),
         };
         V2_Ctor(
             &key("agents::WorkspaceAction"),
@@ -497,7 +507,7 @@ pub(crate) fn client(op: &str, values: &[(&str, Val)]) -> Result<Map_<Val>> {
         &client,
         &key(op),
         &Map_::default(),
-        &args(values),
+        args(values),
         &Map_::default(),
         &Val::default(),
         &w,
@@ -507,6 +517,27 @@ pub(crate) fn client(op: &str, values: &[(&str, Val)]) -> Result<Map_<Val>> {
         return Err(reason(&response.refusal));
     }
     Ok(response.after)
+}
+
+/// The first line of an outline. `items` is None for a type of file without one.
+pub fn outlined(lines: usize, size: &str, items: Option<usize>, hidden: usize) -> Result<String> {
+    let mut values = vec![
+        ("lines", V2_Int(lines as i64)),
+        ("size", text(size)),
+        ("hidden", V2_Int(hidden as i64)),
+    ];
+    values.extend(items.map(|items| ("items", V2_Int(items as i64))));
+    let mut answer = client("outlined", &values)?;
+    let line = answer.remove(b"returns".as_slice());
+    decode(&line.ok_or("missing-outline")?)
+}
+
+/// How many items an outline holds, in the words of `outlined`, and its rows.
+pub fn structure(output: &str) -> Option<(&str, &str)> {
+    let (line, rows) = output.split_once('\n')?;
+    let facts = line.strip_prefix('[')?.split(". ").next()?;
+    let items = facts.rsplit(", ").next()?;
+    (items.ends_with(" item") || items.ends_with(" items")).then_some((items, rows))
 }
 
 /// The fields of the record that a query of the gateway returns.

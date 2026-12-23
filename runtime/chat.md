@@ -110,8 +110,9 @@ beside it as `.deleted-by-agent-…`, and the answer names that file. Such a fil
 also stays when the app stops in the middle of a delete.
 
 `/new`, `/reset` and another agent or model start a new conversation, which
-has created no file yet. A gateway from before `delete_file` still works: the
-client then leaves the tool out. Restart the gateway to get it.
+has created no file yet. A gateway from before `delete_file` or `outline` still
+works: the client then leaves out the tool that it does not know. Restart the
+gateway to get it.
 
 The app runs no checks, tests or builds, and it offers Native no tool for
 them. Native reads the project, names the command, such as `task check`, and
@@ -283,6 +284,35 @@ The row of a read shows the lines that it got, for example
 `read_file  AGENTS.md  ✓  lines 1 to 126 of 126  4ms`. Workers read the
 same way.
 
+## See what a file holds
+
+`list_files` shows the size and the lines of each file and the number of
+entries in each folder. A binary file and one over 1 MiB show their size only.
+After 32 MiB of text it stops counting lines and says so.
+
+```text
+[3 entries: size, lines, path]
+           2 entries  sdk/cases/
+  1.9 KiB   61 lines  sdk/README.md
+120.4 KiB          -  sdk/logo.png
+```
+
+`outline` shows the structure of one file without its text. Each row gives the
+lines of an item in the words of a read, then the offset and the limit that
+read them with `read_file`:
+
+```text
+[69 lines, 2.4 KiB, 2 items. Each row: lines, offset, limit, item. Give offset and limit to read_file as they are]
+1 to 69    0  69  # Start
+13 to 41  12  29    ## Install
+```
+
+It knows Markdown, Spec, Rust, Go, TypeScript and JavaScript, Python, YAML,
+JSON and TOML. A half-written file has an outline too: when brackets do not
+match, the indentation says where an item ends. A file with too many items
+leaves out the deepest ones first, and the first line of the result says so.
+The row of the call shows the number of items.
+
 ## Read several files at once
 
 On a compatible Chat Completions route, ask Native to read several
@@ -290,8 +320,8 @@ files in parallel. For example, try “Read README.md and AGENTS.md
 in parallel and compare the build instructions.” The model decides
 whether to group the calls.
 
-A group can contain two to eight independent `list_files`, `read_file`
-or `search` calls. Native checks the entire group before starting any
+A group can contain two to eight independent `list_files`, `read_file`,
+`search` or `outline` calls. Native checks the entire group before starting any
 tool. Each tool runs in its own sandbox. The next model request includes
 all the results in the order requested, with the original call IDs.
 Activity counts each tool separately. The group uses one model turn.
