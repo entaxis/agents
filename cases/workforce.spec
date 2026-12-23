@@ -28,6 +28,14 @@ fn equipped(role: Role, tools: List<ToolName>) -> Task {
     Task {role: role, goal: base.goal, workspace: base.workspace, tools: tools, fields: base.fields, ceiling: base.ceiling, duration: base.duration}
 }
 
+fn restarted(run: Key) -> Proof {
+    Proof {run: run, restarted: true, boots: null}
+}
+
+fn rebooted(run: Key, before: String, now: String) -> Proof {
+    Proof {run: run, restarted: null, boots: Boots {before: before, now: now}}
+}
+
 fn answer() -> List<Entry> {
     [Entry {name: "summary", value: Answer.text("Two files changed.")}, Entry {name: "passed", value: Answer.flag(true)}]
 }
@@ -55,10 +63,10 @@ extend system Crew {
         step start("k1", job("Fix the retry rule."), 1);
         step running() expect { result == ["k1"]; };
         step spent("k1", 200, 5);
-        step result("k1") expect { result == Status {key: "k1", used: 200, measured: false, stopping: false, end: null}; };
+        step result("k1") expect { result == Status {key: "k1", used: 200, measured: false, stopping: false, end: null, late: null}; };
         step finished("k1", Reply.answered(done()), 300, 9);
         step running() expect { result == []; };
-        step result("k1") expect { result == Status {key: "k1", used: 300, measured: true, stopping: false, end: End.completed(done())}; };
+        step result("k1") expect { result == Status {key: "k1", used: 300, measured: true, stopping: false, end: End.completed(done()), late: null}; };
         step finished("k1", Reply.answered(done()), 300, 12);
         step finished("k1", Reply.exited, 300, 12) refused(ended);
         step stop("k1") refused(ended);
@@ -87,7 +95,7 @@ extend system Crew {
         step finished("k1", Reply.answered(done()), 300, 9);
         step release("k1") expect { len(state.workers) == 0; len(state.past) == 1; };
         step release("k1");
-        step result("k1") expect { result == Status {key: "k1", used: 300, measured: true, stopping: false, end: End.released(Ending.completed)}; };
+        step result("k1") expect { result == Status {key: "k1", used: 300, measured: true, stopping: false, end: End.released(Ending.completed), late: null}; };
         step start("k1", job("Fix the retry rule."), 10);
         step start("k1", job("Fix another rule."), 10) refused(conflict);
         step stop("k1") refused(ended);
@@ -106,7 +114,7 @@ extend system Crew {
         step start("k1", placed("copy-1"), 1);
         step finished("k1", Reply.failed(harness::Failure.rateLimited), null, 2);
         step release("k1");
-        step result("k1") expect { result == Status {key: "k1", used: 0, measured: false, stopping: false, end: End.released(Ending.failed(harness::Failure.rateLimited))}; };
+        step result("k1") expect { result == Status {key: "k1", used: 0, measured: false, stopping: false, end: End.released(Ending.failed(harness::Failure.rateLimited)), late: null}; };
         step start("k2", placed("copy-1"), 3);
         step stop("k2");
         step finished("k2", Reply.answered(done()), 10, 4);
@@ -197,7 +205,7 @@ extend system Crew {
         step spent("k1", 520, 4);
         step spent("k1", 519, 5) refused(stale);
         step finished("k1", Reply.answered(done()), 530, 6);
-        step result("k1") expect { result == Status {key: "k1", used: 530, measured: true, stopping: false, end: End.failed(harness::Failure.overBudget)}; };
+        step result("k1") expect { result == Status {key: "k1", used: 530, measured: true, stopping: false, end: End.failed(harness::Failure.overBudget), late: null}; };
         expect { map(filter(events, |e| e.event == "Halted"), |e| e.data.keys) == [["k1"]]; }
     }
 
@@ -231,7 +239,7 @@ extend system Crew {
         step start("k1", job("First goal."), 1);
         step finished("k1", Reply.stopped, null, 2);
         step finished("k1", Reply.stopped, null, 3);
-        step result("k1") expect { result == Status {key: "k1", used: 0, measured: false, stopping: false, end: End.stopped}; };
+        step result("k1") expect { result == Status {key: "k1", used: 0, measured: false, stopping: false, end: End.stopped, late: null}; };
         step start("k1", job("First goal."), 3);
         step release("k1");
         step result("k1") expect { result.end == End.released(Ending.stopped); };
@@ -286,7 +294,7 @@ extend system Crew {
         step finished("k1", Reply.answered(done()), null, 3) refused(no-cost);
         step finished("k1", Reply.exited, null, 3);
         step finished("k1", Reply.exited, null, 4);
-        step result("k1") expect { result == Status {key: "k1", used: 40, measured: false, stopping: false, end: End.stopped}; };
+        step result("k1") expect { result == Status {key: "k1", used: 40, measured: false, stopping: false, end: End.stopped, late: null}; };
         expect { len(filter(events, |e| e.event == "Ended")) == 1; }
     }
 
@@ -382,6 +390,82 @@ extend system Crew {
         step start("k2", placed("copy-1"), 2) refused(occupied);
         step finished("k1", Reply.exited, null, 3);
         step start("k2", placed("copy-1"), 3);
+    }
+
+    /// It is proven that nothing of the worker runs any more, and nobody saw its end. That is neither a stop nor a result.
+    /// The workspace is free, and the whole ceiling counts, because nobody knows the cost.
+    #[cases([{name: "low", params: {total: 1000, held: 4}}])]
+    scenario provenGone {
+        step start("k1", asked("implementer", 500, 9), 1);
+        step spent("k1", 40, 2);
+        step finished("k1", Reply.lost(restarted("k1")), null, 3);
+        step result("k1") expect { result == Status {key: "k1", used: 40, measured: false, stopping: false, end: End.lost, late: null}; };
+        step finished("k1", Reply.lost(restarted("k1")), null, 9);
+        step open() expect { result == []; };
+        step start("k1", asked("implementer", 500, 9), 4);
+        step start("k2", asked("implementer", 501, 9), 4) refused(over-total);
+        step release("k1");
+        step result("k1") expect { result == Status {key: "k1", used: 40, measured: false, stopping: false, end: End.released(Ending.lost), late: null}; };
+        step start("k1", asked("implementer", 500, 9), 4);
+        step start("k2", asked("implementer", 501, 9), 4) refused(over-total);
+        step start("k2", asked("implementer", 500, 9), 4);
+        expect { map(state.workers, |worker| worker.key) == ["k2"]; len(filter(events, |e| e.event == "Started")) == 2; }
+    }
+
+    /// The unknown and the abandoned worker leave the same way. A stop that came before does not turn the proof into `stopped`.
+    /// A cost that is given with the proof is the last one that is known and not the whole.
+    #[cases([{name: "paid", params: {total: 100000}}])]
+    scenario provenGoneAfterAStop {
+        step start("k1", job("Fix the retry rule."), 1);
+        step lost("k1");
+        step stop("k1") expect { state.workers[0].end == End.abandoned; };
+        step release("k1") refused(unfinished);
+        step finished("k1", Reply.lost(rebooted("k1", "boot-1", "boot-2")), null, 3) expect { state.workers[0].end == End.lost; };
+        step release("k1");
+        step start("k2", job("Fix the retry rule."), 200);
+        step tick(299) expect { state.workers[0].cause == Cause.deadline; };
+        step finished("k2", Reply.lost(restarted("k2")), 40, 300) expect { state.workers[0].end == End.lost; state.workers[0].used == 40; !state.workers[0].measured; };
+    }
+
+    /// A missing process proves nothing. The mark has to name the run, and a boot has to be another one.
+    #[cases([{name: "paid", params: {total: 100000}}])]
+    scenario noProof {
+        step start("k1", job("Fix the retry rule."), 1);
+        step lost("k1");
+        step finished("k1", Reply.lost(restarted("k2")), null, 2) refused(no-proof);
+        step finished("k1", Reply.lost(rebooted("k1", "boot-1", "boot-1")), null, 2) refused(no-proof);
+        step finished("k1", Reply.lost(rebooted("k1", "", "boot-2")), null, 2) refused(no-proof);
+        step finished("k1", Reply.lost(Proof {run: "k1", restarted: false, boots: null}), null, 2) refused(no-proof);
+        step finished("k1", Reply.lost(Proof {run: "k1", restarted: true, boots: Boots {before: "boot-1", now: "boot-2"}}), null, 2) refused(no-proof);
+        step result("k1") expect { result.end == End.unknown; };
+        step release("k1") refused(unfinished);
+        step start("k2", job("Fix the retry rule."), 2) refused(occupied);
+    }
+
+    /// The true end arrives after the proof. The first one decides, and the caller can read both, also after the release.
+    #[cases([{name: "low", params: {total: 1000, held: 4}}])]
+    scenario endAfterTheProof {
+        step start("k1", asked("implementer", 500, 9), 1);
+        step finished("k1", Reply.lost(restarted("k1")), null, 2);
+        step finished("k1", Reply.answered(done()), 300, 3) expect { filter(events, |e| e.event == "Late")[0].data.end == Ending.completed; };
+        step finished("k1", Reply.answered(done()), 300, 3);
+        step finished("k1", Reply.exited, 300, 3) refused(ended);
+        step result("k1") expect { result == Status {key: "k1", used: 0, measured: false, stopping: false, end: End.lost, late: Ending.completed}; };
+        step start("k2", asked("implementer", 501, 9), 3) refused(over-total);
+        step release("k1");
+        step result("k1") expect { result == Status {key: "k1", used: 0, measured: false, stopping: false, end: End.released(Ending.lost), late: Ending.completed}; };
+        expect { len(filter(events, |e| e.event == "Ended")) == 1; len(filter(events, |e| e.event == "Late")) == 1; }
+    }
+
+    #[cases([{name: "paid", params: {total: 100000}}])]
+    scenario endAfterTheReleaseOfALostWorker {
+        step start("k1", job("Fix the retry rule."), 1);
+        step finished("k1", Reply.lost(restarted("k1")), null, 2);
+        step release("k1");
+        step finished("k1", Reply.stopped, null, 3);
+        step finished("k1", Reply.stopped, null, 3);
+        step finished("k1", Reply.exited, null, 3) refused(ended);
+        step result("k1") expect { result.end == End.released(Ending.lost); result.late == Ending.stopped; };
     }
 
     /// The caller can follow the record while the worker runs and after its end, until it releases the worker.
@@ -528,7 +612,7 @@ extend system Crew {
         step confined("k1", sandbox(["write-outside-root"], ["memory"]));
         step finished("k1", Reply.limited("processes"), null, 2) refused(unset-limit);
         step finished("k1", Reply.limited("memory"), null, 100);
-        step result("k1") expect { result == Status {key: "k1", used: 0, measured: false, stopping: false, end: End.limited("memory")}; };
+        step result("k1") expect { result == Status {key: "k1", used: 0, measured: false, stopping: false, end: End.limited("memory"), late: null}; };
         step release("k1");
         step result("k1") expect { result.end == End.released(Ending.limited("memory")); };
     }

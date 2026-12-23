@@ -7,7 +7,7 @@ fn line(text: String) -> String {
 }
 
 fn told(used: Cost, measured: Bool, end: End?) -> String {
-    line(to_json_nulls(Told.status(Status {key: "k1", used: used, measured: measured, stopping: false, end: end})))
+    line(to_json_nulls(Told.status(Status {key: "k1", used: used, measured: measured, stopping: false, end: end, late: null})))
 }
 
 fn begin(key: String, workspace: String) -> String {
@@ -243,6 +243,21 @@ extend system Service {
         step caller.receive(data: begin("k2", "copy-2"), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); len(parts.crew.workers) == 2; };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: begin("k3", "copy-3"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"busy\"}"); };
+    }
+
+    /// The supervisor reports the proof in a request, and the caller reads `lost`.
+    #[cases([{name: "paid", params: {total: 100000}}])]
+    scenario provenGoneInARequest {
+        step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
+        step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
+        step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step supervisor.receive(data: line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"lost\":{\"run\":\"k2\",\"restarted\":true}}}}"), closed: false, failure: "") expect { parts.supervisor.output == line("{\"refused\":\"no-proof\"}"); };
+        step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
+        step supervisor.receive(data: line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"lost\":{\"run\":\"k1\",\"boots\":{\"before\":\"b1\",\"now\":\"b2\"}}}}}"), closed: false, failure: "") expect { parts.supervisor.output == line("\"done\""); };
+        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(0, false, End.lost); };
     }
 
     /// The program opens no entry for the caller before somebody has set the limit of all its runs. The supervisor can still report.

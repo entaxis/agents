@@ -59,6 +59,12 @@ system Units {
         update { used: map(state.used, |one| if one.key == key { Used {key: key, task: one.task, end: seen(what)} } else { one }) };
     }
 
+    /// The unit at the start of the manager found the run without an end, after every process of it was gone.
+    operation mark(key: Key) {
+        require any(state.used, |one| one.key == key && one.end == null) && !contains(state.live, key) else nothing-ended;
+        update { used: map(state.used, |one| if one.key == key { Used {key: key, task: one.task, end: Reply.lost(restarted(key))} } else { one }) };
+    }
+
     #[on([{system: Supervisor, event: Halt, with: {key: event.key, task: taskDigest(event.task)}}])]
     operation halt(key: Key, task: TaskDigest) {
         let sight = sightOf(state.live, state.used, key);
@@ -141,7 +147,7 @@ system Outage {
     }
 
     explore {
-        actions: ["start", "stop", "release", "look", "act", "kill", "units.arrive", "units.fall", "units.note"];
+        actions: ["start", "stop", "release", "look", "act", "kill", "units.arrive", "units.fall", "units.note", "units.mark"];
         inputs: {
             start: {key: ["k1"], second: [false]},
             stop: {key: ["k1"]},
@@ -149,6 +155,7 @@ system Outage {
             look: {key: ["k1"]},
             "units.fall": {key: ["k1"]},
             "units.note": {key: ["k1"], what: ["fits", "exited", "stopped"]},
+            "units.mark": {key: ["k1"]},
         };
     }
 
@@ -172,6 +179,10 @@ system Outage {
 
     property a-stop-from-outside-reads-as-stopped {
         formula: "AG {!let.interrupted || !let.settled || let.released || let.one.end == End.stopped} && EF {let.interrupted && let.one != null && let.one.cause == null && let.one.end == End.stopped}";
+    }
+
+    property a-lost-worker-is-gone-for-good {
+        formula: "AG ({let.one != null && let.one.end == End.lost} -> AG {!let.process && len(parts.units.begun) == 1}) && EF {let.one != null && let.one.end == End.lost}";
     }
 
     property a-kill-of-the-unit-can-stay-unknown {
@@ -303,6 +314,26 @@ system Outage {
         step look(key: "k1");
         step act() expect { let.one.end == End.abandoned; };
         expect { parts.units.begun == ["k1"]; !let.settled; }
+    }
+
+    /// The mark comes after `unknown` was reported. The worker reads `lost`, can be released and never starts again.
+    scenario provenGoneAfterUnknown {
+        step start(key: "k1", second: false);
+        step look(key: "k1");
+        step act();
+        step units.arrive();
+        step units.mark(key: "k1") refused(nothing-ended);
+        step units.fall(key: "k1");
+        step look(key: "k1");
+        step act() expect { let.one.end == End.unknown; };
+        step units.mark(key: "k1");
+        step kill();
+        step look(key: "k1");
+        step act() expect { let.one.end == End.lost; !let.one.measured; };
+        step release(key: "k1");
+        step start(key: "k1", second: false);
+        step look(key: "k1") refused(not-listed);
+        expect { parts.units.begun == ["k1"]; let.released; }
     }
 
     /// The service looks after the processes are gone and before the end is on record. The end still arrives.

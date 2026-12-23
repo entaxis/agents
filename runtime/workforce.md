@@ -52,8 +52,8 @@ needs a program and a store of its own.
 A store keeps the limits of its first start. A later build with other limits
 still uses the stored ones on that store. To change the
 limits, start with an empty store. It has forgotten the costs and the keys.
-A store that was written before tasks named their tools and `total` was there
-does not fit this program: start with an empty one.
+A store that was written before tasks named their tools, or before `total` and
+`late` were there, does not fit this program: start with an empty one.
 
 ## Requests
 
@@ -141,8 +141,21 @@ When a worker ended without an answer, say how:
 - `{"stopped":true}`: somebody stopped its unit from outside. The caller reads
   `stopped`, although it asked for no stop. A deadline or a ceiling that the
   program recorded before still decides.
-- `lost`: its processes are gone and nothing says how, as after a kill of the
-  whole unit. The caller reads `unknown`.
+- `lost`, as a request of its own: its processes are gone and nothing says how, as
+  after a kill of the whole unit. The caller reads `unknown`. The workspace stays
+  taken, and the worker cannot be released.
+- `{"lost":{"run":"k1","restarted":true}}` as the reply: it is proven that nothing of
+  the run can still act. The start of the process manager found the mark of this
+  run without an end. After a restart of the machine say
+  `{"lost":{"run":"k1","boots":{"before":"…","now":"…"}}}` with the two boot ids. A
+  missing process, an old time or a silent unit is no proof. A mark of another run
+  or the same boot id twice is refused as `no-proof`. The caller reads `lost`.
+
+`lost` is neither `stopped` nor a result. The caller can release such a worker, and
+its workspace is free. The key never starts again. Nobody knows the cost, so
+`measured` is false and the whole ceiling counts toward `total`. When the true end
+arrives later, `late` names it beside `lost`, also after the release. The first
+one decides: neither the end nor the cost changes.
 
 What a unit leaves has to outlive the program. `Crew` does not know
 whether a worker was started. When a stop and an answer cross, send what you saw:
@@ -203,7 +216,7 @@ The program keeps the goal and the result of every worker until the caller
 releases it. Read the result, save it, then send `release`:
 
 ```json
-{"status":{"key":"k1","used":300,"measured":true,"stopping":false,"end":{"released":"completed"}}}
+{"status":{"key":"k1","used":300,"measured":true,"stopping":false,"end":{"released":"completed"},"late":null}}
 ```
 
 This is the answer to `result` after a release. The content cannot be read again.

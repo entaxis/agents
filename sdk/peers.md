@@ -203,7 +203,9 @@ contains it is a lower bound. So `total`, the most that all runs may cost
 together, counts the whole ceiling of such a worker. It has no default: without
 it every start is refused as `over-total`. `unknown` means that nobody saw the end.
 The worker can still run and can have done its work, so the caller must not
-treat the task as not done. After a stop it is `abandoned` until its end is
+treat the task as not done. When it is proven that nothing of it runs any more,
+it is `lost`: it can be released, and it is neither stopped nor done. After a
+stop an unknown worker is `abandoned` until its end is
 seen. Neither counts against the capacity.
 
 The caller releases a worker with `release` after it has read the end. The goal

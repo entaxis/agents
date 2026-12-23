@@ -20,7 +20,7 @@ use harness;
 struct AnswerForm { text: String?; number: Int?; flag: Bool?; texts: List<String>?; }
 struct EntryForm { name: FieldName; value: AnswerForm; }
 struct ResultForm { fields: List<EntryForm>; change: Change?; }
-struct ReplyForm { answered: ResultForm?; failed: harness::Failure?; exited: Bool?; stopped: Bool?; limited: Bound?; }
+struct ReplyForm { answered: ResultForm?; failed: harness::Failure?; exited: Bool?; stopped: Bool?; limited: Bound?; lost: Proof?; }
 
 struct Begin { key: Key; task: Task; }
 struct Named { key: Key; }
@@ -69,9 +69,10 @@ fn answerOf(form: AnswerForm) -> Answer? {
 }
 
 fn replyOf(form: ReplyForm) -> Reply? {
-    if !given([form.answered != null, form.failed != null, form.exited != null, form.stopped != null, form.limited != null]) { null }
+    if !given([form.answered != null, form.failed != null, form.exited != null, form.stopped != null, form.limited != null, form.lost != null]) { null }
     else if form.failed != null { Reply.failed(form.failed) }
     else if form.limited != null { Reply.limited(form.limited) }
+    else if form.lost != null { Reply.lost(form.lost) }
     else if form.exited != null { if form.exited { Reply.exited } else { null } }
     else if form.stopped != null { if form.stopped { Reply.stopped } else { null } }
     else if any(form.answered.fields, |entry| answerOf(entry.value) == null) { null }
