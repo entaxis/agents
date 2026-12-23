@@ -1,6 +1,6 @@
 //! Timings are local monotonic observations. Tokens come only from the
 //! gateway's cumulative charge for this prompt, never from counting text.
-use super::{Duration, Instant, LIMIT, Message, Progress, Result, dollars, permission, visible};
+use super::{Duration, Instant, LIMIT, Message, Progress, Result, permission, price, visible};
 use agents_runtime::native::{
     Usage,
     protocol::{Tool, held, structure},
@@ -15,6 +15,14 @@ pub(super) fn tool_label(tool: Tool, target: &str) -> String {
 pub(super) fn handed(ok: bool, output: &str) -> Option<&str> {
     let command = output.strip_prefix("The app runs no checks. Run this yourself: ")?;
     (!ok).then_some(command)
+}
+
+/// The end of the row of an action that the user denied.
+pub(super) const DENIED: &str = "  denied by you";
+
+/// The user denied the action, so nothing ran and nothing failed.
+pub(super) fn denied(ok: bool, output: &str) -> bool {
+    !ok && output == "User denied this action. Do not retry it."
 }
 
 /// The text of a tool result without the escape sequences of a program. A row
@@ -263,7 +271,8 @@ impl Activity {
                 self.resume();
                 self.phase = "Processing";
                 let command = handed(*ok, output);
-                let failed = !ok && command.is_none();
+                let denied = denied(*ok, output);
+                let failed = !ok && command.is_none() && !denied;
                 self.failed += usize::from(failed);
                 if let Some((index, step)) = self.pending.pop_front()
                     && let Some(Message::Tool(call)) = log.get_mut(index)
@@ -276,6 +285,10 @@ impl Activity {
                         call.command = Some(visible(command));
                         return;
                     }
+                    if denied {
+                        call.text.push_str(DENIED);
+                        return;
+                    }
                     let mark = if *ok { "✓" } else { "failed" };
                     let elapsed = duration(step.time(self.observed));
                     let outline = call.text.starts_with("outline  ");
@@ -286,6 +299,14 @@ impl Activity {
                     call.text
                         .push_str(&format!("  {mark}  {lines}{gap}{elapsed}"));
                     call.output = printed(text);
+                    if !ok && let Some(text) = &call.output {
+                        // The first line says why. An output with more stays.
+                        let first = text.lines().next().unwrap_or_default();
+                        let reason: String = first.chars().take(400).collect();
+                        let whole = reason.len() == text.len();
+                        call.reason = Some(reason);
+                        call.output = call.output.take().filter(|_| !whole);
+                    }
                 }
             }
             Progress::Refused { call, why, .. } => {
@@ -353,7 +374,7 @@ impl Activity {
                 "  ·  {} in  {} out  ·  {}",
                 self.usage.input,
                 self.usage.output,
-                dollars(self.usage.units)
+                price(self.usage.units)
             ));
         }
         text
@@ -550,6 +571,47 @@ fn a_check_is_handed_over_and_has_not_failed() {
 }
 
 #[test]
+fn a_denied_action_has_not_failed_and_a_refused_one_says_why() {
+    let mut activity = Activity::default();
+    let mut log = Vec::new();
+    activity.start("Change the files");
+    for output in [
+        "User denied this action. Do not retry it.",
+        "Not deleted: ask the user",
+        "Not changed\nline 2",
+    ] {
+        let tool = Progress::Tool {
+            tool: Tool::EditFile,
+            target: "a.rs".into(),
+        };
+        activity.observe(&tool, true, &mut log);
+        let (ok, output) = (false, output.into());
+        activity.observe(&Progress::Observed { ok, output }, true, &mut log);
+    }
+    let rows = log.iter().map(|message| match message {
+        Message::Tool(call) => (
+            call.text.as_str(),
+            call.reason.as_deref(),
+            call.output.as_deref(),
+        ),
+        _ => panic!("not a tool"),
+    });
+    let rows: Vec<_> = rows.collect();
+    let failed = "edit_file  a.rs  failed  0ms";
+    assert_eq!(
+        rows,
+        [
+            ("edit_file  a.rs  denied by you", None, None),
+            (failed, Some("Not deleted: ask the user"), None),
+            (failed, Some("Not changed"), Some("Not changed\nline 2")),
+        ]
+    );
+    let failures: Vec<_> = activity.steps.iter().map(|step| step.failed).collect();
+    assert_eq!(failures, [false, true, true]);
+    assert_eq!((activity.tools, activity.failed), (3, 2));
+}
+
+#[test]
 fn program_output_keeps_its_text_and_no_escape_sequence() {
     let raw = "\n\u{1b}[1;31merror\u{1b}[0m: a\tb\r\n\u{1b}]8;;file://x\u{7}link\u{1b}]8;;\u{1b}\\ 1%\r 99%\n  done\n\n";
     assert_eq!(printed(raw).as_deref(), Some("error: a    b\n 99%\n  done"));
@@ -669,7 +731,10 @@ fn native_reads_finish_on_their_own_rows_in_dispatch_order() {
     let rows: Vec<_> = log[1..]
         .iter()
         .map(|message| match message {
-            Message::Tool(call) => (call.text.as_str(), call.output.as_deref()),
+            Message::Tool(call) => (
+                call.text.as_str(),
+                call.output.as_deref().or(call.reason.as_deref()),
+            ),
             _ => panic!("not a tool"),
         })
         .collect();

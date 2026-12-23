@@ -47,7 +47,9 @@ struct ChatEntry {
 }
 
 /// Every message in full, also what is out of view. `below` is the distance
-/// to the latest text and 0 when the page follows it.
+/// to the latest text and 0 when the page follows it. `labels` is what stands
+/// around the messages when the page has room for all of it, and `lead` is the
+/// button that looks like the answer to `Enter`.
 struct Sight {
     page: LivePage;
     focus: PageFocus;
@@ -63,6 +65,8 @@ struct Sight {
     selected: Int;
     chats: List<ChatEntry>;
     parts: List<Part>;
+    labels: List<String>;
+    lead: String?;
 }
 
 /// What a person can wait for.
@@ -83,10 +87,11 @@ enum Sign {
     part(String),
     chats(Int),
     unasked,
+    neutral,
 }
 
 fn shown(sight: Sight, text: String) -> Bool {
-    contains(sight.status, text) || any(sight.messages, |m| contains(m.text, text))
+    contains(sight.status, text) || any(sight.messages, |m| contains(m.text, text)) || any(sight.labels, |l| contains(l, text))
 }
 
 /// The messages from the last prompt on.
@@ -118,6 +123,7 @@ system Drive {
             Sign.part(name) => any(sight.parts, |p| p.name == name),
             Sign.chats(count) => len(sight.chats) == count,
             Sign.unasked => !sight.review && !any(lastTurn(sight), |m| m.voice == Voice.proposal),
+            Sign.neutral => sight.lead == null,
         }
     }
 
@@ -142,7 +148,9 @@ system Drive {
         step shows(sample(false, []), Sign.answered) expect { !result; };
         step shows(sample(false, []), Sign.text("Ready")) expect { result; };
         step shows(sample(false, []), Sign.lacks("Ready")) expect { !result; };
-        step shows(sample(false, []), Sign.part("Agents")) expect { result; };
+        step shows(sample(false, []), Sign.text("Enter sends")) expect { result; };
+        step shows(sample(false, []), Sign.neutral) expect { !result; };
+        step shows(sample(false, []), Sign.part("Chats")) expect { result; };
         step shows(sample(false, []), Sign.part("Latest")) expect { !result; };
         step shows(sample(false, [said(Voice.user, "Go"), said(Voice.proposal, "+ 1"), said(Voice.user, "On")]), Sign.unasked) expect { result; };
         step shows(sample(false, [said(Voice.user, "Go"), said(Voice.proposal, "+ 1")]), Sign.unasked) expect { !result; };
@@ -157,7 +165,8 @@ fn sample(busy: Bool, messages: List<Utterance>) -> Sight {
     Sight {
         page: LivePage.chat, focus: PageFocus.editor, theme: "terminal", draft: "", cursor: 0, status: "Ready",
         busy: busy, review: false, messages: messages, below: 0, menu: [], selected: 0, chats: [],
-        parts: [Part {name: "Agents", area: null, focus: null, press: "Ctrl+O"}],
+        parts: [Part {name: "Chats", area: null, focus: null, press: "Ctrl+O"}],
+        labels: ["Enter sends"], lead: "Send",
     }
 }
 
@@ -340,7 +349,7 @@ system Person {
         step presses("Ctrl+N");
         step sees(Sign.chats(2));
         step types("A draft for later");
-        step clicks("Agents");
+        step clicks("Chats");
         step sees(Sign.page(LivePage.agents));
         step clicks("Chat 1");
         step sees(Sign.streams("The first part"));
@@ -348,7 +357,7 @@ system Person {
         step resumes();
         step sees(Sign.answered);
         step sees(Sign.text("The first part and the end."));
-        step clicks("Agents");
+        step clicks("Chats");
         step clicks("Chat 2");
         step sees(Sign.draft("A draft for later"));
     }
@@ -547,6 +556,206 @@ system Person {
         step sees(Sign.earlier);
         step presses("Ctrl+End");
         step sees(Sign.latest);
+    }
+
+    /// Text that a person types during an answer stays a draft, and only an
+    /// `Enter` after the answer sends it.
+    scenario draft-during-answer {
+        step answers(Script.held(Held {start: "The first part", rest: " and the end."}));
+        step types("Explain the project");
+        step presses("Enter");
+        step sees(Sign.streams("The first part"));
+        step types("And the tests?");
+        step sees(Sign.draft("And the tests?"));
+        step sees(Sign.text("Draft kept"));
+        step presses("Enter");
+        step sees(Sign.draft("And the tests?"));
+        step resumes();
+        step sees(Sign.answered);
+        step sees(Sign.text("The first part and the end."));
+        step sees(Sign.draft("And the tests?"));
+        step sees(Sign.lacks("Draft kept"));
+        step answers(Script.text("They pass."));
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("They pass."));
+        step sees(Sign.draft(""));
+    }
+
+    /// No key of a draft decides about an action.
+    scenario draft-during-approval {
+        step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));
+        step answers(Script.text("The note stays."));
+        step types("Change the note");
+        step presses("Enter");
+        step sees(Sign.review);
+        step types("yes, allow it\nx and y");
+        step presses("Enter");
+        step presses("Tab");
+        step sees(Sign.draft("yes, allow it\nx and y"));
+        step sees(Sign.text("Draft kept"));
+        step sees(Sign.review);
+        step finds("notes.txt", "first\n");
+        step clicks("Deny");
+        step sees(Sign.answered);
+        step sees(Sign.text("The note stays."));
+        step sees(Sign.draft("yes, allow it\nx and y"));
+        step finds("notes.txt", "first\n");
+    }
+
+    /// The row of a call says who stopped it and why, with its output closed.
+    scenario denied-and-refused {
+        step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));
+        step answers(Script.text("You denied the edit."));
+        step types("Change the note");
+        step presses("Enter");
+        step sees(Sign.review);
+        step clicks("Deny");
+        step sees(Sign.answered);
+        step sees(Sign.text("edit_file  notes.txt  denied by you"));
+        step sees(Sign.lacks("  failed  "));
+        step answers(Script.call(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "notes.txt"})));
+        step answers(Script.text("The note is yours to delete."));
+        step types("Delete the note");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("Not deleted: you can delete only a file that you created in this chat"));
+        step finds("notes.txt", "first\n");
+    }
+
+    /// A look at an output does not move the page.
+    scenario output-and-back {
+        step answers(Script.call(agents::WorkspaceAction.read_file(agents::ReadFile {path: "notes.txt", offset: 0, limit: 10})));
+        step answers(Script.lines(120));
+        step types("Read the note and count to 120");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.latest);
+        step presses("Ctrl+E");
+        step sees(Sign.text("\nfirst"));
+        step sees(Sign.earlier);
+        step presses("Esc");
+        step sees(Sign.lacks("\nfirst"));
+        step sees(Sign.latest);
+        step scrolls(5);
+        step sees(Sign.earlier);
+        step presses("Ctrl+E");
+        step presses("Esc");
+        step sees(Sign.lacks("\nfirst"));
+        step sees(Sign.earlier);
+    }
+
+    /// The page names a key as a person presses it. A letter alone belongs to
+    /// the prompt.
+    scenario keys-by-their-names {
+        step answers(Script.call(agents::WorkspaceAction.read_file(agents::ReadFile {path: "notes.txt", offset: 0, limit: 10})));
+        step answers(Script.lines(120));
+        step types("Read the note and count to 120");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("Ctrl+E output"));
+        step sees(Sign.text("Ctrl+O chats"));
+        step sees(Sign.text("Ctrl+T activity"));
+        step sees(Sign.lacks("^"));
+        step sees(Sign.lacks("Ctrl+End"));
+        step types("e");
+        step sees(Sign.draft("e"));
+        step sees(Sign.lacks("\nfirst"));
+        step presses("Ctrl+E");
+        step sees(Sign.text("\nfirst"));
+        step sees(Sign.earlier);
+        step sees(Sign.text("Ctrl+End"));
+        step sees(Sign.draft("e"));
+        step presses("Ctrl+End");
+        step sees(Sign.latest);
+        step sees(Sign.lacks("Ctrl+End"));
+    }
+
+    /// A chat is a chat on every page. The old commands still work.
+    scenario one-word-for-each-thing {
+        step sees(Sign.part("Chats"));
+        step sees(Sign.lacks("session"));
+        step types("/");
+        step sees(Sign.offers("/chats"));
+        step sees(Sign.offers("/activity"));
+        step presses("Esc");
+        step types("/agents");
+        step presses("Enter");
+        step sees(Sign.page(LivePage.agents));
+        step sees(Sign.text("1 chat"));
+        step sees(Sign.text("Chat budget"));
+        step sees(Sign.lacks("ession"));
+        step presses("Esc");
+        step types("/stats");
+        step presses("Enter");
+        step sees(Sign.text("Chat budget"));
+        step types("/activity");
+        step presses("Enter");
+        step sees(Sign.lacks("Chat budget"));
+        step types("/chats");
+        step presses("Enter");
+        step sees(Sign.page(LivePage.agents));
+    }
+
+    /// An approval has no default answer.
+    scenario neutral-approval {
+        step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));
+        step answers(Script.text("The note stays."));
+        step types("Change the note");
+        step presses("Enter");
+        step sees(Sign.review);
+        step sees(Sign.neutral);
+        step sees(Sign.text("Ctrl+Y"));
+        step sees(Sign.text("Ctrl+X"));
+        step presses("Enter");
+        step sees(Sign.review);
+        step finds("notes.txt", "first\n");
+        step clicks("Deny");
+        step sees(Sign.answered);
+        step finds("notes.txt", "first\n");
+    }
+
+    /// The counts name what they count, and the panel names its chat.
+    scenario counted-chats {
+        step answers(Script.held(Held {start: "The first part", rest: " and the end."}));
+        step types("Explain the project");
+        step presses("Enter");
+        step sees(Sign.streams("The first part"));
+        step presses("Ctrl+N");
+        step sees(Sign.chats(2));
+        step sees(Sign.text("2 of 2 chats  ·  1 running"));
+        step presses("Ctrl+O");
+        step sees(Sign.text("2 chats  ·  1 running"));
+        step sees(Sign.text("Activity · Chat 2"));
+        step focuses("Chat 1");
+        step sees(Sign.text("Activity · Chat 1"));
+        step resumes();
+        step sees(Sign.text("2 chats  ·  none running"));
+    }
+
+    /// A cost has no more digits than a person needs. A proposal shows its
+    /// lines and says it when the last one has no line break.
+    scenario short-costs-and-changes {
+        step sees(Sign.text("USD 0.00"));
+        step sees(Sign.lacks("USD 0.000000"));
+        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "draft.txt", content: "one\n\ntwo\n"})));
+        step answers(Script.text("The draft is there."));
+        step types("Write a draft");
+        step presses("Enter");
+        step sees(Sign.review);
+        step sees(Sign.text("+ \"one\"\n+ \"\"\n+ \"two\"\nwrite_file"));
+        step clicks("Allow once");
+        step sees(Sign.answered);
+        step finds("draft.txt", "one\n\ntwo\n");
+        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "other.txt", content: "one"})));
+        step answers(Script.text("No other file."));
+        step types("Write another one");
+        step presses("Enter");
+        step sees(Sign.review);
+        step sees(Sign.text("no line break at the end of the file"));
+        step clicks("Deny");
+        step sees(Sign.answered);
+        step misses("other.txt");
     }
 
     scenario approval-stays-with-the-person {

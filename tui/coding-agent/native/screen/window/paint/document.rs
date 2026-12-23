@@ -12,6 +12,8 @@ pub(super) enum End {
     Failed,
     /// The user runs it.
     Handed,
+    /// The user did not allow it.
+    Denied,
 }
 
 pub(super) enum Piece {
@@ -642,27 +644,38 @@ impl Page<'_> {
             (head, Some(End::Done), time.to_owned())
         } else if let Some((head, time)) = text.rsplit_once("  failed  ") {
             (head, Some(End::Failed), format!("failed  {time}"))
+        } else if let Some(head) = text.strip_suffix(DENIED) {
+            (head, Some(End::Denied), DENIED.trim().to_owned())
         } else if let (Some(_), Some((head, note))) = (&call.command, text.rsplit_once("  ")) {
             (head, Some(End::Handed), note.to_owned())
         } else {
             (text, None, String::new())
         };
         let (name, target) = head.split_once("  ").unwrap_or((head, ""));
-        let height = 30.;
-        let mid = |galley: &Galley| (height - galley.size().y) / 2.;
+        let row = 30.;
+        let mid = |galley: &Galley| (row - galley.size().y) / 2.;
         let mut pieces = Vec::new();
-        let rect = area(GUTTER - 4., 1., width - GUTTER + 4., height - 2.);
+        let mut height = row;
+        if let Some(reason) = &call.reason {
+            let font = FontId::proportional(14.5);
+            let wrap = width - GUTTER - 32.;
+            let galley = self.p.layout(clean(reason), font, c.text, wrap);
+            height += galley.size().y + 8.;
+            pieces.push(plain(vec2(GUTTER + 4., row - 2.), galley));
+        }
+        let line = area(GUTTER - 4., 1., width - GUTTER + 4., row - 2.);
+        let rect = line.with_max_y(height - 1.);
         if end == Some(End::Failed) {
             let tint = c.error.gamma_multiply(0.09);
-            pieces.push(fill(rect, 8, tint, Color::TRANSPARENT));
+            pieces.insert(0, fill(rect, 8, tint, Color::TRANSPARENT));
         }
         if call.output.is_some() {
-            pieces.push(Piece::Toggle { rect, open });
+            pieces.push(Piece::Toggle { rect: line, open });
         }
         pieces.push(Piece::State {
-            at: pos2(13., height / 2.),
+            at: pos2(13., row / 2.),
             end,
-            rail: if joined { height - 14. } else { 0. },
+            rail: if joined { row - 14. } else { 0. },
         });
         let title = self
             .p
@@ -674,7 +687,7 @@ impl Page<'_> {
         let mut right = width - 28.;
         if let Some(end) = end {
             let tone = match end {
-                End::Done => c.muted,
+                End::Done | End::Denied => c.muted,
                 End::Failed => c.error,
                 End::Handed => c.warning,
             };

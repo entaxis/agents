@@ -6,12 +6,13 @@ mod settings;
 mod transcript;
 
 use super::super::super::{
-    activity::{Kind, Step, duration},
-    describe, dollars,
+    activity::{DENIED, Kind, Step, duration},
+    describe, dollars, price,
 };
 use super::super::{
     Activity, Button, Call, Ink, Landmark, Layout, LivePage, Message, PageFocus, ScreenAction,
-    Theme, View, anchor, chart, excerpt, highlight, layout, markdown, overview, printable, sight,
+    Theme, View, anchor, chart, excerpt, highlight, layout, markdown, overview, printable,
+    scroll::LATEST, sight,
 };
 use super::effects::{self, Light, Shapes};
 use super::{Canvas, emoji, fonts};
@@ -428,13 +429,43 @@ impl Page<'_> {
         ));
     }
 
-    fn button(&self, rect: Rect, item: &Button, primary: bool) -> bool {
-        let c = self.colors;
+    /// What the pointer does to a button: its answer, how far it is lit and
+    /// where it stands, a little smaller while the pointer holds it.
+    fn press(&self, rect: Rect, item: &Button) -> (Response, f32, Rect) {
         let response = self.hit(("button", &item.label), rect);
         self.canvas.part(&item.label, rect);
         let hover = self.ease(("button-hover", &item.label), response.hovered());
         let down = response.is_pointer_button_down_on();
         let rect = if down { rect.shrink(1.) } else { rect };
+        (response, hover, rect)
+    }
+
+    /// A button beside an action that waits for the user. All of them look
+    /// the same, since `Enter` presses none, and each one names its key.
+    fn choice(&self, rect: Rect, item: &Button) -> bool {
+        let c = self.colors;
+        let (response, hover, rect) = self.press(rect, item);
+        shell(
+            &self.p,
+            rect,
+            10,
+            c.text.gamma_multiply(0.04 + 0.06 * hover),
+            mix(c.edge, c.muted, 0.3 + 0.7 * hover),
+        );
+        for (text, y, size, tint) in [
+            (&item.label, -7., 14.5, c.text),
+            (&item.shortcut, 9.5, 12., c.muted),
+        ] {
+            let at = rect.center() + vec2(0., y);
+            label(&self.p, at, Align2::CENTER_CENTER, text, size, tint);
+        }
+        response.clicked()
+    }
+
+    fn button(&self, rect: Rect, item: &Button) -> bool {
+        let c = self.colors;
+        let primary = self.layout.lead.as_ref() == Some(&item.label);
+        let (response, hover, rect) = self.press(rect, item);
         let tint = if item.action == ScreenAction::Cancel {
             c.warning
         } else {
@@ -487,16 +518,32 @@ impl Page<'_> {
         clicked
     }
 
-    /// The shared hint line with each key on a small cap.
-    fn hints(&self, rect: Rect, text: &str) {
+    /// The shared hint line with each key on a small cap. Hints without room
+    /// are left out from the right.
+    fn hints(&self, rect: Rect) {
+        let c = self.colors;
+        let hints: Vec<_> = self.layout.hints.iter().chain(&self.layout.more).collect();
+        let mut count = hints.len();
+        let galley = loop {
+            let galley = self.p.layout_job(self.keys(&hints[..count]));
+            if count <= 1 || galley.size().x <= rect.width() {
+                break galley;
+            }
+            count -= 1;
+        };
+        let at = rect.left_center() - vec2(0., galley.size().y / 2.);
+        for (_, key) in runs(&galley, |section| section % 3 == 1) {
+            let cap = key.translate(at.to_vec2()).expand2(vec2(6., 1.));
+            shell(&self.p, cap, 5, c.panel, mix(c.edge, c.muted, 0.18));
+        }
+        self.p.galley(at, galley, c.muted);
+    }
+
+    fn keys(&self, hints: &[&String]) -> LayoutJob {
         let c = self.colors;
         let mut job = LayoutJob::default();
-        job.wrap.max_width = rect.width().max(1.);
-        job.wrap.max_rows = 1;
-        // A narrow page has two spaces between its keys, a wide one three.
-        let parts = text.split("  ").map(str::trim).filter(|p| !p.is_empty());
-        for (n, part) in parts.enumerate() {
-            let (key, rest) = part.split_once(' ').unwrap_or((part, ""));
+        for (n, part) in hints.iter().enumerate() {
+            let (key, rest) = part.split_once(' ').unwrap_or((part.as_str(), ""));
             if n > 0 {
                 job.append(
                     "   ",
@@ -517,13 +564,7 @@ impl Page<'_> {
                 TextFormat::simple(FontId::proportional(13.5), c.muted),
             );
         }
-        let galley = self.p.layout_job(job);
-        let at = rect.left_center() - vec2(0., galley.size().y / 2.);
-        for (_, key) in runs(&galley, |section| section % 3 == 1) {
-            let cap = key.translate(at.to_vec2()).expand2(vec2(6., 1.));
-            shell(&self.p, cap, 5, c.panel, mix(c.edge, c.muted, 0.18));
-        }
-        self.p.galley(at, galley, c.muted);
+        job
     }
 
     fn draw(&mut self, bounds: Rect, scroll: &mut usize, prior: usize) {
@@ -583,7 +624,7 @@ impl Page<'_> {
         for action in self.layout.toolbar.iter().rev() {
             let w = if narrow { 76. } else { 92. };
             let rect = area(edge - w, by - 17., w, 34.);
-            if self.button(rect, action, false) {
+            if self.button(rect, action) {
                 self.canvas.action(action.action);
             }
             edge -= w + 4.;
@@ -618,7 +659,7 @@ impl Page<'_> {
         if board && !notice.is_empty() {
             fit(&self.p, foot, notice, FontId::proportional(13.5), c.muted);
         } else {
-            self.hints(foot, &self.layout.hints);
+            self.hints(foot);
         }
         body.max.y -= 32.;
         if let Some(settings) = self.view.settings {
@@ -770,7 +811,7 @@ impl Page<'_> {
             dialog.width() - 34.,
             20.,
         );
-        self.hints(foot, &self.layout.hints);
+        self.hints(foot);
         dialog = dialog.shrink2(vec2(10., 40.));
         self.menu(&mut dialog);
         self.p = p;

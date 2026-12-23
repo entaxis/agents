@@ -837,7 +837,7 @@ fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>
             writer.write_all(b"/reset\r").unwrap();
             frame("0 exchanges in context");
             writer.write_all(b"/model hold\r").unwrap();
-            frame("New conversation");
+            frame("New chat");
             writer.write_all(b"wait\r").unwrap();
             arrived.recv_timeout(Duration::from_secs(8)).unwrap();
             frame("In progress");
@@ -849,7 +849,7 @@ fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>
             writer.write_all(b"first\r").unwrap();
             frame("observed");
             writer.write_all(b"unsent draft\x0f").unwrap();
-            frame("2 sessions");
+            frame("2 chats");
             writer.write_all(b"\x1b[A\r").unwrap();
             frame("In progress");
             writer.write_all(b"\x1b").unwrap();
@@ -867,7 +867,7 @@ fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>
             writer.write_all(b"\x1b[<65;10;5M").unwrap();
             frame("12 rows above latest");
             writer.write_all(b"\x0f").unwrap();
-            frame("2 sessions");
+            frame("2 chats");
             writer.write_all(b"\x1b[B\r").unwrap();
             frame("unsent draft");
             writer.write_all(b"\x0f\x1b[A\r").unwrap();
@@ -883,11 +883,11 @@ fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>
             writer.write_all(b"\x1b[B\r").unwrap();
             frame("Codex · choose a route");
             writer.write_all(b"\r").unwrap();
-            frame("New conversation");
+            frame("New chat");
             writer.write_all(b"/agent claude\r").unwrap();
             frame("Claude Code · choose a route");
             writer.write_all(b"\r").unwrap();
-            frame("New conversation");
+            frame("New chat");
             writer.write_all(b"/model history\r").unwrap();
             frame("Select a compatible route");
             writer.write_all(b"\x04").unwrap();

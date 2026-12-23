@@ -88,7 +88,7 @@ pub(super) fn board(page: &Page, view: &View<'_>, layout: &Layout, rows: usize) 
     lines.extend(text.into_iter().skip(start).take(height));
     lines.resize(rows - 2, Line::default());
     lines.push(line(view.status, Warning).clipped(width));
-    lines.push(line(&layout.hints, Quiet).clipped(width));
+    lines.push(super::footer(layout, "", Quiet, width));
     Frame {
         lines,
         inset: layout.inset,

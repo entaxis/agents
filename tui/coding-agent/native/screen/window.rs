@@ -217,7 +217,7 @@ pub(in crate::native) struct Canvas {
     followed: bool,
     copied: Option<(Id, f64)>,
     /// The tool call that a click chose, and where its message stood. The
-    /// page keeps it there when its output opens or closes.
+    /// page keeps it there when its output opens.
     pub(in crate::native) chosen: Option<usize>,
     held: Option<(usize, f32)>,
     hand: remote::Hand,

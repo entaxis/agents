@@ -20,7 +20,7 @@ use crossterm::{
     style::{Attribute, SetAttribute},
     terminal::{Clear, ClearType},
 };
-pub(super) use overview::SessionRow;
+pub(super) use overview::{SessionRow, chats};
 use scroll::Scrollbar;
 use serde::Deserialize;
 pub(super) use sight::sight;
@@ -35,6 +35,8 @@ pub(super) struct Call {
     pub output: Option<String>,
     /// The command of a check, which the user runs.
     pub command: Option<String>,
+    /// Why the call failed, in one line.
+    pub reason: Option<String>,
 }
 
 impl From<String> for Call {
@@ -232,6 +234,7 @@ struct Layout {
     decisions: Vec<Button>,
     #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     primary: Button,
+    lead: Option<String>,
     width: usize,
     sidebar: usize,
     stats: usize,
@@ -241,7 +244,8 @@ struct Layout {
     menu_rows: usize,
     header_gap: usize,
     compact: bool,
-    hints: String,
+    hints: Vec<String>,
+    more: Vec<String>,
 }
 
 /// The answer of a rule that needs no state.
@@ -526,25 +530,26 @@ fn transcript(messages: &[Message], width: usize, opened: Option<usize>) -> Log 
                 };
                 let mut row = line(mark, if open { Accent } else { Quiet });
                 row.add(&call.text, Muted);
-                if let Some(output) = &call.output {
+                if call.output.is_some() {
                     calls.push((lines.len(), calls.len()));
-                    lines.push(row.clipped(width));
-                    if open {
-                        let (size, text) = excerpt(output, 40);
-                        lines.push(line(&format!("    {size}"), Quiet).clipped(width));
-                        let rows = highlight::outline(&call.text, text).unwrap_or_else(|| {
-                            text.lines().map(|part| vec![(part, Body)]).collect()
-                        });
-                        for parts in rows {
-                            let mut row = line("    │ ", Quiet);
-                            for (part, ink) in parts {
-                                row.add(part, ink);
-                            }
-                            lines.push(row.clipped(width));
+                }
+                lines.push(row.clipped(width));
+                if let Some(reason) = &call.reason {
+                    let indent = line("    ", Body);
+                    line(reason, Body).wrap(&mut lines, width, indent.clone(), indent, true);
+                }
+                if let Some(output) = call.output.as_ref().filter(|_| open) {
+                    let (size, text) = excerpt(output, 40);
+                    lines.push(line(&format!("    {size}"), Quiet).clipped(width));
+                    let rows = highlight::outline(&call.text, text)
+                        .unwrap_or_else(|| text.lines().map(|part| vec![(part, Body)]).collect());
+                    for parts in rows {
+                        let mut row = line("    │ ", Quiet);
+                        for (part, ink) in parts {
+                            row.add(part, ink);
                         }
+                        lines.push(row.clipped(width));
                     }
-                } else {
-                    lines.push(row.clipped(width));
                 }
                 if let Some(command) = &call.command {
                     lines.push(line(&format!("    {command}"), Strong).clipped(width));
@@ -571,8 +576,33 @@ fn proposal_ink(part: &str) -> Ink {
 
 fn attention(item: &Button) -> Line {
     let mut text = line(&format!("● {} ", item.label), Warning);
-    text.add(&item.shortcut.replace("Ctrl+", "^"), Quiet);
+    text.add(&item.shortcut, Quiet);
     text
+}
+
+/// The keys of this page, the cost, and the keys of every page. What has no
+/// room is left out from the right.
+fn footer(layout: &Layout, cost: &str, ink: Ink, width: usize) -> Line {
+    let cost = line(cost, Quiet);
+    let mut text = Line::default();
+    for (n, hint) in layout.hints.iter().chain(&layout.more).enumerate() {
+        let gap = match n {
+            0 => "",
+            _ if layout.compact => "  ",
+            _ => "   ",
+        };
+        let next = line(&format!("{gap}{hint}"), ink);
+        let taken = if n < layout.hints.len() {
+            0
+        } else {
+            cost.width() + 2
+        };
+        if n > 0 && text.width() + next.width() + taken > width {
+            break;
+        }
+        text.0.extend(next.0);
+    }
+    text.right(cost, width)
 }
 
 /// Preserve a character-indexed cursor even when the previous glyph used
@@ -671,7 +701,9 @@ fn menu_rows(view: &View<'_>, layout: &Layout) -> Vec<Line> {
             let chosen = selected == i;
             let tone = if chosen { Selected } else { Quiet };
             let mut row = line(if chosen { "› " } else { "  " }, tone);
-            row.add(&super::describe(item), tone);
+            let [command, help, key] = super::describe(item);
+            let text = format!("{command:<11}{help:<19}{key}");
+            row.add(text.trim_end(), tone);
             row.clipped(layout.width)
         })
         .collect()
@@ -812,7 +844,11 @@ fn compose(
     let mut status = if layout.focus == PageFocus::Palette {
         line(&layout.greeting, Strong)
     } else if *scroll != 0 {
-        line(&format!("↑ {} rows above latest", *scroll), Muted)
+        let mut text = line(&format!("↑ {} rows above latest", *scroll), Muted);
+        if text.width() + 2 + scroll::LATEST.len() <= width {
+            text.add(&format!("  {}", scroll::LATEST), Quiet);
+        }
+        text
     } else if view.busy {
         line(
             &format!("{} ", view.activity.map_or('◌', Activity::pulse)),
@@ -836,11 +872,11 @@ fn compose(
     lines.extend(menu_rows(view, &layout));
     let rule = line(&"─".repeat(width), Quiet);
     lines.push(rule.clone());
-    let cursor = matches!(layout.focus, PageFocus::Editor | PageFocus::Choices)
-        .then_some((x + layout.inset, lines.len() + y - top));
+    let cursor =
+        (layout.focus != PageFocus::Palette).then_some((x + layout.inset, lines.len() + y - top));
     lines.extend_from_slice(draft);
     lines.push(rule);
-    lines.push(line(&layout.hints, Quiet).right(line(view.usage, Quiet), width));
+    lines.push(footer(&layout, view.usage, Quiet, width));
     if layout.sidebar > 0 {
         overview::sidebar(view, &mut lines, width, layout.sidebar);
     }

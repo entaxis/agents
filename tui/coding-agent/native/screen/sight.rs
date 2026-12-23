@@ -1,6 +1,7 @@
 //! The page as data, for a program in a person's place.
 use super::{
     Landmark, LivePage, Message, PageFocus, SessionRow, SettingsPage, Theme, View, layout, outputs,
+    overview, scroll::LATEST,
 };
 use agents_runtime::native::{
     drive::{Area, ChatEntry, Focus, Page, Part, Sight, Utterance, Voice},
@@ -44,7 +45,7 @@ fn parts(view: &View<'_>, page: &super::Layout, below: usize, chats: usize) -> V
         Some(vec![key.to_owned(); from.abs_diff(to)])
     };
     let mut parts = Vec::new();
-    if matches!(page.focus, PageFocus::Editor | PageFocus::Choices) {
+    if !matches!(page.focus, PageFocus::Palette | PageFocus::Sessions) {
         parts.push(part("editor", Some(Vec::new()), None));
     }
     if matches!(page.focus, PageFocus::Choices | PageFocus::Palette) {
@@ -66,7 +67,7 @@ fn parts(view: &View<'_>, page: &super::Layout, below: usize, chats: usize) -> V
         }
     }
     if below > 0 && page.focus != PageFocus::Palette {
-        parts.push(part("Latest", None, Some("Ctrl+End")));
+        parts.push(part("Latest", None, Some(LATEST)));
     }
     let buttons = page.toolbar.iter().chain(&page.attention);
     for button in buttons.chain(&page.decisions) {
@@ -128,6 +129,45 @@ fn rows(page: &SettingsPage) -> Vec<Utterance> {
     page.rows().map(row).collect()
 }
 
+/// What stands around the messages on a page with room for all of it.
+fn labels(view: &View<'_>, page: &super::Layout, below: usize) -> Vec<String> {
+    let mut labels = vec![page.title.clone()];
+    let buttons = page.toolbar.iter().chain(&page.attention);
+    let buttons = buttons.chain(&page.decisions).chain([&page.primary]);
+    labels.extend(buttons.map(|button| button.label.clone()));
+    labels.push([&page.hints[..], &page.more].concat().join("   "));
+    if below > 0 {
+        labels.push(format!("Latest  {LATEST}"));
+    }
+    if view.settings.is_some() {
+        return labels;
+    }
+    labels.push(view.access());
+    if let Some(sessions) = view.sessions {
+        labels.extend([
+            overview::counts(sessions),
+            overview::spent(sessions, page.compact),
+        ]);
+    } else {
+        labels.extend([view.background.clone(), view.usage.into()]);
+        if view.draft.is_empty() {
+            labels.push(page.placeholder.clone());
+        }
+        if view.messages.is_empty() && view.menu.is_empty() && view.draft.is_empty() {
+            let welcome = page.welcome.iter();
+            labels.extend(welcome.map(|item| format!("{}  {}", item.command, item.label)));
+        }
+    }
+    if page.sidebar > 0
+        && let Some(activity) = view.activity
+    {
+        labels.extend([overview::heading(view), overview::BUDGET.into()]);
+        let values = overview::metrics(activity).into_iter();
+        labels.extend(values.map(|(name, value)| format!("{name}  {value}")));
+    }
+    labels
+}
+
 /// The messages with what the page shows below their rows.
 fn utterances(view: &View<'_>) -> Vec<Utterance> {
     let opened = view.opened();
@@ -144,7 +184,7 @@ fn utterances(view: &View<'_>) -> Vec<Utterance> {
             Message::Tool(call) => {
                 part = calls.iter().position(|call| *call == n).map(output);
                 let open = call.output.as_ref().filter(|_| opened == Some(n));
-                let below = call.command.iter().chain(open);
+                let below = call.reason.iter().chain(&call.command).chain(open);
                 let rows: Vec<_> = std::iter::once(&call.text).chain(below).cloned().collect();
                 (Voice::Tool, rows.join("\n"))
             }
@@ -190,7 +230,11 @@ pub(in crate::native) fn sight(
     };
     let mut parts = placed(parts(view, &page, below, chats.len()), drawn, pointer);
     unique(&mut parts);
+    // The terminal draws no button.
+    let filled = pointer && !board && page.focus != PageFocus::Palette;
     Ok(Sight {
+        labels: labels(view, &page, below),
+        lead: page.lead.filter(|_| filled),
         page: match page.page {
             LivePage::Chat => Page::Chat,
             LivePage::Agents => Page::Agents,
@@ -255,7 +299,7 @@ mod tests {
         let theme = named(&page, "/theme").unwrap();
         assert_eq!(theme.focus.as_deref(), Some(&["Up".to_owned()][..]));
         assert_eq!(theme.press.as_deref(), Some("Enter"));
-        for (name, key) in [("Agents", "Ctrl+O"), ("Latest", "Ctrl+End")] {
+        for (name, key) in [("Chats", "Ctrl+O"), ("Latest", "Ctrl+End")] {
             let part = named(&page, name).unwrap();
             assert_eq!((&part.focus, part.press.as_deref()), (&None, Some(key)));
         }
@@ -324,6 +368,7 @@ mod tests {
                 text: text.into(),
                 output: output.map(str::to_owned),
                 command: command.map(str::to_owned),
+                ..Call::default()
             })
         };
         let log = [
@@ -354,7 +399,7 @@ mod tests {
         );
         assert_eq!(page.messages[2].part, None);
         assert_eq!(page.messages[4].part.as_deref(), Some("Output 2"));
-        assert!(named(&page, "Agents").is_some());
+        assert!(named(&page, "Chats").is_some());
 
         let mut press = |name: &str, scroll: &mut usize| {
             let area = named(&page, name).unwrap().area.unwrap();

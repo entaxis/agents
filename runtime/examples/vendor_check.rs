@@ -259,7 +259,7 @@ fn main() {
                 writer.write_all(b"/agent claude\r").unwrap();
                 frame("Claude Code · choose a route");
                 writer.write_all(b"\r").unwrap();
-                frame("New conversation");
+                frame("New chat");
             }
             for prompt in ["first-question-24", "follow-up-73"] {
                 write!(writer, "{prompt}\r").unwrap();

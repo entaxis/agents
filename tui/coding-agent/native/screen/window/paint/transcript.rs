@@ -42,7 +42,13 @@ impl Page<'_> {
             .enumerate()
             .map(|(n, message)| {
                 let open = opened == Some(n);
-                let row = matches!(message, Message::Tool(call) if call.command.is_none());
+                let (row, reason) = match message {
+                    Message::Tool(call) => {
+                        let alone = call.command.is_some() || call.reason.is_some();
+                        (!alone, call.reason.as_deref())
+                    }
+                    _ => (false, None),
+                };
                 let place = Place {
                     joined: std::mem::replace(&mut tool, row && !open),
                     open,
@@ -63,7 +69,8 @@ impl Page<'_> {
                 let size = (width.to_bits(), scale.to_bits());
                 // The place of an open output tells it from another one with
                 // the same row.
-                let id = Id::new((kind, text, place.joined, open.then_some(n), size));
+                let open = open.then_some(n);
+                let id = Id::new((kind, text, reason, place.joined, open, size));
                 let (height, parts) = self.canvas.size(id).unwrap_or_else(|| {
                     let sections = self.sections(message, place, width);
                     let height = sections.iter().map(|s| s.gap + s.height).sum();
@@ -115,7 +122,7 @@ impl Page<'_> {
         }
         let above = |n: usize| sizes[..n].iter().map(|(_, height, _)| height).sum::<f32>();
         if let Some((n, y)) = self.canvas.held.take().filter(|(n, _)| *n < sizes.len()) {
-            // A click opened or closed an output. Its row stays in place.
+            // A click opened an output. Its row stays in place.
             let start = (above(n) - (y - body.top())).round().max(0.) as usize;
             *scroll = max - start.min(max);
             direct = true;
@@ -273,15 +280,18 @@ impl Page<'_> {
             mix(c.panel, c.accent, 0.12 * lit),
             mix(c.edge, c.accent, 0.3 + 0.5 * lit),
         );
-        label(
-            &p,
-            rect.center(),
-            Align2::CENTER_CENTER,
-            "↓  Latest",
-            14.,
-            mix(c.text, c.accent, lit),
-        );
-        if hit.on_hover_text("^End").clicked() {
+        let wide = rect.width() > 100.;
+        let (at, align) = if wide {
+            (rect.left_center() + vec2(14., 0.), Align2::LEFT_CENTER)
+        } else {
+            (rect.center(), Align2::CENTER_CENTER)
+        };
+        label(&p, at, align, "↓  Latest", 14., mix(c.text, c.accent, lit));
+        if wide {
+            let at = rect.right_center() - vec2(14., 0.);
+            label(&p, at, Align2::RIGHT_CENTER, LATEST, 12.5, c.muted);
+        }
+        if hit.on_hover_text(LATEST).clicked() {
             *scroll = 0;
             self.ui.ctx().request_repaint();
         }
@@ -377,7 +387,7 @@ impl Page<'_> {
                     let top = at.y - section.gap;
                     if self.toggle(p, rect, call, open) && !modal {
                         self.canvas.chosen = Some(call);
-                        self.canvas.held = Some((id.0, top));
+                        self.canvas.held = (!open).then_some((id.0, top));
                         self.ui.ctx().request_repaint();
                     }
                 }
@@ -410,6 +420,11 @@ impl Page<'_> {
                 let points = [(-1.6, -3.4), (1.8, 0.), (-1.6, 3.4)];
                 let points = points.map(|(x, y)| at + vec2(x, y)).to_vec();
                 p.add(Shape::line(points, Stroke::new(1.7_f32, c.warning)));
+            }
+            Some(End::Denied) => {
+                p.circle_filled(at, 8., c.muted.gamma_multiply(0.20));
+                let half = vec2(3.4, 0.);
+                p.line_segment([at - half, at + half], (1.6, c.muted));
             }
             Some(End::Failed) => {
                 p.circle_filled(at, 8., c.error.gamma_multiply(0.20));

@@ -35,6 +35,8 @@ pub struct Screen {
     pub spent: i64,
     /// Which tool output is open, counted over the rows that have one.
     pub opened: Option<usize>,
+    /// The draft stays until the running turn has ended.
+    pub waits: bool,
 }
 
 /// One tool call of a turn, how it ended and the text that came back.
@@ -389,7 +391,7 @@ mod tests {
         assert_eq!(ui.enter().unwrap().pending.as_deref(), Some("One\ntwo"));
         ui.finish(Some("Reply"), 5).unwrap();
         ui.insert("/ag").unwrap();
-        assert_eq!(ui.menu(&[], &[]).unwrap(), ["/agent", "/agents"]);
+        assert_eq!(ui.menu(&[], &[]).unwrap(), ["/agent"]);
         ui.insert("ent codex").unwrap();
         let command = ui.enter().unwrap();
         assert_eq!(command.intent, Intent::Agent);

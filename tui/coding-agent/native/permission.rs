@@ -39,9 +39,13 @@ pub(super) struct Prompt {
 }
 
 // Quoting each line shows tabs, controls, empty lines and trailing spaces.
-// A trailing newline gives a final empty line, distinct from no newline.
+// The line break at the end is no line of its own. Words name it where it
+// matters.
 fn lines(text: &mut String, sign: char, value: &str) {
-    for line in value.split('\n') {
+    if value.is_empty() {
+        return;
+    }
+    for line in value.strip_suffix('\n').unwrap_or(value).split('\n') {
         writeln!(text, "{sign} {line:?}").unwrap();
     }
 }
@@ -56,10 +60,20 @@ fn proposal(action: &Action) -> Result<String> {
         } => {
             lines(&mut text, '-', before);
             lines(&mut text, '+', after);
+            match (before.ends_with('\n'), after.ends_with('\n')) {
+                (true, false) => text.push_str("removes the line break at the end\n"),
+                (false, true) => text.push_str("adds a line break at the end\n"),
+                _ => {}
+            }
             format!("edit_file {path:?} · replace one match")
         }
         Action::WriteFile { path, content } => {
             lines(&mut text, '+', content);
+            if content.is_empty() {
+                text.push_str("an empty file\n");
+            } else if !content.ends_with('\n') {
+                text.push_str("no line break at the end of the file\n");
+            }
             format!("write_file {path:?} · create file")
         }
         Action::DeleteFile { path } => {
@@ -135,6 +149,47 @@ mod tests {
         })
         .unwrap();
         assert!(!text.contains(['\u{202e}', '\u{1b}']));
-        assert!(text.contains("- \"a\"\n- \"\"\n+ \"b\\t \\u{1b}\""));
+        let change = "- \"a\"\n+ \"b\\t \\u{1b}\"\nremoves the line break at the end\n";
+        assert!(text.starts_with(change), "{text}");
+    }
+
+    #[test]
+    fn a_proposal_names_the_line_break_at_the_end_in_words() {
+        let write = |content: &str| {
+            let (path, content) = ("a.txt".into(), content.into());
+            proposal(&Action::WriteFile { path, content }).unwrap()
+        };
+        let label = "write_file \"a.txt\" · create file";
+        for (content, change) in [
+            ("one\n\ntwo\n", "+ \"one\"\n+ \"\"\n+ \"two\"\n"),
+            ("one\n\n", "+ \"one\"\n+ \"\"\n"),
+            ("one", "+ \"one\"\nno line break at the end of the file\n"),
+            ("\n", "+ \"\"\n"),
+            ("", "an empty file\n"),
+        ] {
+            assert_eq!(write(content), format!("{change}{label}"));
+        }
+        let edit = |before: &str, after: &str| {
+            let (path, before, after) = ("a.txt".into(), before.into(), after.into());
+            proposal(&Action::EditFile {
+                path,
+                before,
+                after,
+            })
+            .unwrap()
+        };
+        let label = "edit_file \"a.txt\" · replace one match";
+        for (before, after, change) in [
+            ("a", "b", "- \"a\"\n+ \"b\"\n"),
+            ("a\n", "b\n", "- \"a\"\n+ \"b\"\n"),
+            ("a", "", "- \"a\"\n"),
+            (
+                "a",
+                "a\n",
+                "- \"a\"\n+ \"a\"\nadds a line break at the end\n",
+            ),
+        ] {
+            assert_eq!(edit(before, after), format!("{change}{label}"));
+        }
     }
 }

@@ -11,16 +11,10 @@ impl Page<'_> {
         let sessions = self.view.sessions.unwrap_or_default();
         let selected = self.view.selected;
         let palette = self.layout.focus == PageFocus::Palette;
-        let sum = dollars(sessions.iter().map(|s| s.spent).sum());
-        let count = format!(
-            "{} session{}",
-            sessions.len(),
-            if sessions.len() == 1 { "" } else { "s" }
-        );
         fit(
             &p,
-            area(body.left(), body.top(), body.width() - 150., 25.),
-            &format!("{count}   ·   {}", self.view.access()),
+            area(body.left(), body.top(), body.width() - 210., 25.),
+            &self.view.access(),
             FontId::proportional(15.5),
             c.muted,
         );
@@ -28,7 +22,7 @@ impl Page<'_> {
             &p,
             body.right_top() + vec2(0., 12.),
             Align2::RIGHT_CENTER,
-            &sum,
+            &overview::spent(sessions, self.layout.compact),
             14.5,
             c.muted,
         );
@@ -177,7 +171,7 @@ impl Page<'_> {
                 &p,
                 state + vec2(0., 24.),
                 Align2::RIGHT_CENTER,
-                &dollars(s.spent),
+                &price(s.spent),
                 13.5,
                 c.muted,
             );
@@ -305,7 +299,7 @@ impl Page<'_> {
             );
         };
         let mut y = inner.top() + 10.;
-        title(y, "Activity");
+        title(y, &overview::heading(self.view));
         write(
             &p,
             pos2(end, y),
@@ -367,7 +361,7 @@ impl Page<'_> {
         y += 25.;
         p.hline(inner.x_range(), y, (1., c.edge));
         y += 25.;
-        title(y, "Session budget");
+        title(y, overview::BUDGET);
         y += 21.;
         let limit = self.view.budget.max(1);
         let portion = |n: i64| n.clamp(0, limit) as f32 / limit as f32;

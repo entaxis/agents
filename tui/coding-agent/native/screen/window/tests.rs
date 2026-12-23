@@ -55,7 +55,7 @@ fn same_live_page_supplies_window_shapes_and_terminal_labels() {
             "What should we work on?",
             "/agent",
             "/model",
-            "/agents",
+            "/chats",
             "Ask anything…",
             "runpod-code",
             "agents · read only",
@@ -71,7 +71,7 @@ fn same_live_page_supplies_window_shapes_and_terminal_labels() {
             ..sample()
         };
         let (window, _) = paint(&board, width, height);
-        for label in ["Agents", "New chat", "Native", "1 session"] {
+        for label in ["Chats", "New chat", "Native", "1 chat"] {
             assert!(
                 window.contains(label) && plain(&board, 80, 24).contains(label),
                 "{window}"
@@ -138,7 +138,10 @@ fn decisions_only_appear_during_review_and_share_the_terminal_keys() {
         (ScreenAction::Approve, 'y', "Allow once"),
         (ScreenAction::Deny, 'x', "Deny"),
     ] {
-        assert!(active.lines().any(|line| line == label));
+        let shortcut = format!("Ctrl+{}", key.to_ascii_uppercase());
+        for text in [label, &shortcut] {
+            assert!(active.lines().any(|line| line == text), "{active}");
+        }
         canvas.action(action);
         assert_eq!(
             canvas.events.pop_front(),
@@ -152,6 +155,27 @@ fn decisions_only_appear_during_review_and_share_the_terminal_keys() {
     let (idle, _) = paint(&view, 1140., 780.);
     assert!(!idle.contains("Allow once"));
     assert!(!idle.contains("Ctrl+Y"));
+}
+
+#[test]
+fn a_narrow_window_leaves_out_whole_hints_from_the_right() {
+    let all = [
+        "Enter sends",
+        "/ menu",
+        "Ctrl+O chats",
+        "Ctrl+T activity",
+        "F4 theme",
+        "F5 settings",
+    ];
+    for (width, shown) in [(1140., 6), (480., 2)] {
+        let (window, _) = paint(&sample(), width, 780.);
+        let mut rows = window.lines().filter(|line| line.starts_with(all[0]));
+        let row = rows.next().unwrap();
+        let count = all.iter().filter(|hint| row.contains(*hint)).count();
+        assert!(count >= shown, "{row}");
+        assert_eq!(row, all[..count].join("   "));
+        assert_eq!(count == all.len(), width > 1000., "{row}");
+    }
 }
 
 #[test]
