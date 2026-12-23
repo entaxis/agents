@@ -159,23 +159,172 @@ fn context_fits_the_encoded_packet_without_changing_the_request() {
             match i {
                 0 => assert_eq!(reply.output, "unavailable"),
                 1 => assert_eq!(reply.output, "short"),
-                _ => {
-                    let prefix = reply
-                        .output
-                        .strip_suffix(" [output truncated to fit context]")
-                        .unwrap();
-                    assert!(prefix.starts_with(&format!("file-{i} 🦀")));
-                    assert!(
-                        request.history[0].entries()[i]
-                            .result
-                            .output
-                            .starts_with(prefix)
-                    );
-                }
+                7 => assert_eq!(reply.output, request.history[0].entries()[7].result.output),
+                _ => assert_eq!(
+                    reply.output,
+                    format!(
+                        "[Removed to save room: read_file {i}.txt, 2000 lines from offset 0. Call it again if you still need it.]"
+                    )
+                ),
             }
         }
     }
     assert_eq!(serde_json::to_vec(&request).unwrap(), original);
+}
+
+/// The IDs of the calls in a packet, and each result with its ID.
+fn dialogue(wire: Wire, body: &Value) -> (Vec<String>, Vec<(String, String)>) {
+    let (mut calls, mut results) = (Vec::new(), Vec::new());
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let text = |value: &Value| value.as_str().unwrap().to_owned();
+    let output = |value: &Value| {
+        serde_json::from_str::<Observation>(value.as_str().unwrap())
+            .unwrap()
+            .output
+    };
+    let items = match wire {
+        Wire::Responses => list(&body["input"]),
+        _ => list(&body["messages"]),
+    };
+    for item in items {
+        calls.extend(list(&item["tool_calls"]).iter().map(|c| text(&c["id"])));
+        if item["role"] == "tool" {
+            results.push((text(&item["tool_call_id"]), output(&item["content"])));
+        }
+        for part in list(&item["content"]).iter().chain([&item]) {
+            match part["type"].as_str() {
+                Some("tool_use") => calls.push(text(&part["id"])),
+                Some("tool_result") => {
+                    results.push((text(&part["tool_use_id"]), output(&part["content"])))
+                }
+                Some("function_call") => calls.push(text(&part["call_id"])),
+                Some("function_call_output") => {
+                    results.push((text(&part["call_id"]), output(&part["output"])))
+                }
+                _ => {}
+            }
+        }
+    }
+    (calls, results)
+}
+
+fn exchange(id: String, action: Action, output: String) -> ToolRound {
+    ToolRound::Single(Exchange {
+        call: Call { id, action },
+        result: Observation { ok: true, output },
+    })
+}
+
+/// A chat on a route of 65,536 tokens, before its first call.
+fn begun(cfg: &mut Config) -> Request {
+    cfg.routes[0].context = 65536;
+    cfg.routes[0].output = 8192;
+    Request {
+        version: 1,
+        quote: cfg.quote("code").unwrap(),
+        previous: vec![],
+        instructions: "Follow the task.".into(),
+        prompt: "Read all the files.".into(),
+        fields: vec![],
+        tools: vec![Tool::ReadFile, Tool::EditFile],
+        history: vec![],
+    }
+}
+
+const WIRES: [Wire; 3] = [Wire::ChatCompletions, Wire::Responses, Wire::Messages];
+const BUDGET: usize = 65536 - 8192 - 1024;
+
+#[test]
+fn forty_reads_end_with_the_newest_whole_and_a_line_for_each_other() {
+    // One file of 16 KiB.
+    let file = |i: usize| {
+        let line = format!("file {i:02} {}\n", "x".repeat(55));
+        format!("[lines 1 to 256 of 256]\n{}", line.repeat(256))
+    };
+    for wire in WIRES {
+        let mut cfg = example();
+        cfg.upstreams[0].wire = wire;
+        let mut request = begun(&mut cfg);
+        for read in 0..=40 {
+            let packet = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &request, false).unwrap();
+            assert!(packet.len() <= BUDGET);
+            let (calls, results) = dialogue(wire, &serde_json::from_slice(&packet).unwrap());
+            assert_eq!(calls.len(), read);
+            let whole = (0..read)
+                .rev()
+                .take_while(|i| results[*i].1 == file(*i))
+                .count();
+            assert!(whole >= read.min(2), "{whole} of {read}");
+            // The next older one had no room. The slack is that of the lines.
+            assert!(whole == read || packet.len() + 18_500 > BUDGET);
+            for (i, (id, output)) in results.iter().enumerate() {
+                assert_eq!((id, id), (&calls[i], &format!("read{i}")));
+                if i + whole < read {
+                    let line = format!(
+                        "[Removed to save room: read_file {i}.txt, lines 1 to 256 of 256. Call it again if you still need it.]"
+                    );
+                    assert_eq!(*output, line);
+                }
+            }
+            let action = Action::ReadFile {
+                path: format!("{read}.txt"),
+                offset: 0,
+                limit: 1000,
+            };
+            request
+                .history
+                .push(exchange(format!("read{read}"), action, file(read)));
+        }
+        // A worker has no such rule. It fails at its limit.
+        request.fields = vec![Field {
+            name: "done".into(),
+            kind: Kind::Flag,
+            required: true,
+        }];
+        let refused = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &request, false);
+        assert_eq!(refused.unwrap_err(), "context-full");
+    }
+}
+
+#[test]
+fn the_oldest_rounds_go_with_their_results_when_calls_alone_are_too_large() {
+    for wire in WIRES {
+        let mut cfg = example();
+        cfg.upstreams[0].wire = wire;
+        let mut request = begun(&mut cfg);
+        for i in 0..40 {
+            let action = Action::EditFile {
+                path: "a.txt".into(),
+                before: format!("old {i} {}", "\"o\"\n".repeat(200)),
+                after: format!("new {i} {}", "\"n\"\n".repeat(200)),
+            };
+            request
+                .history
+                .push(exchange(format!("edit{i}"), action, "edited".into()));
+        }
+        let packet = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &request, false).unwrap();
+        assert!(packet.len() <= BUDGET);
+        let body: Value = serde_json::from_slice(&packet).unwrap();
+        let (calls, results) = dialogue(wire, &body);
+        let gone = 40 - calls.len();
+        assert!(gone > 0 && gone < 38, "{gone}");
+        for (i, (id, output)) in results.iter().enumerate() {
+            assert_eq!((id, id), (&calls[i], &format!("edit{}", i + gone)));
+            assert_eq!(output, "edited");
+        }
+        let items = match wire {
+            Wire::Responses => &body["input"],
+            _ => &body["messages"],
+        };
+        let at = usize::from(wire == Wire::ChatCompletions);
+        assert_eq!(items[at]["content"], request.prompt);
+        assert_eq!(
+            items[at + 1]["content"],
+            format!(
+                "[Removed to save room: the oldest rounds of tool calls for this prompt. Rounds removed: {gone}.]"
+            )
+        );
+    }
 }
 
 #[test]

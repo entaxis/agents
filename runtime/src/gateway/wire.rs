@@ -1,6 +1,7 @@
 //! Encode one normalized dialogue on the wire selected by agentic-dev.
 //! Provider bodies end here. Never forward a raw message or provider error.
 use super::config::{Route, Upstream, Wire};
+use agents_runtime::native::context::{Fit, Room, Shown, cost};
 use agents_runtime::native::work::{Field, Fields, Given, Kind};
 use agents_runtime::native::{Result, protocol::*};
 use serde::{
@@ -95,34 +96,43 @@ fn function_schema(wire: Wire, name: &str, description: &str, parameters: Value)
     }
 }
 
-// Do not introduce any escapes. Even after two JSON encodings the marker
-// must never cost more than the tail it replaces at the cutoff.
-const SHORTENED: &str = " [output truncated to fit context]";
-
-fn observation(entry: &Exchange, limit: usize) -> Result<String> {
-    let result = &entry.result;
-    let output = &result.output;
-    let excerpt;
-    let result = if result.ok
-        && matches!(
-            entry.call.action.tool(),
-            Tool::ListFiles | Tool::ReadFile | Tool::Search
-        )
-        && output.len() > limit + SHORTENED.len()
-    {
-        let end = output.floor_char_boundary(limit);
-        excerpt = Observation {
-            ok: true,
-            output: format!("{}{SHORTENED}", &output[..end]),
-        };
-        &excerpt
-    } else {
-        result
-    };
+fn observation(result: &Observation) -> Result<String> {
     serde_json::to_string(result).map_err(|_| "invalid-observation".into())
 }
 
-fn history(items: &mut Vec<Value>, wire: Wire, round: &ToolRound, limit: usize) -> Result<()> {
+/// The bytes that a result adds to a packet, inside the message of its call.
+fn weight(result: &Observation) -> Result<usize> {
+    // The two quotes and the comma belong to the message.
+    Ok(cost(&observation(result)?)? - 3)
+}
+
+/// The bytes of a round without its results.
+fn calls(wire: Wire, round: &ToolRound) -> Result<usize> {
+    let mut items = Vec::new();
+    history(&mut items, wire, round, &mut std::iter::empty())?;
+    let mut size = 0;
+    for item in &items {
+        size += cost(item)?;
+    }
+    for entry in round.entries() {
+        size -= weight(&entry.result)?;
+    }
+    Ok(size)
+}
+
+/// The line that stands for the oldest rounds when they are left out.
+fn removed(rounds: usize) -> Value {
+    user(format!(
+        "[Removed to save room: the oldest rounds of tool calls for this prompt. Rounds removed: {rounds}.]"
+    ))
+}
+
+fn history(
+    items: &mut Vec<Value>,
+    wire: Wire,
+    round: &ToolRound,
+    shown: &mut impl Iterator<Item = Shown>,
+) -> Result<()> {
     let mut calls = Vec::new();
     let mut outputs = Vec::new();
     for entry in round.entries() {
@@ -130,7 +140,7 @@ fn history(items: &mut Vec<Value>, wire: Wire, round: &ToolRound, limit: usize) 
         let name = entry.call.action.tool().name();
         let action = serde_json::to_value(&entry.call.action).map_err(|_| "invalid-action")?;
         let args = action.get(name).ok_or("missing-action")?;
-        let result = observation(entry, limit)?;
+        let result = observation(&shown.next().unwrap_or(Shown::Whole).result(entry))?;
         match wire {
             Wire::ChatCompletions => {
                 calls.push(json!({"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}}));
@@ -178,15 +188,8 @@ pub fn encode(r: &Route, u: &Upstream, request: &Request, streaming: bool) -> Re
     // Keep the existing conservative wire bound, including the output reserve.
     // A turn's cumulative billed tokens cannot predict the next packet size.
     let budget = usize::try_from(r.context - r.output - 1024).map_err(|_| "context-full")?;
-    let render = |skip, limit| render(r, u, request, streaming, skip, limit);
-    let longest = request
-        .history
-        .iter()
-        .flat_map(ToolRound::entries)
-        .map(|entry| entry.result.output.len())
-        .max()
-        .unwrap_or_default();
-    let full = render(0, longest)?;
+    let render = |fit: &Fit| render(r, u, request, streaming, fit);
+    let full = render(&Fit::default())?;
     if full.len() <= budget {
         return Ok(full);
     }
@@ -194,49 +197,36 @@ pub fn encode(r: &Route, u: &Upstream, request: &Request, streaming: bool) -> Re
         return Err("context-full".into());
     }
 
-    // Count complete pairs with their two separating commas. Keep as much
-    // conversation as fits alongside useful excerpts of the current reads.
-    let pairs = request
-        .previous
-        .iter()
-        .map(|round| {
-            serde_json::to_vec(&conversation(round))
-                .map(|pair| pair.len() - 1)
-                .map_err(|_| "cannot-encode")
-        })
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    let skip = if pairs.is_empty() {
-        0
-    } else {
-        prior_start(budget, render(0, 1024)?.len(), &pairs)?
+    // Weigh each part as this wire encodes it, with its comma. The session
+    // and the request stay as they are: the next packet starts from all of it.
+    let rounds = request.history.len();
+    let bare = Fit {
+        earlier: request.previous.len(),
+        rounds,
+        shown: vec![],
     };
-    if skip > 0 {
-        let packet = render(skip, longest)?;
-        if packet.len() <= budget {
-            return Ok(packet);
-        }
-    }
-
-    // Find a common prefix budget for the reads. Only check fully serialized
-    // candidates, including tool arguments, escaping and provider options.
-    // The full session and all original call IDs remain intact.
-    let mut best = render(skip, 0)?;
-    if best.len() > budget {
+    let note = if rounds > 0 {
+        cost(&removed(rounds))?
+    } else {
+        0
+    };
+    let earlier = request.previous.iter().map(|round| -> Result<usize> {
+        let [prompt, answer] = conversation(round);
+        Ok(cost(&prompt)? + cost(&answer)?)
+    });
+    let room = Room {
+        budget,
+        base: render(&bare)?.len() - note,
+        note,
+        earlier: earlier.collect::<Result<_>>()?,
+    };
+    let fit = room.fit(&request.history, |round| calls(u.wire, round), weight)?;
+    let packet = render(&fit)?;
+    // The sizes above are exact. The provider's bound rests on this check.
+    if packet.len() > budget {
         return Err("context-full".into());
     }
-    let mut low = 0;
-    let mut high = longest;
-    while high > low + 1 {
-        let mid = low + (high - low) / 2;
-        let candidate = render(skip, mid)?;
-        if candidate.len() <= budget {
-            best = candidate;
-            low = mid;
-        } else {
-            high = mid;
-        }
-    }
-    Ok(best)
+    Ok(packet)
 }
 
 fn render(
@@ -244,22 +234,25 @@ fn render(
     u: &Upstream,
     request: &Request,
     streaming: bool,
-    skip: usize,
-    limit: usize,
+    fit: &Fit,
 ) -> Result<Vec<u8>> {
     let mut items = Vec::new();
     if u.wire == Wire::ChatCompletions && !request.instructions.is_empty() {
         items.push(json!({"role":"system","content":request.instructions}));
     }
-    for round in &request.previous[skip..] {
+    for round in &request.previous[fit.earlier..] {
         items.extend(conversation(round));
     }
     // A note stands behind the tool results. A model reads it last, and the
     // text before it stays the same from call to call.
     let mut said = spoken(&request.prompt)?.into_iter();
     items.extend(said.next().map(user));
-    for entry in &request.history {
-        history(&mut items, u.wire, entry, limit)?;
+    if fit.rounds > 0 {
+        items.push(removed(fit.rounds));
+    }
+    let mut shown = fit.shown.iter().copied();
+    for round in &request.history[fit.rounds..] {
+        history(&mut items, u.wire, round, &mut shown)?;
     }
     items.extend(said.map(user));
     let work = !request.fields.is_empty();

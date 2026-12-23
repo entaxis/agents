@@ -259,18 +259,32 @@ tool. Each tool runs in its own sandbox. The next model request includes
 all the results in the order requested, with the original call IDs.
 Activity counts each tool separately. The group uses one model turn.
 
-If the next request exceeds the route's input allowance, the gateway
-keeps the current prompt and every call with its matching result. It
-shortens large read outputs at UTF-8 boundaries and marks each excerpt
-with `[output truncated to fit context]`. Small results stay intact.
-If necessary it leaves out the oldest complete prompt and answer pairs
-for this request. Your scrollback is unchanged. For details beyond an
-excerpt, ask for a smaller line range or a narrower search.
+If the next request has no room on the route, the gateway sends less of
+the chat. Your scrollback and the session stay complete. Every result is
+sent whole, or as one line that names the tool, the path and the lines
+and says why the text is gone. It is never cut in the middle. The rule is
+`fit` in `runtime/native/context.spec`:
+
+1. The newest results stay whole. These go first, in this order: a result
+   that a later call of the same kind replaces, a read of a file that
+   changed after it, then the oldest result.
+2. Changes, failures and refusals keep their text, and so does a result
+   that is no longer than its line.
+3. A result that has no room even alone says so. The model then asks for
+   a smaller part.
+4. The oldest prompt and answer pairs go when they leave less than half
+   of the room for the results of this prompt.
+5. If the calls and the lines alone have no room, the oldest rounds go as
+   a whole. One line says how many. A call never loses its result.
+
+A chat also applies this rule when a request is larger than one message
+to the gateway, 2 MiB. A worker does not: a task that has no room ends
+with `context-full`.
 
 The gateway checks the serialized request size, including JSON escaping,
 after reserving room for the reply. The activity panel totals tokens
-across all model calls for your prompt. A request that still cannot
-fit is refused locally before that call incurs a charge.
+across all model calls for your prompt. Only a prompt that has no room
+with the instructions alone is refused, before that call incurs a charge.
 
 ## Use a client from a program
 

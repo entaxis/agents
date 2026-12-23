@@ -32,6 +32,7 @@ const MODELS: &[&str] = &[
     "listing",
     "approval",
     "large",
+    "reader",
     "parallel",
     "hold",
     "again",
@@ -108,8 +109,10 @@ fn noted(items: &Value) -> (&[Value], Option<&str>) {
     }
 }
 
-// The two large observations alone exceed this route's input allowance.
-// All four calls must survive together on the next model turn.
+const LARGE_LINE: &str = "sample-line \"café\" \\ 文档\n";
+
+// The search and the read have no room together on this route. The older one
+// becomes a line, and the read after it comes whole. No call loses its result.
 fn large_reads(messages: &[Value]) -> (&'static str, Value, &'static str) {
     let calls = [
         tool("design", "list_files", json!({"path":"design"})),
@@ -126,27 +129,77 @@ fn large_reads(messages: &[Value]) -> (&'static str, Value, &'static str) {
     }
     let history = &messages[messages.len() - 5..];
     assert_eq!(history[0]["tool_calls"], json!(calls));
-    for (i, expected) in [
-        "design/README.md",
-        "README.md:1:",
-        "sample-line",
-        "spec/file.spec",
-    ]
-    .iter()
-    .enumerate()
-    {
+    let outputs = [0, 1, 2, 3].map(|i| {
         assert_eq!(history[i + 1]["tool_call_id"], calls[i]["id"]);
         let result: Value =
             serde_json::from_str(history[i + 1]["content"].as_str().unwrap()).unwrap();
         assert_eq!(result["ok"], true);
-        let output = result["output"].as_str().unwrap();
-        assert!(output.contains(expected));
-        assert_eq!(
-            output.contains("truncated to fit context"),
-            i == 1 || i == 2
-        );
-    }
+        result["output"].as_str().unwrap().to_owned()
+    });
+    assert!(outputs[0].contains("design/README.md"));
+    let line = &outputs[1];
+    assert!(
+        line.starts_with("[Removed to save room: search ., "),
+        "{line}"
+    );
+    assert!(!line.contains("sample-line"));
+    assert_eq!(
+        outputs[2],
+        format!("[lines 1 to 400 of 400]\n{}", LARGE_LINE.repeat(400))
+    );
+    assert!(outputs[3].contains("spec/file.spec"));
     ("reply", json!({"content":"Four results received"}), "stop")
+}
+
+const FILES: usize = 40;
+
+/// One file of 16 KiB.
+fn numbered(i: usize) -> String {
+    format!("file {i:02} {}\n", "x".repeat(55)).repeat(256)
+}
+
+/// Read one file after the other, and answer after the last. Each request
+/// holds the newest results whole and one line for every other.
+fn reader(body: &Value) -> Value {
+    assert!(body.to_string().len() <= 65536 - 8192 - 1024);
+    let messages = body["messages"].as_array().unwrap();
+    let results = messages
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(|message| {
+            let result: Value = serde_json::from_str(message["content"].as_str().unwrap()).unwrap();
+            result["output"].as_str().unwrap().to_owned()
+        })
+        .collect::<Vec<_>>();
+    let read = results.len();
+    let text = |i: usize| format!("[lines 1 to 256 of 256]\n{}", numbered(i));
+    let whole = (0..read)
+        .rev()
+        .take_while(|i| results[*i] == text(*i))
+        .count();
+    assert!(whole >= read.min(2), "{whole} of {read}");
+    for (i, result) in results[..read - whole].iter().enumerate() {
+        let line = format!("[Removed to save room: read_file {i}.txt, lines 1 to 256 of 256. ");
+        assert!(result.starts_with(&line), "{result}");
+    }
+    let (reason, message) = if read < FILES {
+        let call = tool(
+            &format!("read{read}"),
+            "read_file",
+            json!({"path":format!("{read}.txt")}),
+        );
+        (
+            "tool_calls",
+            json!({"role":"assistant","content":null,"tool_calls":[call]}),
+        )
+    } else {
+        (
+            "stop",
+            json!({"role":"assistant","content":"All files read"}),
+        )
+    };
+    json!({"model":"reader","usage":{"prompt_tokens":91,"completion_tokens":9,"total_tokens":100},
+        "choices":[{"finish_reason":reason,"message":message}]})
 }
 
 // One bill for the reads, then one follow-up carrying all results.
@@ -530,7 +583,8 @@ fn table(port: u16) -> Value {
             "fallback"=>vec!["busy","responses"],
             _=>vec!["chat"],
         };
-        json!({"alias":alias,"model":alias,"upstreams":upstreams,"context":32768,"output":1024,"limit":0,
+        let (context, output) = if *alias == "reader" { (65536, 8192) } else { (32768, 1024) };
+        json!({"alias":alias,"model":alias,"upstreams":upstreams,"context":context,"output":output,"limit":0,
             "prompt_micros_per_million":100000,"completion_micros_per_million":200000})
     }).collect();
     json!({"version":1,"routes":routes,"upstreams":[upstream("chat","chat-completions","v1"),
@@ -917,6 +971,10 @@ fn main() {
                 listing(&mut stream, &body);
                 continue;
             }
+            if model == "reader" {
+                send(&mut stream, "200 OK", reader(&body));
+                continue;
+            }
             if path == "/busy/chat/completions" {
                 assert_eq!(model, "fallback");
                 busy += 1;
@@ -1025,6 +1083,20 @@ fn main() {
         assert_eq!(result, SAMPLE);
         println!("{model} read_file + answer");
     }
+    let many = f.base.join("many");
+    fs::create_dir(&many).unwrap();
+    for i in 0..FILES {
+        fs::write(many.join(format!("{i}.txt")), numbered(i)).unwrap();
+    }
+    let result = ok(f
+        .program("coding-agent", "reader")
+        .args(["--native", "--max-turns", "41", "--workspace"])
+        .arg(&many)
+        .args(["-p", "read all files"])
+        .output()
+        .unwrap());
+    assert_eq!(result, "All files read");
+    println!("40 reads of 16 KiB on a route of 65,536 + answer");
     let mut lines = f
         .program("coding-agent", "history")
         .arg("--native")
@@ -1065,11 +1137,7 @@ fn main() {
     fs::create_dir(f.workspace.join("design")).unwrap();
     fs::create_dir(f.workspace.join("spec")).unwrap();
     fs::write(f.workspace.join("spec/file.spec"), "systems 2\n").unwrap();
-    fs::write(
-        f.workspace.join("design/README.md"),
-        "sample-line \"café\" \\ 文档\n".repeat(800),
-    )
-    .unwrap();
+    fs::write(f.workspace.join("design/README.md"), LARGE_LINE.repeat(400)).unwrap();
     terminal::drive(
         f.program("entaxis-chat", "large")
             .args(["--native", "--max-turns", "2", "--workspace"])

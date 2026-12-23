@@ -471,3 +471,62 @@ fn charge_and_repl() {
     assert_eq!(view.spent, 53);
     assert!(view.previous.is_empty());
 }
+
+/// One frame to the gateway holds 2 MiB. A long chat outgrows it before the
+/// gateway can make room on the route.
+#[test]
+fn a_chat_larger_than_one_frame_gives_up_its_oldest_results() {
+    let read = |i: usize| {
+        ToolRound::Single(Exchange {
+            call: Call {
+                id: format!("read{i}"),
+                action: Action::ReadFile {
+                    path: format!("{i}.txt"),
+                    offset: 0,
+                    limit: 1000,
+                },
+            },
+            result: Observation {
+                ok: true,
+                output: format!("[lines 1 to 9 of 9]\n{}", "text\n".repeat(200)),
+            },
+        })
+    };
+    let request = Request {
+        version: 1,
+        quote: quote(),
+        previous: vec![Round {
+            prompt: "Before".into(),
+            answer: "x".repeat(3000),
+        }],
+        fields: vec![],
+        instructions: "Read".into(),
+        prompt: "Go on".into(),
+        tools: vec![Tool::ReadFile],
+        history: (0..9).map(read).collect(),
+    };
+    let size = |request: &Request| serde_json::to_vec(request).unwrap().len();
+    let outputs = |request: &Request| {
+        let entries = request.history.iter().flat_map(ToolRound::entries);
+        entries
+            .map(|entry| entry.result.output.clone())
+            .collect::<Vec<_>>()
+    };
+
+    let same = request.clone().framed(20_000).unwrap();
+    assert_eq!(size(&same), size(&request));
+    let less = request.clone().framed(6000).unwrap();
+    assert!(size(&less) <= 6000);
+    let (before, after) = (outputs(&request), outputs(&less));
+    assert_eq!(before[8], after[8]);
+    let line = "[Removed to save room: read_file 0.txt, lines 1 to 9 of 9. Call it again if you still need it.]";
+    assert_eq!(after[0], line);
+
+    // The gateway removes more by the same rule. A line stays as it is.
+    let again = less.framed(4500).unwrap();
+    assert!(size(&again) <= 4500);
+    assert_eq!(outputs(&again)[0], line);
+    // Without room for the calls the frame is refused as it is.
+    let full = request.clone().framed(500).unwrap();
+    assert_eq!(size(&full), size(&request));
+}

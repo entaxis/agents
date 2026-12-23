@@ -1,7 +1,9 @@
 //! The private protocol between trusted local processes, never the upstream wire.
 use super::{
     Result,
+    context::{Room, cost},
     live::*,
+    local::MAX,
     work::{Field, Fields},
 };
 use serde::{Deserialize, Serialize};
@@ -224,7 +226,7 @@ impl Action {
         }
     }
 
-    fn value(&self) -> Val {
+    pub(super) fn value(&self) -> Val {
         let data = match self {
             Self::ListFiles { path } => record("agents::ListFiles", &[("path", text(path))]),
             Self::ReadFile {
@@ -332,6 +334,13 @@ impl ToolRound {
     pub fn entries(&self) -> &[Exchange] {
         match self {
             Self::Single(entry) => std::slice::from_ref(entry),
+            Self::Batch(entries) => entries,
+        }
+    }
+
+    fn entries_mut(&mut self) -> &mut [Exchange] {
+        match self {
+            Self::Single(entry) => std::slice::from_mut(entry),
             Self::Batch(entries) => entries,
         }
     }
@@ -479,10 +488,11 @@ pub(crate) fn client(op: &str, values: &[(&str, Val)]) -> Result<Map_<Val>> {
     Ok(response.after)
 }
 
-fn ingress(op: &str, values: &[(&str, Val)]) -> Result<Val> {
+/// The fields of the record that a query of the gateway returns.
+pub(super) fn answer(op: &str, values: &[(&str, Val)]) -> Result<Map_<Val>> {
     let (w, h) = (V2_World(), V2_None());
     let service = live_ModelIngress_New(&Map_::default(), &Map_::default(), &w, &h);
-    let mut response = live_ModelIngress_Call(
+    let response = live_ModelIngress_Call(
         &service,
         &key(op),
         &Map_::default(),
@@ -495,8 +505,11 @@ fn ingress(op: &str, values: &[(&str, Val)]) -> Result<Val> {
     if &*response.outcome != b"answered" {
         return Err(reason(&response.refusal));
     }
-    response
-        .after
+    Ok(response.after)
+}
+
+fn ingress(op: &str, values: &[(&str, Val)]) -> Result<Val> {
+    answer(op, values)?
         .remove(b"returns".as_slice())
         .ok_or("missing-gateway-result".into())
 }
@@ -525,18 +538,6 @@ pub fn held(output: &str) -> Option<(&str, &str)> {
     let line = line.strip_prefix('[')?.strip_suffix(']')?;
     let lines = line.split(". ").next()?;
     (lines.starts_with("lines ") && lines.contains(" of ")).then_some((lines, text))
-}
-
-pub fn prior_start(budget: usize, preview: usize, pairs: &[usize]) -> Result<usize> {
-    let pairs = V2_ListOf(&pairs.iter().map(|n| V2_Int(*n as i64)).collect());
-    decode(&ingress(
-        "priorStart",
-        &[
-            ("budget", V2_Int(budget as i64)),
-            ("preview", V2_Int(preview as i64)),
-            ("pairs", pairs),
-        ],
-    )?)
 }
 
 /// The prompt, then the note to the model when the prompt has one.
@@ -630,7 +631,46 @@ impl Request {
             .iter()
             .map(|k| fields.remove(k).ok_or("missing-projection".into()))
             .collect::<Result<Vec<_>>>()?;
-        decode(&V2_RecOf(&key("live::Request"), &names, &values))
+        // The command around the request takes the other bytes of a frame.
+        decode::<Self>(&V2_RecOf(&key("live::Request"), &names, &values))?.framed(MAX - 16)
+    }
+
+    /// A chat that has outgrown one frame to the gateway gives up its oldest
+    /// results here, by the rule that the gateway applies to its route.
+    pub(super) fn framed(mut self, budget: usize) -> Result<Self> {
+        if !self.fields.is_empty() || cost(&self)? <= budget {
+            return Ok(self);
+        }
+        let bare = Self {
+            previous: vec![],
+            history: vec![],
+            ..self.clone()
+        };
+        let room = Room {
+            budget,
+            base: cost(&bare)?,
+            note: 0,
+            earlier: self.previous.iter().map(cost).collect::<Result<_>>()?,
+        };
+        let calls = |round: &ToolRound| -> Result<usize> {
+            let mut size = cost(round)?;
+            for entry in round.entries() {
+                size -= cost(&entry.result)?;
+            }
+            Ok(size)
+        };
+        // The gateway cannot learn that rounds are missing. When the calls
+        // alone are too large, the frame is refused before it costs anything.
+        if let Ok(fit) = room.fit(&self.history, calls, cost)
+            && fit.rounds == 0
+        {
+            self.previous.drain(..fit.earlier);
+            let entries = self.history.iter_mut().flat_map(ToolRound::entries_mut);
+            for (entry, shown) in entries.zip(fit.shown) {
+                entry.result = shown.result(entry);
+            }
+        }
+        Ok(self)
     }
 
     fn exchanges(&self) -> Val {

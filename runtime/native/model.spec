@@ -156,24 +156,6 @@ system ModelClient {
 /// One local, owner-authenticated ingress. Admission uses a freshly
 /// resolved quote. A restarted gateway cannot inherit a pending call.
 system ModelIngress {
-    /// Keep a suffix of complete earlier conversations. The wire measures
-    /// the request with short read excerpts, including both JSON encodings.
-    /// If even that preview is too large, devote all space to this turn.
-    query priorStart(budget: Int, preview: Int, pairs: List<Int>) -> Int {
-        require budget >= 0, preview >= 0, len(pairs) <= 32 else invalid-size;
-        require all(pairs, |n| n > 0), sum(pairs) <= preview else invalid-size;
-        let fits = filter(range(len(pairs)), |i| preview - sum(slice(pairs, 0, i)) <= budget);
-        if len(fits) > 0 { fits[0] } else { len(pairs) }
-    }
-
-    scenario prior-window {
-        step priorStart(100, 100, [12, 14]) expect { result == 0; };
-        step priorStart(100, 110, [12, 14]) expect { result == 1; };
-        step priorStart(100, 130, [12, 14]) expect { result == 2; };
-        step priorStart(100, 130, []) expect { result == 0; };
-        step priorStart(100, 10, [11]) refused(invalid-size);
-    }
-
     query reads(calls: List<agents::WorkspaceCall>) -> Bool {
         agents::readBatch(calls)
     }
