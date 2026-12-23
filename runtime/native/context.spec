@@ -97,6 +97,13 @@ fn judged(round: Least, alone: Int) -> List<Trace> {
     } else { t })
 }
 
+/// The results that are whole when they have room.
+fn open(rounds: List<Least>, alone: Int) -> List<Trace> {
+    filter(flatten(map(rounds, |r| judged(r, alone))), |t| t.shown == Shown.room)
+}
+
+fn saved(results: List<Trace>) -> Int { sum(map(results, |t| t.saves)) }
+
 /// Drop the oldest rounds until the others fit. The first one that goes adds
 /// the note.
 fn dropped(rounds: List<Int>, all: Int, note: Int, budget: Int) -> Taken {
@@ -113,13 +120,43 @@ fn keepNewest(newest: List<Trace>, room: Int) -> Kept {
         else { Kept {age: k.age, room: -1} })
 }
 
+extend system ModelClient {
+    /// The room that a chat fills on its route. The client applies `fit` with
+    /// it before each call, so that a gateway without that rule has nothing to
+    /// cut. One message to the gateway holds 2 MiB. Only the gateway knows the
+    /// definitions of the tools. They take less than what is left for them.
+    query room(quote: Quote, tools: Int) -> Int {
+        max(0, min(2 * 1024 * 1024, quote.context - quote.output - 1024) - 1024 - 512 * tools)
+    }
+
+    scenario a-chat-stays-below-the-bound-of-its-route {
+        step room(Quote {alias: "code", context: 262144, output: 8192, ceiling: 50, revision: 1}, 7) expect { result == 248320; };
+        step room(Quote {alias: "code", context: 4000000, output: 8192, ceiling: 50, revision: 1}, 7) expect { result == 2092544; };
+        step room(Quote {alias: "code", context: 4096, output: 1024, ceiling: 50, revision: 1}, 7) expect { result == 0; };
+    }
+}
+
 extend system ModelIngress {
+    /// The line for the oldest rounds when they are gone. The client and the
+    /// gateway both use it.
+    query removed(rounds: Int) -> String {
+        require rounds > 0 else invalid-size;
+        "[Removed to save room: the oldest rounds of tool calls for this prompt. Rounds removed: " + str(rounds) + ".]"
+    }
+
+    scenario the-model-reads-how-many-rounds-went {
+        step removed(3) expect { result == "[Removed to save room: the oldest rounds of tool calls for this prompt. Rounds removed: 3.]"; };
+        step removed(0) refused(invalid-size);
+    }
+
     /// Keep the newest results whole. A result that a later call replaced
     /// goes first, then the reads of files that changed, then the oldest.
     /// The earlier exchanges keep half of the room when the results of this
     /// prompt could fill it, but never at the cost of the newest result.
     /// The oldest rounds go as a whole, so that a call keeps its result, and
-    /// only when the lines or the newest result have no room beside them.
+    /// only when the lines or the newest round have no room beside them. No
+    /// earlier exchange goes for that round. When it has no room beside them,
+    /// its newest result counts for it.
     ///
     /// A prompt can have 1,000 results, and a program keeps a list as text.
     /// Read each list once: never index or cut one for every result.
@@ -128,21 +165,28 @@ extend system ModelIngress {
         require all(rounds, |r| r.size > 0 && len(r.results) > 0) else invalid-size;
         let bare: List<Least> = map(rounds, |r| least(r));
         let sizes: List<Int> = map(bare, |r| r.size);
-        let newest: Int = if len(sizes) == 0 { 0 } else { last(last(bare).results).saves };
-        let roomy = dropped(sizes, base + sum(sizes), note, budget - newest);
-        let gone = if roomy.count < len(sizes) { roomy } else { dropped(sizes, base + sum(sizes), note, budget) };
-        require gone.size <= budget else context-full;
-        let free = budget - gone.size;
+        let count = len(sizes);
+        let all: Int = base + sum(sizes);
+        let alone: Int = budget - base - (if count > 1 { note } else { 0 });
+        let newest = open(slice(bare, max(0, count - 1), count), alone);
+        let result: Int = if len(newest) == 0 { 0 } else { last(newest).saves };
 
-        let alone: Int = budget - base - (if len(sizes) > 1 { note } else { 0 });
-        let traces: List<Trace> = flatten(map(slice(bare, gone.count, len(sizes)), |r| judged(r, alone)));
+        // The earlier exchanges are settled first, beside the newest result.
+        let one = dropped(sizes, all, note, budget - result);
+        let few = if one.count < count { one } else { dropped(sizes, all, note, budget) };
+        require few.size <= budget else context-full;
+        let free = budget - few.size;
+        let wanted: Int = max(result, min(saved(open(slice(bare, few.count, count), alone)), floor(free / 2)));
+        let prior = priorStart(max(0, free - wanted), earlier);
+        let words: Int = sum(slice(earlier, prior, len(earlier)));
+
+        // More rounds go when that is enough for the whole newest round.
+        let more = dropped(sizes, all, note, budget - words - saved(newest));
+        let gone = if more.count < count { more } else { few };
+        let traces: List<Trace> = flatten(map(slice(bare, gone.count, count), |r| judged(r, alone)));
         let current: List<Trace> = reverse(filter(traces, |t| t.shown == Shown.room));
         let outdated: List<Trace> = reverse(filter(traces, |t| t.shown == Shown.changed));
-
-        let wanted: Int = if len(current) == 0 { 0 }
-            else { max(first(current).saves, min(sum(map(current, |t| t.saves)), floor(free / 2))) };
-        let prior = priorStart(max(0, free - wanted), earlier);
-        let recent = keepNewest(current, free - sum(slice(earlier, prior, len(earlier))));
+        let recent = keepNewest(current, budget - gone.size - words);
         let recentAge: Int = recent.age;
         let outdatedAge: Int = keepNewest(outdated, recent.room).age;
         Fit {earlier: prior, rounds: gone.count, shown: map(traces, |t|

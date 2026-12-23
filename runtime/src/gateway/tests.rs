@@ -313,6 +313,120 @@ fn forty_reads_end_with_the_newest_whole_and_a_line_for_each_other() {
     }
 }
 
+/// The model reads eight files at once, round after round. Each file has
+/// another size, from 1 to 30 KiB.
+#[test]
+fn parallel_reads_keep_the_newest_round_whole_and_name_each_older_file() {
+    let file = |i: usize| {
+        let lines = (1 + i * 7 % 30) * 16;
+        let line = format!("file {i:03} {}\n", "x".repeat(54));
+        format!("[lines 1 to {lines} of {lines}]\n{}", line.repeat(lines))
+    };
+    let budget = 262_144 - 8192 - 1024;
+    for wire in WIRES {
+        // The number of results that are gone with their calls, and of the
+        // newest ones that are whole. Every other one is a line.
+        let look = |packet: &[u8], read: usize| {
+            assert!(packet.len() <= budget);
+            let (calls, results) = dialogue(wire, &serde_json::from_slice(packet).unwrap());
+            assert_eq!(calls.len(), results.len());
+            let gone = read - calls.len();
+            let newest = (gone..read).rev();
+            let whole = newest
+                .take_while(|i| results[*i - gone].1 == file(*i))
+                .count();
+            for (i, (id, output)) in (gone..).zip(&results) {
+                assert_eq!((id, id), (&calls[i - gone], &format!("read{i}")));
+                let line = format!("[Removed to save room: read_file src/{i}.rs, lines 1 to ");
+                assert!(
+                    i + whole >= read || output.starts_with(&line) && !output.contains('\n'),
+                    "{output}"
+                );
+            }
+            (gone, whole)
+        };
+        let mut cfg = example();
+        cfg.upstreams[0].wire = wire;
+        let mut request = begun(&mut cfg);
+        cfg.routes[0].context = 262_144;
+        request.quote = cfg.quote("code").unwrap();
+        for round in 0..45 {
+            let reads = (8 * round..8 * round + 8).map(|i| Exchange {
+                call: Call {
+                    id: format!("read{i}"),
+                    action: Action::ReadFile {
+                        path: format!("src/{i}.rs"),
+                        offset: 0,
+                        limit: 1000,
+                    },
+                },
+                result: Observation {
+                    ok: true,
+                    output: file(i),
+                },
+            });
+            request.history.push(ToolRound::Batch(reads.collect()));
+            if round % 11 != 0 {
+                continue;
+            }
+            let read = 8 * (round + 1);
+            let packet = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &request, false).unwrap();
+            let (gone, whole) = look(&packet, read);
+            // At the end the calls and the lines fill half of the route, so
+            // that the oldest rounds go for the newest one.
+            assert!(gone == 0 || round == 44 && gone <= 16, "{gone} of {read}");
+            assert!(whole >= 8, "{whole} of {read}");
+
+            // The client makes room before, so a gateway has nothing to cut.
+            // It does not know the wire and leaves room for the largest one.
+            // So one more of the older results can go, and at most two more
+            // of the oldest rounds.
+            let sent = request.clone().framed().unwrap();
+            let after = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &sent, false).unwrap();
+            let (_, results) = dialogue(wire, &serde_json::from_slice(&after).unwrap());
+            let entries = sent.history.iter().flat_map(ToolRound::entries);
+            assert!(
+                entries
+                    .map(|e| &e.result.output)
+                    .eq(results.iter().map(|r| &r.1))
+            );
+            let (left, kept) = look(&after, read);
+            assert!(
+                (gone..=gone + 2 * 8).contains(&left),
+                "{left} for {gone}"
+            );
+            assert!(kept <= whole && kept + 1 >= whole, "{kept} for {whole}");
+            if packet.len() + 8192 < budget && whole == read {
+                assert_eq!(after, packet);
+            }
+        }
+    }
+}
+
+/// `room` in `runtime/native/context.spec` leaves this for what the gateway
+/// adds to a request.
+#[test]
+fn the_definitions_of_the_tools_take_no_more_than_a_client_leaves() {
+    for wire in WIRES {
+        let mut cfg = example();
+        cfg.upstreams[0].wire = wire;
+        let mut request = begun(&mut cfg);
+        let each = Tool::ALL.map(|tool| vec![tool]);
+        for tools in each.into_iter().chain([vec![], Tool::ALL.to_vec()]) {
+            request.tools = tools;
+            let packet = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &request, true).unwrap();
+            let known = serde_json::to_vec(&request).unwrap().len();
+            let left = 1024 + 512 * request.tools.len();
+            assert!(
+                packet.len() < known + left,
+                "{:?}: {} for {known}",
+                request.tools,
+                packet.len()
+            );
+        }
+    }
+}
+
 #[test]
 fn the_oldest_rounds_go_with_their_results_when_calls_alone_are_too_large() {
     for wire in WIRES {

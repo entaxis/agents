@@ -507,10 +507,9 @@ fn charge_and_repl() {
     assert!(view.previous.is_empty());
 }
 
-/// One frame to the gateway holds 2 MiB. A long chat outgrows it before the
-/// gateway can make room on the route.
+/// The client makes room itself. A gateway without the rule cuts each result.
 #[test]
-fn a_chat_larger_than_one_frame_gives_up_its_oldest_results() {
+fn a_chat_larger_than_its_route_gives_up_its_oldest_results() {
     let read = |i: usize| {
         ToolRound::Single(Exchange {
             call: Call {
@@ -548,18 +547,26 @@ fn a_chat_larger_than_one_frame_gives_up_its_oldest_results() {
             .collect::<Vec<_>>()
     };
 
-    let same = request.clone().framed(20_000).unwrap();
-    assert_eq!(size(&same), size(&request));
-    let less = request.clone().framed(6000).unwrap();
-    assert!(size(&less) <= 6000);
+    // The reply, the reserve and the definitions of the tools take the rest.
+    let within = |request: &Request, room: i64| {
+        let mut request = request.clone();
+        request.quote.context = room + 512 + 1024 + 1024 + 512;
+        request.framed().unwrap()
+    };
+
+    let same = within(&request, 20_000);
+    assert_eq!(outputs(&same), outputs(&request));
+    assert_eq!(same.previous.len(), 1);
+    let less = within(&request, 8000);
+    assert!(size(&less) <= 8000);
     let (before, after) = (outputs(&request), outputs(&less));
     assert_eq!(before[8], after[8]);
     let line = "[Removed to save room: read_file 0.txt, lines 1 to 9 of 9. Call it again if you still need it.]";
     assert_eq!(after[0], line);
 
     // The gateway removes more by the same rule. A line stays as it is.
-    let again = less.framed(4500).unwrap();
-    assert!(size(&again) <= 4500);
+    let again = within(&less, 6000);
+    assert!(size(&again) <= 6000);
     assert_eq!(outputs(&again)[0], line);
     let reasons = [Shown::Newer, Shown::Changed, Shown::Room, Shown::Large];
     for client in reasons {
@@ -569,9 +576,38 @@ fn a_chat_larger_than_one_frame_gives_up_its_oldest_results() {
             assert_eq!(gateway.result(&entry).output, entry.result.output);
         }
     }
-    // Without room for the calls the frame is refused as it is.
-    let full = request.clone().framed(500).unwrap();
-    assert_eq!(size(&full), size(&request));
+    // Without room for the calls the oldest rounds go. The prompt says so,
+    // before the note of the client.
+    let mut noted = request.clone();
+    noted.prompt = "Go on\n\n[Note: Now.]".into();
+    let few = within(&noted, 2500);
+    assert!(size(&few) <= 2500);
+    assert_eq!(outputs(&few).last(), before.last());
+    assert_eq!(
+        few.prompt,
+        format!(
+            "Go on\n\n[Removed to save room: the oldest rounds of tool calls for this prompt. Rounds removed: {}.]\n\n[Note: Now.]",
+            9 - few.history.len()
+        )
+    );
+    // Without room for the prompt the gateway refuses the request, and so it
+    // does for a worker, which has no such rule.
+    assert_eq!(outputs(&within(&request, 100)), before);
+    let mut worker = request.clone();
+    worker.fields = vec![work::Field {
+        name: "done".into(),
+        kind: work::Kind::Flag,
+        required: true,
+    }];
+    assert_eq!(outputs(&within(&worker, 8000)), before);
+
+    // One frame to the gateway holds 2 MiB, whatever the route allows.
+    let mut long = request.clone();
+    long.history = (0..1800).map(read).collect();
+    assert!(size(&long) > 2 * 1024 * 1024);
+    let long = within(&long, 9_000_000);
+    assert!(size(&long) <= 2 * 1024 * 1024 - 1024 - 512);
+    assert_eq!(outputs(&long)[1799], before[8]);
 }
 
 #[test]

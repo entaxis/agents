@@ -33,6 +33,7 @@ const MODELS: &[&str] = &[
     "approval",
     "large",
     "reader",
+    "crowd",
     "parallel",
     "hold",
     "again",
@@ -154,17 +155,78 @@ fn large_reads(messages: &[Value]) -> (&'static str, Value, &'static str) {
     ("reply", json!({"content":"Four results received"}), "stop")
 }
 
-const FILES: usize = 40;
-
-/// One file of 16 KiB.
-fn numbered(i: usize) -> String {
-    format!("file {i:02} {}\n", "x".repeat(55)).repeat(256)
+/// A file with this many lines of 64 bytes.
+fn numbered(i: usize, lines: usize) -> String {
+    format!("file {i:03} {}\n", "x".repeat(54)).repeat(lines)
 }
 
-/// Read one file after the other, and answer after the last. Each request
-/// holds the newest results whole and one line for every other.
+/// Lines `from` to `to` of a file, as a read returns them.
+fn lines(i: usize, from: usize, to: usize, all: usize) -> String {
+    let rest = if to < all {
+        format!(". The rest starts at offset {to}")
+    } else {
+        String::new()
+    };
+    format!(
+        "[lines {from} to {to} of {all}{rest}]\n{}",
+        numbered(i, to + 1 - from).trim_end()
+    )
+}
+
+/// The lines of file `i` in the chat with eight reads at once: 1 to 30 KiB.
+fn length(i: usize) -> usize {
+    (1 + i * 7 % 30) * 16
+}
+
+/// A chat that only reads: its route, its rounds, and the reads of a round,
+/// each with the text that it returns.
+fn plan(model: &str) -> (usize, usize) {
+    match model {
+        "reader" => (65536, 40),
+        _ => (262_144, 45),
+    }
+}
+
+fn reads(model: &str, round: usize) -> Vec<(Value, String)> {
+    if model == "reader" {
+        let path = format!("{round}.txt");
+        return vec![(json!({"path":path}), lines(round, 1, 256, 256))];
+    }
+    // A model that has to name a range asks for the same file four times.
+    let ranges = [(0, 56), (0, 20), (10, 1), (20, 24)];
+    if round == 0 {
+        let parts = ["AGENTS.md", "README.md"].map(|path| {
+            ranges.map(|(offset, limit)| {
+                (
+                    json!({"path":path,"offset":offset,"limit":limit}),
+                    lines(0, offset + 1, offset + limit, 126),
+                )
+            })
+        });
+        return parts.into_iter().flatten().collect();
+    }
+    (8 * round..8 * round + 8)
+        .map(|i| {
+            (
+                json!({"path":format!("{i}.txt"),"offset":0,"limit":1000}),
+                lines(i, 1, length(i), length(i)),
+            )
+        })
+        .collect()
+}
+
+/// Read all files, round after round, and answer after the last. Each request
+/// holds the newest results whole and one line for every other. A gateway from
+/// before `offset` could be left out makes the model name a range.
 fn reader(body: &Value) -> Value {
-    assert!(body.to_string().len() <= 65536 - 8192 - 1024);
+    let mut tools = body["tools"].as_array().into_iter().flatten();
+    let ranged = tools.any(|tool| {
+        let required = &tool["function"]["parameters"]["required"];
+        tool["function"]["name"] == "read_file" && required.to_string().contains("\"offset\"")
+    });
+    let model = body["model"].as_str().unwrap();
+    let (context, rounds) = plan(model);
+    assert!(body.to_string().len() <= context - 8192 - 1024);
     let messages = body["messages"].as_array().unwrap();
     let results = messages
         .iter()
@@ -174,26 +236,48 @@ fn reader(body: &Value) -> Value {
             result["output"].as_str().unwrap().to_owned()
         })
         .collect::<Vec<_>>();
-    let read = results.len();
-    let text = |i: usize| format!("[lines 1 to 256 of 256]\n{}", numbered(i).trim_end());
-    let whole = (0..read)
+    let size = reads(model, 0).len();
+    let gone = body
+        .to_string()
+        .split_once("Rounds removed: ")
+        .map_or(0, |(_, rest)| {
+            size * rest.split('.').next().unwrap().parse::<usize>().unwrap()
+        });
+    let read = gone + results.len();
+    let round = read / size;
+    let asked = (0..round).flat_map(|n| reads(model, n)).collect::<Vec<_>>();
+    let whole = (gone..read)
         .rev()
-        .take_while(|i| results[*i] == text(*i))
+        .take_while(|i| results[*i - gone] == asked[*i].1)
         .count();
-    assert!(whole >= read.min(2), "{whole} of {read}");
-    for (i, result) in results[..read - whole].iter().enumerate() {
-        let line = format!("[Removed to save room: read_file {i}.txt, lines 1 to 256 of 256. ");
-        assert!(result.starts_with(&line), "{result}");
-    }
-    let (reason, message) = if read < FILES {
-        let call = tool(
-            &format!("read{read}"),
-            "read_file",
-            json!({"path":format!("{read}.txt")}),
+    assert!(whole >= read.min(size.max(2)), "{whole} of {read}");
+    for (i, result) in (gone..read - whole).zip(&results) {
+        // A result that is no longer than its line keeps its text.
+        if *result == asked[i].1 && result.len() < 160 {
+            continue;
+        }
+        let path = asked[i].0["path"].as_str().unwrap();
+        let line = format!("[Removed to save room: read_file {path}, lines ");
+        assert!(
+            result.starts_with(&line) && !result.contains('\n'),
+            "{result}"
         );
+    }
+    let (reason, message) = if round < rounds {
+        let calls = reads(model, round)
+            .into_iter()
+            .enumerate()
+            .map(|(i, (mut args, _))| {
+                if ranged && args["offset"].is_null() {
+                    args["offset"] = json!(0);
+                    args["limit"] = json!(1000);
+                }
+                tool(&format!("read{}", read + i), "read_file", args)
+            })
+            .collect::<Vec<_>>();
         (
             "tool_calls",
-            json!({"role":"assistant","content":null,"tool_calls":[call]}),
+            json!({"role":"assistant","content":null,"tool_calls":calls}),
         )
     } else {
         (
@@ -201,7 +285,7 @@ fn reader(body: &Value) -> Value {
             json!({"role":"assistant","content":"All files read"}),
         )
     };
-    json!({"model":"reader","usage":{"prompt_tokens":91,"completion_tokens":9,"total_tokens":100},
+    json!({"model":model,"usage":{"prompt_tokens":91,"completion_tokens":9,"total_tokens":100},
         "choices":[{"finish_reason":reason,"message":message}]})
 }
 
@@ -591,7 +675,10 @@ fn table(port: u16) -> Value {
             "fallback"=>vec!["busy","responses"],
             _=>vec!["chat"],
         };
-        let (context, output) = if *alias == "reader" { (65536, 8192) } else { (32768, 1024) };
+        let (context, output) = match *alias {
+            "reader" | "crowd" => (plan(alias).0, 8192),
+            _ => (32768, 1024),
+        };
         json!({"alias":alias,"model":alias,"upstreams":upstreams,"context":context,"output":output,"limit":0,
             "prompt_micros_per_million":100000,"completion_micros_per_million":200000})
     }).collect();
@@ -979,7 +1066,7 @@ fn main() {
                 listing(&mut stream, &body);
                 continue;
             }
-            if model == "reader" {
+            if matches!(model, "reader" | "crowd") {
                 send(&mut stream, "200 OK", reader(&body));
                 continue;
             }
@@ -1091,21 +1178,34 @@ fn main() {
         assert_eq!(result, SAMPLE);
         println!("{model} read_file + answer");
     }
-    let many = f.base.join("many");
-    fs::create_dir(&many).unwrap();
-    fs::write(many.join(".git"), "unavailable metadata").unwrap();
-    for i in 0..FILES {
-        fs::write(many.join(format!("{i}.txt")), numbered(i)).unwrap();
+    for (model, says) in [
+        ("reader", "40 reads of 16 KiB on a route of 65,536 + answer"),
+        (
+            "crowd",
+            "45 rounds of 8 reads on a route of 262,144 + answer",
+        ),
+    ] {
+        let many = f.base.join(model);
+        fs::create_dir(&many).unwrap();
+        fs::write(many.join(".git"), "unavailable metadata").unwrap();
+        for i in 0..360 {
+            let lines = if model == "reader" { 256 } else { length(i) };
+            fs::write(many.join(format!("{i}.txt")), numbered(i, lines)).unwrap();
+        }
+        for name in ["AGENTS.md", "README.md"] {
+            fs::write(many.join(name), numbered(0, 126)).unwrap();
+        }
+        let turns = (plan(model).1 + 1).to_string();
+        let result = ok(f
+            .program("coding-agent", model)
+            .args(["--native", "--max-turns", &turns, "--workspace"])
+            .arg(&many)
+            .args(["-p", "read all files"])
+            .output()
+            .unwrap());
+        assert_eq!(result, "All files read");
+        println!("{says}");
     }
-    let result = ok(f
-        .program("coding-agent", "reader")
-        .args(["--native", "--max-turns", "41", "--workspace"])
-        .arg(&many)
-        .args(["-p", "read all files"])
-        .output()
-        .unwrap());
-    assert_eq!(result, "All files read");
-    println!("40 reads of 16 KiB on a route of 65,536 + answer");
     let mut lines = f
         .program("coding-agent", "history")
         .arg("--native")

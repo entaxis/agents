@@ -206,6 +206,12 @@ extend system ModelIngress {
         // 145 are left and the reads want 135. Half of the room is for them.
         step fit(200, 10, 5, [40, 40, 40], told([readOf("a", 50), readOf("b", 50), readOf("c", 50)]))
             expect { result == Fit {earlier: 2, rounds: 0, shown: [Shown.room, Shown.whole, Shown.whole]}; };
+        // No exchange goes for the other results of the newest round.
+        step fit(200, 10, 5, [40, 40], told([grouped([readOf("a", 50), readOf("b", 50)])]))
+            expect { result == Fit {earlier: 0, rounds: 0, shown: [Shown.room, Shown.whole]}; };
+        // An older round goes for them.
+        step fit(170, 10, 5, [20], told([readOf("a", 50), readOf("b", 50), grouped([readOf("c", 50), readOf("d", 50)])]))
+            expect { result == Fit {earlier: 0, rounds: 1, shown: [Shown.room, Shown.whole, Shown.whole]}; };
         // The newest result goes before every earlier exchange.
         step fit(200, 10, 5, [30], told([readOf("a", 150)])) expect { result == Fit {earlier: 0, rounds: 0, shown: [Shown.whole]}; };
         step fit(200, 10, 5, [40], told([readOf("a", 150)])) expect { result == Fit {earlier: 1, rounds: 0, shown: [Shown.whole]}; };
@@ -218,6 +224,12 @@ extend system ModelIngress {
         // Two go here, so that the newest result has room beside the lines.
         step fit(90, 10, 5, [], told([readOf("a", 50), readOf("b", 50), readOf("c", 50), readOf("d", 50)]))
             expect { result == Fit {earlier: 0, rounds: 2, shown: [Shown.room, Shown.whole]}; };
+        // One goes, so that both results of the newest round have room.
+        step fit(150, 10, 5, [], told([readOf("a", 50), readOf("b", 50), grouped([readOf("c", 50), readOf("d", 50)])]))
+            expect { result == Fit {earlier: 0, rounds: 1, shown: [Shown.room, Shown.whole, Shown.whole]}; };
+        // Three results have no room even alone. No round goes for them.
+        step fit(160, 10, 5, [], told([readOf("a", 50), grouped([readOf("b", 50), readOf("c", 50), readOf("d", 50)])]))
+            expect { result == Fit {earlier: 0, rounds: 0, shown: [Shown.room, Shown.room, Shown.whole, Shown.whole]}; };
         // A change with a long text leaves with its round, and the ones before.
         step fit(65, 10, 5, [], told([readOf("a", 5), Past {calls: 100, results: editOf("a", 5).results}, readOf("b", 5)]))
             expect { result == Fit {earlier: 0, rounds: 2, shown: [Shown.whole]}; };
@@ -228,6 +240,7 @@ extend system ModelIngress {
         step fit(15, 10, 5, [90], told([readOf("a", 50), readOf("b", 50)])) expect { result == Fit {earlier: 1, rounds: 2, shown: []}; };
         step fit(10, 10, 5, [90], []) expect { result.earlier == 1; };
         step fit(9, 10, 5, [], []) refused(context-full);
+        step fit(9, 10, 5, [90], told([readOf("a", 50), readOf("b", 50)])) refused(context-full);
         step fit(-1, 0, 0, [], []) refused(invalid-size);
     }
 }
