@@ -183,7 +183,7 @@ system Settings {
         let rule = ruleOf(setting);
         let text = textOf(state.choices, setting);
         let agent = textOf(state.choices, Setting.agent);
-        let steps = if setting == Setting.model { map(filter(routes, |r| compatible(agent, r)), |r| r.alias) } else { rule.choices };
+        let steps: List<String> = if setting == Setting.model { map(filter(routes, |r| compatible(agent, r)), |r| r.alias) } else { rule.choices };
         let above = if rule.span == null { [] } else { filter(steps, |s| number(s) > number(text)) };
         let under = if rule.span == null { [] } else { filter(steps, |s| number(s) < number(text)) };
         let place: Int = if contains(steps, text) { index_of(steps, text) } else { -1 };
