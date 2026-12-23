@@ -160,6 +160,7 @@ system NativeSession {
         require !offering || all(params.grants, |g| validGrant(g, params.needs, at)) else expired;
         require reusable(parts.agent.history, params.grants, params.needs, selected, at) else expired;
         require len(set(map(offers, |o| o.route))) == len(offers) else conflicting-offer;
+        require !(workspaceEnabled && params.allowedWorkspace != null) || turn < params.maxTurns else turn-limit;
         let choice = selectRoute(params.needs, offers, state.tried, offering, params.needs.budget - state.spent, at);
         require choice != null else no-route;
         update {

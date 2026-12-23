@@ -203,6 +203,46 @@ extend system NativeSession {
         expect { state.workspacePending == null; state.stoppedWorkspace.call.id == "c1"; phase == agents::Phase.cancelled; }
     }
 
+    scenario worker-turn-limit {
+        given { params: {
+            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read,
+            allowedWorkspace: [agents::Tool.read_file], maxTurns: 2,
+        } }
+        step start("r", "Read then stop.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.read_file(agents::ReadFile {path: "file", offset: 0, limit: 1})), 7, 4);
+        step sendWorkspace(attempt(1, 1), "c1", 7, 5);
+        step observeWorkspace(attempt(1, 1), "c1", agents::Tool.read_file, resultOf("ok"), 7, 6);
+        step expect { turn == 2; phase == agents::Phase.waitingModel; reserved == 0; };
+        step reserve("r", 2, workspaceOffers(Role.coder), 7) refused(turn-limit);
+        expect {
+            state.reservation == null; reserved == 0; state.attempts == 1; state.spent == 1;
+            modelRequest == null; phase == agents::Phase.waitingModel; turn == 2;
+        }
+    }
+
+    scenario worker-empty-first-turn {
+        given { params: {
+            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read,
+            allowedWorkspace: [], maxTurns: 2,
+        } }
+        step start("r", "Answer with no tools.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        expect { reserved == 4; state.reservation != null; }
+    }
+
+    scenario finish-only-first-turn {
+        given { params: {needs: workspacePolicy(Role.coder), maxTurns: 1} }
+        step start("r", "Just answer.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step receive(answer(attempt(1, 1), "Done."), 7, 4);
+        expect { phase == agents::Phase.completed; answer == "Done."; state.spent == 1; reserved == 0; }
+    }
+
     scenario no-reviewer-write {
         given { params: {needs: workspacePolicy(Role.reviewer), workspace: WorkspaceAccess.write, maxTurns: 2} }
         step start("r", "Write a file.", 1) refused(invalid-grant);
