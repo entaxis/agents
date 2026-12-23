@@ -120,14 +120,20 @@ with `finished`.
   true after the supervisor has reported such a sandbox. In the mode `recorded`
   the two lists are empty and `confined` is false.
 
-A supervisor compares the list with its own processes. A lost message or its own
-restart then costs nothing:
+[`Supervisor`](workforce/supervisor.spec) is the rule for each entry of the list. It
+compares the entry with what can be seen of the worker's unit and keeps nothing
+itself, so a lost message or a restart costs nothing. It starts no unit yet.
 
-1. A new worker without `stop`: write its key down, then start it.
-2. A worker with `stop` whose process runs: stop the process, then send `finished`.
-3. A new worker with `stop`: do not start it, send `finished` with `{"exited":true}`.
-4. A key that is written down, without a process: send `finished` if the end is
-   known, else `lost`. Never start it a second time.
+| Seen | Without `stop` | With `stop` |
+|---|---|---|
+| nothing has used the key | report the sandbox if the entry asks for one, then start | stop the key, so that a start on its way begins nothing |
+| the unit runs | wait, and send `spent` when the cost has grown | stop the unit |
+| the end is on record | send `finished` | send `finished` |
+| the key is used, no process and no end | send `lost` | send `lost` |
+
+An entry with `lost` is never started again, also when nothing of its unit is
+left. A key begins at most once. An end goes on record only after every process of
+the unit is gone.
 
 When a worker ended without an answer, say how:
 
@@ -138,7 +144,7 @@ When a worker ended without an answer, say how:
 - `lost`: its processes are gone and nothing says how, as after a kill of the
   whole unit. The caller reads `unknown`.
 
-The notes have to outlive the process of the supervisor. `Crew` does not know
+What a unit leaves has to outlive the program. `Crew` does not know
 whether a worker was started. When a stop and an answer cross, send what you saw:
 `Crew` decides by the stop, and the answer is no result.
 
@@ -174,7 +180,8 @@ Before the supervisor starts a worker, it reports the sandbox:
 
 - `"done"`: start the worker.
 - `open-hazard` or `unset-limit`: the sandbox does not do all that `open` asks for.
-  Do not start the worker. Send `finished` with `{"exited":true}`.
+  Do not start the worker. Send `finished` with `{"failed":"unavailable"}` and the
+  cost 0. No model was asked.
 - `stopping`: the worker was told to stop in between. Do not start it.
 
 The program takes no answer from a worker without this report and refuses it as

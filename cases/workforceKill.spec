@@ -2,13 +2,6 @@ systems 2
 
 package workforce;
 
-/// What a service can learn about the unit of a key. `absent`: nothing has used the key. `runs`: a process of it runs.
-/// `unknown`: the key is used, nothing of it runs and no end is on record.
-enum Sight { absent, runs, ended(Reply), unknown }
-
-/// What a service does next for one open worker.
-enum Move { wait, send, halt, miss, close(Reply) }
-
 /// A start on its way to a unit.
 struct Sent { key: Key; task: TaskDigest; }
 struct Used { key: Key; task: TaskDigest; end: Reply?; }
@@ -20,16 +13,6 @@ fn sightOf(live: List<Key>, used: List<Used>, key: Key) -> Sight {
     else if known == null { Sight.absent }
     else if known.end == null { Sight.unknown }
     else { Sight.ended(known.end) }
-}
-
-/// A stop is also sent for a key that nothing has used: a start that the service sent before its kill can still arrive.
-fn moveFor(one: Open, sight: Sight) -> Move {
-    match sight {
-        Sight.absent => if one.stop == null { Move.send } else { Move.halt },
-        Sight.runs => if one.stop == null { Move.wait } else { Move.halt },
-        Sight.ended(reply) => Move.close(reply),
-        Sight.unknown => if one.lost { Move.wait } else { Move.miss },
-    }
 }
 
 /// What outlives the service: the units, the used keys and the ends on the disk. It states what the host has to give, in whatever form:
@@ -45,6 +28,7 @@ system Units {
         begun: List<Key> = [];
     }
 
+    #[on([{system: Supervisor, event: Send, with: {key: event.key, task: taskDigest(event.task)}}])]
     operation send(key: Key, task: TaskDigest) {
         require len(state.sent) < 2 else full;
         update { sent: state.sent + [Sent {key: key, task: task}] };
@@ -75,6 +59,7 @@ system Units {
         update { used: map(state.used, |one| if one.key == key { Used {key: key, task: one.task, end: seen(what)} } else { one }) };
     }
 
+    #[on([{system: Supervisor, event: Halt, with: {key: event.key, task: taskDigest(event.task)}}])]
     operation halt(key: Key, task: TaskDigest) {
         let sight = sightOf(state.live, state.used, key);
         emit Told {key: key, word: match sight { Sight.runs => "asked", Sight.unknown => "unknown", _ => "ended" }};
@@ -86,24 +71,27 @@ system Units {
 /// A kill comes between any two steps. The caller then sends its last order again.
 system Outage {
     part crew: Crew { total: 100, limits: [Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 2, writes: true}] };
+    part supervisor: Supervisor {};
     part units: Units {};
+
+    #[atomic(true)]
+    link reports: supervisor.work -> crew.supervisor {
+        deliver supervisor.Confined => crew.confined;
+        deliver supervisor.Spent => crew.spent;
+        deliver supervisor.Finished => crew.finished;
+        deliver supervisor.Lost => crew.lost;
+    };
 
     event Asked { key: Key; task: Task; }
     event Stopped { key: Key; }
     event Read { key: Key; }
-    event Sending { key: Key; task: TaskDigest; }
-    event Halting { key: Key; task: TaskDigest; }
-    event Closed { key: Key; reply: Reply; used: Cost?; }
-    event Missed { key: Key; }
+    event Shown { one: Open; sight: Sight; used: Cost?; }
 
     deliver {
         Asked: [{to: crew.start, with: {key: event.key, task: event.task, at: 0}}];
         Stopped: [crew.stop];
         Read: [crew.release];
-        Sending: [units.send];
-        Halting: [units.halt];
-        Closed: [{to: crew.finished, with: {key: event.key, reply: event.reply, used: event.used, at: 0}}];
-        Missed: [crew.lost];
+        Shown: [{to: supervisor.compare, with: {one: event.one, sight: event.sight, used: event.used, at: 0}}];
     }
 
     state { looked: Looked? = null; }
@@ -142,12 +130,8 @@ system Outage {
     operation act() {
         require state.looked != null else nothing-seen;
         let entry = first(filter(let.open, |entry| entry.key == state.looked.key));
-        let move = if entry == null { Move.wait } else { moveFor(entry, state.looked.sight) };
-        let reply = match move { Move.close(reply) => reply, _ => null };
-        emit Sending {key: entry.key, task: taskDigest(entry.task)} when move == Move.send;
-        emit Halting {key: entry.key, task: taskDigest(entry.task)} when move == Move.halt;
-        emit Missed {key: entry.key} when move == Move.miss;
-        emit Closed {key: entry.key, reply: reply, used: if reply == Reply.exited || reply == Reply.stopped { null } else { 1 }} when reply != null;
+        let sight = state.looked.sight;
+        emit Shown {one: entry, sight: sight, used: if sight == Sight.ended(seen(Seen.fits)) { 1 } else { null }} when entry != null;
         update { looked: null };
     }
 

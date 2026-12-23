@@ -222,8 +222,10 @@ the task, a reply or a file. After the release `record` answers `released`.
 
 The supervisor asks with `open` which workers have no seen end, with their
 tasks and with the cause of a stop. It compares that list with its processes.
-The [supervisor of the scenarios](../cases/workforceSupervisor.spec) shows the
-rules, also for its own restart. It starts no worker twice.
+The [rule](../runtime/workforce/supervisor.spec) takes one entry and what can be
+seen of its unit, and names the next step. It keeps nothing, so its own restart
+loses nothing. The [scenarios](../cases/workforceSupervisor.spec) show it with
+two workers at the same time. It starts no worker twice.
 
 The service can be killed between any two steps while its workers run on. The
 [search of a kill](../cases/workforceKill.spec) shows that no second worker
