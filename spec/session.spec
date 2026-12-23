@@ -112,7 +112,10 @@ system AgentSession {
     invariant (state.phase == Phase.failed) == (state.error != null);
     invariant state.phase == Phase.idle || currentTurn <= params.maxTurns;
     invariant active == (nextRequest != Dispatch.none);
-    invariant state.pending == null || contains(params.tools, requested(state.pending));
+    invariant state.pending == null || match state.pending {
+        Call.reads(calls) => readBatch(calls) && all(calls, |c| contains(params.tools, workspaceTool(c.action))),
+        _ => contains(params.tools, requested(state.pending)),
+    };
     invariant len(set(map(state.checks, |item| item.invocation.turn))) == len(state.checks);
     invariant len(state.checks) == len(filter(state.history, |entry| requested(entry.call) == Tool.retryMatrix));
     invariant all(state.checks, |item| item.invocation.run == state.run && item.invocation.turn > 0
@@ -120,7 +123,13 @@ system AgentSession {
         && state.history[item.invocation.turn - 1] == Exchange {
             call: Call.retryMatrix(item.invocation), reply: ToolReply.retryMatrix(grade(item.results)),
         });
-    invariant all(state.history, |entry| requested(entry.call) == answered(entry.reply));
+    invariant all(state.history, |entry| match entry.call {
+        Call.reads(calls) => match entry.reply {
+            ToolReply.reads(items) => matchingReads(calls, items),
+            _ => false,
+        },
+        _ => requested(entry.call) == answered(entry.reply),
+    });
 
     operation start(run: RunId, prompt: Prompt) {
         require state.phase == Phase.idle else already-started;
@@ -160,6 +169,10 @@ system AgentSession {
     explore {
         inputs: {
             start: {run: ["r"], prompt: ["question"]},
+            // The input language cannot construct tagged payloads. Exercise
+            // empty lists here and complete typed batches in workspace.spec.
+            requestReads: {run: ["r", "other"], turn: [1, 2], calls: [[]]},
+            reportReads: {run: ["r", "other"], turn: [1, 2], observations: [[]]},
             requestListFiles: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{path: "."}]},
             requestReadFile: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{path: "file", offset: 0, limit: 1}]},
             requestSearch: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{path: ".", query: "term"}]},

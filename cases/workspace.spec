@@ -35,7 +35,77 @@ fn listRoot() -> agents::WorkspaceAction {
     agents::WorkspaceAction.list_files(agents::ListFiles {path: "."})
 }
 
+fn parallelCalls() -> List<agents::WorkspaceCall> {
+    [
+        agents::WorkspaceCall {id: "list", action: listRoot()},
+        agents::WorkspaceCall {id: "read", action: agents::WorkspaceAction.read_file(agents::ReadFile {path: "file", offset: 0, limit: 1})},
+    ]
+}
+
+fn parallelReply(calls: List<agents::WorkspaceCall>) -> WorkspaceCompletion {
+    WorkspaceCompletion {id: attempt(1, 1), complete: true, projection: Projection.accepted, calls: calls}
+}
+
+fn parallelResults() -> List<agents::WorkspaceObservation> {
+    [
+        agents::WorkspaceObservation {call: parallelCalls()[0], result: resultOf("file")},
+        agents::WorkspaceObservation {call: parallelCalls()[1], result: agents::WorkspaceResult {ok: false, output: "missing"}},
+    ]
+}
+
 extend system NativeSession {
+    scenario parallel-reads {
+        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.write, maxTurns: 3} }
+        step start("r", "Inspect files.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step receiveReads(parallelReply(parallelCalls()), 7, 4) refused(not-settled);
+        step settle(charge(attempt(1, 1), Route.primary, 3));
+        step receiveReads(parallelReply(parallelCalls()), 8, 4) refused(revoked);
+        step receiveReads(WorkspaceCompletion {
+            id: attempt(1, 1), complete: false, projection: Projection.accepted, calls: parallelCalls(),
+        }, 7, 4) refused(partial);
+        step receiveReads(parallelReply(parallelCalls() + parallelCalls()), 7, 4) refused(invalid-batch);
+        step receiveReads(parallelReply(append(parallelCalls(), agents::WorkspaceCall {
+            id: "change", action: agents::WorkspaceAction.write_file(agents::WriteFile {path: "new", content: "x"}),
+        })), 7, 4) refused(invalid-batch);
+        step receiveReads(parallelReply(parallelCalls()), 7, 4);
+        step measurements() expect { result.waitingTools == 2; result.modelTurns == 1; };
+        step observeReads(attempt(1, 1), parallelResults(), 7, 5) refused(not-sent);
+        step sendReads(attempt(1, 1), reverse(parallelCalls()), 7, 5) refused(wrong-call);
+        step sendReads(attempt(1, 1), parallelCalls(), 7, 5);
+        step sendReads(attempt(1, 1), parallelCalls(), 7, 5) refused(not-prepared);
+        step observeReads(AttemptId {run: "other", turn: 1, number: 1}, parallelResults(), 7, 6) refused(wrong-call);
+        step observeReads(attempt(1, 1), reverse(parallelResults()), 7, 6) refused(wrong-results);
+        step observeReads(attempt(1, 1), [parallelResults()[0]], 7, 6) refused(wrong-results);
+        step observeReads(attempt(1, 1), parallelResults(), 7, 6);
+        step observeReads(attempt(1, 1), parallelResults(), 7, 6) refused(not-sent);
+        step measurements() expect { result.waitingTools == 0; result.toolReplies == 2; result.modelTurns == 2; };
+        step reserve("r", 2, workspaceOffers(Role.coder), 7);
+        step sendModel(attempt(2, 2), 7, 8);
+        step expect {
+            agents::workspaceIds(modelRequest.history) == ["list", "read"];
+            modelRequest.history[0].reply == agents::ToolReply.reads(parallelResults());
+        };
+        step settle(charge(attempt(2, 2), Route.primary, 1));
+        step receiveWorkspace(workspaceReply(2, "read", listRoot()), 7, 9) refused(reused-id);
+        step receive(answer(attempt(2, 2), "Done."), 7, 9);
+        expect { phase == agents::Phase.completed; state.spent == 4; state.attempts == 2; }
+    }
+
+    scenario parallel-narrow-grant {
+        given { params: {
+            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read, maxTurns: 2,
+            allowedWorkspace: [agents::Tool.list_files],
+        } }
+        step start("r", "Inspect files.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 3));
+        step receiveReads(parallelReply(parallelCalls()), 7, 4) refused(tool-denied);
+        expect { state.readsPending == null; phase == agents::Phase.waitingModel; state.spent == 3; }
+    }
+
     /// Interim case exercising the controller, the agent part and the public
     /// request projection. The host supplies one typed reply per action.
     scenario workspace-rounds {

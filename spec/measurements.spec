@@ -15,8 +15,8 @@ extend system AgentSession {
     let metrics = RunMetrics {
         phase: state.phase,
         modelTurns: if state.phase == Phase.idle { 0 } else { let.currentTurn },
-        toolReplies: len(state.history),
-        waitingTools: if state.pending == null { 0 } else { 1 },
+        toolReplies: sum(map(state.history, |entry| match entry.reply { ToolReply.reads(items) => len(items), _ => 1 })),
+        waitingTools: if state.pending == null { 0 } else { match state.pending { Call.reads(items) => len(items), _ => 1 } },
     };
 
     query measurements() -> RunMetrics { metrics }
