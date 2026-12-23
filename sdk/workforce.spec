@@ -19,6 +19,10 @@ type PatchText = String;
 /// Millionths of a dollar.
 type Cost = Int;
 type TaskDigest = String;
+/// SHA-256 in hex of the UTF-8 bytes of the goal alone, so a caller can compare it without the JSON of a task.
+type GoalDigest = String;
+/// The name of a route at the gateway, as the record of a run has it.
+type RouteName = String;
 type ReplyDigest = String;
 /// A hazard or a limit in the words of the sandbox that the supervisor uses. This owner compares the names and defines none.
 type Hazard = String;
@@ -114,6 +118,8 @@ struct Worker {
     key: Key;
     task: Task;
     writes: Bool;
+    /// Null until the supervisor has reported it.
+    model: RouteName?;
     due: Tick;
     used: Cost;
     /// False while the cost is unknown, also after an end without a cost, as after a kill or a deadline.
@@ -133,6 +139,8 @@ struct Worker {
 struct Past {
     key: Key;
     task: TaskDigest;
+    goal: GoalDigest;
+    model: RouteName?;
     end: Ending;
     used: Cost;
     measured: Bool;
@@ -142,6 +150,9 @@ struct Past {
 
 struct Status {
     key: Key;
+    /// Both stay after the release. `model` is the route that the worker ran with, null until the supervisor has reported it.
+    goal: GoalDigest;
+    model: RouteName?;
     used: Cost;
     measured: Bool;
     stopping: Bool;
@@ -164,6 +175,7 @@ struct Open {
     key: Key;
     task: Task;
     writes: Bool;
+    model: RouteName?;
     due: Tick;
     used: Cost;
     stop: Cause?;
@@ -228,11 +240,11 @@ fn valid(task: Task) -> Bool {
 }
 
 fn statusOf(worker: Worker) -> Status {
-    Status {key: worker.key, used: worker.used, measured: worker.measured, stopping: worker.end == null && worker.cause != null, end: worker.end, late: worker.late}
+    Status {key: worker.key, goal: goalDigest(worker.task.goal), model: worker.model, used: worker.used, measured: worker.measured, stopping: worker.end == null && worker.cause != null, end: worker.end, late: worker.late}
 }
 
 fn pastStatus(past: Past) -> Status {
-    Status {key: past.key, used: past.used, measured: past.measured, stopping: false, end: End.released(past.end), late: past.late}
+    Status {key: past.key, goal: past.goal, model: past.model, used: past.used, measured: past.measured, stopping: false, end: End.released(past.end), late: past.late}
 }
 
 /// Null for a key that nobody started.
@@ -249,6 +261,10 @@ fn charge(used: Cost, measured: Bool, ceiling: Cost) -> Cost {
 
 fn taskDigest(task: Task) -> TaskDigest {
     sha256(to_json(task))
+}
+
+fn goalDigest(goal: String) -> GoalDigest {
+    replace(sha256(goal), "sha256:", "")
 }
 
 fn replyDigest(reply: Reply) -> ReplyDigest {
@@ -288,7 +304,7 @@ fn endingOf(end: End?) -> Ending? {
 
 fn openOf(workers: List<Worker>, hazards: List<Hazard>, bounds: List<Bound>) -> List<Open> {
     map(filter(workers, |worker| worker.reply == null), |worker| Open {
-        key: worker.key, task: worker.task, writes: worker.writes, due: worker.due, used: worker.used, stop: worker.cause, lost: worker.end != null,
+        key: worker.key, task: worker.task, writes: worker.writes, model: worker.model, due: worker.due, used: worker.used, stop: worker.cause, lost: worker.end != null,
         hazards: hazards, bounds: bounds, confined: worker.confined != null,
     })
 }
@@ -344,9 +360,10 @@ contract Workforce {
     guarantee len(set(map(state.workers, |worker| worker.key))) == len(state.workers);
 }
 
-#[operations([confined, spent, finished, lost, tick, open])]
+#[operations([confined, routed, spent, finished, lost, tick, open])]
 #[signatures({
     confined: {input: {key: Key, confinement: Confinement}, refuses: [unknown-key, ended, unavailable, conflict, stopping, open-hazard, unset-limit]},
+    routed: {input: {key: Key, model: RouteName}, refuses: [invalid, unknown-key, ended, conflict]},
     spent: {input: {key: Key, used: Cost, at: Tick}, refuses: [unknown-key, ended, stale]},
     finished: {input: {key: Key, reply: Reply, used: Cost?, at: Tick}, refuses: [unknown-key, ended, stale, no-cost, no-proof, unconfined, unset-limit]},
     lost: {input: {key: Key}, refuses: [unknown-key, ended]},
@@ -454,7 +471,7 @@ system Crew {
         emit Started {key: key, task: task} when !repeat;
         update {
             workers: if repeat { state.workers } else {
-                state.workers + [Worker {key: key, task: task, writes: limit.writes, due: at + task.duration, used: 0, measured: false, cause: null, confined: null, reply: null, end: null, late: null}]
+                state.workers + [Worker {key: key, task: task, writes: limit.writes, model: null, due: at + task.duration, used: 0, measured: false, cause: null, confined: null, reply: null, end: null, late: null}]
             },
             clock: if repeat { state.clock } else { at },
         };
@@ -471,7 +488,7 @@ system Crew {
         emit Halted {keys: [key]} when !again;
         update {
             workers: map(state.workers, |worker| if worker.key == key && !again {
-                Worker {key: key, task: worker.task, writes: worker.writes, due: worker.due, confined: worker.confined, measured: false, used: worker.used, cause: if worker.cause == null { Cause.caller } else { worker.cause }, reply: null,
+                Worker {key: key, task: worker.task, writes: worker.writes, model: worker.model, due: worker.due, confined: worker.confined, measured: false, used: worker.used, cause: if worker.cause == null { Cause.caller } else { worker.cause }, reply: null,
                     end: if worker.end == null { null } else { End.abandoned }, late: null}
             } else { worker }),
         };
@@ -491,7 +508,22 @@ system Crew {
         require all(params.bounds, |bound| contains(confinement.sets, bound)) else unset-limit;
         update {
             workers: map(state.workers, |worker| if worker.key == key {
-                Worker {key: key, task: worker.task, writes: worker.writes, due: worker.due, confined: confinement, used: worker.used, measured: worker.measured, cause: null, reply: null, end: null, late: null}
+                Worker {key: key, task: worker.task, writes: worker.writes, model: worker.model, due: worker.due, confined: confinement, used: worker.used, measured: worker.measured, cause: null, reply: null, end: null, late: null}
+            } else { worker }),
+        };
+    }
+
+    /// The route that the worker runs with. It is reported before the end, also for a worker whose end is unknown.
+    operation routed(key: Key, model: RouteName) {
+        require harness::identifier(model) else invalid;
+        let known = first(filter(state.workers, |worker| worker.key == key));
+        require known != null || contains(gone, key) else unknown-key;
+        require known != null else ended;
+        require known.reply == null else ended;
+        require known.model == null || known.model == model else conflict;
+        update {
+            workers: map(state.workers, |worker| if worker.key == key {
+                Worker {key: key, task: worker.task, writes: worker.writes, model: model, due: worker.due, confined: worker.confined, used: worker.used, measured: worker.measured, cause: worker.cause, reply: null, end: worker.end, late: null}
             } else { worker }),
         };
     }
@@ -506,7 +538,7 @@ system Crew {
         emit Halted {keys: [key]} when over;
         update {
             workers: map(state.workers, |worker| if worker.key == key {
-                Worker {key: key, task: worker.task, writes: worker.writes, due: worker.due, confined: worker.confined, measured: false, used: used, cause: if over { Cause.ceiling } else { worker.cause }, reply: null, end: null, late: null}
+                Worker {key: key, task: worker.task, writes: worker.writes, model: worker.model, due: worker.due, confined: worker.confined, measured: false, used: used, cause: if over { Cause.ceiling } else { worker.cause }, reply: null, end: null, late: null}
             } else { worker }),
             clock: at,
         };
@@ -538,12 +570,12 @@ system Crew {
         emit Late {key: key, end: late} when late != null && before == null;
         update {
             workers: map(state.workers, |worker| if worker.key == key && late != null {
-                Worker {key: key, task: worker.task, writes: worker.writes, due: worker.due, confined: worker.confined, used: worker.used, measured: false, cause: worker.cause, reply: worker.reply, end: End.lost, late: late}
+                Worker {key: key, task: worker.task, writes: worker.writes, model: worker.model, due: worker.due, confined: worker.confined, used: worker.used, measured: false, cause: worker.cause, reply: worker.reply, end: End.lost, late: late}
             } else if worker.key == key && !repeat {
-                Worker {key: key, task: worker.task, writes: worker.writes, due: worker.due, confined: worker.confined, used: total, measured: measured, cause: worker.cause, reply: replyDigest(reply), end: end, late: null}
+                Worker {key: key, task: worker.task, writes: worker.writes, model: worker.model, due: worker.due, confined: worker.confined, used: total, measured: measured, cause: worker.cause, reply: replyDigest(reply), end: end, late: null}
             } else { worker }),
             past: map(state.past, |past| if past.key == key && late != null {
-                Past {key: key, task: past.task, end: past.end, used: past.used, measured: past.measured, ceiling: past.ceiling, late: late}
+                Past {key: key, task: past.task, goal: past.goal, model: past.model, end: past.end, used: past.used, measured: past.measured, ceiling: past.ceiling, late: late}
             } else { past }),
             clock: if late != null || repeat { state.clock } else { at },
         };
@@ -559,7 +591,7 @@ system Crew {
         emit Ended {key: key, end: end};
         update {
             workers: map(state.workers, |worker| if worker.key == key {
-                Worker {key: key, task: worker.task, writes: worker.writes, due: worker.due, confined: worker.confined, measured: false, used: worker.used, cause: worker.cause, reply: null, end: end, late: null}
+                Worker {key: key, task: worker.task, writes: worker.writes, model: worker.model, due: worker.due, confined: worker.confined, measured: false, used: worker.used, cause: worker.cause, reply: null, end: end, late: null}
             } else { worker }),
         };
     }
@@ -573,7 +605,7 @@ system Crew {
         emit Released {key: key} when known != null;
         update {
             workers: filter(state.workers, |worker| worker.key != key),
-            past: if known == null { state.past } else { state.past + [Past {key: key, task: taskDigest(known.task), end: ending, used: known.used, measured: known.measured, ceiling: known.task.ceiling, late: known.late}] },
+            past: if known == null { state.past } else { state.past + [Past {key: key, task: taskDigest(known.task), goal: goalDigest(known.task.goal), model: known.model, end: ending, used: known.used, measured: known.measured, ceiling: known.task.ceiling, late: known.late}] },
         };
     }
 
@@ -592,7 +624,7 @@ system Crew {
         emit Halted {keys: late} when len(late) > 0;
         update {
             workers: map(state.workers, |worker| if contains(late, worker.key) {
-                Worker {key: worker.key, task: worker.task, writes: worker.writes, due: worker.due, confined: worker.confined, measured: false, used: worker.used, cause: Cause.deadline, reply: null, end: null, late: null}
+                Worker {key: worker.key, task: worker.task, writes: worker.writes, model: worker.model, due: worker.due, confined: worker.confined, measured: false, used: worker.used, cause: Cause.deadline, reply: null, end: null, late: null}
             } else { worker }),
             clock: at,
         };

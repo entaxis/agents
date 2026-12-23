@@ -208,9 +208,12 @@ it is `lost`: it can be released, and it is neither stopped nor done. After a
 stop an unknown worker is `abandoned` until its end is
 seen. Neither counts against the capacity.
 
+The status names the SHA-256 of the goal, so the caller can check which text the
+worker got, and the model as the supervisor reported it.
+
 The caller releases a worker with `release` after it has read the end. The goal
-and the result are then gone. The key, a digest of the task, the kind of the end
-and the cost stay, so the key still starts nothing twice. `result` then answers
+and the result are then gone. The key, the digests of the task and of its goal,
+the model, the kind of the end and the cost stay, so the key still starts nothing twice. `result` then answers
 `released` with the kind of the end. A worker without a seen end cannot be
 released. `held` is the most workers whose content is kept, twice the capacity if you set
 none. At that number a new start is refused as `unreleased` until the caller

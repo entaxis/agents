@@ -83,6 +83,7 @@ system Outage {
     #[atomic(true)]
     link reports: supervisor.work -> crew.supervisor {
         deliver supervisor.Confined => crew.confined;
+        deliver supervisor.Routed => crew.routed;
         deliver supervisor.Spent => crew.spent;
         deliver supervisor.Finished => crew.finished;
         deliver supervisor.Lost => crew.lost;
@@ -91,13 +92,13 @@ system Outage {
     event Asked { key: Key; task: Task; }
     event Stopped { key: Key; }
     event Read { key: Key; }
-    event Shown { one: Open; sight: Sight; used: Cost?; }
+    event Shown { one: Open; sight: Sight; model: RouteName?; used: Cost?; }
 
     deliver {
         Asked: [{to: crew.start, with: {key: event.key, task: event.task, at: 0}}];
         Stopped: [crew.stop];
         Read: [crew.release];
-        Shown: [{to: supervisor.compare, with: {one: event.one, sight: event.sight, used: event.used, at: 0}}];
+        Shown: [{to: supervisor.compare, with: {one: event.one, sight: event.sight, model: event.model, used: event.used, at: 0}}];
     }
 
     state { looked: Looked? = null; }
@@ -137,7 +138,7 @@ system Outage {
         require state.looked != null else nothing-seen;
         let entry = first(filter(let.open, |entry| entry.key == state.looked.key));
         let sight = state.looked.sight;
-        emit Shown {one: entry, sight: sight, used: if sight == Sight.ended(seen(Seen.fits)) { 1 } else { null }} when entry != null;
+        emit Shown {one: entry, sight: sight, model: if sight == Sight.absent { null } else { "code" }, used: if sight == Sight.ended(seen(Seen.fits)) { 1 } else { null }} when entry != null;
         update { looked: null };
     }
 

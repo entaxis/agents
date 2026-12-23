@@ -52,8 +52,8 @@ needs a program and a store of its own.
 A store keeps the limits of its first start. A later build with other limits
 still uses the stored ones on that store. To change the
 limits, start with an empty store. It has forgotten the costs and the keys.
-A store that was written before tasks named their tools, or before `total` and
-`late` were there, does not fit this program: start with an empty one.
+A store that was written before tasks named their tools, or before `total`,
+`late` and `model` were there, does not fit this program: start with an empty one.
 
 ## Requests
 
@@ -74,6 +74,7 @@ connection at a time, and other connections wait.
 | `caller` | `{"release":{"key":"k1"}}` | `"done"` |
 | `caller` | `{"record":{"key":"k1","from":0}}` | `{"refused":"unavailable"}` |
 | `supervisor` | `{"confined":{"key":"k1","confinement":{…}}}` | `"done"` |
+| `supervisor` | `{"routed":{"key":"k1","model":"code"}}` | `"done"` |
 | `supervisor` | `{"spent":{"key":"k1","used":200}}` | `"done"` |
 | `supervisor` | `{"finished":{"key":"k1","reply":{…},"used":300}}` | `"done"` |
 | `supervisor` | `{"lost":{"key":"k1"}}` | `"done"` |
@@ -84,6 +85,24 @@ the contract. A request of the other entry answers `supervisor-only` or
 `caller-only`. A line that is not one of these requests answers
 `{"refused":"unreadable"}` and changes nothing. That includes a request with an
 unknown member, a wrong type or a missing member.
+
+`result` answers how it stands with a worker:
+
+```json
+{"status":{"key":"k1","goal":"7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d","model":"code","used":300,"measured":true,"stopping":false,"end":{"failed":"outputLimit"},"late":null}}
+```
+
+- `goal` is the SHA-256 in hex of the goal's bytes in UTF-8, here of
+  `Fix the retry rule.`. It is there from the start on.
+- `model` is the route at the gateway that the worker ran with. It is `null` until
+  the supervisor has reported it. Both stay after a release.
+- `{"failed":"outputLimit"}` is an answer that was cut off because it used all the
+  output tokens of the route. Every other answer that nobody could read is
+  `{"failed":"invalidOutput"}`.
+
+There is no request for a review. A review is a task with the fields `passed`
+(`flag`) and `note` (`text`) and no tool that writes. Its verdict exists only
+with the end `completed`.
 
 `record` asks for what a worker did so far, in the lines of the [native
 worker](#the-native-worker). `from` is the number of lines that the caller has.
@@ -107,13 +126,14 @@ The program sends no notice to the supervisor. The supervisor asks with `open`.
 with `finished`.
 
 ```json
-{"open":[{"key":"k1","task":{…},"writes":true,"due":1797960000,"used":200,"stop":null,"lost":false,"hazards":[],"bounds":[],"confined":false}]}
+{"open":[{"key":"k1","task":{…},"writes":true,"due":1797960000,"used":200,"stop":null,"lost":false,"hazards":[],"bounds":[],"confined":false,"model":null}]}
 ```
 
 - `task` is the whole task as it was started. The supervisor gives the worker the
   tools in it and no other.
 - `due` is the tick of the deadline, `used` the last reported cost.
 - `stop` is `null`, or why the worker has to stop: `caller`, `deadline` or `ceiling`.
+- `model` is the route that the supervisor has reported with `routed`, else `null`.
 - `lost` is true after the supervisor reported `lost`. The worker can still write,
   so it stays in the list until `finished`.
 - `hazards` and `bounds` are what its sandbox has to stop and to set. `confined` is
@@ -137,6 +157,7 @@ the unit is gone.
 
 When a worker ended without an answer, say how:
 
+- `{"failed":"outputLimit"}`: the record ends with the reason `output-limit`.
 - `{"exited":true}`: it ended by itself. The caller reads `{"failed":"invalidOutput"}`.
 - `{"stopped":true}`: somebody stopped its unit from outside. The caller reads
   `stopped`, although it asked for no stop. A deadline or a ceiling that the
@@ -216,7 +237,7 @@ The program keeps the goal and the result of every worker until the caller
 releases it. Read the result, save it, then send `release`:
 
 ```json
-{"status":{"key":"k1","used":300,"measured":true,"stopping":false,"end":{"released":"completed"},"late":null}}
+{"status":{"key":"k1","goal":"7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d","model":"code","used":300,"measured":true,"stopping":false,"end":{"released":"completed"},"late":null}}
 ```
 
 This is the answer to `result` after a release. The content cannot be read again.

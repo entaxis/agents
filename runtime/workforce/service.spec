@@ -26,6 +26,7 @@ struct Begin { key: Key; task: Task; }
 struct Named { key: Key; }
 struct Nothing {}
 struct Following { key: Key; from: Int; }
+struct Routing { key: Key; model: RouteName; }
 struct Spending { key: Key; used: Cost; }
 struct Confining { key: Key; confinement: Confinement; }
 struct Closing { key: Key; reply: ReplyForm; used: Cost?; }
@@ -33,7 +34,7 @@ struct Closing { key: Key; reply: ReplyForm; used: Cost?; }
 /// Both entries read every request, so each can refuse by name what belongs to the other one.
 struct Form {
     start: Begin?; stop: Named?; running: Nothing?; result: Named?; release: Named?; record: Following?;
-    confined: Confining?; spent: Spending?; finished: Closing?; lost: Named?; open: Nothing?;
+    confined: Confining?; routed: Routing?; spent: Spending?; finished: Closing?; lost: Named?; open: Nothing?;
 }
 
 enum Told { done, refused(String), running(List<Key>), status(Status), open(List<Open>) }
@@ -57,7 +58,7 @@ fn planned(form: Form) -> List<Bool> {
 }
 
 fn supervised(form: Form) -> List<Bool> {
-    [form.confined != null, form.spent != null, form.finished != null, form.lost != null, form.open != null]
+    [form.confined != null, form.routed != null, form.spent != null, form.finished != null, form.lost != null, form.open != null]
 }
 
 fn answerOf(form: AnswerForm) -> Answer? {
@@ -140,6 +141,12 @@ system AnsweringCrew {
     #[override]
     #[on([{system: Service, event: Confined, with: {key: event.key, confinement: event.confinement}, failure: ReportRefused}])]
     operation confined(key: Key, confinement: Confinement) {
+        emit Supervised {told: Told.done};
+    }
+
+    #[override]
+    #[on([{system: Service, event: Routed, with: {key: event.key, model: event.model}, failure: ReportRefused}])]
+    operation routed(key: Key, model: RouteName) {
         emit Supervised {told: Told.done};
     }
 
@@ -332,6 +339,7 @@ system Service {
     event Release { key: Key; }
     event Follow { key: Key; from: Int; }
     event Confined { key: Key; confinement: Confinement; }
+    event Routed { key: Key; model: RouteName; }
     event Spent { key: Key; used: Cost; at: Tick; }
     event Finished { key: Key; reply: Reply; used: Cost?; at: Tick; }
     event Lost { key: Key; }
@@ -375,6 +383,7 @@ system Service {
         let reply = if form.finished == null { null } else { replyOf(form.finished.reply) };
         require form.finished == null || reply != null;
         emit Confined {key: form.confined.key, confinement: form.confined.confinement} when form.confined != null;
+        emit Routed {key: form.routed.key, model: form.routed.model} when form.routed != null;
         emit Spent {key: form.spent.key, used: form.spent.used, at: second} when form.spent != null;
         emit Finished {key: form.finished.key, reply: reply, used: form.finished.used, at: second} when form.finished != null;
         emit Lost {key: form.lost.key} when form.lost != null;

@@ -2,12 +2,14 @@ systems 2
 
 package workforce;
 
+use harness;
+
 fn line(text: String) -> String {
     octets(text + "\n", "utf8")
 }
 
 fn told(used: Cost, measured: Bool, end: End?) -> String {
-    line(to_json_nulls(Told.status(Status {key: "k1", used: used, measured: measured, stopping: false, end: end, late: null})))
+    line(to_json_nulls(Told.status(Status {key: "k1", goal: "7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d", model: null, used: used, measured: measured, stopping: false, end: end, late: null})))
 }
 
 fn begin(key: String, workspace: String) -> String {
@@ -17,7 +19,7 @@ fn begin(key: String, workspace: String) -> String {
 
 fn listed(stop: Cause?) -> String {
     line(to_json_nulls(Told.open([Open {
-        key: "k1", writes: true, due: 99, used: 0, stop: stop, lost: false, hazards: [], bounds: [], confined: false,
+        key: "k1", writes: true, due: 99, used: 0, stop: stop, lost: false, hazards: [], bounds: [], confined: false, model: null,
         task: Task {role: "implementer", goal: "Fix the retry rule.", workspace: "copy-1", tools: [], fields: [Field {name: "summary", kind: FieldType.text, required: true}], ceiling: 500, duration: 99},
     }])))
 }
@@ -28,6 +30,18 @@ fn answered(value: String) -> String {
 
 fn reported(stops: String, sets: String) -> String {
     line("{\"confined\":{\"key\":\"k1\",\"confinement\":{\"stops\":[" + stops + "],\"sets\":[" + sets + "]}}}")
+}
+
+fn reviewing(key: String, tools: String) -> String {
+    line("{\"start\":{\"key\":\"" + key + "\",\"task\":{\"role\":\"reviewer\",\"goal\":\"Prüfe den Vorschlag „Wiederholen“.\",\"workspace\":\"copy-1\",\"tools\":[" + tools
+        + "],\"fields\":[{\"name\":\"passed\",\"kind\":\"flag\",\"required\":true},{\"name\":\"note\",\"kind\":\"text\",\"required\":true}],\"ceiling\":500,\"duration\":99}}}")
+}
+
+/// `goal` is what `sha256sum` says of the bytes of the goal in UTF-8.
+fn reviewed(model: RouteName?, used: Cost, measured: Bool, end: End?) -> String {
+    line(to_json_nulls(Told.status(Status {
+        key: "k1", goal: "30d83b245146c971ed91830bc8859cc2f248a664313d027c9dbe4e8d2104260d", model: model, used: used, measured: measured, stopping: false, end: end, late: null,
+    })))
 }
 
 /// The same line with a goal of 20000 characters.
@@ -245,6 +259,43 @@ extend system Service {
         step caller.receive(data: begin("k3", "copy-3"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"busy\"}"); };
     }
 
+    /// A review is a task like every other: a flag, a note and no tool that writes. Its verdict exists only with `completed`.
+    /// The caller compares `goal` with the digest of the text that it sent.
+    #[cases([{name: "reviewer", params: {total: 100000, limits: [Limit {role: "reviewer", tools: ["read_file", "search"], ceiling: 500, duration: 99, writes: false}]}}])]
+    scenario review {
+        step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
+        step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
+        step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step caller.receive(data: reviewing("k1", "\"edit_file\""), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"tool-not-allowed\"}"); };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: reviewing("k1", "\"read_file\",\"search\""), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == reviewed(null, 0, false, null); };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step supervisor.receive(data: line("{\"routed\":{\"key\":\"k1\",\"model\":\"code\"}}"), closed: false, failure: "") expect { parts.supervisor.output == line("\"done\""); };
+        step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
+        step supervisor.receive(data: line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"answered\":{\"fields\":[{\"name\":\"passed\",\"value\":{\"flag\":false}},{\"name\":\"note\",\"value\":{\"text\":\"One case is missing.\"}}],\"change\":null}},\"used\":300}}"), closed: false, failure: "") expect { parts.supervisor.output == line("\"done\""); };
+        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == reviewed("code", 300, true, End.completed(Result {fields: [Entry {name: "passed", value: Answer.flag(false)}, Entry {name: "note", value: Answer.text("One case is missing.")}], change: null})); };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: line("{\"release\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == reviewed("code", 300, true, End.released(Ending.completed)); };
+    }
+
+    /// A review whose reply was cut off has no verdict. The caller reads why.
+    #[cases([{name: "reviewer", params: {total: 100000, limits: [Limit {role: "reviewer", tools: ["read_file", "search"], ceiling: 500, duration: 99, writes: false}]}}])]
+    scenario reviewWithoutAVerdict {
+        step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
+        step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
+        step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step caller.receive(data: reviewing("k1", ""), closed: false, failure: "");
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step supervisor.receive(data: line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"failed\":\"outputLimit\"},\"used\":300}}"), closed: false, failure: "") expect { parts.supervisor.output == line("\"done\""); };
+        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == reviewed(null, 300, true, End.failed(harness::Failure.outputLimit)); };
+    }
+
     /// The supervisor reports the proof in a request, and the caller reads `lost`.
     #[cases([{name: "paid", params: {total: 100000}}])]
     scenario provenGoneInARequest {
@@ -318,6 +369,7 @@ system ForeignRequests {
         {name: "lost", params: {text: "{\"lost\":{\"key\":\"k1\"}}"}},
         {name: "confined", params: {text: "{\"confined\":{\"key\":\"k1\",\"confinement\":{\"stops\":[],\"sets\":[]}}}"}},
         {name: "open", params: {text: "{\"open\":{}}"}},
+        {name: "routed", params: {text: "{\"routed\":{\"key\":\"k1\",\"model\":\"code\"}}"}},
     ])]
     scenario supervisorOnly {
         step service.caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");

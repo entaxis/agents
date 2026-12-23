@@ -33,7 +33,7 @@ fn questions() -> List<Question> {
         Question {
             caller: true,
             request: "{\"result\":{\"key\":\"k1\"}}",
-            answer: "{\"status\":{\"key\":\"k1\",\"used\":300,\"measured\":true,\"stopping\":false,\"end\":{\"completed\":{\"fields\":[{\"name\":\"summary\",\"value\":{\"text\":\"Zwei Dateien geändert.\"}}],\"change\":null}},\"late\":null}}",
+            answer: "{\"status\":{\"key\":\"k1\",\"goal\":\"7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d\",\"model\":null,\"used\":300,\"measured\":true,\"stopping\":false,\"end\":{\"completed\":{\"fields\":[{\"name\":\"summary\",\"value\":{\"text\":\"Zwei Dateien geändert.\"}}],\"change\":null}},\"late\":null}}",
         },
         Question {caller: true, request: "{\"running\":{}}", answer: "{\"running\":[\"k2\"]}"},
         Question {caller: true, request: starting("k2"), answer: "\"done\""},
@@ -41,7 +41,7 @@ fn questions() -> List<Question> {
         Question {
             caller: true,
             request: "{\"result\":{\"key\":\"k2\"}}",
-            answer: "{\"status\":{\"key\":\"k2\",\"used\":10,\"measured\":true,\"stopping\":false,\"end\":{\"failed\":\"invalidOutput\"},\"late\":null}}",
+            answer: "{\"status\":{\"key\":\"k2\",\"goal\":\"7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d\",\"model\":null,\"used\":10,\"measured\":true,\"stopping\":false,\"end\":{\"failed\":\"invalidOutput\"},\"late\":null}}",
         },
         Question {caller: true, request: "{\"open\":{}}", answer: "{\"refused\":\"supervisor-only\"}"},
         Question {caller: false, request: "{\"open\":{}}", answer: "{\"open\":[]}"},
@@ -49,7 +49,7 @@ fn questions() -> List<Question> {
         Question {
             caller: true,
             request: "{\"result\":{\"key\":\"k1\"}}",
-            answer: "{\"status\":{\"key\":\"k1\",\"used\":300,\"measured\":true,\"stopping\":false,\"end\":{\"released\":\"completed\"},\"late\":null}}",
+            answer: "{\"status\":{\"key\":\"k1\",\"goal\":\"7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d\",\"model\":null,\"used\":300,\"measured\":true,\"stopping\":false,\"end\":{\"released\":\"completed\"},\"late\":null}}",
         },
         Question {caller: true, request: starting("k1"), answer: "\"done\""},
     ]

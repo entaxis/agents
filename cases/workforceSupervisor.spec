@@ -14,6 +14,7 @@ system Shift {
     #[atomic(true)]
     link reports: supervisor.work -> crew.supervisor {
         deliver supervisor.Confined => crew.confined;
+        deliver supervisor.Routed => crew.routed;
         deliver supervisor.Spent => crew.spent;
         deliver supervisor.Finished => crew.finished;
         deliver supervisor.Lost => crew.lost;
@@ -22,7 +23,7 @@ system Shift {
     event Asked { key: Key; task: Task; at: Tick; }
     event Stopped { key: Key; }
     event Passed { at: Tick; }
-    event Shown { one: Open; sight: Sight; used: Cost?; at: Tick; }
+    event Shown { one: Open; sight: Sight; model: RouteName?; used: Cost?; at: Tick; }
 
     deliver { Asked: [crew.start]; Stopped: [crew.stop]; Passed: [crew.tick]; Shown: [supervisor.compare]; }
 
@@ -51,7 +52,7 @@ system Shift {
     operation look(key: Key, used: Cost?, at: Tick) {
         let found = filter(let.open, |one| one.key == key);
         require len(found) == 1 else not-listed;
-        emit Shown {one: found[0], sight: sightOf(parts.units.live, parts.units.used, key), used: used, at: at};
+        emit Shown {one: found[0], sight: sightOf(parts.units.live, parts.units.used, key), model: if contains(parts.units.begun, key) { "code" } else { null }, used: used, at: at};
         update { halted: if found[0].stop == null || contains(state.halted, key) { state.halted } else { state.halted + [key] } };
     }
 
@@ -87,7 +88,7 @@ system Shift {
 
     /// The supervisor learns the task from the list alone, starts it once and reports the answer.
     scenario startsFromTheList {
-        step start(key: "k1", at: 0) expect { let.open == [Open {key: "k1", task: small(false), writes: true, due: 2, used: 0, stop: null, lost: false, hazards: [], bounds: [], confined: false}]; };
+        step start(key: "k1", at: 0) expect { let.open == [Open {key: "k1", task: small(false), writes: true, due: 2, used: 0, stop: null, lost: false, hazards: [], bounds: [], confined: false, model: null}]; };
         step look(key: "k1", used: null, at: 0) expect { parts.units.sent == [Sent {key: "k1", task: taskDigest(small(false))}]; };
         step units.arrive() expect { parts.units.live == ["k1"]; };
         step look(key: "k1", used: 1, at: 0) expect { parts.units.sent == []; let.open[0].used == 1; let.open[0].stop == null; };
@@ -95,7 +96,7 @@ system Shift {
         step units.note(key: "k1", what: "fits");
         step look(key: "k1", used: 2, at: 1) expect { let.open == []; };
         step look(key: "k1", used: 2, at: 1) refused(not-listed);
-        expect { parts.crew.workers[0].used == 2; parts.crew.workers[0].measured; parts.units.begun == ["k1"]; }
+        expect { parts.crew.workers[0].model == "code"; parts.crew.workers[0].used == 2; parts.crew.workers[0].measured; parts.units.begun == ["k1"]; }
     }
 
     scenario stopsForTheCaller {
@@ -162,28 +163,34 @@ system Shift {
 
 /// The supervisor alone, with what a list and a unit can show it.
 extend system Supervisor {
+    /// The worker began and ended between two looks. The model is reported first, because nothing is reported after the end.
+    scenario modelBeforeTheEnd {
+        step compare(one: listedAs(true, false), sight: Sight.ended(Reply.exited), model: "code", used: 7, at: 1) expect { map(events, |e| e.event) == ["Routed", "Finished"]; events[0].data.model == "code"; };
+        step compare(one: listedAs(true, false), sight: Sight.runs, model: null, used: null, at: 1) expect { len(events) == 2; };
+    }
+
     /// A worker that needs a sandbox starts only after the sandbox was reported.
     #[cases([{name: "both", params: {stops: ["read-hidden", "write-outside-root"], sets: ["memory"]}}])]
     scenario sandboxFirst {
-        step compare(one: listedAs(false, false), sight: Sight.absent, used: null, at: 1) expect { map(events, |e| e.event) == ["Confined"]; events[0].data.confinement == Confinement {stops: ["read-hidden", "write-outside-root"], sets: ["memory"]}; };
-        step compare(one: listedAs(true, false), sight: Sight.absent, used: null, at: 1) expect { map(events, |e| e.event) == ["Confined", "Send"]; };
+        step compare(one: listedAs(false, false), sight: Sight.absent, model: null, used: null, at: 1) expect { map(events, |e| e.event) == ["Confined"]; events[0].data.confinement == Confinement {stops: ["read-hidden", "write-outside-root"], sets: ["memory"]}; };
+        step compare(one: listedAs(true, false), sight: Sight.absent, model: null, used: null, at: 1) expect { map(events, |e| e.event) == ["Confined", "Send"]; };
     }
 
     /// The sandbox of the units cannot do what the list asks for. Nothing starts, no model is asked, and the caller reads `unavailable`.
     #[cases([{name: "nothing", params: {stops: [], sets: []}}, {name: "noLimit", params: {stops: ["write-outside-root"], sets: []}}, {name: "otherHazard", params: {stops: ["read-hidden"], sets: ["memory"]}}])]
     scenario sandboxThatIsNotEnough {
-        step compare(one: listedAs(false, false), sight: Sight.absent, used: null, at: 1) expect { map(events, |e| e.event) == ["Finished"]; events[0].data.reply == Reply.failed(harness::Failure.unavailable); events[0].data.used == 0; };
+        step compare(one: listedAs(false, false), sight: Sight.absent, model: null, used: null, at: 1) expect { map(events, |e| e.event) == ["Finished"]; events[0].data.reply == Reply.failed(harness::Failure.unavailable); events[0].data.used == 0; };
     }
 
     /// The end was missed and reported. Then somebody removed what the unit had left. That is no reason to start it again.
     #[cases([{name: "both", params: {stops: ["write-outside-root"], sets: ["memory"]}}])]
     scenario lostStaysLost {
-        step compare(one: listedAs(true, true), sight: Sight.absent, used: null, at: 1);
-        step compare(one: listedAs(true, true), sight: Sight.unknown, used: null, at: 1);
+        step compare(one: listedAs(true, true), sight: Sight.absent, model: null, used: null, at: 1);
+        step compare(one: listedAs(true, true), sight: Sight.unknown, model: null, used: null, at: 1);
         expect { events == []; }
     }
 }
 
 fn listedAs(confined: Bool, lost: Bool) -> Open {
-    Open {key: "k1", task: small(false), writes: true, due: 2, used: 0, stop: null, lost: lost, hazards: ["write-outside-root"], bounds: ["memory"], confined: confined}
+    Open {key: "k1", task: small(false), writes: true, due: 2, used: 0, stop: null, lost: lost, hazards: ["write-outside-root"], bounds: ["memory"], confined: confined, model: null}
 }
