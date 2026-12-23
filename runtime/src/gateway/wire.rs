@@ -85,27 +85,42 @@ fn function_schema(wire: Wire, name: &str, description: &str, parameters: Value)
     }
 }
 
-fn history(items: &mut Vec<Value>, wire: Wire, entry: &Exchange) -> Result<()> {
-    let id = &entry.call.id;
-    let name = entry.call.action.tool().name();
-    let action = serde_json::to_value(&entry.call.action).map_err(|_| "invalid-action")?;
-    let args = action.get(name).ok_or("missing-action")?;
-    let result = serde_json::to_string(&entry.result).map_err(|_| "invalid-observation")?;
+fn history(items: &mut Vec<Value>, wire: Wire, round: &ToolRound) -> Result<()> {
+    let mut calls = Vec::new();
+    let mut outputs = Vec::new();
+    for entry in round.entries() {
+        let id = &entry.call.id;
+        let name = entry.call.action.tool().name();
+        let action = serde_json::to_value(&entry.call.action).map_err(|_| "invalid-action")?;
+        let args = action.get(name).ok_or("missing-action")?;
+        let result = serde_json::to_string(&entry.result).map_err(|_| "invalid-observation")?;
+        match wire {
+            Wire::ChatCompletions => {
+                calls.push(json!({"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}}));
+                outputs.push(json!({"role":"tool","tool_call_id":id,"content":result}));
+            }
+            Wire::Responses => {
+                calls.push(json!({"type":"function_call","call_id":id,"name":name,"arguments":args.to_string()}));
+                outputs.push(json!({"type":"function_call_output","call_id":id,"output":result}));
+            }
+            Wire::Messages => {
+                calls.push(json!({"type":"tool_use","id":id,"name":name,"input":args}));
+                outputs.push(json!({"type":"tool_result","tool_use_id":id,"content":result,"is_error":!entry.result.ok}));
+            }
+        }
+    }
     match wire {
         Wire::ChatCompletions => {
-            items.push(
-                json!({"role":"assistant","content":null,"tool_calls":[{"id":id,"type":"function",
-                "function":{"name":name,"arguments":args.to_string()}}]}),
-            );
-            items.push(json!({"role":"tool","tool_call_id":id,"content":result}));
+            items.push(json!({"role":"assistant","content":null,"tool_calls":calls}));
+            items.extend(outputs);
         }
         Wire::Responses => {
-            items.push(json!({"type":"function_call","call_id":id,"name":name,"arguments":args.to_string()}));
-            items.push(json!({"type":"function_call_output","call_id":id,"output":result}));
+            items.extend(calls);
+            items.extend(outputs);
         }
         Wire::Messages => {
-            items.push(json!({"role":"assistant","content":[{"type":"tool_use","id":id,"name":name,"input":args}]}));
-            items.push(json!({"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":result,"is_error":!entry.result.ok}]}));
+            items.push(json!({"role":"assistant","content":calls}));
+            items.push(json!({"role":"user","content":outputs}));
         }
     }
     Ok(())
@@ -130,7 +145,7 @@ pub fn encode(r: &Route, u: &Upstream, request: &Request, streaming: bool) -> Re
     // endpoints still need definitions for tool results in that turn.
     // A worker must instead see only finish when its grant list is empty.
     if !work && tools.is_empty() {
-        for entry in &request.history {
+        for entry in request.history.iter().flat_map(ToolRound::entries) {
             let t = entry.call.action.tool();
             if !tools.contains(&t) {
                 tools.push(t);
@@ -169,7 +184,8 @@ pub fn encode(r: &Route, u: &Upstream, request: &Request, streaming: bool) -> Re
             };
         } else {
             body["tool_choice"] = json!(choice);
-            body["parallel_tool_calls"] = json!(false);
+            body["parallel_tool_calls"] =
+                json!(u.wire == Wire::ChatCompletions && request.parallel());
         }
     }
     if streaming && !work && u.wire == Wire::ChatCompletions {
@@ -262,6 +278,7 @@ struct Chat {
 }
 #[derive(Deserialize)]
 struct Choice {
+    index: Option<u32>,
     finish_reason: String,
     message: Message,
 }
@@ -275,6 +292,7 @@ struct Message {
 #[derive(Deserialize)]
 struct FunctionCall {
     id: String,
+    index: Option<usize>,
     #[serde(rename = "type")]
     kind: String,
     function: Function,
@@ -322,22 +340,50 @@ pub(super) fn function(id: String, name: String, args: &str) -> Option<Content> 
     Some(Content::Call(Call { id, action }))
 }
 
+// A stream index must never cause unbounded allocation. Admission of
+// the complete typed batch and all its grants belongs to NativeSession.
+pub(super) const MAX_CALLS: usize = 8;
+
+pub(super) fn functions(mut calls: Vec<(String, String, String)>) -> Option<Content> {
+    if calls.len() == 1 {
+        let (id, name, args) = calls.pop()?;
+        return function(id, name, &args);
+    }
+    if calls.is_empty() || calls.len() > MAX_CALLS {
+        return None;
+    }
+    let mut decoded = Vec::with_capacity(calls.len());
+    for (id, name, args) in calls {
+        let Content::Call(call) = function(id, name, &args)? else {
+            return None;
+        };
+        decoded.push(call);
+    }
+    Content::reads(decoded)
+}
+
 fn chat(bytes: &[u8]) -> Option<Content> {
     let response: Chat = serde_json::from_slice(bytes).ok()?;
     let [choice]: [Choice; 1] = response.choices.try_into().ok()?;
     let m = choice.message;
-    if m.role != "assistant" || m.refusal.is_some() {
+    if choice.index.is_some_and(|i| i != 0) || m.role != "assistant" || m.refusal.is_some() {
         return None;
     }
     let calls = m.tool_calls.unwrap_or_default();
     match choice.finish_reason.as_str() {
         "stop" if calls.is_empty() => Some(Content::Answer(m.content?)),
         "tool_calls" if m.content.as_ref().is_none_or(|s| s.trim().is_empty()) => {
-            let [call]: [FunctionCall; 1] = calls.try_into().ok()?;
-            if call.kind != "function" {
+            if calls.len() > MAX_CALLS {
                 return None;
             }
-            function(call.id, call.function.name, &call.function.arguments)
+            let mut list = Vec::with_capacity(calls.len());
+            for (index, call) in calls.into_iter().enumerate() {
+                if call.kind != "function" || call.index.is_some_and(|i| i != index) {
+                    return None;
+                }
+                list.push((call.id, call.function.name, call.function.arguments));
+            }
+            functions(list)
         }
         _ => None,
     }
@@ -481,6 +527,7 @@ pub fn decode(r: &Route, u: &Upstream, bytes: &[u8]) -> Response {
     let content = match content {
         Some(Content::Answer(answer)) if !answer.trim().is_empty() => Content::Answer(answer),
         Some(Content::Call(c)) => Content::Call(c),
+        Some(Content::Reads(calls)) => Content::Reads(calls),
         Some(Content::Finish { id, fields }) => Content::Finish { id, fields },
         _ => Content::Invalid,
     };

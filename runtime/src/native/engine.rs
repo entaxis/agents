@@ -307,6 +307,18 @@ impl Engine {
                     ],
                 ),
             ),
+            Content::Reads(calls) => (
+                "receiveReads",
+                record(
+                    "native::WorkspaceCompletion",
+                    &[
+                        ("id", id.clone()),
+                        ("complete", ValBool(true)),
+                        ("projection", member("native::Projection", "accepted")),
+                        ("calls", V2_ListOf(&calls.iter().map(Call::value).collect())),
+                    ],
+                ),
+            ),
             Content::Invalid | Content::Finish { .. } => {
                 return Err("invalid-provider-result".into());
             }
@@ -322,10 +334,133 @@ impl Engine {
         decode(&self.field("answer"))
     }
 
+    fn reads(
+        &mut self,
+        id: Val,
+        workspace: &Workspace,
+        cancel: &AtomicBool,
+        emit: &mut impl FnMut(Progress) -> Result<()>,
+    ) -> Result<()> {
+        let pending = V2_MemberOf(&self.world.i0.s_readsPending, &key("calls"));
+        let calls: Vec<Call> = decode(&pending)?;
+        self.step(
+            "sendReads",
+            &[
+                ("id", id.clone()),
+                ("calls", pending),
+                ("revision", self.revision.clone()),
+                ("at", self.at()),
+            ],
+        )?;
+        for call in &calls {
+            emit(Progress::Tool {
+                tool: call.action.tool(),
+                target: call.action.target().to_owned(),
+            })?;
+        }
+        if cancel.load(Ordering::Acquire) {
+            self.cancel()?;
+        }
+        let observations = parallel_reads(
+            &calls,
+            |action| workspace.execute(action),
+            |ok| emit(Progress::Observed { ok }),
+        );
+        let observations = match observations {
+            Ok(observations) => observations,
+            Err(reason) => {
+                self.step("missingReads", &[("id", id)])?;
+                return Err(reason);
+            }
+        };
+        self.step(
+            "observeReads",
+            &[
+                ("id", id),
+                (
+                    "observations",
+                    V2_ListOf(&observations.iter().map(Exchange::value).collect()),
+                ),
+                ("revision", self.revision.clone()),
+                ("at", self.at()),
+            ],
+        )
+    }
+
     fn cancel(&mut self) -> Result<()> {
         self.step("cancel", &[("run", self.run.clone())])?;
         Err("cancelled".into())
     }
+}
+
+// Only the sandbox calls cross threads. The generated owner, ordered
+// progress and billing all stay on the original thread.
+fn parallel_reads(
+    calls: &[Call],
+    execute: impl Fn(&Action) -> Result<Observation> + Sync,
+    mut observed: impl FnMut(bool) -> Result<()>,
+) -> Result<Vec<Exchange>> {
+    std::thread::scope(|scope| {
+        let execute = &execute;
+        let jobs = calls
+            .iter()
+            .map(|call| {
+                std::thread::Builder::new().spawn_scoped(scope, move || execute(&call.action))
+            })
+            .collect::<Vec<_>>();
+        let mut results = Vec::with_capacity(calls.len());
+        for (call, job) in calls.iter().zip(jobs) {
+            let outcome = job
+                .map_err(|_| String::from("read-unavailable"))
+                .and_then(|job| job.join().map_err(|_| String::from("read-interrupted"))?)
+                .map(|result| Exchange {
+                    call: call.clone(),
+                    result,
+                });
+            let progress = observed(outcome.as_ref().is_ok_and(|entry| entry.result.ok));
+            results.push(progress.and(outcome));
+        }
+        results.into_iter().collect()
+    })
+}
+
+#[test]
+fn reads_overlap_and_report_in_call_order() {
+    use std::sync::{Mutex, mpsc};
+    let calls = ["first", "second"].map(|id| Call {
+        id: id.into(),
+        action: Action::ListFiles { path: id.into() },
+    });
+    let (release, latch) = mpsc::channel();
+    let latch = Mutex::new(latch);
+    let mut seen = Vec::new();
+    let output = parallel_reads(
+        &calls,
+        |action| {
+            let second = action.target() == "second";
+            if second {
+                release.send(()).unwrap();
+            } else {
+                latch
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(3))
+                    .map_err(|_| "reads did not overlap")?;
+            }
+            Ok(Observation {
+                ok: !second,
+                output: action.target().to_owned(),
+            })
+        },
+        |ok| {
+            seen.push(ok);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(seen, [true, false]);
+    assert_eq!(output[0].result.output, "first");
+    assert_eq!(output[1].result.output, "second");
 }
 
 impl Run {
@@ -452,6 +587,15 @@ impl Run {
                 }
                 #[cfg(feature = "worker")]
                 Content::Answer(_) if self.task.is_some() => return Err("missing-finish".into()),
+                reads @ Content::Reads(_) => {
+                    if !body.parallel() {
+                        return Err("tool-denied".into());
+                    }
+                    engine.receive(&id, reads)?;
+                    let workspace = self.workspace.as_ref().ok_or("no-workspace")?;
+                    engine.reads(id, workspace, cancel, &mut emit)?;
+                    continue;
+                }
                 other => {
                     if let Some(answer) = engine.receive(&id, other)? {
                         return Ok(answer);

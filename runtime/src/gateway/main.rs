@@ -277,6 +277,16 @@ impl Gateway {
             drop(window);
             match attempt {
                 Attempt::Unavailable => down.push(upstream.name.clone()),
+                Attempt::Done(Response::Billed {
+                    bill,
+                    content: Content::Reads(_),
+                }) if !matches!(&request, Inquiry::Native(n) if n.parallel()) => {
+                    // Legacy clients can still settle an unsolicited batch.
+                    return Ok(Response::Billed {
+                        bill,
+                        content: Content::Invalid,
+                    });
+                }
                 Attempt::Done(response) => return Ok(response),
             }
         }

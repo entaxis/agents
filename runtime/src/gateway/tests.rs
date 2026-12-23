@@ -104,7 +104,7 @@ fn final_worker_turn_only_offers_finish() {
             required: true,
         }],
         tools: vec![],
-        history: vec![Exchange {
+        history: vec![ToolRound::Single(Exchange {
             call: Call {
                 id: "c2".into(),
                 action: Action::ListFiles { path: ".".into() },
@@ -113,7 +113,7 @@ fn final_worker_turn_only_offers_finish() {
                 ok: true,
                 output: "file".into(),
             },
-        }],
+        })],
     };
     let data = wire::encode(route, &cfg.upstreams[0], &request, false).unwrap();
     let sent: Value = serde_json::from_slice(&data).unwrap();
@@ -320,6 +320,86 @@ fn chat_chunks(deltas: &[Value], finish: &str) -> String {
     );
     items.push(json!({"model":"thing","id":"r","usage":{"prompt_tokens":12,"completion_tokens":3},"choices":[]}));
     events(&items) + "data: [DONE]\n\n"
+}
+
+#[test]
+fn decode_all_reads_or_none_in_both_chat_formats() {
+    let mut cfg = routes();
+    let route = &cfg.routes[0];
+    let upstream = &mut cfg.upstreams[0];
+    upstream.wire = Wire::ChatCompletions;
+    upstream.secret = Some(Zeroizing::new("hidden".into()));
+    let list = |index: usize, id: &str| {
+        json!({"index":index, "type":"function", "id":id,
+        "function":{"name":"list_files", "arguments":"{\"path\":\".\"}"}})
+    };
+    let decode = |calls: &[Value]| {
+        let body = json!({"model":"thing","usage":{"prompt_tokens":12,"completion_tokens":3},
+            "choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":calls}}]});
+        let data = chat_chunks(&[json!({"tool_calls":calls})], "tool_calls");
+        [
+            wire::decode(route, upstream, body.to_string().as_bytes()),
+            stream::chat(route, upstream, data.as_bytes(), |_| {
+                panic!("unexpected preview")
+            }),
+        ]
+    };
+    let mut valid = (0..8)
+        .map(|i| list(i, &format!("c{i}")))
+        .collect::<Vec<_>>();
+    for reply in decode(&valid) {
+        assert!(
+            matches!(reply, Response::Billed{content:Content::Reads(calls), ..} if calls.len()==8 && calls[7].id=="c7")
+        );
+    }
+    valid.push(list(8, "c8"));
+    let mut write = list(1, "c1");
+    write["function"] =
+        json!({"name":"write_file","arguments":"{\"path\":\"new\",\"content\":\"text\"}"});
+    let mut partial = list(1, "c1");
+    partial["function"]["arguments"] = json!("{\"path\":");
+    for calls in [
+        valid,
+        vec![list(0, "c0"), list(1, "c0")],
+        vec![list(0, "c0"), list(0, "c1")],
+        vec![list(0, "c0"), list(2, "c1")],
+        vec![list(0, "c0"), write],
+        vec![list(0, "c0"), partial],
+    ] {
+        for reply in decode(&calls) {
+            assert!(
+                matches!(
+                    reply,
+                    Response::Billed {
+                        content: Content::Invalid,
+                        ..
+                    }
+                ),
+                "{reply:?}"
+            );
+        }
+    }
+    let first = json!({"tool_calls":[{"id":"read","index":1,"type":"function",
+        "function":{"name":"read_file","arguments":"{\"path\":\""}}]});
+    let second = json!({"tool_calls":[list(0,"list")]});
+    let last = json!({"tool_calls":[{"index":1,"function":{"arguments":"file\",\"offset\":0,\"limit\":3}"}}]});
+    let data = chat_chunks(&[first, second, last], "tool_calls");
+    let stream = |data: &str| {
+        stream::chat(route, upstream, data.as_bytes(), |_| {
+            panic!("unexpected preview")
+        })
+    };
+    assert!(
+        matches!(stream(&data),Response::Billed{content:Content::Reads(calls),..}
+        if calls[0].id=="list" && calls[1].id=="read" && calls[1].action.target()=="file")
+    );
+    assert!(matches!(
+        stream(&data.replace("file\\\"", "hidden\\\"")),
+        Response::Billed {
+            content: Content::Invalid,
+            ..
+        }
+    ));
 }
 
 #[test]

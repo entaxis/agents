@@ -3,7 +3,10 @@
 use super::{Route, Upstream, wire};
 use agents_runtime::native::{Result, protocol::*};
 use serde::Deserialize;
-use std::io::{BufRead, BufReader, Read};
+use std::{
+    collections::BTreeMap,
+    io::{BufRead, BufReader, Read},
+};
 
 pub(super) fn events(reader: impl Read, mut receive: impl FnMut(&str) -> Result<()>) -> Result<()> {
     let mut data = String::new();
@@ -60,7 +63,7 @@ impl Delta {
 
 #[derive(Deserialize)]
 struct ToolDelta {
-    index: u32,
+    index: usize,
     id: Option<String>,
     #[serde(rename = "type")]
     kind: Option<String>,
@@ -116,10 +119,39 @@ impl Preview {
 struct Answer {
     text: String,
     preview: Preview,
-    call: Option<(String, String, String)>,
+    calls: BTreeMap<usize, (String, String, String)>,
+    invalid_tools: bool,
 }
 
 impl Answer {
+    fn fragments(&mut self, calls: Vec<ToolDelta>) -> Option<()> {
+        let mut seen = [false; wire::MAX_CALLS];
+        for call in calls {
+            let index = call.index;
+            if index >= seen.len() || seen[index] {
+                return None;
+            }
+            seen[index] = true;
+            match (
+                self.calls.get_mut(&index),
+                call.id,
+                call.kind.as_deref(),
+                call.function.name,
+                call.function.arguments,
+            ) {
+                (None, Some(id), Some("function"), Some(name), args) => {
+                    self.calls
+                        .insert(index, (id, name, args.unwrap_or_default()));
+                }
+                (Some((_, _, args)), None, None | Some("function"), None, Some(fragment)) => {
+                    args.push_str(&fragment)
+                }
+                _ => return None,
+            }
+        }
+        Some(())
+    }
+
     fn append(
         &mut self,
         delta: Delta,
@@ -131,32 +163,17 @@ impl Answer {
         }
         let text = delta.content.unwrap_or_default();
         let calls = delta.tool_calls.unwrap_or_default();
-        if !text.is_empty() {
-            if !calls.is_empty() || self.call.is_some() {
-                return Err("mixed-stream".into());
-            }
-            self.text.push_str(&text);
-            self.preview.push(&text, upstream, send)?;
-        }
-        if calls.is_empty() {
+        if self.invalid_tools {
             return Ok(());
         }
-        let [call]: [ToolDelta; 1] = calls.try_into().map_err(|_| "too-many-tools")?;
-        if call.index != 0 || !self.text.is_empty() {
-            return Err("invalid-tool".into());
-        }
-        match (
-            &mut self.call,
-            call.id,
-            call.kind,
-            call.function.name,
-            call.function.arguments,
-        ) {
-            (None, Some(id), Some(kind), Some(name), args) if kind == "function" => {
-                self.call = Some((id, name, args.unwrap_or_default()));
-            }
-            (Some((_, _, args)), None, None, None, Some(fragment)) => args.push_str(&fragment),
-            _ => return Err("invalid-tool-fragment".into()),
+        if !calls.is_empty() || !self.calls.is_empty() {
+            // A malformed list still consumes one billable turn. Drain
+            // through usage without forwarding text or partial actions.
+            self.invalid_tools =
+                !text.is_empty() || !self.text.is_empty() || self.fragments(calls).is_none();
+        } else if !text.is_empty() {
+            self.text.push_str(&text);
+            self.preview.push(&text, upstream, send)?;
         }
         Ok(())
     }
@@ -222,18 +239,23 @@ pub(super) fn chat(
     let Some(bill) = bill else {
         return Response::Uncertain(outcome.err().unwrap_or_else(|| "missing-usage".into()));
     };
-    let content = match (done && outcome.is_ok(), finish.as_deref(), answer.call) {
-        (true, Some("stop"), None) if !answer.text.trim().is_empty() => {
+    let complete = done && outcome.is_ok() && !answer.invalid_tools;
+    let content = match (complete, finish.as_deref()) {
+        (true, Some("stop")) if answer.calls.is_empty() && !answer.text.trim().is_empty() => {
             let _ = answer.preview.finish(send);
             Content::Answer(answer.text)
         }
-        (true, Some("tool_calls"), Some((id, name, args)))
-            if !upstream
-                .secret
-                .as_ref()
-                .is_some_and(|s| id.contains(s.as_str()) || args.contains(s.as_str())) =>
+        (true, Some("tool_calls"))
+            if answer.calls.keys().copied().eq(0..answer.calls.len())
+                && !upstream.secret.as_ref().is_some_and(|s| {
+                    answer.calls.values().any(|(id, name, args)| {
+                        id.contains(s.as_str())
+                            || name.contains(s.as_str())
+                            || args.contains(s.as_str())
+                    })
+                }) =>
         {
-            wire::function(id, name, &args)
+            wire::functions(answer.calls.into_values().collect())
                 .filter(|content| {
                     !upstream.secret.as_ref().is_some_and(|s| {
                         serde_json::to_string(content)
