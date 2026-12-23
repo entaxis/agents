@@ -34,10 +34,18 @@ controller and gateway. The recorded examples under `tui/screen` are
 separate from these live pages.
 
 A turn that ends with an error stays in the conversation: the next prompt
-carries the error and the tools that ran, so you can ask what went wrong. A
-refused tool call shows its target and the reason. Nothing runs, and the
-agent gets the reason and tries again, up to three times in a turn. Each try
-is charged. A cancelled turn adds nothing.
+carries the error, the tools that ran and their newest results, so you can
+ask what went wrong. A refused tool call shows its target and the reason.
+Nothing runs, and the agent gets the reason and tries again, up to three
+times in a turn. Each try is charged. A cancelled turn adds nothing.
+
+One prompt can use 64 model calls. `--max-turns` changes that, up to 128. The
+agent reads how many are left before the last ones, and the last one offers
+no tool, so it has to answer. A prompt that ends without an answer because
+its model calls, the context or the budget are used up shows `Stopped at a limit`
+and the reason. After the first two, send `continue`: the next prompt knows
+what this one read and changed. The budget holds for the whole chat. Start a
+new one with `/new`, or with a larger `--budget-cents`.
 
 Both show a reply as Markdown: headings, nested and numbered lists, task
 lists, tables, quotes, notes such as `> [!WARNING]`, links, rules and code
@@ -214,10 +222,10 @@ work elsewhere.
 
 Ctrl+T shows or hides activity, including during a reply. Wide terminals
 show one bar for each model call and tool on the time of the turn, the
-first visible text time, usage and the budget reservation beside the
-chat. The window adds the cost of each call. Narrow terminals show
-a shorter summary above the input. The time a turn waits for your
-decision is a step of its own and no part of the tool. Turn times compare
+first visible text time, how many of its model calls the prompt used, tokens
+and the budget reservation beside the chat. The window adds the cost of each
+call. Narrow terminals show a shorter summary above the input. The time a
+turn waits for your decision is a step of its own and no part of the tool. Turn times compare
 the last 20 prompts in this chat without that wait. The gateway reports token counts
 when usage arrives. Time to first text is available for streamed
 responses. Timings use the local clock and include gateway latency.

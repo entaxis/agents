@@ -297,6 +297,7 @@ fn work(stage: Stage, log: &mut Vec<Message>) -> Activity {
     let mut activity = Activity::default();
     let start = Instant::now();
     activity.start("Explain the retry policy of the client");
+    activity.most = 64;
     let mut step = |ms: u64, beat: Beat| {
         activity.stamp(start + Duration::from_millis(ms));
         match beat {

@@ -38,6 +38,8 @@ const MODELS: &[&str] = &[
     "usage",
     "preview",
     "record",
+    "last",
+    "stuck",
 ];
 
 /// What a model reads in place of the result of a check.
@@ -94,6 +96,18 @@ fn tool(id: &str, name: &str, args: Value) -> Value {
     json!({"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}})
 }
 
+/// The dialogue, and the note of the client that stands behind it.
+fn noted(items: &Value) -> (&[Value], Option<&str>) {
+    let items = items.as_array().unwrap();
+    let last = items.last().unwrap();
+    match last["content"].as_str() {
+        Some(note) if last["role"] == "user" && note.starts_with("[Note: ") => {
+            (&items[..items.len() - 1], Some(note))
+        }
+        _ => (&items[..], None),
+    }
+}
+
 // The two large observations alone exceed this route's input allowance.
 // All four calls must survive together on the next model turn.
 fn large_reads(messages: &[Value]) -> (&'static str, Value, &'static str) {
@@ -141,7 +155,7 @@ fn listing(stream: &mut TcpStream, body: &Value) {
     let model = body["model"].as_str().unwrap();
     let streaming = model != "parallel";
     assert_eq!(body["stream"], streaming);
-    let messages = body["messages"].as_array().unwrap();
+    let (messages, _) = noted(&body["messages"]);
     let last = messages.last().unwrap();
     let (id, mut delta, reason) = if model == "large" {
         assert!(body.to_string().len() <= 32768 - 1024 - 1024);
@@ -223,13 +237,13 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
     let chat = path == "/v1/chat/completions";
     let messages = path == "/v1/messages";
     assert!(chat || messages || path == "/v1/responses");
-    let items = body[if chat || messages {
-        "messages"
-    } else {
-        "input"
-    }]
-    .as_array()
-    .unwrap();
+    let (items, note) = noted(
+        &body[if chat || messages {
+            "messages"
+        } else {
+            "input"
+        }],
+    );
     let last = items.last().unwrap();
     let result = if chat && last["role"] == "tool" {
         assert_eq!(
@@ -452,6 +466,32 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                 ))
             }
         }
+        // Both call a tool in the last reply, once and then always. The
+        // prompt after it is answered from its request, without a tool.
+        "last" | "stuck" => {
+            if last["role"] == "user" && last["content"] != "look" {
+                let kept = items[items.len() - 2]["content"].as_str().unwrap();
+                for part in [
+                    "reached a limit",
+                    "This prompt used all its 2 model calls",
+                    "read_file sample.txt (done)",
+                    SAMPLE,
+                ] {
+                    assert!(kept.contains(part), "{kept}");
+                }
+                text = "knows what happened";
+                None
+            } else if result.is_none() {
+                assert_eq!(note, None);
+                Some(read())
+            } else {
+                let note = note.unwrap();
+                assert_eq!(body["tool_choice"], "none");
+                assert!(note.contains("last model call for this prompt"), "{note}");
+                let refused = note.contains("this request offered no tool");
+                (model == "stuck" || !refused).then(read)
+            }
+        }
         "usage" => return json!({"model":model,"choices":[]}),
         _ => panic!("unexpected model"),
     };
@@ -658,6 +698,33 @@ fn approvals(f: &Fixture) {
     println!(
         "terminal one-shot approval, denied edit, cancelled edit, own files taken back and read-only grants"
     );
+}
+
+fn limits(f: &Fixture) {
+    let last = f
+        .program("coding-agent", "last")
+        .args(["--native", "--max-turns", "2", "--workspace"])
+        .arg(&f.workspace)
+        .args(["-p", "look"])
+        .output()
+        .unwrap();
+    assert_eq!(ok(last), "observed");
+    terminal::drive(
+        f.program("entaxis-chat", "stuck")
+            .args(["--native", "--max-turns", "2", "--workspace"])
+            .arg(&f.workspace),
+        |writer, frame| {
+            frame("Enter sends");
+            writer.write_all(b"look\r").unwrap();
+            frame("used all its 2 model calls");
+            writer.write_all(b"\x14").unwrap();
+            frame("Calls 2 of 2");
+            writer.write_all(b"what happened\r").unwrap();
+            frame("knows what happened");
+            writer.write_all(b"\x04").unwrap();
+        },
+    );
+    println!("a tool call in the last reply, once and then always, and the prompt after it");
 }
 
 fn controls(f: &Fixture) {
@@ -1025,6 +1092,7 @@ fn main() {
     );
     println!("terminal four oversized parallel results, two settled model calls");
     approvals(&f);
+    limits(&f);
     controls(&f);
     terminal(&f, &arrived, &resume);
     let result = f

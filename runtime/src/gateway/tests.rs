@@ -294,6 +294,62 @@ fn a_chat_reads_the_limits_of_its_tools_before_the_first_call() {
     assert!(decode(r#"{"path":"new.toml","version":"0"}"#).is_none());
 }
 
+/// The model reads a note last. The text before it stays the same from call
+/// to call, and the size of the packet counts it.
+#[test]
+fn a_note_stands_behind_the_tool_results() {
+    let mut cfg = example();
+    cfg.routes[0].context = 16384;
+    cfg.routes[0].output = 4096;
+    let mut request = Request {
+        version: 2,
+        quote: cfg.quote("code").unwrap(),
+        previous: vec![],
+        instructions: "Look".into(),
+        prompt: "Read it.".into(),
+        fields: vec![],
+        tools: vec![Tool::ReadFile],
+        history: vec![ToolRound::Single(Exchange {
+            call: Call {
+                id: "c1".into(),
+                action: Action::ReadFile {
+                    path: "a.txt".into(),
+                    offset: 0,
+                    limit: 9,
+                },
+            },
+            result: Observation {
+                ok: true,
+                output: "long line ".repeat(3000),
+            },
+        })],
+    };
+    for wire in [Wire::ChatCompletions, Wire::Responses, Wire::Messages] {
+        cfg.upstreams[0].wire = wire;
+        let mut sent = |prompt: &str| {
+            request.prompt = prompt.into();
+            let data = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &request, false).unwrap();
+            assert!(data.len() <= 16384 - 4096 - 1024);
+            let body: Value = serde_json::from_slice(&data).unwrap();
+            let key = if wire == Wire::Responses {
+                "input"
+            } else {
+                "messages"
+            };
+            body[key].as_array().unwrap().clone()
+        };
+        let plain = sent("Read it.");
+        let noted = sent("Read it.\n\n[Note: 2 model calls are left.]");
+        assert_eq!(noted.len(), plain.len() + 1);
+        assert_eq!(
+            noted.last().unwrap(),
+            &json!({"role":"user","content":"[Note: 2 model calls are left.]"})
+        );
+        assert_eq!(noted[..2], plain[..2]);
+        assert!(noted.contains(&json!({"role":"user","content":"Read it."})));
+    }
+}
+
 #[test]
 fn final_worker_turn_only_offers_finish() {
     let cfg = example();

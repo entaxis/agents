@@ -30,7 +30,7 @@ fn phase(a: &Activity) -> Line {
         match a.label() {
             "Failed" => ('!', Error),
             "Done" => ('✓', Accent),
-            "Cancelled" => ('×', Warning),
+            "Cancelled" | "Limit reached" => ('×', Warning),
             _ => ('○', Quiet),
         }
     };
@@ -47,13 +47,22 @@ pub(super) fn tokens(a: &Activity) -> String {
     }
 }
 
+/// The model calls of the prompt, and how many it may use.
+fn calls(a: &Activity) -> String {
+    if a.most > 0 {
+        format!("{} of {}", a.calls, a.most)
+    } else {
+        a.calls.to_string()
+    }
+}
+
 pub(super) fn metrics(a: &Activity) -> Vec<(&'static str, String)> {
     let mut values = vec![
         (
             "First text",
             a.first.map(duration).unwrap_or_else(|| "—".into()),
         ),
-        ("Model calls", a.calls.to_string()),
+        ("Model calls", calls(a)),
         ("Tools", format!("{} · {} failed", a.tools, a.failed)),
     ];
     if a.peak_reads > 1 {
@@ -219,7 +228,7 @@ pub(super) fn strip(view: &View<'_>, width: usize, height: usize) -> Vec<Line> {
         lines.push(title.right(line(&duration(a.elapsed()), Muted), width));
         let first = a.first.map(duration).unwrap_or_else(|| "—".into());
         lines.push(line(&tokens(a), Body).right(line(&format!("First {first}"), Quiet), width));
-        let mut tools = line(&format!("Calls {}  Tools {}", a.calls, a.tools), Muted);
+        let mut tools = line(&format!("Calls {}  Tools {}", calls(a), a.tools), Muted);
         if a.peak_reads > 1 && width >= 50 {
             tools.add(&format!("  ·  {} parallel reads", a.peak_reads), Accent);
         }

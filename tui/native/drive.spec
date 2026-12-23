@@ -187,7 +187,7 @@ fn keyName(name: String) -> Bool {
 /// `trial` tells whether the client was started for a test project, and
 /// `turns` how many replies of the model one prompt may take.
 system Person {
-    params { trial: Bool = true; turns: Int = 16; }
+    params { trial: Bool = true; turns: Int = 64; }
 
     state { held: Bool = false; }
 

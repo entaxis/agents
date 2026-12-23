@@ -36,6 +36,28 @@ pub struct Screen {
     pub opened: Option<usize>,
 }
 
+/// One tool call of a turn, how it ended and the text that came back.
+pub struct Deed {
+    pub tool: String,
+    pub target: String,
+    pub end: String,
+    pub output: String,
+}
+
+impl Deed {
+    fn value(&self) -> Val {
+        record(
+            "live::Deed",
+            &[
+                ("tool", text(&self.tool)),
+                ("target", text(&self.target)),
+                ("end", text(&self.end)),
+                ("output", text(&self.output)),
+            ],
+        )
+    }
+}
+
 pub struct Repl {
     state: live_Repl,
     world: V2_W,
@@ -197,11 +219,26 @@ impl Repl {
             ],
         )
     }
-    /// End the turn without an answer and keep the reason for the next prompt.
-    pub fn fail(&mut self, problem: &str, units: i64) -> Result<()> {
+    /// End the turn without an answer. The next prompt carries the reason and
+    /// what the turn did.
+    pub fn fail(
+        &mut self,
+        problem: &str,
+        limit: bool,
+        calls: i64,
+        deeds: &[Deed],
+        units: i64,
+    ) -> Result<()> {
+        let deeds = deeds.iter().map(Deed::value).collect();
         self.fire(
             "fail",
-            &[("problem", text(problem)), ("units", V2_Int(units))],
+            &[
+                ("problem", text(problem)),
+                ("limit", ValBool(limit)),
+                ("calls", V2_Int(calls)),
+                ("deeds", V2_ListOf(&deeds)),
+                ("units", V2_Int(units)),
+            ],
         )
     }
 }

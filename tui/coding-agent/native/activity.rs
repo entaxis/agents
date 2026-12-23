@@ -1,6 +1,6 @@
 //! Timings are local monotonic observations. Tokens come only from the
 //! gateway's cumulative charge for this prompt, never from counting text.
-use super::{Duration, Instant, Message, Progress, Result, dollars, permission, visible};
+use super::{Duration, Instant, LIMIT, Message, Progress, Result, dollars, permission, visible};
 use agents_runtime::native::{Usage, protocol::Tool};
 use std::collections::VecDeque;
 
@@ -102,6 +102,8 @@ pub(super) struct Activity {
     pub first: Option<Duration>,
     pub usage: Usage,
     pub calls: i64,
+    /// How many model calls the prompt may use.
+    pub most: i64,
     pub tools: usize,
     pub failed: usize,
     pub phase: &'static str,
@@ -284,8 +286,19 @@ impl Activity {
                 self.phase = "Processing";
                 self.open(Kind::Tool, label.replacen("  ", " ", 1));
                 self.settle(true);
-                log.push(Message::Tool(format!("{label}  failed  not run").into()));
-                log.push(Message::Note(format!("Refused: {why}")));
+                let row = format!("{label}  failed  not run");
+                let note = format!("Refused: {why}");
+                // The same refusal again counts up on its row.
+                if let [.., Message::Tool(call), Message::Note(last)] = &mut log[..]
+                    && *last == note
+                    && let Some(count) = call.text.strip_prefix(&row)
+                {
+                    let count = count.trim_start_matches("  ×").parse().unwrap_or(1);
+                    call.text = format!("{row}  ×{}", count + 1);
+                    return;
+                }
+                log.push(Message::Tool(row.into()));
+                log.push(Message::Note(note));
             }
             Progress::Delta(_) | Progress::Completed(_) => {}
         }
@@ -305,6 +318,7 @@ impl Activity {
         self.phase = match result {
             Ok(_) => "Done",
             Err(reason) if reason.starts_with("cancelled") => "Cancelled",
+            Err(reason) if reason.starts_with(LIMIT) => "Limit reached",
             Err(_) => "Failed",
         };
         self.settle(self.phase == "Failed");
@@ -343,6 +357,40 @@ impl Activity {
             .map(|t| ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][(t.as_micros() * 7 / max) as usize])
             .collect()
     }
+}
+
+#[test]
+fn the_same_refusal_again_is_one_row_with_a_count() {
+    let mut activity = Activity::default();
+    let mut log = Vec::new();
+    activity.start("Look");
+    let mut refuse = |target: &str| {
+        let event = Progress::Refused {
+            call: Some((Tool::ReadFile, target.into())),
+            reason: "tool-denied".into(),
+            why: "this request offered no tool",
+        };
+        activity.observe(&event, true, &mut log);
+    };
+    for target in ["a", "a", "a", "b"] {
+        refuse(target);
+    }
+    let rows: Vec<_> = log
+        .iter()
+        .filter_map(|message| match message {
+            Message::Tool(call) => Some(call.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "read_file  a  failed  not run  ×3",
+            "read_file  b  failed  not run"
+        ]
+    );
+    assert_eq!(log.len(), 4);
+    assert_eq!((activity.tools, activity.failed), (4, 4));
 }
 
 #[test]

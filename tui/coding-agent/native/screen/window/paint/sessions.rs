@@ -468,7 +468,7 @@ impl Page<'_> {
 }
 
 fn phase(a: &Activity, c: Palette) -> Color {
-    if a.running() {
+    if a.running() || a.label() == "Limit reached" {
         c.warning
     } else if a.label() == "Failed" {
         c.error

@@ -242,7 +242,9 @@ time in milliseconds since 1970.
   is what runs now. After `run_ended` nothing runs, even when an `ended` line is
   missing because the worker was killed.
 - `run_begun` has the model's alias and the limits: the model calls, the cost in
-  cents and the deadline in seconds.
+  cents and the deadline in seconds. The model reads how many calls are left before
+  the last ones. Each call offers its tools, so a worker without a finish in its last
+  call ends with the reason `turn-limit`.
 - `turn_begun` asks the model and `turn_ended` has its reply. The tokens and the
   cost are those of this turn. The cost can be a fraction of a cent. `outcome`
   rounds the cost of the whole run up.
