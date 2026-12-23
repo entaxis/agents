@@ -8,7 +8,10 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
@@ -82,6 +85,7 @@ fn request(stream: &TcpStream) -> (String, Value) {
         }
     }
     let body: Value = serde_json::from_reader(reader.take(len.unwrap() as u64)).unwrap();
+    RANGED.fetch_or(ranged(&body), Ordering::Relaxed);
     (path, body)
 }
 
@@ -94,7 +98,23 @@ fn send(stream: &mut TcpStream, status: &str, body: Value) {
     );
 }
 
-fn tool(id: &str, name: &str, args: Value) -> Value {
+/// A gateway from before `offset` could be left out makes the model name it.
+static RANGED: AtomicBool = AtomicBool::new(false);
+
+fn ranged(body: &Value) -> bool {
+    body["tools"].as_array().into_iter().flatten().any(|tool| {
+        ["/function/parameters", "/parameters", "/input_schema"]
+            .iter()
+            .filter_map(|at| tool.pointer(at)?["required"].as_array())
+            .any(|names| names.contains(&json!("offset")))
+    })
+}
+
+fn tool(id: &str, name: &str, mut args: Value) -> Value {
+    if name == "read_file" && args["offset"].is_null() && RANGED.load(Ordering::Relaxed) {
+        args["offset"] = json!(0);
+        args["limit"] = json!(1000);
+    }
     json!({"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}})
 }
 
@@ -173,9 +193,9 @@ fn lines(i: usize, from: usize, to: usize, all: usize) -> String {
     )
 }
 
-/// The lines of file `i` in the chat with eight reads at once: 1 to 30 KiB.
+/// The lines of file `i` in the chat with eight reads at once: up to 7.5 KiB.
 fn length(i: usize) -> usize {
-    (1 + i * 7 % 30) * 16
+    (1 + i * 7 % 30) * 4
 }
 
 /// A chat that only reads: its route, its rounds, and the reads of a round,
@@ -216,14 +236,8 @@ fn reads(model: &str, round: usize) -> Vec<(Value, String)> {
 }
 
 /// Read all files, round after round, and answer after the last. Each request
-/// holds the newest results whole and one line for every other. A gateway from
-/// before `offset` could be left out makes the model name a range.
+/// holds the newest results whole and one line for every other.
 fn reader(body: &Value) -> Value {
-    let mut tools = body["tools"].as_array().into_iter().flatten();
-    let ranged = tools.any(|tool| {
-        let required = &tool["function"]["parameters"]["required"];
-        tool["function"]["name"] == "read_file" && required.to_string().contains("\"offset\"")
-    });
     let model = body["model"].as_str().unwrap();
     let (context, rounds) = plan(model);
     assert!(body.to_string().len() <= context - 8192 - 1024);
@@ -267,13 +281,7 @@ fn reader(body: &Value) -> Value {
         let calls = reads(model, round)
             .into_iter()
             .enumerate()
-            .map(|(i, (mut args, _))| {
-                if ranged && args["offset"].is_null() {
-                    args["offset"] = json!(0);
-                    args["limit"] = json!(1000);
-                }
-                tool(&format!("read{}", read + i), "read_file", args)
-            })
+            .map(|(i, (args, _))| tool(&format!("read{}", read + i), "read_file", args))
             .collect::<Vec<_>>();
         (
             "tool_calls",
