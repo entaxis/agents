@@ -7,7 +7,7 @@ use harness;
 
 fn job(goal: agents::Prompt) -> Task {
     Task {
-        role: "implementer", goal: goal, workspace: "copy-1", ceiling: 500, duration: 99,
+        role: "implementer", goal: goal, workspace: "copy-1", tools: [], ceiling: 500, duration: 99,
         fields: [Field {name: "summary", kind: FieldType.text, required: true}, Field {name: "passed", kind: FieldType.flag, required: true},
             Field {name: "note", kind: FieldType.text, required: false}],
     }
@@ -15,12 +15,17 @@ fn job(goal: agents::Prompt) -> Task {
 
 fn asked(role: Role, ceiling: Cost, duration: Tick) -> Task {
     let base = job("Read the change.");
-    Task {role: role, goal: base.goal, workspace: base.workspace, fields: base.fields, ceiling: ceiling, duration: duration}
+    Task {role: role, goal: base.goal, workspace: base.workspace, tools: [], fields: base.fields, ceiling: ceiling, duration: duration}
 }
 
 fn placed(workspace: Workspace) -> Task {
     let base = job("Fix the retry rule.");
-    Task {role: base.role, goal: base.goal, workspace: workspace, fields: base.fields, ceiling: base.ceiling, duration: base.duration}
+    Task {role: base.role, goal: base.goal, workspace: workspace, tools: base.tools, fields: base.fields, ceiling: base.ceiling, duration: base.duration}
+}
+
+fn equipped(role: Role, tools: List<ToolName>) -> Task {
+    let base = job("Fix the retry rule.");
+    Task {role: role, goal: base.goal, workspace: base.workspace, tools: tools, fields: base.fields, ceiling: base.ceiling, duration: base.duration}
 }
 
 fn answer() -> List<Entry> {
@@ -316,7 +321,7 @@ extend system Crew {
     }
 
     /// The change comes back as a patch against a full commit id. A role that only reads returns none.
-    #[cases([{name: "two", params: {held: 4, limits: [Limit {role: "implementer", ceiling: 500, duration: 99, writes: true}, Limit {role: "reviewer", ceiling: 500, duration: 99, writes: false}]}}])]
+    #[cases([{name: "two", params: {held: 4, limits: [Limit {role: "implementer", tools: [], ceiling: 500, duration: 99, writes: true}, Limit {role: "reviewer", tools: [], ceiling: 500, duration: 99, writes: false}]}}])]
     scenario changeOfAWorker {
         step start("k1", job("First goal."), 1);
         step finished("k1", Reply.answered(change(commit(), "+ one line")), 1, 2);
@@ -390,12 +395,39 @@ extend system Crew {
         expect { state.workers == []; events == []; }
     }
 
-    #[cases([{name: "low", params: {limits: [Limit {role: "implementer", ceiling: 500, duration: 99, writes: true}, Limit {role: "reviewer", ceiling: 499, duration: 98, writes: false}]}}])]
+    #[cases([{name: "low", params: {limits: [Limit {role: "implementer", tools: [], ceiling: 500, duration: 99, writes: true}, Limit {role: "reviewer", tools: [], ceiling: 499, duration: 98, writes: false}]}}])]
     scenario limitsOfTheRole {
         step start("k1", asked("reviewer", 500, 98), 1) refused(over-ceiling);
         step start("k1", asked("reviewer", 499, 99), 1) refused(over-duration);
         step start("k1", asked("owner", 1, 1), 1) refused(unknown-role);
         step start("k1", asked("reviewer", 499, 98), 1);
+    }
+
+    /// An order names its tools. One that the role does not have is refused before anything starts, also beside tools that it has.
+    #[cases([{name: "two", params: {limits: [Limit {role: "implementer", tools: ["read_file", "edit_file"], ceiling: 500, duration: 99, writes: true}, Limit {role: "reviewer", tools: ["read_file"], ceiling: 500, duration: 99, writes: false}]}}])]
+    scenario toolsOfTheRole {
+        step start("k1", equipped("reviewer", ["edit_file"]), 1) refused(tool-not-allowed);
+        step start("k1", equipped("reviewer", ["read_file", "edit_file"]), 1) refused(tool-not-allowed);
+        step start("k1", equipped("implementer", ["read_file", "run_check"]), 1) refused(tool-not-allowed);
+        step start("k1", equipped("implementer", ["read_file", "read_file"]), 1) refused(invalid);
+        step start("k1", equipped("implementer", ["../read_file"]), 1) refused(invalid);
+        step start("k1", equipped("reviewer", ["read_file"]), 1);
+        step open() expect { result[0].task.tools == ["read_file"]; };
+        expect { len(state.workers) == 1; len(filter(events, |e| e.event == "Started")) == 1; }
+    }
+
+    /// The tools belong to the content of the order. The same key with other tools is another order, also after the release.
+    #[cases([{name: "two", params: {limits: [Limit {role: "implementer", tools: ["read_file", "edit_file"], ceiling: 500, duration: 99, writes: true}]}}])]
+    scenario otherToolsUnderTheKey {
+        step start("k1", equipped("implementer", ["read_file"]), 1);
+        step start("k1", equipped("implementer", ["read_file"]), 2);
+        step start("k1", equipped("implementer", ["read_file", "edit_file"]), 2) refused(conflict);
+        step start("k1", equipped("implementer", []), 2) refused(conflict);
+        step finished("k1", Reply.exited, null, 3);
+        step release("k1");
+        step start("k1", equipped("implementer", ["read_file"]), 4);
+        step start("k1", equipped("implementer", []), 4) refused(conflict);
+        expect { state.workers == []; len(filter(events, |e| e.event == "Started")) == 1; }
     }
 
     /// A user who does not say what the sandbox has to stop and to limit gets no supervised worker.

@@ -12,13 +12,13 @@ fn told(used: Cost, measured: Bool, end: End?) -> String {
 
 fn begin(key: String, workspace: String) -> String {
     line("{\"start\":{\"key\":\"" + key + "\",\"task\":{\"role\":\"implementer\",\"goal\":\"Fix the retry rule.\",\"workspace\":\"" + workspace
-        + "\",\"fields\":[{\"name\":\"summary\",\"kind\":\"text\",\"required\":true}],\"ceiling\":500,\"duration\":99}}}")
+        + "\",\"tools\":[],\"fields\":[{\"name\":\"summary\",\"kind\":\"text\",\"required\":true}],\"ceiling\":500,\"duration\":99}}}")
 }
 
 fn listed(stop: Cause?) -> String {
     line(to_json_nulls(Told.open([Open {
         key: "k1", writes: true, due: 99, used: 0, stop: stop, lost: false, hazards: [], bounds: [], confined: false,
-        task: Task {role: "implementer", goal: "Fix the retry rule.", workspace: "copy-1", fields: [Field {name: "summary", kind: FieldType.text, required: true}], ceiling: 500, duration: 99},
+        task: Task {role: "implementer", goal: "Fix the retry rule.", workspace: "copy-1", tools: [], fields: [Field {name: "summary", kind: FieldType.text, required: true}], ceiling: 500, duration: 99},
     }])))
 }
 
@@ -222,7 +222,7 @@ extend system Service {
     }
 
     /// The user of the program sets the roles, their limits and the number of workers.
-    #[cases([{name: "two", params: {capacity: 2, limits: [Limit {role: "implementer", ceiling: 500, duration: 99, writes: true}, Limit {role: "reviewer", ceiling: 10, duration: 99, writes: false}]}}])]
+    #[cases([{name: "two", params: {capacity: 2, limits: [Limit {role: "implementer", tools: [], ceiling: 500, duration: 99, writes: true}, Limit {role: "reviewer", tools: [], ceiling: 10, duration: 99, writes: false}]}}])]
     scenario ownLimits {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
@@ -231,6 +231,15 @@ extend system Service {
         step caller.receive(data: begin("k2", "copy-2"), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); len(parts.crew.workers) == 2; };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: begin("k3", "copy-3"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"busy\"}"); };
+    }
+
+    /// The default of the program gives a role no tool. An order without the list is no order.
+    scenario toolsInTheRequest {
+        step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
+        step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.receive(data: octets(replace(octets_text(begin("k1", "copy-1"), "utf8"), "\"tools\":[]", "\"tools\":[\"run_check\"]"), "utf8"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"tool-not-allowed\"}"); parts.crew.workers == []; };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: octets(replace(octets_text(begin("k1", "copy-1"), "utf8"), "\"tools\":[],", ""), "utf8"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"unreadable\"}"); parts.crew.workers == []; };
     }
 
     /// Nobody asks for the deadline. The clock of the program reaches it.

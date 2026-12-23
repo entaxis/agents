@@ -25,7 +25,7 @@ fn closing(what: Close) -> Reply {
 system ConfinedSearch {
     part crew: Crew {
         mode: harness::Mode.supervised, hazards: ["write-outside-root"], bounds: ["memory"], capacity: 2,
-        limits: [Limit {role: "implementer", ceiling: 2, duration: 2, writes: true}],
+        limits: [Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 2, writes: true}],
     };
 
     event Asked { key: Key; task: Task; at: Tick; }

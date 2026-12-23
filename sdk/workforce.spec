@@ -8,6 +8,8 @@ use harness;
 /// The caller's name for one start. The same key never starts a second worker.
 type Key = String;
 type Role = String;
+/// A tool by its name. This owner compares the names and defines none.
+type ToolName = String;
 type FieldName = String;
 /// A name that the private binding resolves to a directory. No path of the machine appears here.
 type Workspace = String;
@@ -52,6 +54,8 @@ struct Task {
     role: Role;
     goal: agents::Prompt;
     workspace: Workspace;
+    /// The tools of this task, each of them one that its role has. The worker gets no other.
+    tools: List<ToolName>;
     fields: List<Field>;
     /// No new turn starts after it is reached. The turn that crosses it is paid in full, so the cost can be higher.
     /// The ceiling is held by the relay.
@@ -63,6 +67,7 @@ struct Task {
 /// The most that one task of a role may ask for.
 struct Limit {
     role: Role;
+    tools: List<ToolName>;
     ceiling: Cost;
     duration: Tick;
     /// False for a role that only reads. Such a worker cannot return a change.
@@ -195,6 +200,7 @@ fn valid(task: Task) -> Bool {
     harness::identifier(task.role) && harness::identifier(task.workspace) && trim(task.goal) != "" && task.ceiling > 0 && task.duration > 0
         && len(task.fields) > 0 && all(task.fields, |field| harness::identifier(field.name))
         && len(set(map(task.fields, |field| field.name))) == len(task.fields)
+        && all(task.tools, |tool| harness::identifier(tool)) && len(set(task.tools)) == len(task.tools)
 }
 
 fn statusOf(worker: Worker) -> Status {
@@ -279,7 +285,7 @@ fn ended(task: Task, writes: Bool, reply: Reply) -> End {
 
 #[operations([start, stop, release, record, running, result])]
 #[signatures({
-    start: {input: {key: Key, task: Task, at: Tick}, refuses: [invalid-limit, invalid, conflict, unavailable, unknown-role, over-ceiling, over-duration, unreleased, busy, occupied, stale]},
+    start: {input: {key: Key, task: Task, at: Tick}, refuses: [invalid-limit, invalid, conflict, unavailable, unknown-role, tool-not-allowed, over-ceiling, over-duration, unreleased, busy, occupied, stale]},
     stop: {input: {key: Key}, refuses: [unknown-key, ended]},
     release: {input: {key: Key}, refuses: [unknown-key, unfinished]},
     record: {input: {key: Key, from: Int}, refuses: [invalid, unknown-key, released]},
@@ -317,7 +323,7 @@ system Crew {
 
     params {
         mode: harness::Mode = harness::Mode.recorded;
-        limits: List<Limit> = [Limit {role: "implementer", ceiling: 1000000, duration: 3600, writes: true}];
+        limits: List<Limit> = [Limit {role: "implementer", tools: [], ceiling: 1000000, duration: 3600, writes: true}];
         capacity: Int = 1;
         /// The most workers whose goal and result are kept, also those that still run. Null means twice the capacity.
         /// It bounds the memory, because a caller can forget to release.
@@ -360,7 +366,7 @@ system Crew {
         _ => true,
     });
     invariant all(state.workers, |worker| valid(worker.task) && worker.used >= 0 && any(params.limits, |limit| limit.role == worker.task.role
-        && worker.task.ceiling <= limit.ceiling && worker.task.duration <= limit.duration));
+        && all(worker.task.tools, |tool| contains(limit.tools, tool)) && worker.task.ceiling <= limit.ceiling && worker.task.duration <= limit.duration));
     invariant all(state.workers, |worker| (worker.end == null || unseen(worker.end)) == (worker.reply == null));
     invariant all(state.workers, |worker| match worker.end {
         End.completed(result) => accepted(result, worker.task.fields, worker.writes) && worker.measured && worker.used <= worker.task.ceiling && worker.cause == null,
@@ -379,6 +385,7 @@ system Crew {
         require known == null && past == null || repeat else conflict;
         require repeat || !supervised || len(params.hazards) > 0 && len(params.bounds) > 0 else unavailable;
         require repeat || limit != null else unknown-role;
+        require repeat || all(task.tools, |tool| contains(limit.tools, tool)) else tool-not-allowed;
         require repeat || task.ceiling <= limit.ceiling else over-ceiling;
         require repeat || task.duration <= limit.duration else over-duration;
         require repeat || len(state.workers) < held else unreleased;

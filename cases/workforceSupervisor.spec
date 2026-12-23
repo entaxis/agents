@@ -69,7 +69,7 @@ system Supervisor {
 
 /// The crew, a supervisor on its port, and a caller. Two workers may run at the same time.
 system Shift {
-    part crew: Crew { capacity: 2, limits: [Limit {role: "implementer", ceiling: 2, duration: 2, writes: true}] };
+    part crew: Crew { capacity: 2, limits: [Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 2, writes: true}] };
     part supervisor: Supervisor {};
 
     #[atomic(true)]

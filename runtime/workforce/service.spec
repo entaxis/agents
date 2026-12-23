@@ -306,7 +306,7 @@ system Service {
 
     /// The user of the program sets both in the instance. The defaults are those of `Crew`.
     params {
-        limits: List<Limit> = [Limit {role: "implementer", ceiling: 1000000, duration: 3600, writes: true}];
+        limits: List<Limit> = [Limit {role: "implementer", tools: [], ceiling: 1000000, duration: 3600, writes: true}];
         capacity: Int = 1; held: Int? = null;
         mode: harness::Mode = harness::Mode.recorded;
         hazards: List<Hazard> = [];

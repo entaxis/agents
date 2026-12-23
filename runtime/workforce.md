@@ -31,9 +31,14 @@ package workforce;
 
 instance service {
     system: Service;
-    params: {capacity: 2, limits: [{role: "implementer", ceiling: 500, duration: 60, writes: true}]};
+    params: {capacity: 2, limits: [{role: "implementer", tools: ["read_file", "edit_file"], ceiling: 500, duration: 60, writes: true}]};
 }
 ```
+
+`tools` are the tools that a role may have at most. By default it has none. A
+task names the tools that it needs, `[]` for none. One that its role does not
+have is refused as `tool-not-allowed`, and nothing starts. The tools belong to
+the content of the order: the same key with other tools is a `conflict`.
 
 A store keeps the limits of its first start. A later build with other limits
 still uses the stored ones on that store. To change the
@@ -94,7 +99,8 @@ with `finished`.
 {"open":[{"key":"k1","task":{…},"writes":true,"due":1797960000,"used":200,"stop":null,"lost":false,"hazards":[],"bounds":[],"confined":false}]}
 ```
 
-- `task` is the whole task as it was started.
+- `task` is the whole task as it was started. The supervisor gives the worker the
+  tools in it and no other.
 - `due` is the tick of the deadline, `used` the last reported cost.
 - `stop` is `null`, or why the worker has to stop: `caller`, `deadline` or `ceiling`.
 - `lost` is true after the supervisor reported `lost`. The worker can still write,

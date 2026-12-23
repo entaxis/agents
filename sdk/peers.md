@@ -177,8 +177,10 @@ a typed result. It holds no item, lane or claim and names no vendor.
 
 The caller supplies the key of a start. The same key with the same task
 starts nothing, also after the end. The same key with another task is
-refused. A task names its role, goal, workspace, expected fields, ceiling
-and running time. The host limits the last two for each role.
+refused. A task names its role, goal, workspace, tools, expected fields, ceiling
+and running time. The host limits the tools and the last two for each role. A
+tool that the role does not have is refused as `tool-not-allowed` before
+anything starts.
 The workspace is a name. The private binding resolves it to a directory, so
 no path of the machine reaches the caller.
 

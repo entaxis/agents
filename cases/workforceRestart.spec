@@ -7,7 +7,7 @@ struct Question { caller: Bool; request: String; answer: String; }
 
 fn starting(key: String) -> String {
     "{\"start\":{\"key\":\"" + key + "\",\"task\":{\"role\":\"implementer\",\"goal\":\"Fix the retry rule.\",\"workspace\":\"copy-1\","
-        + "\"fields\":[{\"name\":\"summary\",\"kind\":\"text\",\"required\":true}],\"ceiling\":500,\"duration\":3600}}}"
+        + "\"tools\":[],\"fields\":[{\"name\":\"summary\",\"kind\":\"text\",\"required\":true}],\"ceiling\":500,\"duration\":3600}}}"
 }
 
 /// The order of members has no meaning, so two lines are compared by what they say.
