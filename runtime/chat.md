@@ -20,8 +20,9 @@ pass `ROOT=/path/to/collection` or specify `SYSTEMS_REPO` and
 task tui
 ```
 
-By default the terminal can read the Agents checkout. Set
-`WORKSPACE=/path/to/git-worktree` to choose another. To build explicitly
+By default the terminal can read the Agents checkout. A prebuilt copy
+outside a checkout opens without workspace tools. Set
+`WORKSPACE=/path/to/git-worktree` to choose a workspace. To build explicitly
 from checked out contracts use `task native:build SYSTEMS_REPO=/path/to/systems WORK_REPO=/path/to/work`.
 Use `task tui -- --print` to inspect the initial screen without sending
 a prompt. `task tui:vendors` tests installed Codex and Claude Code clients

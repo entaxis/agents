@@ -314,13 +314,22 @@ tasks:
     desc: Chat through the model gateway in a read-only workspace
     interactive: true
     silent: true
+    vars:
+      CHECKOUT:
+        sh: find . -maxdepth 1 -name .git -printf .
+      PROJECT: '{{.WORKSPACE | default .CHECKOUT}}'
     cmds:
       - task: tui:prepare
-      - build/bin/entaxis-chat --native --workspace {{.WORKSPACE | default "." | shellQuote}} {{.CLI_ARGS}}
+      - build/bin/entaxis-chat --native {{if .PROJECT}}--workspace {{.PROJECT | shellQuote}}{{end}} {{.CLI_ARGS}}
 
   tui:prepare:
     internal: true
     status: ['test -x build/bin/entaxis-chat', 'test -x build/bin/agents-vendor-bridge', 'test -x build/bin/agents-tool', 'test -x build/bin/agents-gateway']
+    cmds:
+      - task: tui:bootstrap
+
+  tui:bootstrap:
+    internal: true
     vars:
       COMMON_DIR:
         sh: git rev-parse --path-format=absolute --git-common-dir
