@@ -207,3 +207,76 @@ real connections. The second process answers with the result that the first one
 stored. The [questions and answers](../cases/workforceRestart.spec) and the
 [recorded scenarios](../cases/workforceService.spec) are in `cases/`. The task
 needs `entaxis-host-run` on the path and the ports 7541 and 7542.
+
+## The native worker
+
+`agents-worker` runs one task of Work in a systemd user unit. `Crew` and the
+program above do not use it.
+
+| Command | What it does |
+|---|---|
+| `probe` | checks the roles, the gateway and the model |
+| `start <task.json>` | starts a task and returns |
+| `run <task.json>` | starts a task, waits and prints the outcome |
+| `running` | prints the keys of the running workers |
+| `outcome <key>` | prints the state or the result |
+| `activity <key>` | prints what the worker did so far |
+| `stop <key>` | stops the worker |
+
+`activity` prints one line of JSON for each event, in order. [Its
+specification](native/activity.spec) sets the form and the limits. `at` is the
+time in milliseconds since 1970.
+
+```json
+{"at":1766480000000,"event":{"run_begun":{"limits":{"cents":100,"deadline":1800,"turns":64},"model":"code"}}}
+{"at":1766480000010,"event":{"turn_begun":{"turn":1}}}
+{"at":1766480002310,"event":{"turn_ended":{"cents":0.0011,"input":91,"output":9,"turn":1}}}
+{"at":1766480002320,"event":{"tool_begun":{"call":1,"target":{"path":"src/main.rs"},"tool":"read_file","turn":1}}}
+{"at":1766480002480,"event":{"tool_ended":{"call":1,"exit":null,"ok":true,"target":{"path":"src/main.rs"},"tool":"read_file","turn":1}}}
+{"at":1766480004100,"event":{"tool_denied":{"call":2,"target":"outside","tool":"write_file","turn":2}}}
+{"at":1766480004200,"event":"full"}
+{"at":1766480004300,"event":{"run_ended":{"reason":"completed"}}}
+```
+
+- A line that was written never changes. A `begun` line without its `ended` line
+  is what runs now. After `run_ended` nothing runs, even when an `ended` line is
+  missing because the worker was killed.
+- `run_begun` has the model's alias and the limits: the model calls, the cost in
+  cents and the deadline in seconds.
+- `turn_begun` asks the model and `turn_ended` has its reply. The tokens and the
+  cost are those of this turn. The cost can be a fraction of a cent. `outcome`
+  rounds the cost of the whole run up.
+- `null` is what nobody measured. When a charge is lost, all three numbers are
+  `null`. When a request is refused before it is billed, the cost is 0 and the
+  tokens are `null`.
+- `tool_ended` with `"ok":false` is an error of the tool. `ok` is `null` when the
+  run ended before the worker had the result.
+- `tool_denied` is a call that the session refused: a tool the role does not
+  have, a path outside the project or an invalid call. No tool ran, so none
+  failed. A reply without a single call has `null` as `call`, `tool` and `target`.
+- `target` is `{"path":"…"}`, for a search the folder. It is `"outside"` for a
+  path that leaves the project or enters `.git`, and `"unprintable"` for one with
+  more than 512 characters, a control character or a line break. A check has its
+  name: `{"check":"test"}`.
+- `exit` is the exit code of a check. For now it is always `null`, because the
+  tool program does not report the code.
+- `reason` is `completed` or the `reason` of `outcome`.
+
+A line holds no text of the task, a reply or a file, no search text and no other
+argument of a call.
+
+A run has at most 1,000 lines. The last one is kept for `run_ended`, so a reader
+always learns that the run ended. When there are more than 998 other events,
+line 999 is `"full"` and the later ones are left out.
+
+The record is the file `activity.jsonl` beside the outcome, in the directory of
+the key under `WORKER_STATE`. Only its owner can read it. Read it with the
+command, which prints whole lines only, even while one is being written. A
+killed worker leaves what it had, and its unit adds `run_ended`. A power failure
+can lose the last lines. A run that cannot write its record ends with
+`state-write`.
+
+A key is used once: a second `start` answers `already-started`, and the record
+stays as it is. No command removes an outcome. Removing the directory of an ended
+worker removes the outcome and the record together. The key is then free, and
+its next run starts a new record.
