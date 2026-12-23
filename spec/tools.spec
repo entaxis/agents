@@ -3,7 +3,7 @@ systems 2
 package agents;
 
 /// The closed set of operations in this SDK build. A deployment can bind or omit each one.
-enum Tool { lookup, proposePatch, retryMatrix, issueStatus, list_files, read_file, search, edit_file, write_file, run_check, delete_file }
+enum Tool { lookup, proposePatch, retryMatrix, issueStatus, list_files, read_file, search, edit_file, write_file, run_check, delete_file, outline }
 
 type OrderNumber = Int;
 type IssueNumber = Int;
@@ -32,6 +32,12 @@ struct ReadFile {
     path: String;
     offset: Int;
     limit: Int;
+}
+
+/// The structure of one file, each item with its first and last line. The
+/// lines count like the offset of a read.
+struct Outline {
+    path: String;
 }
 
 struct Search {
@@ -64,7 +70,7 @@ struct DeleteFile {
 
 enum WorkspaceAction {
     list_files(ListFiles), read_file(ReadFile), search(Search), edit_file(EditFile), write_file(WriteFile), run_check(RunCheck),
-    delete_file(DeleteFile)
+    delete_file(DeleteFile), outline(Outline)
 }
 
 struct WorkspaceCall {
@@ -89,7 +95,7 @@ struct WorkspaceObservation {
 }
 
 fn readTools() -> ToolGrants {
-    [Tool.list_files, Tool.read_file, Tool.search]
+    [Tool.list_files, Tool.read_file, Tool.search, Tool.outline]
 }
 
 fn readBatch(calls: List<WorkspaceCall>) -> Bool {
@@ -112,6 +118,7 @@ fn workspaceTool(action: WorkspaceAction) -> Tool {
         WorkspaceAction.write_file(details) => Tool.write_file,
         WorkspaceAction.run_check(details) => Tool.run_check,
         WorkspaceAction.delete_file(details) => Tool.delete_file,
+        WorkspaceAction.outline(details) => Tool.outline,
     }
 }
 
@@ -134,6 +141,7 @@ fn validWorkspaceCall(call: WorkspaceCall) -> Bool {
             WorkspaceAction.run_check(details) => type_problems(details, RunCheck) == []
                 && contains([CheckTask.check, CheckTask.test, CheckTask.build, CheckTask.validate], details.task),
             WorkspaceAction.delete_file(details) => type_problems(details, DeleteFile) == [] && workspacePath(details.path),
+            WorkspaceAction.outline(details) => type_problems(details, Outline) == [] && workspacePath(details.path),
         }
 }
 
@@ -299,6 +307,18 @@ extend system AgentSession {
         update { phase: Phase.waitingTool, pending: Call.workspace(call) };
     }
 
+    operation requestOutline(run: RunId, turn: Turn, id: String, details: Outline) {
+        require state.phase == Phase.waitingModel else not-waiting-model;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        require contains(params.tools, Tool.outline) else tool-denied;
+        require turn < params.maxTurns else turn-limit;
+        let call = WorkspaceCall {id: id, action: WorkspaceAction.outline(details)};
+        require validWorkspaceCall(call) else invalid-call;
+        require !contains(workspaceIds(state.history), id) else reused-id;
+        update { phase: Phase.waitingTool, pending: Call.workspace(call) };
+    }
+
     operation reportWorkspace(run: RunId, turn: Turn, id: String, report: WorkspaceReport) {
         require state.phase == Phase.waitingTool else not-waiting-tool;
         require run == state.run else wrong-run;
@@ -352,6 +372,27 @@ extend system AgentSession {
         given { params: {tools: [Tool.write_file, Tool.edit_file], maxTurns: 3} }
         step start("r", "Undo the new file.");
         step requestDeleteFile("r", 1, "d", DeleteFile {path: "new.toml"}) refused(tool-denied);
+        expect { state.phase == Phase.waitingModel; }
+    }
+
+    scenario outline-inputs {
+        given { params: {tools: readTools(), maxTurns: 3} }
+        step start("r", "What is in the file?");
+        step requestOutline("r", 1, "o", Outline {path: "/etc/hosts"}) refused(invalid-call);
+        step requestOutline("r", 1, "o", Outline {path: "../other"}) refused(invalid-call);
+        step requestOutline("r", 1, "o", Outline {path: ".git/config"}) refused(invalid-call);
+        step requestOutline("r", 1, "o", Outline {path: "src/main.rs"});
+        step reportWorkspace("r", 1, "o", WorkspaceReport {tool: Tool.read_file, result: WorkspaceResult {ok: true, output: "0-3  fn main()"}}) refused(wrong-tool);
+        step reportWorkspace("r", 1, "o", WorkspaceReport {tool: Tool.outline, result: WorkspaceResult {ok: true, output: "0-3  fn main()"}});
+        step requestOutline("r", 2, "o", Outline {path: "src/main.rs"}) refused(reused-id);
+        step finish("r", 2, "One function.");
+        expect { workspaceIds(state.history) == ["o"]; }
+    }
+
+    scenario outline-needs-grant {
+        given { params: {tools: [Tool.list_files, Tool.read_file], maxTurns: 3} }
+        step start("r", "What is in the file?");
+        step requestOutline("r", 1, "o", Outline {path: "src/main.rs"}) refused(tool-denied);
         expect { state.phase == Phase.waitingModel; }
     }
 
