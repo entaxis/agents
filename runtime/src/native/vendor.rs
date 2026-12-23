@@ -139,6 +139,24 @@ pub fn walls(workspace: Option<&Workspace>) -> Result<Walls> {
     Walls::of(&words(&home, root, &state.join("ways"), &files, &[])?)
 }
 
+/// Start a command in the sandbox of a vendor client.
+pub(super) fn start(
+    root: &Path,
+    ways: &Path,
+    files: &[String],
+    command: &[String],
+) -> Result<Child> {
+    let home = env::home_dir().ok_or("no-home")?;
+    Command::new("/usr/bin/bwrap")
+        .args(words(&home, root, ways, files, command)?)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "sandbox-unavailable".into())
+}
+
 struct Process {
     child: Child,
     socket: PathBuf,
@@ -210,15 +228,7 @@ impl Process {
             options.model.clone(),
         ];
         command.extend_from_slice(&plan.arguments);
-        let words = words(&home, root, &ways, &files, &command)?;
-        let mut child = Command::new("/usr/bin/bwrap")
-            .args(words)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "sandbox-unavailable")?;
+        let mut child = start(root, &ways, &files, &command)?;
         let mut output = BufReader::new(child.stdout.take().ok_or("no-output")?);
         let closed = Arc::new(AtomicBool::new(false));
         let done = closed.clone();

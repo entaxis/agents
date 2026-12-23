@@ -12,6 +12,8 @@ mod stream;
 #[cfg(test)]
 mod tests;
 pub mod vendor;
+#[cfg(test)]
+mod walls;
 pub mod work;
 
 pub use engine::{Progress, Run, Usage};
