@@ -1,4 +1,5 @@
 //! Linux I/O for the native SDK. Only the gateway binary has an upstream client.
+pub mod drive;
 mod engine;
 mod local;
 pub mod protocol;
