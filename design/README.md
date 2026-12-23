@@ -55,6 +55,10 @@ Use the [build prerequisites](../README.md#try-it) and `jq` from the repository 
 | [`task design:connectors`](preview/connectors.spec) | Read a ticket, gate an issue draft and read back the created issue. |
 | [`task design:deployment`](preview/deployment.spec) | A resident agent and periodic job survive a simulated restart. |
 
+[`worker.spec`](preview/worker.spec) has no replay. It holds the types that are
+proposed for the catalog, so that the service, its callers and its supervisor
+order a worker in one form.
+
 These previews use synthetic observations. They require no live keyboard,
 provider credentials, OS sandbox or network peers. `task test` also
 checks the [harness contract](preview/harness.spec) and [publication
