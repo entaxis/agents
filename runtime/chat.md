@@ -251,6 +251,51 @@ after reserving room for the reply. The activity panel totals tokens
 across all model calls for your prompt. A request that still cannot
 fit is refused locally before that call incurs a charge.
 
+## Use a client from a program
+
+Start either client with `--drive NAME` to let a program see and use it:
+
+```sh
+task gpu -- --drive me
+build/bin/entaxis-window drive me snapshot
+```
+
+The program sees the page as a person does, and its input takes the same
+way: events of the window, or bytes in the pseudo terminal of the terminal
+client. `drive NAME` takes one request at a time:
+
+| Request | Effect |
+|---|---|
+| `snapshot` | Print the page: every message, the draft with its cursor, the status, the chats and the parts |
+| `picture FILE.png` | Save the frame of the window. The terminal prints its cells |
+| `click PART`, `focus PART` | Use a part of the page by its name, or only select it |
+| `point X Y` | Click a point of the window, or a column and row |
+| `type TEXT`, `key KEY` | Enter a text, or a key such as `Enter`, `PageUp` or `Ctrl+N` |
+| `scroll N`, `resize W H` | Turn the wheel, up with a positive number, or change the size |
+| `wait SIGN [VALUE]` | Return when the page shows the sign, such as `answered`, `review` or `text VALUE` |
+
+A request prints the page after its input took effect. `--json` prints all of
+it as data, and `wait --within SECONDS` sets the limit. A refusal or a sign
+that does not come ends with 1.
+
+Remote control is off without the option. The client then listens on a
+socket in `$XDG_RUNTIME_DIR/entaxis-drive`, which only the same user can
+open, and shows `Remote control` for as long as it runs. A program cannot
+approve or deny a change: the approval stays with the person. Only a client
+that also starts with `--test-project` takes it from a program, and its sign
+says so. Use that for a throwaway project.
+
+Without a terminal, `entaxis-chat --native --drive NAME` runs on a pseudo
+terminal of its own with 120 columns and 40 rows.
+
+The scenarios of a person are in [drive.spec](../tui/native/drive.spec), one
+source for both clients. `task drive:check` runs them against the programs in
+`build/bin` with a synthetic model service, a real gateway, a new project
+and a display of its own through `Xvfb`. It keeps the last picture of each in
+`build/drive`. `task drive:check -- two-chats` runs one of them, and
+`task drive:check -- --by-hand window` starts a client with the same service
+and prints the command to use it.
+
 ## Model routes
 
 Native can use Chat Completions, Responses and Messages. A Codex route

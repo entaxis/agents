@@ -41,6 +41,10 @@ name = "vendor_check"
 required-features = ["gateway"]
 
 [[example]]
+name = "drive_check"
+required-features = ["native"]
+
+[[example]]
 name = "native_check"
 required-features = ["gateway", "worker"]
 

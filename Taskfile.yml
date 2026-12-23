@@ -318,9 +318,9 @@ tasks:
   native:compile:
     desc: Compile the generated Linux clients, gateway, worker and host check
     cmds:
-      - cargo build --locked --manifest-path runtime/Cargo.toml --release --features gateway,worker --bins --example native_check --example vendor_check
+      - cargo build --locked --manifest-path runtime/Cargo.toml --release --features gateway,worker --bins --example native_check --example vendor_check --example drive_check
       - mkdir -p build/bin
-      - cp runtime/target/release/agents-gateway runtime/target/release/agents-tool runtime/target/release/agents-worker runtime/target/release/agents-vendor-bridge runtime/target/release/coding-agent runtime/target/release/examples/native_check runtime/target/release/examples/vendor_check build/bin/
+      - cp runtime/target/release/agents-gateway runtime/target/release/agents-tool runtime/target/release/agents-worker runtime/target/release/agents-vendor-bridge runtime/target/release/coding-agent runtime/target/release/examples/native_check runtime/target/release/examples/vendor_check runtime/target/release/examples/drive_check build/bin/
       - cp build/bin/coding-agent build/bin/entaxis-chat
 
   agents:
@@ -453,6 +453,14 @@ tasks:
       BIN_DIR: '{{.TASKFILE_DIR}}/build/bin'
     cmds:
       - 'timeout 125 {{.BIN_DIR | shellQuote}}/native_check {{.BIN_DIR | shellQuote}} {{.WORK_REPO | shellQuote}}/worker/native-roles.json'
+
+  drive:check:
+    desc: Run the scenarios of a person against the final terminal and window programs
+    deps: [spec:tool]
+    cmds:
+      - mkdir -p build/drive
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/gateway.spec sdk/grants.spec sdk/native.spec runtime/native tui/native > build/live-model.json'
+      - build/bin/drive_check build/bin build/live-model.json build/drive {{.CLI_ARGS}}
 
   runtime:test:
     - task: runtime:generate
