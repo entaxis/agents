@@ -492,6 +492,12 @@ pub fn prior_start(budget: usize, preview: usize, pairs: &[usize]) -> Result<usi
     )?)
 }
 
+/// Why nobody can read a reply with this many output tokens.
+pub(crate) fn unreadable(output: i64, quote: &Quote) -> Result<String> {
+    let values = [("output", V2_Int(output)), ("limit", V2_Int(quote.output))];
+    decode(&ingress("unreadable", &values)?)
+}
+
 /// Whether the model may replace a reply that was refused for this reason.
 pub(crate) fn replaceable(reason: &str, task: bool) -> Result<bool> {
     let values = [("reason", text(reason)), ("task", ValBool(task))];

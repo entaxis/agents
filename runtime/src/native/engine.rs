@@ -44,7 +44,7 @@ pub enum Progress {
     Refused {
         call: Option<(Tool, String)>,
         reason: String,
-        why: &'static str,
+        why: String,
     },
     Completed(super::work::Fields),
 }
@@ -533,8 +533,19 @@ fn reads_overlap_and_report_in_call_order() {
 }
 
 /// Why a reply cannot be used, for the refusals that a new reply can avoid.
-fn objection(reason: &str, action: Option<&Action>, tools: bool) -> Option<&'static str> {
-    Some(match (reason, action) {
+/// `limit` is the number of output tokens that a reply can have.
+fn objection(reason: &str, action: Option<&Action>, tools: bool, limit: i64) -> Option<String> {
+    let why = match (reason, action) {
+        ("output-limit", _) => {
+            let next = if tools {
+                "Send a smaller edit now and the rest in later ones, or a shorter answer"
+            } else {
+                "Send a shorter answer"
+            };
+            return Some(format!(
+                "the reply was cut off at the output limit of {limit} tokens. {next}"
+            ));
+        }
         (
             "invalid-call"
             | "invalid-provider-result"
@@ -551,7 +562,8 @@ fn objection(reason: &str, action: Option<&Action>, tools: bool) -> Option<&'sta
         ("reused-id", _) => "the call repeats the ID of an earlier call",
         ("tool-denied", _) => "this tool is not offered",
         _ => return None,
-    })
+    };
+    Some(why.into())
 }
 
 impl Run {
@@ -731,6 +743,7 @@ impl Run {
                     Err("tool-denied".into())
                 }
                 Content::Reads(_) if !body.parallel() => Err("tool-denied".into()),
+                Content::Invalid => Err(unreadable(bill.output, &quote)?),
                 other => engine.receive(&id, other),
             };
             match received {
@@ -739,7 +752,9 @@ impl Run {
                 Err(reason) => {
                     let tools = !body.tools.is_empty();
                     let works = self.works();
-                    let Some(why) = objection(&reason, action.as_ref(), tools || works) else {
+                    let limit = quote.output;
+                    let why = objection(&reason, action.as_ref(), tools || works, limit);
+                    let Some(why) = why else {
                         return Err(reason);
                     };
                     let call = action.map(|action| (action.tool(), action.target().to_owned()));

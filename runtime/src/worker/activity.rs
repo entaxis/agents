@@ -394,12 +394,12 @@ mod tests {
         log.note(Progress::Refused {
             call: Some((Tool::WriteFile, format!("../{PLANTED}"))),
             reason: sentence(),
-            why: PLANTED,
+            why: PLANTED.into(),
         });
         log.note(Progress::Refused {
             call: None,
             reason: sentence(),
-            why: PLANTED,
+            why: PLANTED.into(),
         });
         log.activity.leave().unwrap();
         finish(&log.path, &sentence()).unwrap();
@@ -442,7 +442,7 @@ mod tests {
             log.note(Progress::Refused {
                 call: Some((Tool::WriteFile, "b".into())),
                 reason: reason.into(),
-                why: "this tool is not offered",
+                why: "this tool is not offered".into(),
             });
             let denied = json!({"tool_denied":{"turn":1,"call":1,"tool":"write_file","target":{"path":"b"},"reason":reason}});
             assert_eq!(log.events().last(), Some(&denied));

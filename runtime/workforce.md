@@ -261,7 +261,8 @@ time in milliseconds since 1970.
   failed. A reply without a single call has `null` as `call`, `tool` and `target`.
   Nobody could read that reply. The model reads why and replies again, up to three
   times in a run. Each of these replies is charged and is one of the model calls.
-  Every other refused reply ends the run.
+  Every other refused reply ends the run. The reason `output-limit` is a reply that
+  was cut off because it used all the output tokens of the route.
   Its `reason` is a name: `tool-denied` is a limit of the role, and any other,
   such as `invalid-call`, is a wrong call of the model. A reason that is no name
   becomes `refused`.

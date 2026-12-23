@@ -42,6 +42,7 @@ const MODELS: &[&str] = &[
     "stuck",
     "mixed",
     "garbled",
+    "cut",
 ];
 
 /// What a model reads in place of the result of a check.
@@ -497,6 +498,27 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                 _ => panic!("unexpected call"),
             },
         ),
+        // An edit that is cut off at the output limit, then a smaller one.
+        "cut" => match (result, note) {
+            (None, None) => {
+                let half = r#"{"path":"cut.txt","content":"all of"#;
+                let mut call = tool("cut_1", "write_file", Value::Null);
+                call["function"]["arguments"] = json!(half);
+                return json!({"model":model,
+                    "usage":{"prompt_tokens":91,"completion_tokens":1024,"total_tokens":1115},
+                    "choices":[{"finish_reason":"length",
+                        "message":{"role":"assistant","content":null,"tool_calls":[call]}}]});
+            }
+            (None, Some(note)) => {
+                assert!(note.contains("the output limit of 1024 tokens"), "{note}");
+                Some(tool(
+                    "small_2",
+                    "write_file",
+                    json!({"path":"cut.txt","content":"half"}),
+                ))
+            }
+            _ => Some(finish(json!({"summary":"done","closing_test":"fixture"}))),
+        },
         "garbled" => Some(if note.is_none() {
             tool("bad_1", "shell", json!({"command":"ls"}))
         } else {
@@ -1173,6 +1195,15 @@ fn main() {
         ]
     );
     assert_eq!(events[13], json!({"turn_begun":{"turn":4}}));
+    assert_eq!(f.outcome("cut", true)["fields"]["summary"], "done");
+    assert_eq!(
+        fs::read_to_string(f.workspace.join("cut.txt")).unwrap(),
+        "half"
+    );
+    assert_eq!(
+        f.activity("cut")[3],
+        json!({"tool_denied":{"turn":1,"call":null,"tool":null,"target":null,"reason":"output-limit"}})
+    );
     assert_eq!(f.outcome("garbled", false)["reason"], "tool-denied");
     assert_eq!(f.activity("garbled")[3], unreadable(1));
     assert!(!f.workspace.join("forbidden.txt").exists());

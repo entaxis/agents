@@ -180,6 +180,10 @@ fn a_refused_reply_is_asked_again_with_the_reason() {
     assert_eq!((spent, refused.len()), (120, 4));
 }
 
+/// A reply that nobody can read, because it used all the output it may have.
+/// The gateway sends both in the same way, so the bill has to tell them apart.
+const CUT: &str = "cut";
+
 /// A gateway that gives these answers, then one reply for each request. It
 /// returns the requests.
 fn replying(
@@ -201,11 +205,13 @@ fn replying(
             };
             body.admit(&quote()).unwrap();
             requests.push(body);
+            let cut = matches!(&content, Content::Answer(text) if text == CUT);
             let bill = Bill {
                 input: 20,
-                output: 4,
+                output: if cut { quote().output } else { 4 },
                 units: 30,
             };
+            let content = if cut { Content::Invalid } else { content };
             write_frame(&mut client, &Response::Billed { bill, content }).unwrap();
         }
         requests
@@ -290,6 +296,19 @@ fn a_prompt_reads_that_its_calls_run_out() {
     let (answer, refused, sent) = ask(calls(11).collect(), 50000);
     assert_eq!(answer.unwrap_err(), "turn-limit");
     assert_eq!((refused.len(), sent.len()), (4, 11));
+
+    // A cut reply is named, and the prompt goes on with a smaller one.
+    let cut = || Content::Answer(CUT.into());
+    let smaller = calls(1).chain([Content::Answer("Done".into())]);
+    let (answer, refused, sent) = ask([cut()].into_iter().chain(smaller).collect(), 50000);
+    assert_eq!(answer.unwrap(), "Done");
+    assert_eq!(refused.len(), 1);
+    let why = "the reply was cut off at the output limit of 512 tokens. Send a smaller edit";
+    assert!(refused[0].starts_with(why), "{}", refused[0]);
+    assert!(sent[1].prompt.contains(why) && sent[1].history.is_empty());
+    let (answer, refused, _) = ask((0..4).map(|_| cut()).collect(), 50000);
+    assert_eq!(answer.unwrap_err(), "output-limit");
+    assert_eq!(refused.len(), 4);
 
     // One call is paid, and the rest does not cover another one.
     let (answer, _, _) = ask(calls(1).collect(), 5020);
@@ -406,6 +425,15 @@ fn a_task_can_finish_in_its_last_call() {
     let (answer, spent, _) = ask(replies.collect());
     assert_eq!(answer.unwrap_err(), "invalid-provider-result");
     assert_eq!(spent, 150);
+
+    let cut = || Content::Answer(CUT.into());
+    let replies = [cut(), invalid(), cut()].into_iter().chain(calls(1));
+    let (answer, _, sent) = ask(replies.chain([cut()]).collect());
+    assert_eq!(answer.unwrap_err(), "output-limit");
+    for (body, refused) in sent[1..].iter().zip([true, false, true, false]) {
+        let named = body.prompt.contains("the output limit of 512 tokens");
+        assert_eq!(named, refused, "{}", body.prompt);
+    }
 
     // A call that can be read and is not granted ends the run at once.
     let denied = Content::Call(Call {

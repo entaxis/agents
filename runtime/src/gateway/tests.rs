@@ -751,13 +751,13 @@ fn text_beside_a_change_is_no_part_of_it() {
                     "function":{"name":name,"arguments":args}})
             })
             .collect();
-        let end = if calls.is_empty() {
-            "stop"
-        } else {
-            "tool_calls"
+        let [stop, turn, status] = match calls {
+            _ if text == "cut" => ["length", "max_tokens", "incomplete"],
+            [] => ["stop", "end_turn", "completed"],
+            _ => ["tool_calls", "tool_use", "completed"],
         };
         let chat = json!({"model":"thing","usage":{"prompt_tokens":12,"completion_tokens":3},
-            "choices":[{"finish_reason":end,"message":{"role":"assistant","content":text,"tool_calls":functions}}]});
+            "choices":[{"finish_reason":stop,"message":{"role":"assistant","content":text,"tool_calls":functions}}]});
         let mut blocks = vec![json!({"type":"text","text":text})];
         let mut output = vec![
             json!({"type":"reasoning"}),
@@ -769,13 +769,8 @@ fn text_beside_a_change_is_no_part_of_it() {
             blocks.push(json!({"type":"tool_use","id":id,"name":name,"input":input}));
             output.push(json!({"type":"function_call","call_id":id,"name":name,"arguments":args}));
         }
-        let end = if calls.is_empty() {
-            "end_turn"
-        } else {
-            "tool_use"
-        };
-        let messages = json!({"model":"thing","usage":usage,"role":"assistant","stop_reason":end,"content":blocks});
-        let responses = json!({"model":"thing","usage":usage,"status":"completed","output":output});
+        let messages = json!({"model":"thing","usage":usage,"role":"assistant","stop_reason":turn,"content":blocks});
+        let responses = json!({"model":"thing","usage":usage,"status":status,"output":output});
         let mut replies = Vec::new();
         for (wire, body) in [
             (Wire::ChatCompletions, chat),
@@ -793,16 +788,11 @@ fn text_beside_a_change_is_no_part_of_it() {
         upstream.wire = Wire::ChatCompletions;
         let mut deltas = vec![json!({"content":text})];
         deltas.extend((!calls.is_empty()).then(|| json!({"tool_calls":functions})));
-        let end = if calls.is_empty() {
-            "stop"
-        } else {
-            "tool_calls"
-        };
         let mut shown = String::new();
         let reply = stream::chat(
             route,
             upstream,
-            chat_chunks(&deltas, end).as_bytes(),
+            chat_chunks(&deltas, stop).as_bytes(),
             false,
             |part| {
                 shown.push_str(&part);
@@ -835,6 +825,10 @@ fn text_beside_a_change_is_no_part_of_it() {
                 assert_eq!(remark, text);
             }
         }
+    }
+    // A cut reply has no call, and its bill keeps the tokens.
+    for (content, _) in decode("cut", &[("edit_file", edit)]) {
+        assert_eq!(content, "\"invalid\"");
     }
     // The same words without a call are an answer, whatever they look like.
     for (content, _) in decode(forged, &[]) {

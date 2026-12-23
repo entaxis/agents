@@ -828,6 +828,9 @@ fn problem(error: &str) -> String {
         "no-output" => "No tool output yet".into(),
         "nothing-waits" => "No other chat needs you".into(),
         "approval-timeout" => "Approval expired · action skipped".into(),
+        "output-limit" => {
+            "The model's replies were cut off at its output limit · ask for smaller steps".into()
+        }
         "invalid-provider-result" => {
             "Invalid model reply · request one change or task per step".into()
         }
@@ -939,7 +942,7 @@ fn a_prompt_that_ends_at_a_limit_is_not_lost() {
         turn.update(Progress::Refused {
             call: None,
             reason: "invalid-provider-result".into(),
-            why: "this request offered no tool",
+            why: "this request offered no tool".into(),
         });
         let end = turn.finish(&mut repl, &sample(), Err(error.into()));
         let page = end.unwrap_err();

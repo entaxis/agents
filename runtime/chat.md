@@ -105,6 +105,10 @@ The model can write text beside a change. The page shows it as a quote under
 approve. The text is no part of the change and does not go back to the model.
 Several changes in one reply are refused.
 
+A reply that uses all the output tokens of the route is cut off, and nothing of
+it runs. The page names that limit, and the model tries again with a smaller
+edit, up to three times.
+
 Native can delete only a file that it created in the same conversation, and
 only while the file still has the text it last wrote. For any other file it
 gets a refusal and you get no question. A change that you save during the

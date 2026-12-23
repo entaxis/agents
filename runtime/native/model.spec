@@ -209,17 +209,29 @@ system ModelIngress {
     /// Which refused replies the model may replace. Nobody can tell what a
     /// reply wanted that cannot be read. A task ends at a call that can.
     query replaceable(reason: String, task: Bool) -> Bool {
-        contains(["invalid-provider-result", "invalid-batch"], reason)
+        contains(["invalid-provider-result", "output-limit", "invalid-batch"], reason)
             || !task && contains(["invalid-call", "reused-id", "tool-denied"], reason)
     }
 
     scenario a-task-ends-at-a-call-that-is-denied {
         step replaceable("invalid-provider-result", true) expect { result; };
+        step replaceable("output-limit", true) expect { result; };
         step replaceable("invalid-batch", true) expect { result; };
         step replaceable("tool-denied", true) expect { !result; };
         step replaceable("invalid-call", true) expect { !result; };
         step replaceable("tool-denied", false) expect { result; };
         step replaceable("bad-answer", false) expect { !result; };
+    }
+
+    /// The reason of a reply that nobody can read. The bill tells whether it
+    /// used all the output that the request allows, and so was cut off.
+    query unreadable(output: Int, limit: Int) -> String {
+        if output >= limit { "output-limit" } else { "invalid-provider-result" }
+    }
+
+    scenario a-reply-that-was-cut-off {
+        step unreadable(8192, 8192) expect { result == "output-limit"; };
+        step unreadable(8191, 8192) expect { result == "invalid-provider-result"; };
     }
 
     /// The prompt and its note, or the prompt alone.
