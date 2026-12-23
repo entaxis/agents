@@ -1,5 +1,11 @@
 use super::*;
-use agents_runtime::native::repl::Need;
+use agents_runtime::native::{
+    Report, RouteInfo,
+    protocol::{Quote, RouteDetail},
+    repl::Need,
+    settings::{Entry, Facts, Setting, Settings},
+    work::Walls,
+};
 
 pub(super) fn sample() -> View<'static> {
     View {
@@ -9,6 +15,7 @@ pub(super) fn sample() -> View<'static> {
         budget: 250000,
         held: None,
         sessions: None,
+        settings: None,
         needs: 0,
         background: String::new(),
         agent: "Claude Code",
@@ -29,6 +36,125 @@ pub(super) fn sample() -> View<'static> {
         theme_picker: None,
         ghost: "",
     }
+}
+
+/// The settings page of a chat that asks before changes. A gateway from
+/// before the page tells neither its tools nor the detail of a route.
+pub(super) fn settings(older: bool) -> SettingsPage {
+    let paths = |list: &[&str]| list.iter().map(|path| path.to_string()).collect();
+    let system = ["/usr", "/etc/ssl", "~/.local/lib/agents/agents-tool"];
+    let empty = ["~", "~/work/client/.git", "/tmp"];
+    let quote = Quote {
+        alias: "code".into(),
+        context: 32768,
+        output: 2048,
+        revision: 7,
+        ceiling: 15564,
+    };
+    let route = |alias: &str, codex, claude| RouteInfo {
+        alias: alias.into(),
+        codex,
+        claude,
+    };
+    let tools = [
+        "list_files",
+        "read_file",
+        "search",
+        "edit_file",
+        "run_check",
+    ];
+    let detail = RouteDetail {
+        alias: "code".into(),
+        model: "openai/gpt-4.1-mini".into(),
+        upstreams: vec!["openrouter".into()],
+        provider: Some("OpenAI".into()),
+        prompt: 400_000,
+        completion: 1_600_000,
+        limit: 0,
+        used: 48_120,
+    };
+    let facts = Facts {
+        project: Some("~/work/client".into()),
+        writable: true,
+        asks: true,
+        reading: Some(Walls {
+            read: paths(&[&system[..], &["~/work/client"]].concat()),
+            write: paths(&["~/.local/state/ways-…"]),
+            empty: paths(&empty),
+            network: false,
+        }),
+        changing: Some(Walls {
+            read: paths(&system),
+            write: paths(&["~/work/client", "~/.local/state/ways-…"]),
+            empty: paths(&empty),
+            network: false,
+        }),
+        vendor: Some(Walls {
+            read: paths(&[&system[..], &["~/work/client"]].concat()),
+            write: paths(&["/work"]),
+            empty: paths(&empty),
+            network: false,
+        }),
+        check: Some("The app runs no checks. Run this yourself: task check".into()),
+        agent: "native".into(),
+        alias: "code".into(),
+        routes: vec![route("code", false, false), route("large", true, true)],
+        socket: "~/.local/share/entaxis/gateway/agents.sock".into(),
+        gateway: Report {
+            quote: Some(quote),
+            tools: (!older).then(|| paths(&tools)),
+            detail: (!older).then_some(detail),
+        },
+        version: "0.4.0".into(),
+        renderer: "wgpu Vulkan · Sample adapter (DiscreteGpu)".into(),
+        remote: Some("client".into()),
+        trial: false,
+    };
+    let stored = [
+        Entry::new(Setting::Budget, "50"),
+        Entry::new(Setting::Text, "7"),
+    ];
+    let given = [Entry::new(Setting::Motion, "off")];
+    let mut rules = Settings::default();
+    rules.load(&stored, &given, &facts.routes).unwrap();
+    rules.page(&facts).unwrap()
+}
+
+#[test]
+fn settings_and_facts_are_readable_at_every_terminal_size() {
+    let page = settings(false);
+    let count = page.rows().count();
+    for (width, height) in [(140, 40), (80, 24), (40, 24), (16, 8)] {
+        for selected in 0..count {
+            let view = View {
+                settings: Some(&page),
+                selected,
+                ..sample()
+            };
+            let output = plain(&view, width, height);
+            assert_eq!(output.split('\n').count(), height);
+            let fits = |line: &str| line.chars().map(cells).sum::<usize>() < width;
+            assert!(output.lines().all(fits), "{output}");
+            if width == 16 {
+                continue;
+            }
+            // The chosen row is on the page, with its value and its note.
+            let row = page.rows().nth(selected).unwrap();
+            let flat = output.split_whitespace().collect::<Vec<_>>().join(" ");
+            for text in [&row.label, &row.note] {
+                let words = text.split_whitespace().last().unwrap_or("");
+                assert!(flat.contains(words), "{text}\n{output}");
+            }
+            assert!(flat.contains(&format!("› {}", row.label)), "{output}");
+            if row.setting.is_some() {
+                assert!(flat.contains(&format!("‹ {} ›", row.value)), "{output}");
+            }
+        }
+    }
+    let older = settings(true);
+    let silent = "the running gateway does not report this";
+    let said = |page: &SettingsPage| page.rows().filter(|row| row.value == silent).count();
+    assert_eq!((said(&page), said(&older)), (0, 2));
 }
 
 #[test]

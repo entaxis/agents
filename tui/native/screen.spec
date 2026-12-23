@@ -4,9 +4,9 @@ package live;
 
 /// Both presentations resolve the same page and focus before drawing.
 /// A pointer activates the same action as its keyboard shortcut.
-enum LivePage { chat, agents }
-enum PageFocus { editor, choices, sessions, palette, waiting, review }
-enum ScreenAction { agents, stats, theme, back, create, cancel, send, select, save, approve, deny, attend }
+enum LivePage { chat, agents, settings }
+enum PageFocus { editor, choices, sessions, palette, waiting, review, settings }
+enum ScreenAction { agents, stats, settings, theme, back, create, cancel, send, select, save, approve, deny, attend, reset }
 
 struct Button {
     action: ScreenAction;
@@ -46,13 +46,13 @@ struct ChatLayout {
 }
 
 extend system Repl {
-    query layout(cols: Int, rows: Int, menu: Int, details: Bool, browsing: Bool, busy: Bool, palette: Bool, approval: Bool, outputs: Bool, needs: Int) -> ChatLayout {
+    query layout(cols: Int, rows: Int, menu: Int, details: Bool, browsing: Bool, busy: Bool, palette: Bool, approval: Bool, outputs: Bool, needs: Int, settings: Bool) -> ChatLayout {
         require cols >= 16, rows >= 8, menu >= 0 else too-small;
         require needs >= 0 else bad-count;
         require !approval || busy else no-pending-action;
         let compact = cols < 60 || rows < 16;
-        let sidebar = if (details || browsing) && cols >= 108 && rows >= 20 { 33 } else { 0 };
-        let stats = if !details || browsing || sidebar > 0 || menu > 0 || rows < 11 { 0 }
+        let sidebar = if (details || browsing) && !settings && cols >= 108 && rows >= 20 { 33 } else { 0 };
+        let stats = if !details || browsing || settings || sidebar > 0 || menu > 0 || rows < 11 { 0 }
             else if compact { 3 } else { 5 };
         let width: Int = min(108, cols - sidebar - (if compact { 2 } else { 6 }));
         let inset: Int = floor((cols - width - sidebar) / 2);
@@ -61,6 +61,7 @@ extend system Repl {
         let pane = rows - 5 - gap - options - stats;
         let lines: Int = min(if compact { 3 } else { 7 }, pane - 2);
         let focus = if palette { PageFocus.palette }
+            else if settings { PageFocus.settings }
             else if browsing { PageFocus.sessions }
             else if approval { PageFocus.review }
             else if busy { PageFocus.waiting }
@@ -71,13 +72,15 @@ extend system Repl {
         let create = Button {action: ScreenAction.create, label: "New chat", shortcut: "Ctrl+N"};
         let agents = Button {action: ScreenAction.agents, label: "Agents", shortcut: "Ctrl+O"};
         let inspect = Button {action: ScreenAction.stats, label: "Activity", shortcut: "Ctrl+T"};
+        let adjust = Button {action: ScreenAction.settings, label: "Settings", shortcut: "F5"};
+        let reset = Button {action: ScreenAction.reset, label: "Reset all", shortcut: "Ctrl+R"};
         let allow = Button {action: ScreenAction.approve, label: "Allow once", shortcut: "Ctrl+Y"};
         let deny = Button {action: ScreenAction.deny, label: "Deny", shortcut: "Ctrl+X"};
-        let last = if outputs { "^E output" } else { "F4 theme" };
+        let last = (if outputs { "^E output" } else { "F4 theme" }) + "   F5 settings";
         ChatLayout {
-            page: if browsing { LivePage.agents } else { LivePage.chat },
+            page: if settings { LivePage.settings } else if browsing { LivePage.agents } else { LivePage.chat },
             focus: focus,
-            title: if browsing { agents.label } else { "Entaxis" },
+            title: if settings { adjust.label } else if browsing { agents.label } else { "Entaxis" },
             greeting: if palette { "Choose a theme" } else { "What should we work on?" },
             placeholder: if approval { "Review this action" } else if busy { "Waiting for reply…" } else { "Ask anything…" },
             welcome: [
@@ -85,11 +88,13 @@ extend system Repl {
                 Suggestion {command: "/model", label: "Select a route"},
                 Suggestion {command: "/agents", label: "Browse sessions"},
             ],
-            toolbar: if palette { [back] } else if browsing { [back, create, theme] } else { [agents, inspect, theme] },
+            toolbar: if palette { [back] } else if settings { [back, reset] }
+                else if browsing { [back, create, adjust, theme] } else { [agents, inspect, adjust, theme] },
             attention: if needs == 0 || palette { null }
                 else { Button {action: ScreenAction.attend, label: str(needs) + (if needs == 1 { " needs you" } else { " need you" }), shortcut: "Ctrl+G"} },
             decisions: if focus == PageFocus.review { [allow, deny] } else { [] },
             primary: if palette { Button {action: ScreenAction.save, label: "Save", shortcut: "Enter"} }
+                else if settings { Button {action: ScreenAction.select, label: "Change", shortcut: "Enter"} }
                 else if browsing { Button {action: ScreenAction.select, label: "Open", shortcut: "Enter"} }
                 else if busy { Button {action: ScreenAction.cancel, label: "Cancel", shortcut: "Esc"} }
                 else if menu > 0 { Button {action: ScreenAction.select, label: "Select", shortcut: "Enter"} }
@@ -102,6 +107,8 @@ extend system Repl {
             headerGap: gap,
             compact: compact,
             hints: if palette { "↑↓ preview   Enter save   Esc cancel" }
+                else if settings && compact { "↑↓  ←→ change  ^R reset  Esc" }
+                else if settings { "↑↓ choose   ←→ change   ^R reset all   Esc back" }
                 else if browsing && compact { "↑↓  Enter open  n new  x stop  Esc" }
                 else if browsing { "↑↓ choose   Enter open   n new chat   x cancel turn   Esc back" }
                 else if approval { allow.shortcut + " allow once   " + deny.shortcut + " deny   Esc cancel turn" }
@@ -115,7 +122,7 @@ extend system Repl {
     }
 
     scenario screen-layout {
-        step layout(40, 12, 0, false, false, false, false, false, false, 0) expect {
+        step layout(40, 12, 0, false, false, false, false, false, false, 0, false) expect {
             result.page == LivePage.chat;
             result.focus == PageFocus.editor;
             result.primary.action == ScreenAction.send;
@@ -125,15 +132,15 @@ extend system Repl {
             result.draftLimit == 3;
             result.compact;
         };
-        step layout(40, 12, 9, true, false, false, false, false, false, 0) expect { result.menuRows == 4; result.draftLimit == 1; result.stats == 0; result.focus == PageFocus.choices; };
-        step layout(40, 12, 0, true, false, false, false, false, false, 0) expect { result.stats == 3; result.pane == 4; };
-        step layout(80, 24, 0, false, false, false, false, false, false, 0) expect { result.width == 74; result.pane == 18; !result.compact; };
-        step layout(80, 24, 0, true, false, true, false, false, false, 0) expect { result.stats == 5; result.pane == 13; result.focus == PageFocus.waiting; result.primary.action == ScreenAction.cancel; };
-        step layout(120, 40, 18, false, false, false, false, false, false, 0) expect { result.width == 108; result.inset == 6; result.menuRows == 7; };
-        step layout(120, 40, 0, true, false, false, false, false, false, 0) expect { result.width == 81; result.sidebar == 33; };
-        step layout(120, 40, 0, false, true, true, false, false, false, 0) expect { result.page == LivePage.agents; result.focus == PageFocus.sessions; result.toolbar[1].action == ScreenAction.create; };
-        step layout(120, 40, 5, false, true, true, true, false, false, 0) expect { result.focus == PageFocus.palette; result.primary.action == ScreenAction.save; };
-        step layout(15, 20, 1, false, false, false, false, false, false, 0) refused(too-small);
+        step layout(40, 12, 9, true, false, false, false, false, false, 0, false) expect { result.menuRows == 4; result.draftLimit == 1; result.stats == 0; result.focus == PageFocus.choices; };
+        step layout(40, 12, 0, true, false, false, false, false, false, 0, false) expect { result.stats == 3; result.pane == 4; };
+        step layout(80, 24, 0, false, false, false, false, false, false, 0, false) expect { result.width == 74; result.pane == 18; !result.compact; };
+        step layout(80, 24, 0, true, false, true, false, false, false, 0, false) expect { result.stats == 5; result.pane == 13; result.focus == PageFocus.waiting; result.primary.action == ScreenAction.cancel; };
+        step layout(120, 40, 18, false, false, false, false, false, false, 0, false) expect { result.width == 108; result.inset == 6; result.menuRows == 7; };
+        step layout(120, 40, 0, true, false, false, false, false, false, 0, false) expect { result.width == 81; result.sidebar == 33; };
+        step layout(120, 40, 0, false, true, true, false, false, false, 0, false) expect { result.page == LivePage.agents; result.focus == PageFocus.sessions; result.toolbar[1].action == ScreenAction.create; };
+        step layout(120, 40, 5, false, true, true, true, false, false, 0, false) expect { result.focus == PageFocus.palette; result.primary.action == ScreenAction.save; };
+        step layout(15, 20, 1, false, false, false, false, false, false, 0, false) refused(too-small);
     }
 
     /// The text rows of each card in the overview, next to its fixed rows.
@@ -153,24 +160,41 @@ extend system Repl {
     }
 
     scenario chats-that-need-the-user {
-        step layout(80, 24, 0, false, false, false, false, false, false, 0) expect { result.attention == null; };
-        step layout(80, 24, 0, false, false, true, false, true, false, 1) expect { result.attention.label == "1 needs you"; };
-        step layout(80, 24, 0, false, true, false, false, false, false, 2) expect {
+        step layout(80, 24, 0, false, false, false, false, false, false, 0, false) expect { result.attention == null; };
+        step layout(80, 24, 0, false, false, true, false, true, false, 1, false) expect { result.attention.label == "1 needs you"; };
+        step layout(80, 24, 0, false, true, false, false, false, false, 2, false) expect {
             result.attention.label == "2 need you";
             result.attention.shortcut == "Ctrl+G";
         };
-        step layout(80, 24, 5, false, false, false, true, false, false, 2) expect { result.attention == null; };
+        step layout(80, 24, 5, false, false, false, true, false, false, 2, false) expect { result.attention == null; };
+    }
+
+    /// The page covers the chat and the overview. Its turn goes on behind it,
+    /// so a decision has to be asked for in the header.
+    scenario settings-page {
+        step layout(80, 24, 0, true, false, true, false, true, false, 1, true) expect {
+            result.page == LivePage.settings;
+            result.focus == PageFocus.settings;
+            result.title == "Settings";
+            result.stats == 0;
+            result.decisions == [];
+            result.attention.label == "1 needs you";
+            map(result.toolbar, |b| b.action) == [ScreenAction.back, ScreenAction.reset];
+        };
+        step layout(120, 40, 0, true, true, false, false, false, false, 0, true) expect { result.page == LivePage.settings; result.sidebar == 0; };
+        step layout(80, 24, 5, false, false, false, true, false, false, 0, true) expect { result.page == LivePage.settings; result.focus == PageFocus.palette; };
+        step layout(80, 24, 0, false, false, false, false, false, false, 0, false) expect { result.toolbar[2].shortcut == "F5"; endswith(result.hints, "F5 settings"); };
     }
 
     scenario review-actions {
-        step layout(80, 24, 0, false, false, true, false, true, false, 0) expect {
+        step layout(80, 24, 0, false, false, true, false, true, false, 0, false) expect {
             result.focus == PageFocus.review;
             result.decisions[0].action == ScreenAction.approve;
             result.decisions[1].action == ScreenAction.deny;
             result.primary.action == ScreenAction.cancel;
         };
-        step layout(80, 24, 0, false, true, true, false, true, false, 0) expect { result.decisions == []; };
-        step layout(80, 24, 5, false, false, true, true, true, false, 0) expect { result.decisions == []; };
-        step layout(80, 24, 0, false, false, false, false, true, false, 0) refused(no-pending-action);
+        step layout(80, 24, 0, false, true, true, false, true, false, 0, false) expect { result.decisions == []; };
+        step layout(80, 24, 5, false, false, true, true, true, false, 0, false) expect { result.decisions == []; };
+        step layout(80, 24, 0, false, false, false, false, true, false, 0, false) refused(no-pending-action);
     }
 }

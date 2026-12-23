@@ -1,4 +1,7 @@
-use super::super::{Activity, Call, Message, SessionRow, plain, tests::sample};
+use super::super::{
+    Activity, Call, Message, SessionRow, plain,
+    tests::{sample, settings},
+};
 use super::*;
 use agents_runtime::native::repl::Need;
 use egui::{Modifiers, RawInput, Rect, Shape, Vec2};
@@ -334,6 +337,52 @@ fn a_click_on_a_tool_row_opens_its_output_and_the_row_stays_in_place() {
     assert_eq!(scroll, 0);
 }
 
+#[test]
+fn a_click_on_the_settings_page_becomes_the_keys_of_a_person() {
+    let page = settings(false);
+    let ctx = Context::default();
+    let mut canvas = Canvas {
+        still: true,
+        ..Canvas::default()
+    };
+    let view = View {
+        settings: Some(&page),
+        ..sample()
+    };
+    let mut click = |at: egui::Pos2| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for event in [egui::Event::PointerMoved(at), button(true), button(false)] {
+            texts(&ctx, &mut canvas, &view, &mut 0, Some(event));
+        }
+        let code = |event| match event {
+            Event::Key(key) => key.code,
+            other => panic!("{other:?}"),
+        };
+        canvas.events.drain(..).map(code).collect::<Vec<_>>()
+    };
+    click(egui::Pos2::ZERO);
+    let other = Context::default();
+    let mut fresh = Canvas {
+        still: true,
+        ..Canvas::default()
+    };
+    texts(&other, &mut fresh, &view, &mut 0, None);
+    let shown = texts(&other, &mut fresh, &view, &mut 0, None);
+    let nth = |text: &str, n: usize| {
+        let mut found = shown.iter().filter(|(shown, _)| shown == text);
+        found.nth(n).unwrap().1 + Vec2::new(3., 6.)
+    };
+    assert_eq!(click(nth("›", 0)), [KeyCode::Right]);
+    assert_eq!(click(nth("‹", 1)), [KeyCode::Down, KeyCode::Left]);
+    let row = nth("Budget of a chat", 0);
+    assert_eq!(click(row), [KeyCode::Down, KeyCode::Enter]);
+}
+
 /// Frames until the page asks for no further one.
 fn frames(ctx: &Context, canvas: &mut Canvas, view: &View<'_>) -> usize {
     let start = canvas.now;
@@ -384,5 +433,18 @@ fn a_page_at_rest_asks_for_no_frames() {
         assert!(canvas.overflow > before);
         assert!(if still { taken == 2 } else { taken > 5 }, "{taken}");
         assert_eq!(canvas.offset, Some(canvas.overflow as f32));
+
+        // The settings page scrolls to its last row and stops too.
+        let page = settings(false);
+        for selected in [0, page.rows().count() - 1] {
+            let view = View {
+                settings: Some(&page),
+                selected,
+                ..sample()
+            };
+            frames(&ctx, &mut canvas, &view);
+            let (row, goal) = canvas.settings.unwrap();
+            assert_eq!((row, goal > 0.), (selected, selected > 0));
+        }
     }
 }

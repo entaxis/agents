@@ -42,7 +42,7 @@ enum Act {
     Focus { part: String },
     /// Type a text into the client.
     Type { text: String },
-    /// Press a key, such as Enter, Esc, PageUp, F4 or Ctrl+N.
+    /// Press a key, such as Enter, Esc, PageUp, F5 or Ctrl+N.
     Key { key: String },
     /// Turn the wheel, up with a positive number.
     Scroll {

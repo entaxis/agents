@@ -39,13 +39,13 @@ ask what went wrong. A refused tool call shows its target and the reason.
 Nothing runs, and the agent gets the reason and tries again, up to three
 times in a turn. Each try is charged. A cancelled turn adds nothing.
 
-One prompt can use 64 model calls. `--max-turns` changes that, up to 128. The
+One prompt can use 64 model calls. [Settings](#settings) or `--max-turns` change that, up to 128. The
 agent reads how many are left before the last ones, and the last one offers
 no tool, so it has to answer. A prompt that ends without an answer because
 its model calls, the context or the budget are used up shows `Stopped at a limit`
 and the reason. After the first two, send `continue`: the next prompt knows
 what this one read and changed. The budget holds for the whole chat. Start a
-new one with `/new`, or with a larger `--budget-cents`.
+new one with `/new`, or raise the budget with `/settings` or `--budget-cents`.
 
 Both show a reply as Markdown: headings, nested and numbered lists, task
 lists, tables, quotes, notes such as `> [!WARNING]`, links, rules and code
@@ -182,11 +182,13 @@ and `/theme mono` to turn colors off. The saved choice lives in
 
 The window uses a dark blue background for `terminal`. The terminal
 honors `NO_COLOR`. Select `mono` for a monochrome window. Use Ctrl+wheel
-or Ctrl+plus and Ctrl+minus to zoom. Ctrl+0 restores the default size.
+or Ctrl+plus and Ctrl+minus to change the text size. Ctrl+0 restores the
+default size. The setting `Text size` keeps it for the next start.
 
 The window draws light behind the page and around a running prompt. It
 draws frames only while something moves, and fewer when it has no focus.
-Set `ENTAXIS_MOTION=off` before the start to keep every shape at rest:
+The settings `Effects` and `Motion` turn the light and every movement off.
+For one start set `ENTAXIS_MOTION=off`:
 
 ```sh
 ENTAXIS_MOTION=off task gpu
@@ -195,6 +197,38 @@ ENTAXIS_MOTION=off task gpu
 `task gpu:gallery` draws the pages as pictures into `build/gallery`
 without opening a window. It needs a GPU.
 
+## Settings
+
+Press F5, enter `/settings` or click `Settings` in the header. A running turn
+goes on behind the page. Up and Down choose a row, Left and Right change its
+value, and Enter takes the next one. Ctrl+R sets everything back to the
+defaults. Esc goes back.
+
+| Setting | Values | Default | Counts |
+|---|---|---|---|
+| Model calls per prompt | 1 to 128 | 64 | from the next prompt |
+| Budget of a chat | USD 0.01 to 10,000 | USD 0.25 | from the next prompt |
+| Agent, Model route | the routes the gateway names | Native, `code` | in the next chat |
+| Access | Ask before changes, Read only | Ask before changes | in the next chat |
+| Theme, Effects, Motion, Text size | | `terminal`, on, on, 100 % | at once |
+
+The budget cannot go below what a chat has spent and reserved. No value lets
+an agent change a file without asking. Effects, motion and text size belong to
+the window.
+
+The values are in `settings` beside the saved theme. The app does not use a
+place inside the project, where an agent could write it. An unknown or invalid
+value falls back to the default, and the page says so. A start option such as
+`--max-turns` wins for that start, and its row says `Set at start`. A chat from
+a script (`--prompt` or a pipe) takes the start options and the defaults only.
+
+Below the settings the page shows what holds now: what a tool, an approved
+change and a vendor agent can read and write, whether they have a network, the
+agents and their routes, the gateway, and the app itself. The rules of the
+sandbox come from the words that start it. A gateway from before this page does
+not report the provider, the prices and the limit of a route. The page says so
+until that gateway is restarted with a newer build.
+
 ## Work with several agents
 
 Start with `task agents` or press Ctrl+O in a chat. The overview lists
@@ -202,10 +236,11 @@ each session's first prompt, agent, model, latest activity and cost.
 With few chats each card also shows text: the end of a reply that still
 runs, the start of a finished one, or the action that waits for you.
 Arrow keys move the selection. Enter opens it. Esc returns to the
-previous chat. Press `n` to create a conversation from the selected
-agent and model, or `x` to cancel its current turn.
+previous chat. Press `n` to create a conversation, or `x` to cancel the
+current turn of the selected one.
 
-Ctrl+N opens a new chat even while a reply is streaming. Choose
+Ctrl+N opens a new chat even while a reply is streaming. It starts with the
+agent, model and access of the [settings](#settings). Choose
 `/agent` or `/model` there to use a different backend. A new chat
 shares the selected workspace. Each chat has its own history, draft,
 scroll position and budget. The overview adds the charges across
@@ -327,6 +362,8 @@ person reads on it, such as `1 needs you`. The others have a number:
 - `Prompt mark 1`, `Action mark 1`, `Failure mark 1`: a mark on the scrollbar
 - `Copy`, `Copy 2`: the buttons in view, from the top
 - `Step 3 · read_file a.rs`: the bar of a step, which takes no click
+- `Model calls per prompt`, `Budget of a chat`: a row of the settings page. A
+  click takes the next value. `focus` and the keys `Left` and `Right` go both ways
 
 A part that is out of view has no name yet. Scroll to it first.
 
@@ -338,9 +375,10 @@ that does not come ends with 1.
 Remote control is off without the option. The client then listens on a
 socket in `$XDG_RUNTIME_DIR/entaxis-drive`, which only the same user can
 open, and shows `Remote control` for as long as it runs. A program cannot
-approve or deny a change: the approval stays with the person. Only a client
-that also starts with `--test-project` takes it from a program, and its sign
-says so. Use that for a throwaway project.
+approve or deny a change: the approval stays with the person. It also cannot
+raise the model calls or the budget, or allow changes where the settings say
+read only. Only a client that also starts with `--test-project` takes these
+from a program, and its sign says so. Use that for a throwaway project.
 
 Without a terminal, `entaxis-chat --native --drive NAME` runs on a pseudo
 terminal of its own with 120 columns and 40 rows.

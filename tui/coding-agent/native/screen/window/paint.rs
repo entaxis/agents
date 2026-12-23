@@ -2,6 +2,7 @@
 mod chat;
 mod document;
 mod sessions;
+mod settings;
 mod transcript;
 
 use super::super::super::{
@@ -373,7 +374,7 @@ impl Page<'_> {
         opacity: f32,
     ) {
         let slot = self.canvas.slot;
-        if !self.canvas.lights || slot >= effects::SLOTS {
+        if !self.canvas.lights || self.canvas.dim || slot >= effects::SLOTS {
             return;
         }
         self.canvas.slot += 1;
@@ -398,7 +399,7 @@ impl Page<'_> {
     }
 
     fn backdrop(&mut self, bounds: Rect, focus: Option<(Pos2, f32)>) {
-        if !self.canvas.lights {
+        if !self.canvas.lights || self.canvas.dim {
             return;
         }
         let energy = self.ui.ctx().animate_bool_with_time(
@@ -534,7 +535,11 @@ impl Page<'_> {
         let width = (bounds.width() - 2. * margin).min(980. + side);
         let x = bounds.center().x - width / 2.;
         let header = area(x, bounds.top(), width, height);
-        let board = self.layout.page == LivePage::Agents;
+        // The overview and the settings are no page of one chat.
+        let board = self.layout.page != LivePage::Chat;
+        if self.view.settings.is_none() {
+            self.canvas.settings = None;
+        }
         let info = if narrow {
             area(x, header.bottom() + 6., width, 24.)
         } else {
@@ -606,19 +611,19 @@ impl Page<'_> {
             self.compact_activity(&mut body);
         }
         let foot = area(body.left(), body.bottom() - 20., body.width(), 20.);
-        if board && !self.view.background.is_empty() {
-            fit(
-                &self.p,
-                foot,
-                &self.view.background,
-                FontId::proportional(13.5),
-                c.muted,
-            );
+        let notice = match self.view.settings {
+            Some(_) => self.view.status,
+            None => &self.view.background,
+        };
+        if board && !notice.is_empty() {
+            fit(&self.p, foot, notice, FontId::proportional(13.5), c.muted);
         } else {
             self.hints(foot, &self.layout.hints);
         }
         body.max.y -= 32.;
-        if board {
+        if let Some(settings) = self.view.settings {
+            self.settings(body, settings);
+        } else if board {
             self.sessions(body);
         } else {
             let back = self.composer(&mut body, *scroll > 0);

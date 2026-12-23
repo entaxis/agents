@@ -25,7 +25,7 @@ use std::{
 const WAITS: usize = 16;
 /// One write of this size reaches the terminal client in one piece.
 const TEXT: usize = 3000;
-const KEYS: [&str; 16] = [
+const KEYS: [&str; 17] = [
     "Enter",
     "Esc",
     "Tab",
@@ -42,6 +42,7 @@ const KEYS: [&str; 16] = [
     "F2",
     "F3",
     "F4",
+    "F5",
 ];
 
 #[derive(Args)]
@@ -78,6 +79,7 @@ impl DriveOptions {
             }
         });
         let mut remote = Remote::new(orders, self.test_project);
+        remote.name = name.clone();
         remote.socket = Some(socket);
         remote.host = host;
         Ok(Some(remote))
@@ -216,10 +218,11 @@ fn plan(ask: &Ask, sight: &Sight) -> Result<Vec<Input>> {
 }
 
 pub(super) struct Remote {
+    pub name: String,
     orders: mpsc::Receiver<Order>,
     socket: Option<Socket>,
     host: Option<Host>,
-    trial: bool,
+    pub trial: bool,
     queue: VecDeque<Order>,
     waits: Vec<Order>,
     /// The request whose input is on its way through the client.
@@ -233,6 +236,7 @@ pub(super) struct Remote {
 impl Remote {
     fn new(orders: mpsc::Receiver<Order>, trial: bool) -> Self {
         Self {
+            name: String::new(),
             orders,
             socket: None,
             host: None,
@@ -380,16 +384,26 @@ impl Remote {
         }
     }
 
+    /// While an act runs, every key counts as the driver's.
+    pub fn acting(&self) -> bool {
+        self.act.is_some()
+    }
+
+    /// The answer to an act that only a person may do.
+    pub fn deny(&mut self, why: &str) {
+        self.refused = Some(format!(
+            "{why} · only a client started with --test-project takes this from a program"
+        ));
+    }
+
     /// An approval stays with the person, unless the client was started for
-    /// a test project. While an act runs, every key counts as the driver's.
+    /// a test project.
     pub fn decide(&mut self, key: KeyEvent) -> Option<permission::Decision> {
         let decision = permission::decision(key)?;
-        match drive::decide(self.act.is_some(), self.trial) {
+        match drive::decide(self.acting(), self.trial) {
             Ok(()) => Some(decision),
             Err(why) => {
-                self.refused = Some(format!(
-                    "{why} · only a client started with --test-project takes this from a program"
-                ));
+                self.deny(&why);
                 None
             }
         }
@@ -506,6 +520,60 @@ mod tests {
         }
     }
 
+    /// The controller asks this before it changes a setting for a key.
+    #[test]
+    fn only_a_test_project_lets_a_program_raise_a_limit() {
+        use super::super::{Chat, sample, settings::Preferences};
+        for trial in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut remote, orders) = remote(trial);
+            let folder = Some(dir.path().to_owned());
+            let mut prefs = Preferences::at(folder, None, &[], &[]).unwrap();
+            let chats = [Chat::new(sample(), "native".into())];
+            prefs.show(&chats[0], Some(&remote), String::new()).unwrap();
+            let page = sight(Vec::new());
+            // Calls and budget up, both down, and everything to the defaults.
+            for (keys, code, control, calls, raises) in [
+                (&["Right"][..], KeyCode::Right, false, 96, true),
+                (&["Left"], KeyCode::Left, false, 48, false),
+                (&["Ctrl+R"], KeyCode::Char('r'), true, 64, true),
+            ] {
+                let before = prefs.now.calls;
+                let (order, answer) = Order::new(Ask::Press {
+                    key: keys[0].into(),
+                });
+                orders.send(order).unwrap();
+                assert!(remote.curious());
+                assert!(remote.show(&page, true).is_some());
+                let modifiers = if control {
+                    KeyModifiers::CONTROL
+                } else {
+                    KeyModifiers::NONE
+                };
+                let key = KeyEvent::new(code, modifiers);
+                prefs.key(key, &chats, Some(&mut remote)).unwrap();
+                assert!(remote.show(&page, true).is_none());
+                if raises && !trial {
+                    assert_eq!(prefs.now.calls, before);
+                    assert!(refusal(&answer).starts_with("raising-needs-a-person"));
+                } else {
+                    let step = if trial && code == KeyCode::Left {
+                        64
+                    } else {
+                        calls
+                    };
+                    assert_eq!(prefs.now.calls, step);
+                    let reply = answer.try_recv().unwrap().reply;
+                    assert!(matches!(reply, Reply::Sight(_)), "{reply:?}");
+                }
+            }
+            // With no act on its way the key is the person's own.
+            let key = KeyEvent::new(KeyCode::Right, KeyModifiers::NONE);
+            prefs.key(key, &chats, Some(&mut remote)).unwrap();
+            assert_eq!(prefs.now.calls, if trial { 96 } else { 64 });
+        }
+    }
+
     #[test]
     fn a_wait_ends_with_the_page_that_shows_its_sign() {
         let (mut remote, orders) = remote(false);
@@ -554,7 +622,7 @@ mod tests {
         assert_eq!(focus("dark").unwrap(), [key("Down"), key("Down")]);
         assert!(focus("Allow once").is_err());
         assert!(click("light").is_err());
-        for name in ["", "a", "A", "Ctrl+a", "Ctrl+V", "Ctrl+F2", "Alt+Up", "F5"] {
+        for name in ["", "a", "A", "Ctrl+a", "Ctrl+V", "Ctrl+F2", "Alt+Up", "F6"] {
             assert!(stroke(name).is_err(), "{name}");
         }
         for text in ["", "\u{1b}[I", "a\tb", &"a".repeat(TEXT + 1)] {

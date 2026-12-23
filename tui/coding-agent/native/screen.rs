@@ -4,6 +4,7 @@ mod highlight;
 mod markdown;
 mod overview;
 mod scroll;
+mod settings;
 mod sight;
 #[cfg(test)]
 mod tests;
@@ -12,7 +13,7 @@ mod theme;
 pub(super) mod window;
 
 use super::activity::Activity;
-use agents_runtime::native::live::*;
+use agents_runtime::native::{live::*, settings::Page as SettingsPage};
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
     queue,
@@ -106,6 +107,8 @@ pub(super) struct View<'a> {
     pub budget: i64,
     pub held: Option<i64>,
     pub sessions: Option<&'a [SessionRow<'a>]>,
+    /// The settings page covers the chat and the overview.
+    pub settings: Option<&'a SettingsPage>,
     /// How many chats want something from the user.
     pub needs: usize,
     pub background: String,
@@ -164,6 +167,7 @@ impl View<'_> {
 enum LivePage {
     Chat,
     Agents,
+    Settings,
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
@@ -175,6 +179,7 @@ enum PageFocus {
     Palette,
     Waiting,
     Review,
+    Settings,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +187,7 @@ enum PageFocus {
 enum ScreenAction {
     Agents,
     Stats,
+    Settings,
     Theme,
     Back,
     Create,
@@ -192,6 +198,7 @@ enum ScreenAction {
     Approve,
     Deny,
     Attend,
+    Reset,
 }
 
 #[derive(Deserialize)]
@@ -271,6 +278,7 @@ fn layout(view: &View<'_>, cols: usize, rows: usize) -> io::Result<Option<Layout
             ("approval", ValBool(view.approval)),
             ("outputs", ValBool(outputs(view.messages).next().is_some())),
             ("needs", V2_Int(view.needs as i64)),
+            ("settings", ValBool(view.settings.is_some())),
         ],
     );
     if answer.as_ref().is_err_and(|reason| reason == "too-small") {
@@ -697,11 +705,15 @@ fn compose(
         }
         return Ok(frame);
     };
-    if layout.page == LivePage::Agents {
-        let sessions = view
-            .sessions
-            .ok_or_else(|| io::Error::other("missing sessions"))?;
-        let mut frame = overview::board(sessions, view, &layout, rows);
+    if layout.page != LivePage::Chat {
+        let mut frame = if let Some(page) = view.settings {
+            settings::board(page, view, &layout, rows)
+        } else {
+            let sessions = view
+                .sessions
+                .ok_or_else(|| io::Error::other("missing sessions"))?;
+            overview::board(sessions, view, &layout, rows)
+        };
         if layout.focus == PageFocus::Palette {
             let top = rows - layout.menu_rows - 2;
             frame.lines[top] = line(&layout.greeting, Strong).clipped(layout.width);

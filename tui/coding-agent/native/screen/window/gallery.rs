@@ -1,6 +1,9 @@
 //! Pictures of the real pages, drawn on the GPU without a window. Set
 //! `ENTAXIS_GALLERY` to a directory and run the ignored test.
-use super::super::{Activity, Message, SessionRow, tests::sample};
+use super::super::{
+    Activity, Message, SessionRow,
+    tests::{sample, settings},
+};
 use super::*;
 use agents_runtime::native::{Progress, Usage, protocol::Tool, repl::Need};
 use eframe::{
@@ -713,6 +716,73 @@ fn pages_as_pictures() {
         })
         .collect();
     studio.take(shot("agents-many"), &board(&many, &done));
+    let (page, older) = (settings(false), settings(true));
+    for (name, theme, size, selected, page) in [
+        (
+            "settings",
+            Theme::Terminal,
+            Vec2::new(1280., 860.),
+            1,
+            &page,
+        ),
+        (
+            "settings-light",
+            Theme::Light,
+            Vec2::new(1280., 860.),
+            4,
+            &page,
+        ),
+        (
+            "settings-dark",
+            Theme::Dark,
+            Vec2::new(1280., 860.),
+            15,
+            &page,
+        ),
+        (
+            "settings-end",
+            Theme::Terminal,
+            Vec2::new(1280., 860.),
+            40,
+            &page,
+        ),
+        (
+            "settings-older",
+            Theme::Light,
+            Vec2::new(800., 700.),
+            40,
+            &older,
+        ),
+        (
+            "settings-800",
+            Theme::Terminal,
+            Vec2::new(800., 700.),
+            0,
+            &page,
+        ),
+        ("settings-520", Theme::Dark, Vec2::new(520., 640.), 3, &page),
+        (
+            "settings-520-facts",
+            Theme::Terminal,
+            Vec2::new(520., 640.),
+            14,
+            &page,
+        ),
+    ] {
+        studio.take(
+            Shot {
+                theme,
+                size,
+                pointer: Some(Pos2::new(size.x * 0.4, 260.)),
+                ..shot(name)
+            },
+            &View {
+                settings: Some(page),
+                selected: selected.min(page.rows().count() - 1),
+                ..sample()
+            },
+        );
+    }
     let menu = ["terminal", "dark", "light", "warm", "mono"].map(String::from);
     studio.take(
         shot("themes"),

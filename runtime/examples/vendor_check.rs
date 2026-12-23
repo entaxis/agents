@@ -242,6 +242,7 @@ fn main() {
     let mut client = Command::new(env::current_exe().unwrap().with_file_name("entaxis-chat"));
     client
         .env("AGENTS_GATEWAY", socket)
+        .env("XDG_STATE_HOME", temp.path().join("state"))
         .args([
             "--native",
             "--agent",

@@ -10,9 +10,9 @@ mod remote;
 #[cfg(test)]
 mod tests;
 
-use super::super::{Controller, Surface, drive::DriveOptions};
+use super::super::{Controller, Surface, drive::DriveOptions, settings::Values};
 use super::{ScreenAction, Theme, View, scroll};
-use agents_runtime::native::Result;
+use agents_runtime::native::{Result, settings::Setting};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use eframe::egui::{self, Context, Id, Key, ViewportCommand};
 use std::{
@@ -36,10 +36,11 @@ pub(in crate::native) fn open(mut controller: Controller, drive: DriveOptions) -
         Box::new(move |cc| {
             let state = cc.wgpu_render_state.as_ref().ok_or("wgpu-unavailable")?;
             let adapter = state.adapter.get_info();
-            eprintln!(
+            let renderer = format!(
                 "wgpu {:?} · {} ({:?})",
                 adapter.backend, adapter.name, adapter.device_type
             );
+            eprintln!("{renderer}");
             fonts::install(&cc.egui_ctx);
             effects::install(state);
             let ctx = cc.egui_ctx.clone();
@@ -48,12 +49,14 @@ pub(in crate::native) fn open(mut controller: Controller, drive: DriveOptions) -
                 controller,
                 canvas: Canvas {
                     lights: true,
-                    still: std::env::var_os("ENTAXIS_MOTION").is_some_and(|v| v == "off"),
+                    renderer,
                     hand: remote::Hand::new(drive.on()),
                     ..Canvas::default()
                 },
                 closing: false,
                 needs: 0,
+                size: 0.,
+                zoom: cc.egui_ctx.zoom_factor(),
             }))
         }),
     )
@@ -66,9 +69,45 @@ struct Window {
     closing: bool,
     /// The count in the window title.
     needs: usize,
+    /// The size of the text in percent. A slow wheel moves it by less than one.
+    size: f32,
+    /// The zoom of the last frame.
+    zoom: f32,
 }
 
 impl Window {
+    /// The setting holds the size of the text. Ctrl with the wheel, plus or
+    /// minus changes it too. A small window shows less than the setting.
+    fn resize(&mut self, ctx: &Context) {
+        let prefs = &mut self.controller.prefs;
+        if self.size.round() as i64 != prefs.now.text {
+            self.size = prefs.now.text as f32;
+        }
+        let zoom = ctx.zoom_factor();
+        // Ctrl+0 sets the zoom to exactly one.
+        self.size = if zoom == 1. && self.zoom != 1. {
+            100.
+        } else {
+            let wish = zoom / self.zoom * ctx.input(|i| i.zoom_delta());
+            (self.size * wish).clamp(70., 250.)
+        };
+        let text = self.size.round() as i64;
+        if text != prefs.now.text
+            && let Err(error) = prefs.look(Setting::Text, &text.to_string())
+        {
+            eprintln!("{error}");
+        }
+        let limit = ctx
+            .input(|i| (i.screen_rect().width() / 460.).min(i.screen_rect().height() / 390.))
+            * zoom;
+        let next = (prefs.now.text as f32 / 100.).clamp(0.7, limit.clamp(0.7, 2.5));
+        self.zoom = zoom;
+        if (zoom - next).abs() > 0.001 {
+            ctx.set_zoom_factor(next);
+            self.zoom = next;
+        }
+    }
+
     /// The title counts the chats that need the user. A turn that stops while
     /// the window is in the background asks the desktop for attention.
     fn announce(&mut self, ctx: &Context, working: usize) {
@@ -112,14 +151,7 @@ impl eframe::App for Window {
                 }
             });
         }
-        let zoom = ctx.input(|i| i.zoom_delta());
-        let limit = ctx
-            .input(|i| (i.screen_rect().width() / 460.).min(i.screen_rect().height() / 390.))
-            * ctx.zoom_factor();
-        let next = (ctx.zoom_factor() * zoom).clamp(0.7, limit.clamp(0.7, 2.5));
-        if (ctx.zoom_factor() - next).abs() > 0.001 {
-            ctx.set_zoom_factor(next);
-        }
+        self.resize(ctx);
         let working = self.controller.working();
         let surface = Surface::Window(&mut self.canvas, ctx);
         match self.controller.pump(surface, false) {
@@ -163,8 +195,14 @@ pub(in crate::native) struct Canvas {
     overflow: usize,
     /// The shader pipeline is ready.
     lights: bool,
+    /// The settings turn its light off.
+    dim: bool,
     /// Draw every state at rest.
     still: bool,
+    /// The graphics interface and the adapter.
+    pub(in crate::native) renderer: String,
+    /// The chosen row of the settings page and how far the page is scrolled.
+    settings: Option<(usize, f32)>,
     busy: bool,
     running: bool,
     now: f64,
@@ -186,6 +224,11 @@ pub(in crate::native) struct Canvas {
 }
 
 impl Canvas {
+    pub(in crate::native) fn adopt(&mut self, now: &Values) {
+        self.dim = !now.effects;
+        self.still = !now.motion;
+    }
+
     fn begin(&mut self, ctx: &Context, busy: bool, running: bool) {
         let now = ctx.input(|i| i.time);
         // A page at rest draws no frames. Light goes on from where it stopped.
@@ -278,6 +321,8 @@ impl Canvas {
             ScreenAction::Agents => self.press(KeyCode::F(3)),
             ScreenAction::Stats => self.press(KeyCode::F(2)),
             ScreenAction::Theme => self.press(KeyCode::F(4)),
+            ScreenAction::Settings => self.press(KeyCode::F(5)),
+            ScreenAction::Reset => self.push(KeyCode::Char('r'), KeyModifiers::CONTROL),
             ScreenAction::Back | ScreenAction::Cancel => self.press(KeyCode::Esc),
             ScreenAction::Create => self.push(KeyCode::Char('n'), KeyModifiers::CONTROL),
             ScreenAction::Approve => self.push(KeyCode::Char('y'), KeyModifiers::CONTROL),
@@ -339,6 +384,7 @@ impl Canvas {
                     Key::F2 => KeyCode::F(2),
                     Key::F3 => KeyCode::F(3),
                     Key::F4 => KeyCode::F(4),
+                    Key::F5 => KeyCode::F(5),
                     Key::C
                     | Key::D
                     | Key::E
@@ -346,6 +392,7 @@ impl Canvas {
                     | Key::J
                     | Key::N
                     | Key::O
+                    | Key::R
                     | Key::T
                     | Key::U
                     | Key::X

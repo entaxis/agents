@@ -10,6 +10,7 @@ pub enum Intent {
     Help,
     Usage,
     Stats,
+    Settings,
     Create,
     Agents,
     Agent,
@@ -303,13 +304,14 @@ impl Sessions {
         ))
     }
 
-    /// How many chats want something, without the one on the page.
-    pub fn attention(&self, chats: &[Need]) -> Result<usize> {
+    /// How many chats want something, without the one on the page. `settings`
+    /// tells that the settings cover that one.
+    pub fn attention(&self, chats: &[Need], settings: bool) -> Result<usize> {
         let reply = live_Sessions_Call(
             &self.state,
             &key("attention"),
             &Map_::default(),
-            &args(&[("needs", needs(chats))]),
+            &args(&[("needs", needs(chats)), ("settings", ValBool(settings))]),
             &Map_::default(),
             &Val::default(),
             &self.world,
@@ -332,8 +334,11 @@ impl Sessions {
     }
 
     /// Open the chat with the most urgent need.
-    pub fn attend(&mut self, chats: &[Need]) -> Result<()> {
-        self.fire("attend", &[("needs", needs(chats))])
+    pub fn attend(&mut self, chats: &[Need], settings: bool) -> Result<()> {
+        self.fire(
+            "attend",
+            &[("needs", needs(chats)), ("settings", ValBool(settings))],
+        )
     }
 
     fn fire(&mut self, op: &str, fields: &[(&str, Val)]) -> Result<()> {

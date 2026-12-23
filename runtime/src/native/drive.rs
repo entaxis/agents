@@ -23,6 +23,7 @@ const MAX_PICTURE: usize = 64 * 1024 * 1024;
 pub enum Page {
     Chat,
     Agents,
+    Settings,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +35,7 @@ pub enum Focus {
     Palette,
     Waiting,
     Review,
+    Settings,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,6 +1,11 @@
 //! The page as data, for a program in a person's place.
-use super::{Landmark, LivePage, Message, PageFocus, SessionRow, Theme, View, layout, outputs};
-use agents_runtime::native::drive::{Area, ChatEntry, Focus, Page, Part, Sight, Utterance, Voice};
+use super::{
+    Landmark, LivePage, Message, PageFocus, SessionRow, SettingsPage, Theme, View, layout, outputs,
+};
+use agents_runtime::native::{
+    drive::{Area, ChatEntry, Focus, Page, Part, Sight, Utterance, Voice},
+    settings::Row,
+};
 use std::io;
 
 /// A part that takes a click where it was drawn. It has the name that a
@@ -54,6 +59,12 @@ fn parts(view: &View<'_>, page: &super::Layout, below: usize, chats: usize) -> V
             parts.push(part(&name, moves(view.selected, i), Some("Enter")));
         }
     }
+    if page.focus == PageFocus::Settings {
+        for (i, row) in view.settings.iter().flat_map(|p| p.rows()).enumerate() {
+            let press = row.setting.map(|_| "Enter");
+            parts.push(part(&row.label, moves(view.selected, i), press));
+        }
+    }
     if below > 0 && page.focus != PageFocus::Palette {
         parts.push(part("Latest", None, Some("Ctrl+End")));
     }
@@ -99,6 +110,22 @@ fn unique(parts: &mut [Part]) {
             rest[0].name.push_str(&format!(" {}", same + 1));
         }
     }
+}
+
+/// The rows of the settings page as text, each with its value and its note.
+fn rows(page: &SettingsPage) -> Vec<Utterance> {
+    let row = |row: &Row| {
+        let mut text = format!("{}  {}", row.label, row.value);
+        if !row.note.is_empty() {
+            text.push_str(&format!("  {}", row.note));
+        }
+        Utterance {
+            voice: Voice::Note,
+            text,
+            part: Some(row.label.clone()),
+        }
+    };
+    page.rows().map(row).collect()
 }
 
 /// The messages with what the page shows below their rows.
@@ -152,7 +179,8 @@ pub(in crate::native) fn sight(
 ) -> io::Result<Sight> {
     // Actions and focus do not depend on the size of the page.
     let page = layout(view, 120, 40)?.ok_or_else(|| io::Error::other("no page"))?;
-    let board = page.page == LivePage::Agents;
+    // Neither the overview nor the settings are a page of one chat.
+    let board = page.page != LivePage::Chat;
     let below = if board { 0 } else { below };
     // The terminal takes no click while a palette is open.
     let drawn = if pointer || page.focus != PageFocus::Palette {
@@ -163,7 +191,11 @@ pub(in crate::native) fn sight(
     let mut parts = placed(parts(view, &page, below, chats.len()), drawn, pointer);
     unique(&mut parts);
     Ok(Sight {
-        page: if board { Page::Agents } else { Page::Chat },
+        page: match page.page {
+            LivePage::Chat => Page::Chat,
+            LivePage::Agents => Page::Agents,
+            LivePage::Settings => Page::Settings,
+        },
         focus: match page.focus {
             PageFocus::Editor => Focus::Editor,
             PageFocus::Choices => Focus::Choices,
@@ -171,11 +203,12 @@ pub(in crate::native) fn sight(
             PageFocus::Palette => Focus::Palette,
             PageFocus::Waiting => Focus::Waiting,
             PageFocus::Review => Focus::Review,
+            PageFocus::Settings => Focus::Settings,
         },
         theme: theme.name().into(),
         draft: if board { "" } else { view.draft }.into(),
         cursor: if board { 0 } else { view.cursor as i64 },
-        status: if board {
+        status: if page.page == LivePage::Agents {
             view.background.as_str()
         } else {
             view.status
@@ -183,7 +216,11 @@ pub(in crate::native) fn sight(
         .into(),
         busy: view.busy && !board,
         review: view.approval && !board,
-        messages: if board { Vec::new() } else { utterances(view) },
+        messages: match (view.settings, board) {
+            (Some(page), _) => rows(page),
+            (None, true) => Vec::new(),
+            (None, false) => utterances(view),
+        },
         below: below as i64,
         menu: view.menu.to_vec(),
         selected: view.theme_picker.unwrap_or(view.selected) as i64,

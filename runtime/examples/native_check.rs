@@ -613,6 +613,7 @@ impl Fixture {
         cmd.current_dir(&self.base)
             .env("AGENTS_GATEWAY", &self.socket)
             .env("AGENTS_MODEL", model)
+            .env("XDG_STATE_HOME", self.base.join("state"))
             .env("WORKER_STATE", self.base.join("workers"))
             .env("WORKER_ROLES", &self.roles)
             .env_remove("WORKER_THEN")
@@ -837,10 +838,9 @@ fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>
             frame("In progress");
             writer.write_all(b"\x14").unwrap();
             frame("Activity");
+            // A new chat has the route of the settings, not of the chat before.
             writer.write_all(b"\x0e").unwrap();
             frame("Enter sends");
-            writer.write_all(b"/model history\r").unwrap();
-            frame("New conversation");
             writer.write_all(b"first\r").unwrap();
             frame("observed");
             writer.write_all(b"unsent draft\x0f").unwrap();
