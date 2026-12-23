@@ -58,6 +58,23 @@ impl Deed {
     }
 }
 
+pub(super) fn catalog(routes: &[RouteInfo]) -> Val {
+    let routes = routes
+        .iter()
+        .map(|route| {
+            record(
+                "live::RouteInfo",
+                &[
+                    ("alias", text(&route.alias)),
+                    ("codex", ValBool(route.codex)),
+                    ("claude", ValBool(route.claude)),
+                ],
+            )
+        })
+        .collect();
+    V2_ListOf(&routes)
+}
+
 pub struct Repl {
     state: live_Repl,
     world: V2_W,
@@ -117,28 +134,12 @@ impl Repl {
         )
     }
 
-    fn catalog(routes: &[RouteInfo]) -> Val {
-        let routes = routes
-            .iter()
-            .map(|route| {
-                record(
-                    "live::RouteInfo",
-                    &[
-                        ("alias", text(&route.alias)),
-                        ("codex", ValBool(route.codex)),
-                        ("claude", ValBool(route.claude)),
-                    ],
-                )
-            })
-            .collect();
-        V2_ListOf(&routes)
-    }
     pub fn aliases(&self, agent: &str, routes: &[RouteInfo]) -> Result<Vec<String>> {
         let reply = live_Repl_Call(
             &self.state,
             &key("aliases"),
             &Map_::default(),
-            args(&[("agent", text(agent)), ("routes", Self::catalog(routes))]),
+            args(&[("agent", text(agent)), ("routes", catalog(routes))]),
             &Map_::default(),
             &Val::default(),
             &self.world,
@@ -157,7 +158,7 @@ impl Repl {
             &[
                 ("agent", text(agent)),
                 ("alias", text(alias)),
-                ("routes", Self::catalog(routes)),
+                ("routes", catalog(routes)),
             ],
         )
     }

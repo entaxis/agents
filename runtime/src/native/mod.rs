@@ -6,6 +6,7 @@ mod local;
 pub mod protocol;
 pub mod repl;
 pub mod sandbox;
+pub mod settings;
 mod stream;
 #[cfg(test)]
 mod tests;

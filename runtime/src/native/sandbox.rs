@@ -365,6 +365,57 @@ mod tests {
         assert_eq!(with(&["--share-net"]).unwrap_err(), "unknown-sandbox-word");
     }
 
+    /// Each path of the sandbox is on the page, under what a tool may do
+    /// with it.
+    #[test]
+    fn the_settings_page_equals_the_sandbox() {
+        use crate::native::settings::{Facts, Settings};
+        let asking = workspace(Path::new("/nowhere/project"));
+        let (reading, changing) = (asking.walls(false).unwrap(), asking.walls(true).unwrap());
+        let facts = Facts {
+            project: Some("/nowhere/project".into()),
+            asks: asking.asks(),
+            reading: Some(reading.clone()),
+            changing: Some(changing.clone()),
+            agent: "native".into(),
+            ..Facts::default()
+        };
+        let page = Settings::default().page(&facts).unwrap();
+        let value = |label: &str| {
+            let row = page.rows().find(|row| row.label == label);
+            row.unwrap_or_else(|| panic!("{label}")).value.clone()
+        };
+        assert_eq!(value("A tool can read"), reading.read.join(", "));
+        assert_eq!(value("A tool can write"), reading.write.join(", "));
+        assert_eq!(value("Empty for a tool"), reading.empty.join(", "));
+        assert_eq!(value("Network of a tool"), "none");
+        assert_eq!(
+            value("An approved change can write"),
+            changing.write.join(", ")
+        );
+        assert_eq!(value("Who approves a change"), "you, each one by itself");
+        assert!(!reading.write.contains(&"/nowhere/project".into()));
+        assert!(changing.write.contains(&"/nowhere/project".into()));
+
+        // The same rows tell of a sandbox that is open.
+        let open = Facts {
+            reading: Some(Walls {
+                network: true,
+                ..reading
+            }),
+            asks: false,
+            changing: None,
+            ..facts
+        };
+        let page = Settings::default().page(&open).unwrap();
+        let shows = |label: &str, value: &str| {
+            let mut rows = page.rows();
+            rows.any(|row| row.label == label && row.value == value)
+        };
+        assert!(shows("Network of a tool", "yes"));
+        assert!(shows("An approved change can write", "nothing"));
+    }
+
     #[test]
     fn a_check_gives_its_command_and_asks_nobody() {
         // Without its tool and its folder this workspace could start nothing.
