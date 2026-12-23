@@ -92,7 +92,7 @@ impl Tool {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Task {
     Check,
@@ -131,7 +131,7 @@ fn or_whole<'de, D: serde::Deserializer<'de>, const N: i64>(
     Ok(Option::deserialize(decoder)?.unwrap_or(N))
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum Action {
     ListFiles {

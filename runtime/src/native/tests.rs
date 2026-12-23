@@ -538,3 +538,71 @@ fn a_chat_larger_than_one_frame_gives_up_its_oldest_results() {
     let full = request.clone().framed(500).unwrap();
     assert_eq!(size(&full), size(&request));
 }
+
+/// The program tells the rule what came after each result. `told` in
+/// `cases/context.spec` says what the two facts mean.
+#[test]
+fn a_later_read_replaces_the_same_call_and_a_change_the_reads_of_its_file() {
+    let entry = |(action, ok): (Action, bool)| {
+        ToolRound::Single(Exchange {
+            call: Call {
+                id: "call".into(),
+                action,
+            },
+            result: Observation {
+                ok,
+                output: "text\n".repeat(200),
+            },
+        })
+    };
+    let read = |path: &str, offset| Action::ReadFile {
+        path: path.into(),
+        offset,
+        limit: 9,
+    };
+    let edit = |path: &str| Action::EditFile {
+        path: path.into(),
+        before: "x".into(),
+        after: "y".into(),
+    };
+    let calls = [
+        (read("a", 0), true),
+        (read("b", 0), true),
+        (read("c", 0), true),
+        (read("d", 0), true),
+        (edit("a"), true),
+        (edit("b"), false),
+        (read("c", 9), true),
+        (read("c", 0), true),
+        (read("d", 0), false),
+        (read("a", 9), true),
+    ];
+    let history = calls.map(entry);
+    let all = history
+        .iter()
+        .map(|round| context::cost(round).unwrap())
+        .sum::<usize>();
+    let shown = |less: usize| {
+        let room = context::Room {
+            budget: all - less,
+            base: 0,
+            note: 0,
+            earlier: vec![],
+        };
+        let calls = |round: &ToolRound| {
+            let own = context::cost(&round.entries()[0].result)?;
+            Ok(context::cost(round)? - own)
+        };
+        room.fit(&history, calls, context::cost).unwrap().shown
+    };
+    let mut expected = [Shown::Whole; 10];
+    // The other range of `c` and the failed read of `d` replace nothing.
+    expected[2] = Shown::Newer;
+    assert_eq!(shown(1), expected);
+    // The refused change of `b` changed nothing. The oldest read is that of
+    // `a`, and the reason names the change.
+    expected[0] = Shown::Changed;
+    assert_eq!(shown(1500), expected);
+    expected[1] = Shown::Room;
+    assert_eq!(shown(2400), expected);
+}
