@@ -101,6 +101,7 @@ tasks:
         vars: {ID: '{{.ITEM}}', SOURCES: 'spec examples', DIR: examples}
       - task: native
       - task: egress
+      - task: repairs
       - >-
         jq -n --slurpfile l build/cases/refusals/expected.v2.jsonl --slurpfile r build/cases/checks/expected.v2.jsonl
         --slurpfile read build/cases/native/public.json
@@ -175,12 +176,13 @@ tasks:
           SOURCES: 'spec sdk/team.spec sdk/evaluation.spec sdk/selection.spec cases/teams.spec cases/cohorts.spec cases/search.spec cases/hidden.spec cases/explore.spec cases/stalled.spec'}
   mcp:
     desc: Simulate an isolated example for both SDK targets
-    aliases: [egress, inbox, a2a, harness, crew, messages, benchmark, support, fleet, timer, residency, durability, respond, access, imported, recovery]
+    aliases: [egress, repairs, inbox, a2a, harness, crew, messages, benchmark, support, fleet, timer, residency, durability, respond, access, imported, recovery]
     vars:
       CASE: '{{.ALIAS | default .TASK}}'
       WORLDS:
         map:
           egress: {id: egress, sources: '{{.PROVIDER}} cases/connections.spec', replay: 'yes'}
+          repairs: {id: repairs, sources: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec cases/support.spec cases/workspace.spec cases/repairs.spec'}
           inbox: {id: mentions, sources: 'spec sdk/inbox.spec cases/mentions.spec cases/listener.spec'}
           mcp: {id: mcp, sources: 'spec sdk/mcp.spec cases/tools.spec cases/pair.spec'}
           a2a: {id: a2a, sources: 'spec sdk/a2a.spec cases/reviews.spec cases/delegation.spec'}

@@ -81,7 +81,7 @@ amend agents {
 #[context(test, native)]
 TestCommand compare_sessions {
     run: ["{spec}", "conformance", "--dir", "build/cases", "--executor", "go", "--executor", "rust", "--opt", "both",
-        "--case", "lookup", "--case", "refusals", "--case", "checks", "--case", "retry", "--case", "native", "--case", "egress"];
+        "--case", "lookup", "--case", "refusals", "--case", "checks", "--case", "retry", "--case", "native", "--case", "egress", "--case", "repairs"];
     direct: true;
 }
 

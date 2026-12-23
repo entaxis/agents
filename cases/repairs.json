@@ -1,0 +1,32 @@
+{
+  "name": "repairs",
+  "steps": [
+    {"instance":"repaired.host","event":"start","args":{"run":"r","prompt":"Shorten a file.","at":1}},
+    {"instance":"repaired","event":"offer","args":{"at":2}},
+    {"instance":"repaired","event":"send","args":{"number":1,"at":3}},
+    {"instance":"repaired","event":"discard","args":{"number":1,"revision":7,"at":4}},
+    {"instance":"repaired","event":"billed","args":{"number":1,"units":1}},
+    {"instance":"repaired","event":"change","args":{"at":4}},
+    {"instance":"repaired","event":"discard","args":{"number":2,"revision":7,"at":4}},
+    {"instance":"repaired","event":"discard","args":{"number":1,"revision":8,"at":4}},
+    {"instance":"repaired","event":"discard","args":{"number":1,"revision":7,"at":60}},
+    {"instance":"repaired","event":"discard","args":{"number":1,"revision":7,"at":4}},
+    {"instance":"repaired.host","query":"usage"},
+    {"instance":"repaired","event":"read","args":{"at":4}},
+    {"instance":"repaired","event":"offer","args":{"at":5}},
+    {"instance":"repaired","event":"send","args":{"number":2,"at":6}},
+    {"instance":"repaired","query":"request"},
+    {"instance":"repaired","event":"billed","args":{"number":2,"units":2}},
+    {"instance":"repaired","event":"discard","args":{"number":2,"revision":7,"at":7}},
+    {"instance":"repaired","event":"answer","args":{"number":2,"at":7}},
+    {"instance":"repaired","event":"discard","args":{"number":2,"revision":7,"at":8}},
+    {"instance":"repaired.host","query":"usage"},
+    {"instance":"repaired.host","query":"measurements"},
+    {"instance":"unrepaired.host","event":"start","args":{"run":"r","prompt":"Find files.","at":1}},
+    {"instance":"unrepaired","event":"offer","args":{"at":2}},
+    {"instance":"unrepaired","event":"send","args":{"number":1,"at":3}},
+    {"instance":"unrepaired","event":"billed","args":{"number":1,"units":1}},
+    {"instance":"unrepaired","event":"discard","args":{"number":1,"revision":7,"at":4}},
+    {"instance":"unrepaired.host","query":"usage"}
+  ]
+}

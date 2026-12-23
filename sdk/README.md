@@ -11,6 +11,11 @@ compile your configured instance and the controller together. Use
 [the composed driver](../cases/provider.spec) as an example. It emits typed requests
 and consumes observations. A trusted host owns storage and transport.
 
+Run `task repairs` to give a session with one repair, and one with none, a
+reply that is not a valid call. The [case](../cases/repairs.spec) follows the
+scenarios of the [workspace tools](../cases/workspace.spec). Run
+`task test:sessions` to compare it with the generated Go and Rust programs.
+
 Run `task native` to drive the [provider fixture](../cases/provider.spec)
 through the generated contract. The [strict decoder](../runtime/src/reads.rs)
 first reads the [public arguments](../cases/issue-arguments.json) and
