@@ -473,8 +473,9 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                 ))
             }
         }
-        // Two edits, a reply that nobody can read, then the end. `garbled`
-        // sends such a reply first and then a call outside its grants.
+        // Two edits, a reply that nobody can read, a folder outside the
+        // project, then the end. `garbled` sends an unreadable reply first and
+        // then a call outside its grants.
         "mixed" => Some(
             match (result.map(|_| last["tool_call_id"].as_str().unwrap()), note) {
                 (None, _) => {
@@ -491,8 +492,12 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                     json!({"path":"two.txt","content":"second"}),
                 ),
                 (Some("two_2"), None) => tool("bad_3", "shell", json!({"command":"ls"})),
-                (Some("two_2"), Some(note)) => {
+                (Some("two_2"), Some(note)) if note.contains("only call in a reply") => {
                     assert!(note.contains("or with finish."), "{note}");
+                    tool("bad_4", "list_files", json!({"path":".."}))
+                }
+                (Some("two_2"), Some(note)) => {
+                    assert!(note.contains("list_files ..: the path must be"), "{note}");
                     finish(json!({"summary":"done","closing_test":"fixture"}))
                 }
                 _ => panic!("unexpected call"),
@@ -1178,7 +1183,7 @@ fn main() {
         fs::read_to_string(f.workspace.join("created.txt")).unwrap(),
         "new"
     );
-    // An unreadable reply is replaced, and the edits before it stay.
+    // A refused reply is replaced, and the edits before it stay.
     assert_eq!(f.outcome("mixed", true)["fields"]["summary"], "done");
     for (name, text) in [("one.txt", "first"), ("two.txt", "second")] {
         assert_eq!(fs::read_to_string(f.workspace.join(name)).unwrap(), text);
@@ -1194,7 +1199,13 @@ fn main() {
             unreadable(3)
         ]
     );
-    assert_eq!(events[13], json!({"turn_begun":{"turn":4}}));
+    assert_eq!(
+        events[15..17],
+        [
+            json!({"tool_denied":{"turn":4,"call":3,"tool":"list_files","target":"outside","reason":"invalid-call"}}),
+            json!({"turn_begun":{"turn":5}})
+        ]
+    );
     assert_eq!(f.outcome("cut", true)["fields"]["summary"], "done");
     assert_eq!(
         fs::read_to_string(f.workspace.join("cut.txt")).unwrap(),

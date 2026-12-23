@@ -1,5 +1,5 @@
 use super::{protocol::*, *};
-use std::sync::atomic::AtomicBool;
+use std::{path::Path, sync::atomic::AtomicBool};
 
 fn quote() -> Quote {
     Quote {
@@ -185,7 +185,7 @@ fn a_refused_reply_is_asked_again_with_the_reason() {
 const CUT: &str = "cut";
 
 /// A gateway that gives these answers, then one reply for each request. It
-/// returns the requests.
+/// returns the requests, also when a run sent fewer than it has replies.
 fn replying(
     socket: Socket,
     first: Vec<Response>,
@@ -200,8 +200,8 @@ fn replying(
         let mut requests = Vec::new();
         for content in replies {
             let (mut client, _) = socket.listener.accept().unwrap();
-            let Command::Infer(body) = read_frame(&mut client).unwrap() else {
-                panic!("no request")
+            let Ok(Command::Infer(body)) = read_frame(&mut client) else {
+                break;
             };
             body.admit(&quote()).unwrap();
             requests.push(body);
@@ -216,6 +216,12 @@ fn replying(
         }
         requests
     })
+}
+
+/// The run has ended, so the gateway stops waiting for a request.
+fn requests(gateway: &Path, service: std::thread::JoinHandle<Vec<Request>>) -> Vec<Request> {
+    let _ = std::os::unix::net::UnixStream::connect(gateway);
+    service.join().unwrap()
 }
 
 /// The model calls a tool in each reply, also in the one without tools.
@@ -262,7 +268,7 @@ fn a_prompt_reads_that_its_calls_run_out() {
             }
             Ok(())
         });
-        (answer, refused, service.join().unwrap())
+        (answer, refused, requests(&run.gateway, service))
     };
     // The host answers this call itself: the chat did not create the file.
     let calls = |count| {
@@ -345,7 +351,7 @@ fn a_task_can_finish_in_its_last_call() {
                 ceiling: 1,
                 deadline: 45,
             }),
-            allowed: Some(vec![Tool::RunCheck]),
+            allowed: Some(vec![Tool::ListFiles, Tool::EditFile, Tool::RunCheck]),
             reviewer: false,
             max_turns: 8,
             budget: 50000,
@@ -358,7 +364,7 @@ fn a_task_can_finish_in_its_last_call() {
             }
             Ok(())
         });
-        (answer, spent, service.join().unwrap())
+        (answer, spent, requests(&run.gateway, service))
     };
     let calls = |count| {
         (1..=count).map(|i| {
@@ -375,7 +381,7 @@ fn a_task_can_finish_in_its_last_call() {
     };
     let (answer, _, sent) = ask(calls(7).chain([finish]).collect());
     assert_eq!(answer.unwrap(), "Task completed");
-    assert!(sent.iter().all(|body| body.tools == [Tool::RunCheck]));
+    assert!(sent.iter().all(|body| body.tools.len() == 3));
     assert!(sent[..6].iter().all(|body| body.prompt == "Look"));
     assert!(
         sent[6]
@@ -435,14 +441,48 @@ fn a_task_can_finish_in_its_last_call() {
         assert_eq!(named, refused, "{}", body.prompt);
     }
 
-    // A call that can be read and is not granted ends the run at once.
-    let denied = Content::Call(Call {
-        id: "c1".into(),
-        action: Action::DeleteFile { path: "a".into() },
-    });
-    let (answer, spent, _) = ask(vec![invalid(), denied]);
-    assert_eq!(answer.unwrap_err(), "tool-denied");
-    assert_eq!(spent, 60);
+    // A granted tool that refuses its arguments goes back with the reason.
+    let call = |action| {
+        let id = "c9".into();
+        Content::Call(Call { id, action })
+    };
+    let path = || "../other".into();
+    let outside = || call(Action::ListFiles { path: path() });
+    let same = || {
+        call(Action::EditFile {
+            path: "a".into(),
+            before: "x".into(),
+            after: "x".into(),
+        })
+    };
+    let finish = || Content::Finish {
+        id: "c9".into(),
+        fields: [("passed".into(), work::Given::Flag(true))].into(),
+    };
+    for (refused, why) in [
+        (outside(), "list_files ../other: the path must be relative"),
+        (same(), "edit_file a: the old and the new text are the same"),
+    ] {
+        let (answer, spent, sent) = ask(calls(1).chain([refused, finish()]).collect());
+        assert_eq!(answer.unwrap(), "Task completed");
+        assert_eq!((spent, sent.len()), (90, 3));
+        assert!(sent[2].prompt.contains(why), "{}", sent[2].prompt);
+        assert_eq!(sent[2].history.len(), 1);
+    }
+
+    // One count for all kinds. The fourth refused reply ends the run.
+    let mixed = vec![outside(), invalid(), cut(), same(), finish()];
+    let (answer, spent, _) = ask(mixed);
+    assert_eq!((answer.unwrap_err().as_str(), spent), ("invalid-call", 120));
+
+    // A tool that is not granted ends the run at once, whatever its arguments.
+    for path in ["a", "../a"] {
+        let denied = || call(Action::DeleteFile { path: path.into() });
+        for refused in [invalid(), outside()] {
+            let (answer, spent, _) = ask(vec![refused, denied(), finish()]);
+            assert_eq!((answer.unwrap_err().as_str(), spent), ("tool-denied", 60));
+        }
+    }
 }
 
 /// The running gateway can be older than the client. It refuses the question

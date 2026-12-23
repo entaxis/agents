@@ -256,16 +256,18 @@ time in milliseconds since 1970.
   tokens are `null`.
 - `tool_ended` with `"ok":false` is an error of the tool. `ok` is `null` when the
   run ended before the worker had the result.
-- `tool_denied` is a call that the session refused: a tool the role does not
-  have, a path outside the project or an invalid call. No tool ran, so none
-  failed. A reply without a single call has `null` as `call`, `tool` and `target`.
-  Nobody could read that reply. The model reads why and replies again, up to three
-  times in a run. Each of these replies is charged and is one of the model calls.
-  Every other refused reply ends the run. The reason `output-limit` is a reply that
-  was cut off because it used all the output tokens of the route.
-  Its `reason` is a name: `tool-denied` is a limit of the role, and any other,
-  such as `invalid-call`, is a wrong call of the model. A reason that is no name
-  becomes `refused`.
+- `tool_denied` is a reply that the session refused: a tool the role does not
+  have, a path outside the project, another invalid call or a reply that nobody
+  could read. No tool ran, so none failed. A reply that nobody could read has
+  `null` as `call`, `tool` and `target`.
+- The `reason` of `tool_denied` is a name. `tool-denied` is a limit of the role
+  and ends the run at once, and so does `reused-id`. `invalid-call` is a wrong
+  call of the model, and `output-limit` a reply that was cut off because it used
+  all the output tokens of the route. After these two, and after any other reply
+  that nobody could read, the model reads why and replies again. It gets three
+  such replies in a run, whatever the reasons are, and the next refused reply ends
+  the run. Each refused reply is charged and is one of the model calls. A reason
+  that is no name becomes `refused`.
 - `target` is `{"path":"…"}`, for a search the folder. It is `"outside"` for a
   path that leaves the project or enters `.git`. It is `"unprintable"` for a path
   with more than 512 characters, a control character, a line break or an invisible

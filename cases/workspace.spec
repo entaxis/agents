@@ -215,6 +215,7 @@ extend system NativeSession {
         step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.write_file(agents::WriteFile {path: "file", content: "value"})), 7, 4) refused(tool-denied);
         step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.edit_file(agents::EditFile {path: "file", before: "a", after: "b"})), 7, 4) refused(tool-denied);
         step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.run_check(agents::RunCheck {task: agents::CheckTask.test})), 7, 4) refused(tool-denied);
+        step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.write_file(agents::WriteFile {path: "../file", content: "value"})), 7, 4) refused(tool-denied);
         step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.list_files(agents::ListFiles {path: ".."})), 7, 4) refused(invalid-call);
         step receiveWorkspace(workspaceReply(1, "c1", listRoot()), 7, 4);
         step expect { phase == agents::Phase.waitingTool; state.workspacePending.stage == ToolStage.prepared; };

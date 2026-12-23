@@ -206,19 +206,20 @@ system ModelIngress {
         step price(1, 0, -1, 0) refused(invalid-price);
     }
 
-    /// Which refused replies the model may replace. Nobody can tell what a
-    /// reply wanted that cannot be read. A task ends at a call that can.
+    /// Which refused replies the model may replace, all out of one count. A
+    /// task ends at a call of a tool that it does not have, and at a used ID.
     query replaceable(reason: String, task: Bool) -> Bool {
-        contains(["invalid-provider-result", "output-limit", "invalid-batch"], reason)
-            || !task && contains(["invalid-call", "reused-id", "tool-denied"], reason)
+        contains(["invalid-provider-result", "output-limit", "invalid-batch", "invalid-call"], reason)
+            || !task && contains(["reused-id", "tool-denied"], reason)
     }
 
     scenario a-task-ends-at-a-call-that-is-denied {
         step replaceable("invalid-provider-result", true) expect { result; };
         step replaceable("output-limit", true) expect { result; };
         step replaceable("invalid-batch", true) expect { result; };
+        step replaceable("invalid-call", true) expect { result; };
         step replaceable("tool-denied", true) expect { !result; };
-        step replaceable("invalid-call", true) expect { !result; };
+        step replaceable("reused-id", true) expect { !result; };
         step replaceable("tool-denied", false) expect { result; };
         step replaceable("bad-answer", false) expect { !result; };
     }

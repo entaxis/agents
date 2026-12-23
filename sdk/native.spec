@@ -323,8 +323,8 @@ system NativeSession {
         require reply.complete else partial;
         require len(reply.calls) == 1 else invalid-count;
         let call = reply.calls[0];
-        require agents::validWorkspaceCall(call) else invalid-call;
         require offering, contains(selected, agents::workspaceTool(call.action)) else tool-denied;
+        require agents::validWorkspaceCall(call) else invalid-call;
         require !contains(agents::workspaceIds(parts.agent.history), call.id) else reused-id;
         let list_files = match call.action { agents::WorkspaceAction.list_files(details) => details, _ => null };
         let read_file = match call.action { agents::WorkspaceAction.read_file(details) => details, _ => null };
