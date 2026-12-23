@@ -28,7 +28,7 @@ fn run() -> io::Result<bool> {
         .map_err(|_| io::ErrorKind::InvalidInput)?;
     let executable = argument()?;
     let alias = argument()?;
-    let listener = TcpListener::bind(([127, 0, 0, 1], port))?;
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))?;
     thread::spawn(move || {
         for incoming in listener.incoming() {
             let Ok(client) = incoming else { break };
