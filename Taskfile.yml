@@ -310,6 +310,14 @@ tasks:
       - cp runtime/target/release/agents-gateway runtime/target/release/agents-tool runtime/target/release/agents-worker runtime/target/release/agents-vendor-bridge runtime/target/release/coding-agent runtime/target/release/examples/native_check runtime/target/release/examples/vendor_check build/bin/
       - cp build/bin/coding-agent build/bin/entaxis-chat
 
+  agents:
+    desc: Browse and switch between concurrent terminal conversations
+    interactive: true
+    silent: true
+    cmds:
+      - task: tui
+        vars: {OVERVIEW: '--agents'}
+
   tui:
     desc: Chat through the model gateway in a read-only workspace
     interactive: true
@@ -320,7 +328,7 @@ tasks:
       PROJECT: '{{.WORKSPACE | default .CHECKOUT}}'
     cmds:
       - task: tui:prepare
-      - build/bin/entaxis-chat --native {{if .PROJECT}}--workspace {{.PROJECT | shellQuote}}{{end}} {{.CLI_ARGS}}
+      - build/bin/entaxis-chat --native {{.OVERVIEW}} {{if .PROJECT}}--workspace {{.PROJECT | shellQuote}}{{end}} {{.CLI_ARGS}}
 
   tui:prepare:
     internal: true

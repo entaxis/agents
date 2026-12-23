@@ -55,7 +55,7 @@ pub(super) fn render(text: &str, width: usize, out: &mut Vec<Line>) {
     }
 }
 
-fn inline(mut text: &str, ink: Ink) -> Line {
+pub(super) fn inline(mut text: &str, ink: Ink) -> Line {
     let mut row = Line::default();
     while !text.is_empty() {
         let delim = if text.starts_with("**") { "**" } else { "`" };

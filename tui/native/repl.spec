@@ -3,7 +3,7 @@ systems 2
 package live;
 
 /// Prompts are inert until Enter. No slash command may reach a model.
-enum Intent { idle, submit, help, usage, clear, quit, agent, model, unknown }
+enum Intent { idle, submit, help, usage, clear, quit, agent, model, agents, create, stats, unknown }
 enum Key { left, right, home, end, backspace, delete, clear, older, newer }
 enum Engine { native, codex, claude }
 
@@ -24,6 +24,7 @@ struct Scratch {
 }
 
 struct Screen {
+    details: Bool;
     draft: String;
     cursor: Int;
     intent: Intent;
@@ -39,6 +40,9 @@ fn interpret(text: String) -> Intent {
     if text == "" { Intent.idle }
     else if text == "/help" { Intent.help }
     else if text == "/usage" { Intent.usage }
+    else if text == "/agents" { Intent.agents }
+    else if text == "/new" { Intent.create }
+    else if text == "/stats" { Intent.stats }
     else if text == "/reset" { Intent.clear }
     else if text == "/quit" || text == "/exit" { Intent.quit }
     else if text == "/agent" || startswith(text, "/agent ") { Intent.agent }
@@ -51,6 +55,7 @@ fn interpret(text: String) -> Intent {
 /// the amount already spent. Failed or cancelled turns add no context.
 system Repl {
     state {
+        details: Bool = false;
         draft: String = "";
         cursor: Int = 0;
         recalled: Int = 0;
@@ -65,6 +70,7 @@ system Repl {
     }
 
     let view = Screen {
+        details: state.details,
         draft: state.draft, cursor: state.cursor, intent: state.intent,
         argument: state.argument, agent: state.agent, alias: state.alias,
         pending: state.pending, previous: state.previous, spent: state.spent,
@@ -78,7 +84,7 @@ system Repl {
     invariant state.spent >= 0;
 
     query menu() -> List<String> {
-        let commands: List<String> = ["/agent", "/model", "/usage", "/reset", "/help", "/quit"];
+        let commands: List<String> = ["/agent", "/model", "/agents", "/new", "/stats", "/usage", "/reset", "/help", "/quit"];
         if startswith(state.draft, "/") { filter(commands, |command| startswith(command, state.draft)) } else { [] }
     }
 
@@ -145,6 +151,10 @@ system Repl {
         };
     }
 
+    operation inspect() {
+        update { details: !state.details };
+    }
+
     operation enter() {
         require state.pending == null else busy;
         let text = trim(state.draft);
@@ -152,6 +162,7 @@ system Repl {
         update {
             draft: "", cursor: 0, recalled: 0, saved: null, intent: command,
             argument: if command == Intent.agent || command == Intent.model { trim(slice(text, 6, len(text))) } else { "" },
+            details: if command == Intent.stats { !state.details } else { state.details },
             pending: if command == Intent.submit { text } else { null },
             previous: if command == Intent.clear { [] } else { state.previous },
         };
@@ -206,6 +217,19 @@ system Repl {
         step enter();
         step finish(null, 3);
         expect { state.spent == 3; len(state.previous) == 0; }
+    }
+
+    scenario inspect-while-running {
+        step insert("/agents");
+        step enter() expect { state.intent == Intent.agents; state.pending == null; };
+        step insert("/new");
+        step enter() expect { state.intent == Intent.create; };
+        step insert("Read this");
+        step enter();
+        step inspect() expect { view.details; view.pending == "Read this"; };
+        step finish("Done", 7);
+        step insert("/stats");
+        step enter() expect { !view.details; view.spent == 7; len(view.previous) == 1; };
     }
 
     scenario commands {

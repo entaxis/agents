@@ -9,6 +9,9 @@ pub enum Intent {
     Submit,
     Help,
     Usage,
+    Stats,
+    Create,
+    Agents,
     Agent,
     Model,
     Clear,
@@ -18,6 +21,7 @@ pub enum Intent {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Screen {
+    pub details: bool,
     pub draft: String,
     pub cursor: usize,
     pub intent: Intent,
@@ -159,6 +163,9 @@ impl Repl {
     pub fn key(&mut self, name: &str) -> Result<()> {
         self.fire("edit", &[("key", member("live::Key", name))])
     }
+    pub fn inspect(&mut self) -> Result<()> {
+        self.fire("inspect", &[])
+    }
     pub fn enter(&mut self) -> Result<Screen> {
         self.fire("enter", &[])?;
         self.screen()
@@ -171,6 +178,77 @@ impl Repl {
                 ("units", V2_Int(units)),
             ],
         )
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Focus {
+    pub active: usize,
+    pub selected: usize,
+    pub count: usize,
+    pub browsing: bool,
+}
+
+pub struct Sessions {
+    state: live_Sessions,
+    world: V2_W,
+    handle: V2_H,
+}
+
+impl Default for Sessions {
+    fn default() -> Self {
+        let (world, handle) = (V2_World(), V2_None());
+        let state = live_Sessions_New(&Map_::default(), &Map_::default(), &world, &handle);
+        Self {
+            state,
+            world,
+            handle,
+        }
+    }
+}
+
+impl Sessions {
+    pub fn focus(&self) -> Result<Focus> {
+        decode(&live_Sessions_Let(
+            &self.state,
+            &key("view"),
+            &self.world,
+            &self.handle,
+        ))
+    }
+
+    pub fn navigate(&mut self, action: &str) -> Result<()> {
+        let (op, facts) = (key("navigate"), Map_::default());
+        let fields = args(&[("action", member("live::Navigation", action))]);
+        let reply = live_Sessions_Call(
+            &self.state,
+            &op,
+            &facts,
+            &fields,
+            &Map_::default(),
+            &Val::default(),
+            &self.world,
+            &self.handle,
+        );
+        if &*reply.outcome != b"moved" {
+            return Err(reason(&reply.refusal));
+        }
+        let checked = live_Sessions_Check(
+            &reply.next,
+            &facts,
+            true,
+            &op,
+            &fields,
+            &reply.after,
+            &self.world,
+            &self.handle,
+        );
+        if !checked.violations.is_empty() || !checked.unknown.is_empty() || !checked.open.is_empty()
+        {
+            return Err("invalid-session-focus".into());
+        }
+        self.state = reply.next;
+        Ok(())
     }
 }
 
@@ -188,7 +266,7 @@ mod tests {
         assert_eq!(ui.enter().unwrap().pending.as_deref(), Some("One\ntwo"));
         ui.finish(Some("Reply"), 5).unwrap();
         ui.insert("/ag").unwrap();
-        assert_eq!(ui.menu().unwrap(), ["/agent"]);
+        assert_eq!(ui.menu().unwrap(), ["/agent", "/agents"]);
         ui.insert("ent codex").unwrap();
         let command = ui.enter().unwrap();
         assert_eq!(command.intent, Intent::Agent);

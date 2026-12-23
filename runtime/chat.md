@@ -1,6 +1,6 @@
 # Terminal chat
 
-The Linux terminal keeps one conversation open. Native runs the Entaxis
+The Linux terminal keeps several conversations open. Native runs the Entaxis
 session. Codex and Claude Code use their installed programs. Each needs
 a compatible route in the model gateway. Changing the agent or route
 starts a fresh conversation so a different model never gets the previous
@@ -63,6 +63,34 @@ sending it.
 `/usage` shows spending. `/reset` clears the conversation and keeps
 spending. `/quit` leaves the terminal. The chat history lasts for this
 process. For the persistent recorded run see [Local coding run](README.md).
+
+## Work with several agents
+
+Start with `task agents` or press Ctrl+O in a chat. The overview lists
+each session's first prompt, agent, model, latest activity and cost.
+Arrow keys move the selection. Enter opens it. Esc returns to the
+previous chat. Press `n` to create a conversation from the selected
+agent and model, or `x` to cancel its current turn.
+
+Ctrl+N opens a new chat even while a reply is streaming. Choose
+`/agent` or `/model` there to use a different backend. A new chat
+shares the read-only workspace. Each chat has its own history, draft,
+scroll position and budget. The overview adds the charges across
+sessions. An unread marker indicates a reply finished in the background.
+Exit with `q` in the overview after running requests have settled.
+
+## Inspect a turn
+
+Ctrl+T shows or hides activity, including during a reply. Wide terminals
+show events, the first visible text time, model calls, tools, usage
+and the budget reservation beside the chat. Narrow terminals show
+a shorter summary above the input. The bars compare the duration of
+the last 20 prompts in this chat. The gateway reports token counts
+when usage arrives. Time to first text is available for streamed
+responses. Timings use the local clock and include gateway latency.
+
+Use `/agents`, `/new` and `/stats` for the same controls while idle.
+F3 opens the overview and F2 toggles activity.
 
 ## Model routes
 

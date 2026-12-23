@@ -2,6 +2,13 @@ use super::*;
 
 fn sample() -> View<'static> {
     View {
+        activity: None,
+        details: false,
+        spent: 0,
+        budget: 250000,
+        held: None,
+        sessions: None,
+        background: String::new(),
         agent: "Claude Code",
         model: "runpod-code",
         workspace: Some("/project/agents"),
@@ -14,6 +21,48 @@ fn sample() -> View<'static> {
         busy: false,
         menu: &[],
         selected: 0,
+    }
+}
+
+#[test]
+fn activity_and_agent_list_fit_at_every_supported_size() {
+    let mut activity = Activity::default();
+    activity.start("Explain the terminal");
+    activity.text();
+    activity.end(&Ok("ok".into()));
+    let rows = [SessionRow {
+        agent: "Native",
+        model: "deepseek-v4-1-flash-1214",
+        activity: &activity,
+        last: "An answer".into(),
+        spent: 42,
+        active: true,
+        unread: true,
+    }];
+    for (width, height) in [(40, 12), (80, 24), (120, 40), (16, 8)] {
+        for browsing in [false, true] {
+            let view = View {
+                activity: Some(&activity),
+                details: true,
+                sessions: browsing.then_some(&rows),
+                ..sample()
+            };
+            let output = plain(&view, width, height);
+            assert_eq!(output.split('\n').count(), height);
+            assert!(
+                output
+                    .lines()
+                    .all(|l| l.chars().map(cells).sum::<usize>() < width),
+                "{output}"
+            );
+            if browsing {
+                assert!(output.contains("Agents"));
+                assert!(!output.contains("Ask anything"));
+            } else if height >= 12 {
+                assert!(output.contains("Activity"));
+                assert!(output.contains("First"));
+            }
+        }
     }
 }
 

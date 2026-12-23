@@ -345,12 +345,34 @@ fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>
             writer.write_all(b"wait\r").unwrap();
             arrived.recv_timeout(Duration::from_secs(8)).unwrap();
             frame("In progress");
+            writer.write_all(b"\x14").unwrap();
+            frame("Activity");
+            writer.write_all(b"\x0e").unwrap();
+            frame("Enter sends");
+            writer.write_all(b"/model history\r").unwrap();
+            frame("New conversation");
+            writer.write_all(b"first\r").unwrap();
+            frame("observed");
+            writer.write_all(b"unsent draft\x0f").unwrap();
+            frame("2 sessions");
+            writer.write_all(b"\x1b[A\r").unwrap();
+            frame("In progress");
             writer.write_all(b"\x1b").unwrap();
             frame("Cancelling");
             resume.send(()).unwrap();
             frame("Cancelled");
             writer.write_all(b"/usage\r").unwrap();
             frame("0.000033 spent");
+            writer
+                .write_all(b"/help\r/help\r/help\r/help\r\x1b[5~")
+                .unwrap();
+            frame("8 rows above latest");
+            writer.write_all(b"\x0f").unwrap();
+            frame("2 sessions");
+            writer.write_all(b"\x1b[B\r").unwrap();
+            frame("unsent draft");
+            writer.write_all(b"\x0f\x1b[A\r").unwrap();
+            frame("8 rows above latest");
             writer.write_all(b"/agent\r").unwrap();
             frame("Claude Code");
             writer.write_all(b"\x1b[B\r").unwrap();
@@ -366,7 +388,9 @@ fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>
             writer.write_all(b"\x04").unwrap();
         },
     );
-    println!("terminal context, editing, streaming, cancellation, usage and route selection");
+    println!(
+        "terminal context, switching mid-stream, draft and scroll isolation, cancellation, activity, usage and route selection"
+    );
 }
 
 fn main() {
@@ -430,6 +454,12 @@ fn main() {
                     let first = format!("data: {delta}\n\n");
                     let rest = format!("data: {end}\n\ndata: {usage}\n\ndata: [DONE]\n\n");
                     write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{first}",first.len()+rest.len()).unwrap();
+                    // The second chat must finish while the first is streaming.
+                    let (mut second, _) = listener.accept().unwrap();
+                    let (path, body) = request(&second);
+                    assert_eq!(body["model"], "history");
+                    assert!(!body.to_string().contains("In progress"));
+                    send(&mut second, "200 OK", answer("history", &path, &body));
                     release.recv_timeout(Duration::from_secs(30)).unwrap();
                     stream.write_all(rest.as_bytes()).unwrap();
                     continue;
