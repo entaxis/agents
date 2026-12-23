@@ -304,7 +304,7 @@ extend system NativeSession {
         expect { state.stage == ModelStage.settled; state.discarded == 0; }
     }
 
-    /// A person who approves each change can also approve taking a file back.
+    /// A person who approves each change can also approve a delete.
     scenario delete-asks {
         given { params: {
             needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.ask, maxTurns: 3,
@@ -313,7 +313,7 @@ extend system NativeSession {
         step start("r", "Undo the new file.", 1);
         step reserve("r", 1, workspaceOffers(Role.coder), 2);
         step sendModel(attempt(1, 1), 7, 3);
-        step expect { contains(modelRequest.tools, agents::Tool.delete_file); len(modelRequest.tools) == 7; };
+        step expect { contains(modelRequest.tools, agents::Tool.delete_file); len(modelRequest.tools) == 10; };
         step settle(charge(attempt(1, 1), Route.primary, 1));
         step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "../new.toml"})), 7, 4) refused(invalid-call);
         step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "new.toml"})), 7, 4);
@@ -359,7 +359,23 @@ extend system NativeSession {
         expect { phase == agents::Phase.waitingModel; agents::workspaceIds(parts.agent.history) == ["c1"]; }
     }
 
-    /// Without a person to ask, no agent deletes a file.
+    /// A new folder needs a person like every other change of this kind.
+    #[cases([
+        {name: "asked", params: {workspace: WorkspaceAccess.ask}},
+        {name: "alone", params: {workspace: WorkspaceAccess.write}},
+        {name: "reading", params: {workspace: WorkspaceAccess.read}},
+    ])]
+    scenario folder-needs-a-person {
+        given { params: {
+            needs: workspacePolicy(Role.coder), maxTurns: 3, served: workspaceTools(WorkspaceAccess.ask, Role.coder),
+        } }
+        step start("r", "Start the guide.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        expect { all(askedTools(), |t| contains(modelRequest.tools, t) == (params.workspace == WorkspaceAccess.ask)); }
+    }
+
+    /// Without a person to ask, no agent deletes anything.
     scenario delete-needs-a-person {
         given { params: {
             needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.write, maxTurns: 3,
@@ -374,8 +390,8 @@ extend system NativeSession {
         expect { state.workspacePending == null; }
     }
 
-    /// A gateway from before delete_file and outline refuses a request that
-    /// names one of them.
+    /// A gateway from before delete_file refuses a request that names it or a
+    /// later tool.
     scenario older-gateway {
         given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.ask, maxTurns: 3} }
         step start("r", "Undo the new file.", 1);
@@ -391,7 +407,7 @@ extend system NativeSession {
         expect { state.workspacePending == null; }
     }
 
-    /// A gateway that knows delete_file is not new enough for outline.
+    /// A gateway that knows delete_file is not new enough for the later tools.
     scenario gateway-without-outline {
         given { params: {
             needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.ask, maxTurns: 3,
@@ -403,7 +419,10 @@ extend system NativeSession {
         step start("r", "What is in the file?", 1);
         step reserve("r", 1, workspaceOffers(Role.coder), 2);
         step sendModel(attempt(1, 1), 7, 3);
-        step expect { !contains(modelRequest.tools, agents::Tool.outline); contains(modelRequest.tools, agents::Tool.delete_file); };
+        step expect {
+            contains(modelRequest.tools, agents::Tool.delete_file);
+            all([agents::Tool.outline, agents::Tool.create_folder, agents::Tool.delete_folder, agents::Tool.move_file], |t| !contains(modelRequest.tools, t));
+        };
         step settle(charge(attempt(1, 1), Route.primary, 1));
         step receiveWorkspace(workspaceReply(1, "c1", outlineOf("src/main.rs")), 7, 4) refused(tool-denied);
         expect { state.workspacePending == null; }
@@ -461,7 +480,7 @@ extend system NativeSession {
         step settle(charge(attempt(1, 1), Route.primary, 3));
         step receiveWorkspace(workspaceReply(1, "c1", listRoot()), 7, 4);
         step workspaceCounts() expect {
-            len(result) == 8; result[0].tool == agents::Tool.list_files;
+            len(result) == 11; result[0].tool == agents::Tool.list_files;
             result[0].dispatched == 0; result[0].failed == 0;
         };
         step sendWorkspace(attempt(1, 1), "c1", 7, 5);

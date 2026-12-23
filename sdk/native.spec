@@ -172,6 +172,9 @@ system NativeSession {
     event RunCheckRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::RunCheck; }
     event DeleteFileRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::DeleteFile; }
     event OutlineRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::Outline; }
+    event CreateFolderRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::CreateFolder; }
+    event DeleteFolderRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::DeleteFolder; }
+    event MoveFileRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::MoveFile; }
     event WorkspaceReported { run: agents::RunId; turn: agents::Turn; id: FunctionId; report: agents::WorkspaceReport; }
     event ReadsRequested { run: agents::RunId; turn: agents::Turn; calls: List<agents::WorkspaceCall>; }
     event ReadsReported { run: agents::RunId; turn: agents::Turn; observations: List<agents::WorkspaceObservation>; }
@@ -192,6 +195,9 @@ system NativeSession {
         RunCheckRequested: [agent.requestRunCheck];
         DeleteFileRequested: [agent.requestDeleteFile];
         OutlineRequested: [agent.requestOutline];
+        CreateFolderRequested: [agent.requestCreateFolder];
+        DeleteFolderRequested: [agent.requestDeleteFolder];
+        MoveFileRequested: [agent.requestMoveFile];
         WorkspaceReported: [agent.reportWorkspace];
         ReadsRequested: [agent.requestReads];
         ReadsReported: [agent.reportReads];
@@ -334,6 +340,9 @@ system NativeSession {
         let run_check = match call.action { agents::WorkspaceAction.run_check(details) => details, _ => null };
         let delete_file = match call.action { agents::WorkspaceAction.delete_file(details) => details, _ => null };
         let outline = match call.action { agents::WorkspaceAction.outline(details) => details, _ => null };
+        let create_folder = match call.action { agents::WorkspaceAction.create_folder(details) => details, _ => null };
+        let delete_folder = match call.action { agents::WorkspaceAction.delete_folder(details) => details, _ => null };
+        let move_file = match call.action { agents::WorkspaceAction.move_file(details) => details, _ => null };
         emit ListFilesRequested {run: reply.id.run, turn: turn, id: call.id, details: list_files} when list_files != null;
         emit ReadFileRequested {run: reply.id.run, turn: turn, id: call.id, details: read_file} when read_file != null;
         emit SearchRequested {run: reply.id.run, turn: turn, id: call.id, details: search} when search != null;
@@ -342,6 +351,9 @@ system NativeSession {
         emit RunCheckRequested {run: reply.id.run, turn: turn, id: call.id, details: run_check} when run_check != null;
         emit DeleteFileRequested {run: reply.id.run, turn: turn, id: call.id, details: delete_file} when delete_file != null;
         emit OutlineRequested {run: reply.id.run, turn: turn, id: call.id, details: outline} when outline != null;
+        emit CreateFolderRequested {run: reply.id.run, turn: turn, id: call.id, details: create_folder} when create_folder != null;
+        emit DeleteFolderRequested {run: reply.id.run, turn: turn, id: call.id, details: delete_folder} when delete_folder != null;
+        emit MoveFileRequested {run: reply.id.run, turn: turn, id: call.id, details: move_file} when move_file != null;
         update {
             stage: ModelStage.idle, reservation: null, clock: at,
             workspacePending: WorkspaceIntent {id: reply.id, call: call, stage: ToolStage.prepared},
@@ -504,7 +516,10 @@ system NativeSession {
 
     query workspaceCounts() -> List<WorkspaceToolCount> {
         map([agents::Tool.list_files, agents::Tool.read_file, agents::Tool.search,
-             agents::Tool.edit_file, agents::Tool.write_file, agents::Tool.run_check, agents::Tool.delete_file, agents::Tool.outline], |tool| WorkspaceToolCount {
+             agents::Tool.edit_file, agents::Tool.write_file, agents::Tool.run_check, agents::Tool.delete_file, agents::Tool.outline,
+             agents::Tool.create_folder,
+             agents::Tool.delete_folder,
+             agents::Tool.move_file], |tool| WorkspaceToolCount {
             tool: tool,
             dispatched: len(filter(flatten(map(parts.agent.history, |e| workspaceOutcomes(e))), |o| o.tool == tool))
                 + countedDispatch(state.workspacePending, tool)

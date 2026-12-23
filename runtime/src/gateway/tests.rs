@@ -571,7 +571,7 @@ fn a_chat_reads_the_limits_of_its_tools_before_the_first_call() {
     assert!(
         delete["description"]
             .to_string()
-            .contains("you created in this chat")
+            .contains("The user approves each call")
     );
     assert_eq!(delete["parameters"]["required"], json!(["path"]));
 

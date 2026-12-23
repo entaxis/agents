@@ -41,12 +41,24 @@ fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
             json!({"task":{"type":"string","enum":request.programs()}}),
         ),
         Tool::DeleteFile => (
-            "Delete one file that you created in this chat with write_file. Refused for every other file, and when someone else changed the file since your last change.",
+            "Delete one file of the project. The user approves each call and sees what goes.",
             json!({"path":path}),
         ),
         Tool::Outline => (
             "Show the structure of one file without its text: the headings, functions, types or keys, each with its lines and with the offset and limit that read them. Use it before you read a large file. It knows Markdown, Spec, Rust, Go, TypeScript, JavaScript, Python, YAML, JSON and TOML.",
             json!({"path":path}),
+        ),
+        Tool::CreateFolder => (
+            "Create a folder and the missing folders above it. Not needed before write_file, which creates them itself. The user approves each call.",
+            json!({"path":path}),
+        ),
+        Tool::DeleteFolder => (
+            "Delete a folder of the project with everything in it. The user approves each call and sees what goes. Refused for a folder with more than 1000 files and folders.",
+            json!({"path":path}),
+        ),
+        Tool::MoveFile => (
+            "Move or rename a file or a folder of the project to the path in to, and create the missing folders above that path. Never replaces something that exists. The user approves each call. Refused for a folder with more than 1000 files and folders.",
+            json!({"path":path,"to":path}),
         ),
     };
     let required = properties

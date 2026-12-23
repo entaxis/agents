@@ -247,7 +247,7 @@ fn a_prompt_reads_that_its_calls_run_out() {
     struct Person;
     impl sandbox::Approval for Person {
         fn confirm(&self, _: &Action, _: &sandbox::Look) -> Result<bool> {
-            panic!("nothing to approve")
+            Ok(false)
         }
     }
     let ask = |replies: Vec<Content>, budget| {
@@ -286,13 +286,15 @@ fn a_prompt_reads_that_its_calls_run_out() {
         });
         (answer, refused, service.join().unwrap())
     };
-    // The host answers this call itself: the chat did not create the file.
+    // The host answers this call itself: the person denies it.
     let calls = |count| {
         (1..=count).map(|i| {
             Content::Call(Call {
                 id: format!("c{i}"),
-                action: Action::DeleteFile {
+                action: Action::EditFile {
                     path: "README.md".into(),
+                    before: "text".into(),
+                    after: "more".into(),
                 },
             })
         })
@@ -480,7 +482,8 @@ fn a_later_tool_is_offered_only_through_a_gateway_that_knows_it() {
     let expected = [&reads[..], &changes, &delete].concat();
     assert_eq!(offered(Response::Tools(between), true), expected);
     let outline = [Tool::Outline];
-    let expected = [&reads[..], &outline, &changes, &delete].concat();
+    let folder = [Tool::CreateFolder, Tool::DeleteFolder, Tool::MoveFile];
+    let expected = [&reads[..], &outline, &changes, &delete, &folder].concat();
     assert_eq!(offered(Response::Tools(newer.clone()), true), expected);
     // A chat that only reads gets the outline too.
     assert_eq!(offered(refused(), false), [&reads[..], &changes].concat());
@@ -633,7 +636,7 @@ fn a_removed_outline_or_listing_says_what_it_held() {
     let text = "[1 entry: size, lines, path]\n2 B  1 line  src/a.rs";
     assert_eq!(
         line(Shown::Changed, list, text),
-        "[Removed to save room: list_files src, 1 entry. A later call created or deleted a file below it. Call it again if you need the new list.]"
+        "[Removed to save room: list_files src, 1 entry. A later call created, moved or deleted something below it. Call it again if you need the new list.]"
     );
 }
 
@@ -723,6 +726,12 @@ fn a_change_makes_an_outline_old_and_a_moved_file_the_listings_above_it() {
         content: "x".into(),
     };
     let delete = |path: &str| Action::DeleteFile { path: path.into() };
+    let folder = |path: &str| Action::CreateFolder { path: path.into() };
+    let gone = |path: &str| Action::DeleteFolder { path: path.into() };
+    let moved = |path: &str, to: &str| Action::MoveFile {
+        path: path.into(),
+        to: to.into(),
+    };
     // Each history has one byte too many.
     for (calls, expected) in [
         (vec![outline("a"), (edit("a"), true)], vec![Changed, Whole]),
@@ -738,6 +747,38 @@ fn a_change_makes_an_outline_old_and_a_moved_file_the_listings_above_it() {
             vec![list("./src"), (delete("src/old"), true)],
             vec![Changed, Whole],
         ),
+        (
+            vec![list("src"), (folder("src/deep/new"), true)],
+            vec![Changed, Whole],
+        ),
+        (
+            vec![list("."), (gone("src/old"), true)],
+            vec![Changed, Whole],
+        ),
+        (
+            vec![list("src/old/deep"), (gone("./src/old"), true)],
+            vec![Changed, Whole],
+        ),
+        (
+            vec![outline("src/old/a"), (gone("src/old"), true)],
+            vec![Changed, Whole],
+        ),
+        (
+            vec![outline("a"), (delete("a"), true)],
+            vec![Changed, Whole],
+        ),
+        (
+            vec![list("src"), (moved("src/a", "docs/a"), true)],
+            vec![Changed, Whole],
+        ),
+        (
+            vec![list("docs"), (moved("src/a", "docs/a"), true)],
+            vec![Changed, Whole],
+        ),
+        (
+            vec![outline("src/a"), (moved("src", "lib"), true)],
+            vec![Changed, Whole],
+        ),
     ] {
         assert_eq!(fitted(&calls, 1), expected, "{calls:?}");
     }
@@ -747,6 +788,8 @@ fn a_change_makes_an_outline_old_and_a_moved_file_the_listings_above_it() {
         vec![list("src"), (write("srcs/new"), true)],
         vec![list("src"), (edit("src/a"), true)],
         vec![list("src"), (write("src/new"), false)],
+        vec![list("src/older"), (gone("src/old"), true)],
+        vec![outline("src/old"), (gone("src/old"), false)],
     ] {
         assert_eq!(fitted(&calls, 1), [Shown::Room, Whole], "{calls:?}");
     }

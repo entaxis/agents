@@ -27,7 +27,7 @@ pub(super) fn denied(ok: bool, output: &str) -> bool {
 
 /// The tool said no, so nothing ran and nothing failed. The text says why.
 pub(super) fn refused(ok: bool, output: &str) -> bool {
-    !ok && (output.starts_with("Not deleted: ") || output == "path-denied")
+    !ok && (output.starts_with("Not done: ") || output == "path-denied")
 }
 
 /// The text of a tool result without the escape sequences of a program. A row
@@ -588,7 +588,7 @@ fn a_denied_action_has_not_failed_and_a_refused_one_says_why() {
     activity.start("Change the files");
     for output in [
         "User denied this action. Do not retry it.",
-        "Not deleted: ask the user",
+        "Not done: ask the user",
         "Not changed\nline 2",
     ] {
         let tool = Progress::Tool {
@@ -615,7 +615,7 @@ fn a_denied_action_has_not_failed_and_a_refused_one_says_why() {
             ("edit_file  a.rs  denied by you", None, None),
             (
                 "edit_file  a.rs  refused  0ms",
-                Some("Not deleted: ask the user"),
+                Some("Not done: ask the user"),
                 None,
             ),
             (failed, Some("Not changed"), Some("Not changed\nline 2")),
