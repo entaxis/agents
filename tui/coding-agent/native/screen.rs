@@ -232,6 +232,7 @@ struct Layout {
     decisions: Vec<Button>,
     #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     primary: Button,
+    lead: Option<String>,
     width: usize,
     sidebar: usize,
     stats: usize,

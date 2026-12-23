@@ -47,7 +47,9 @@ struct ChatEntry {
 }
 
 /// Every message in full, also what is out of view. `below` is the distance
-/// to the latest text and 0 when the page follows it.
+/// to the latest text and 0 when the page follows it. `labels` is what stands
+/// around the messages when the page has room for all of it, and `lead` is the
+/// button that looks like the answer to `Enter`.
 struct Sight {
     page: LivePage;
     focus: PageFocus;
@@ -63,6 +65,8 @@ struct Sight {
     selected: Int;
     chats: List<ChatEntry>;
     parts: List<Part>;
+    labels: List<String>;
+    lead: String?;
 }
 
 /// What a person can wait for.
@@ -83,10 +87,11 @@ enum Sign {
     part(String),
     chats(Int),
     unasked,
+    neutral,
 }
 
 fn shown(sight: Sight, text: String) -> Bool {
-    contains(sight.status, text) || any(sight.messages, |m| contains(m.text, text))
+    contains(sight.status, text) || any(sight.messages, |m| contains(m.text, text)) || any(sight.labels, |l| contains(l, text))
 }
 
 /// The messages from the last prompt on.
@@ -118,6 +123,7 @@ system Drive {
             Sign.part(name) => any(sight.parts, |p| p.name == name),
             Sign.chats(count) => len(sight.chats) == count,
             Sign.unasked => !sight.review && !any(lastTurn(sight), |m| m.voice == Voice.proposal),
+            Sign.neutral => sight.lead == null,
         }
     }
 
@@ -142,6 +148,8 @@ system Drive {
         step shows(sample(false, []), Sign.answered) expect { !result; };
         step shows(sample(false, []), Sign.text("Ready")) expect { result; };
         step shows(sample(false, []), Sign.lacks("Ready")) expect { !result; };
+        step shows(sample(false, []), Sign.text("Enter sends")) expect { result; };
+        step shows(sample(false, []), Sign.neutral) expect { !result; };
         step shows(sample(false, []), Sign.part("Agents")) expect { result; };
         step shows(sample(false, []), Sign.part("Latest")) expect { !result; };
         step shows(sample(false, [said(Voice.user, "Go"), said(Voice.proposal, "+ 1"), said(Voice.user, "On")]), Sign.unasked) expect { result; };
@@ -158,6 +166,7 @@ fn sample(busy: Bool, messages: List<Utterance>) -> Sight {
         page: LivePage.chat, focus: PageFocus.editor, theme: "terminal", draft: "", cursor: 0, status: "Ready",
         busy: busy, review: false, messages: messages, below: 0, menu: [], selected: 0, chats: [],
         parts: [Part {name: "Agents", area: null, focus: null, press: "Ctrl+O"}],
+        labels: ["Enter sends"], lead: "Send",
     }
 }
 

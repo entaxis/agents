@@ -52,8 +52,8 @@ enum Act {
     /// Resize the window in points, or a terminal without a person in cells.
     Resize { width: i64, height: i64 },
     /// Wait until the page shows a sign: idle, answered, review, unasked,
-    /// latest, earlier, or one of page, focus, theme, draft, text, lacks,
-    /// streams, offers, part and chats with a value.
+    /// neutral, latest, earlier, or one of page, focus, theme, draft, text,
+    /// lacks, streams, offers, part and chats with a value.
     Wait {
         sign: String,
         value: Option<String>,

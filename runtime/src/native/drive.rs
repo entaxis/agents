@@ -109,6 +109,8 @@ pub struct Sight {
     pub selected: i64,
     pub chats: Vec<ChatEntry>,
     pub parts: Vec<Part>,
+    pub labels: Vec<String>,
+    pub lead: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +132,7 @@ pub enum Sign {
     Part(String),
     Chats(i64),
     Unasked,
+    Neutral,
 }
 
 /// The Spec gives a member the name that it has on this wire.
@@ -163,7 +166,8 @@ impl Sign {
             | Self::Review
             | Self::Latest
             | Self::Earlier
-            | Self::Unasked => tag("live::Sign", self),
+            | Self::Unasked
+            | Self::Neutral => tag("live::Sign", self),
         }
     }
 }
@@ -234,6 +238,8 @@ impl Sight {
                 ("selected", V2_Int(self.selected)),
                 ("chats", list(&self.chats, chat)),
                 ("parts", list(&self.parts, part)),
+                ("labels", strings(&self.labels)),
+                ("lead", self.lead.as_deref().map_or_else(none, text)),
             ],
         )
     }
@@ -306,6 +312,10 @@ impl fmt::Display for Sight {
             .map_or(self.draft.len(), |(at, _)| at);
         let (before, after) = self.draft.split_at(at);
         writeln!(f, "draft {:?}", format!("{before}|{after}"))?;
+        writeln!(f, "\naround the messages")?;
+        for label in &self.labels {
+            writeln!(f, "  {label}")?;
+        }
         for m in &self.messages {
             let part = m.part.as_ref().map(|p| format!(" {p:?}"));
             writeln!(
@@ -662,6 +672,8 @@ mod tests {
                     press: None,
                 },
             ],
+            labels: vec!["Enter sends".into()],
+            lead: Some("Send".into()),
         }
     }
 
@@ -680,6 +692,7 @@ mod tests {
             (Sign::Draft("Café|".into()), true),
             (Sign::Text("Responding".into()), true),
             (Sign::Text("two".into()), true),
+            (Sign::Text("Enter sends".into()), true),
             (Sign::Lacks("two".into()), false),
             (Sign::Streams("One".into()), true),
             (Sign::Offers("/theme".into()), true),
@@ -687,9 +700,12 @@ mod tests {
             (Sign::Part("Latest".into()), false),
             (Sign::Chats(1), true),
             (Sign::Unasked, true),
+            (Sign::Neutral, false),
         ] {
             assert_eq!(sight.shows(&sign), Ok(shown), "{sign:?}");
         }
+        sight.lead = None;
+        assert_eq!(sight.shows(&Sign::Neutral), Ok(true));
         sight.busy = false;
         sight.messages.push(said(Voice::Summary, "1.2s"));
         assert_eq!(sight.shows(&Sign::Answered), Ok(true));

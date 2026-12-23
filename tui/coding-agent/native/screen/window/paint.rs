@@ -428,8 +428,9 @@ impl Page<'_> {
         ));
     }
 
-    fn button(&self, rect: Rect, item: &Button, primary: bool) -> bool {
+    fn button(&self, rect: Rect, item: &Button) -> bool {
         let c = self.colors;
+        let primary = self.layout.lead.as_ref() == Some(&item.label);
         let response = self.hit(("button", &item.label), rect);
         self.canvas.part(&item.label, rect);
         let hover = self.ease(("button-hover", &item.label), response.hovered());
@@ -583,7 +584,7 @@ impl Page<'_> {
         for action in self.layout.toolbar.iter().rev() {
             let w = if narrow { 76. } else { 92. };
             let rect = area(edge - w, by - 17., w, 34.);
-            if self.button(rect, action, false) {
+            if self.button(rect, action) {
                 self.canvas.action(action.action);
             }
             edge -= w + 4.;

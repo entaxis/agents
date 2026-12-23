@@ -307,7 +307,7 @@ impl Page<'_> {
         }
         emoji::paint(&clip, origin, draft, c.text);
         let sent = area(rect.right() - 98., rect.top() + 12., 85., 40.);
-        if !palette && self.button(sent, &self.layout.primary, !review) {
+        if !palette && self.button(sent, &self.layout.primary) {
             self.canvas.action(self.layout.primary.action);
         }
         let mut x = sent.left();
@@ -315,7 +315,7 @@ impl Page<'_> {
             let allow = choice.action == ScreenAction::Approve;
             let w = if allow { 108. } else { 68. };
             x -= w + 4.;
-            if self.button(area(x, sent.top(), w, sent.height()), choice, allow) {
+            if self.button(area(x, sent.top(), w, sent.height()), choice) {
                 self.canvas.action(choice.action);
             }
         }

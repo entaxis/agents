@@ -194,6 +194,22 @@ pub(super) fn counts(sessions: &[SessionRow<'_>]) -> String {
     format!("{running} running")
 }
 
+pub(super) fn total(sessions: &[SessionRow<'_>]) -> String {
+    let plural = if sessions.len() == 1 { "" } else { "s" };
+    format!("{} session{plural}", sessions.len())
+}
+
+pub(super) fn spent(sessions: &[SessionRow<'_>]) -> String {
+    dollars(sessions.iter().map(|s| s.spent).sum())
+}
+
+/// The title of the activity panel.
+pub(super) fn heading(_: &View<'_>) -> String {
+    "Activity".into()
+}
+
+pub(super) const BUDGET: &str = "Session budget";
+
 fn pair(label: &str, value: &str, width: usize) -> Line {
     line(label, Quiet).right(line(value, Body), width)
 }
@@ -260,7 +276,7 @@ pub(super) fn sidebar(view: &View<'_>, lines: &mut [Line], width: usize, side: u
     let Some(a) = view.activity else { return };
     let n = side - 3;
     let mut panel = vec![
-        line("Activity", Strong).right(
+        line(&heading(view), Strong).right(
             line(
                 if view.sessions.is_some() {
                     "Selected chat"
@@ -277,7 +293,7 @@ pub(super) fn sidebar(view: &View<'_>, lines: &mut [Line], width: usize, side: u
     panel.extend(metrics(a).iter().map(|(name, value)| pair(name, value, n)));
     panel.extend([
         Line::default(),
-        line("Session budget", Strong),
+        line(BUDGET, Strong),
         budget(view, n),
         pair("Used", &dollars(view.spent), n),
         pair("Limit", &dollars(view.budget), n),
@@ -331,14 +347,7 @@ pub(super) fn board(
         None => {}
     }
     lines[0] = heading.right(state, width);
-    let mut summary = line(
-        &format!(
-            "{} session{}",
-            sessions.len(),
-            if sessions.len() == 1 { "" } else { "s" }
-        ),
-        Quiet,
-    );
+    let mut summary = line(&total(sessions), Quiet);
     if !compact {
         summary.add(
             if view.workspace.is_some() {
@@ -353,8 +362,7 @@ pub(super) fn board(
             Quiet,
         );
     }
-    let spent = sessions.iter().map(|s| s.spent).sum();
-    lines[1] = summary.right(line(&dollars(spent), Quiet), width);
+    lines[1] = summary.right(line(&spent(sessions), Quiet), width);
     let top = if compact { 2 } else { 3 };
     let most = if compact {
         0

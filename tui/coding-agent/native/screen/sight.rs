@@ -1,6 +1,7 @@
 //! The page as data, for a program in a person's place.
 use super::{
     Landmark, LivePage, Message, PageFocus, SessionRow, SettingsPage, Theme, View, layout, outputs,
+    overview,
 };
 use agents_runtime::native::{
     drive::{Area, ChatEntry, Focus, Page, Part, Sight, Utterance, Voice},
@@ -128,6 +129,43 @@ fn rows(page: &SettingsPage) -> Vec<Utterance> {
     page.rows().map(row).collect()
 }
 
+/// What stands around the messages on a page with room for all of it.
+fn labels(view: &View<'_>, page: &super::Layout) -> Vec<String> {
+    let mut labels = vec![page.title.clone()];
+    let buttons = page.toolbar.iter().chain(&page.attention);
+    let buttons = buttons.chain(&page.decisions).chain([&page.primary]);
+    labels.extend(buttons.map(|button| button.label.clone()));
+    labels.push(page.hints.clone());
+    if view.settings.is_some() {
+        return labels;
+    }
+    labels.push(view.access());
+    if let Some(sessions) = view.sessions {
+        labels.extend([
+            overview::counts(sessions),
+            overview::total(sessions),
+            overview::spent(sessions),
+        ]);
+    } else {
+        labels.extend([view.background.clone(), view.usage.into()]);
+        if view.draft.is_empty() {
+            labels.push(page.placeholder.clone());
+        }
+        if view.messages.is_empty() && view.menu.is_empty() && view.draft.is_empty() {
+            let welcome = page.welcome.iter();
+            labels.extend(welcome.map(|item| format!("{}  {}", item.command, item.label)));
+        }
+    }
+    if page.sidebar > 0
+        && let Some(activity) = view.activity
+    {
+        labels.extend([overview::heading(view), overview::BUDGET.into()]);
+        let values = overview::metrics(activity).into_iter();
+        labels.extend(values.map(|(name, value)| format!("{name}  {value}")));
+    }
+    labels
+}
+
 /// The messages with what the page shows below their rows.
 fn utterances(view: &View<'_>) -> Vec<Utterance> {
     let opened = view.opened();
@@ -190,7 +228,11 @@ pub(in crate::native) fn sight(
     };
     let mut parts = placed(parts(view, &page, below, chats.len()), drawn, pointer);
     unique(&mut parts);
+    // The terminal draws no button.
+    let filled = pointer && !board && page.focus != PageFocus::Palette;
     Ok(Sight {
+        labels: labels(view, &page),
+        lead: page.lead.filter(|_| filled),
         page: match page.page {
             LivePage::Chat => Page::Chat,
             LivePage::Agents => Page::Agents,

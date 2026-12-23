@@ -33,6 +33,8 @@ struct ChatLayout {
     attention: Button?;
     decisions: List<Button>;
     primary: Button;
+    /// The label of the button that looks like the answer to `Enter`.
+    lead: String?;
     width: Int;
     sidebar: Int;
     stats: Int;
@@ -77,6 +79,12 @@ extend system Repl {
         let allow = Button {action: ScreenAction.approve, label: "Allow once", shortcut: "Ctrl+Y"};
         let deny = Button {action: ScreenAction.deny, label: "Deny", shortcut: "Ctrl+X"};
         let last = (if outputs { "^E output" } else { "F4 theme" }) + "   F5 settings";
+        let primary = if palette { Button {action: ScreenAction.save, label: "Save", shortcut: "Enter"} }
+            else if settings { Button {action: ScreenAction.select, label: "Change", shortcut: "Enter"} }
+            else if browsing { Button {action: ScreenAction.select, label: "Open", shortcut: "Enter"} }
+            else if busy { Button {action: ScreenAction.cancel, label: "Cancel", shortcut: "Esc"} }
+            else if menu > 0 { Button {action: ScreenAction.select, label: "Select", shortcut: "Enter"} }
+            else { Button {action: ScreenAction.send, label: "Send", shortcut: "Enter"} };
         ChatLayout {
             page: if settings { LivePage.settings } else if browsing { LivePage.agents } else { LivePage.chat },
             focus: focus,
@@ -93,12 +101,8 @@ extend system Repl {
             attention: if needs == 0 || palette { null }
                 else { Button {action: ScreenAction.attend, label: str(needs) + (if needs == 1 { " needs you" } else { " need you" }), shortcut: "Ctrl+G"} },
             decisions: if focus == PageFocus.review { [allow, deny] } else { [] },
-            primary: if palette { Button {action: ScreenAction.save, label: "Save", shortcut: "Enter"} }
-                else if settings { Button {action: ScreenAction.select, label: "Change", shortcut: "Enter"} }
-                else if browsing { Button {action: ScreenAction.select, label: "Open", shortcut: "Enter"} }
-                else if busy { Button {action: ScreenAction.cancel, label: "Cancel", shortcut: "Esc"} }
-                else if menu > 0 { Button {action: ScreenAction.select, label: "Select", shortcut: "Enter"} }
-                else { Button {action: ScreenAction.send, label: "Send", shortcut: "Enter"} },
+            primary: primary,
+            lead: if focus == PageFocus.review { allow.label } else { primary.label },
             width: width, sidebar: sidebar, stats: stats,
             inset: inset,
             pane: pane,

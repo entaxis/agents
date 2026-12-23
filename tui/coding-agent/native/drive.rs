@@ -443,6 +443,8 @@ mod tests {
             selected: 0,
             chats: Vec::new(),
             parts,
+            labels: Vec::new(),
+            lead: None,
         }
     }
 
