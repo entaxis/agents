@@ -7,10 +7,15 @@ use super::{
 };
 use std::{
     env, fs,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
+    os::{
+        fd::OwnedFd,
+        unix::{fs::FileTypeExt, net::UnixStream},
+    },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::Arc,
+    time::Duration,
 };
 
 /// A decision applies only to the action passed to this invocation.
@@ -33,11 +38,50 @@ fn path(p: &Path) -> Result<&str> {
         .ok_or_else(|| "invalid-path".into())
 }
 
-struct Gate(Child);
+struct Gate {
+    child: Child,
+    diagnostics: UnixStream,
+}
+
+impl Gate {
+    fn open(slot: &Path, dir: &Path) -> Result<Self> {
+        let (reader, writer) = UnixStream::pair().map_err(|_| "slot-gate-pipe")?;
+        reader
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .map_err(|_| "slot-gate-pipe")?;
+        let child = Command::new(slot)
+            .args(["gate", "--dir"])
+            .arg(dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(OwnedFd::from(writer))
+            .spawn()
+            .map_err(|_| "slot-gate-unavailable")?;
+        let gate = Self {
+            child,
+            diagnostics: reader,
+        };
+        // The server announces readiness only after opening the request FIFO.
+        // Starting bwrap immediately after spawn races that first open.
+        let mut line = Vec::new();
+        BufReader::new((&gate.diagnostics).take(8192))
+            .read_until(b'\n', &mut line)
+            .map_err(|_| "slot-gate-timeout")?;
+        if !line.starts_with(b"slot gate: serving ")
+            || !["requests.fifo", "jobserver.fifo"].iter().all(|file| {
+                fs::symlink_metadata(dir.join(file)).is_ok_and(|m| m.file_type().is_fifo())
+            })
+        {
+            return Err("slot-gate-not-ready".into());
+        }
+        Ok(gate)
+    }
+}
+
 impl Drop for Gate {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -124,21 +168,24 @@ impl Workspace {
         .map_err(|_| "no-cover")?;
         let gate = ways.path().join("gate");
         fs::create_dir(&gate).map_err(|_| "no-gate")?;
+        let tool = path(&self.program)?.to_owned();
+        let mut command = vec![tool.clone()];
         let _gate = if matches!(action, Action::RunCheck { .. }) {
-            Some(Gate(
-                Command::new(home.join(".local/bin/slot"))
-                    .args(["gate", "--dir"])
-                    .arg(&gate)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .map_err(|_| "slot-gate-unavailable")?,
-            ))
+            let slot = home.join(".local/bin/slot");
+            let server = Gate::open(&slot, &gate)?;
+            // Admit the trusted runner itself so it can check its job before
+            // launching any project code. Work starts it in an empty environment.
+            command = vec![
+                "/usr/bin/timeout".into(),
+                "--kill-after=5".into(),
+                "300".into(),
+                path(&slot)?.to_owned(),
+                tool.clone(),
+            ];
+            Some(server)
         } else {
             None
         };
-        let tool = path(&self.program)?.to_owned();
         let words = work::sandbox(
             path(&home)?,
             path(&self.directory)?,
@@ -146,7 +193,7 @@ impl Workspace {
             path(ways.path())?,
             self.writes && matches!(action, Action::EditFile { .. } | Action::WriteFile { .. }),
             std::slice::from_ref(&tool),
-            std::slice::from_ref(&tool),
+            &command,
         )?;
         let mut child = Command::new("/usr/bin/bwrap")
             .args(words)

@@ -318,8 +318,55 @@ tasks:
       - task: tui
         vars: {OVERVIEW: '--agents'}
 
+  agents:gpu:
+    desc: Open the agent overview in a native window
+    interactive: true
+    silent: true
+    cmds:
+      - task: gpu
+        vars: {OVERVIEW: '--agents'}
+
+  gpu:
+    desc: Chat in a native GPU window
+    aliases: [tui:gpu]
+    interactive: true
+    silent: true
+    cmds:
+      - task: gpu:prepare
+      - task: tui
+        vars: {WINDOW: 'yes', OVERVIEW: '{{.OVERVIEW}}'}
+
+  gpu:prepare:
+    internal: true
+    status: ['test -x build/bin/entaxis-window']
+    cmds:
+      - task: tui:prepare
+      - task: gpu:compile
+
+  gpu:compile:
+    desc: Compile the optional GPU client after native:generate
+    cmds:
+      - cargo build --locked --manifest-path runtime/Cargo.toml --release --features gateway,worker,gpu --bin coding-agent
+      - mkdir -p build/bin
+      - cp runtime/target/release/coding-agent build/bin/entaxis-window
+
+  gpu:test:
+    desc: Check shared pages, input and window rendering without a display
+    cmds:
+      - cargo test --locked --manifest-path runtime/Cargo.toml --features gateway,worker,gpu --bin coding-agent
+      - cargo clippy --locked --manifest-path runtime/Cargo.toml --features gateway,worker,gpu --bin coding-agent --tests -- -D warnings
+
+  gpu:preview:
+    desc: Try the native window against a local sample model
+    interactive: true
+    silent: true
+    cmds:
+      - task: tui:prepare
+      - task: gpu:prepare
+      - build/bin/native_check build/bin --gpu-preview
+
   tui:
-    desc: Chat through the model gateway in a read-only workspace
+    desc: Chat through the gateway and review workspace changes
     interactive: true
     silent: true
     vars:
@@ -328,7 +375,7 @@ tasks:
       PROJECT: '{{.WORKSPACE | default .CHECKOUT}}'
     cmds:
       - task: tui:prepare
-      - build/bin/entaxis-chat --native {{.OVERVIEW}} {{if .PROJECT}}--workspace {{.PROJECT | shellQuote}}{{end}} {{.CLI_ARGS}}
+      - '{{if .WINDOW}}build/bin/entaxis-window --native --gpu{{else}}build/bin/entaxis-chat --native{{end}} {{.OVERVIEW}} {{if .PROJECT}}--workspace {{.PROJECT | shellQuote}}{{end}} {{.CLI_ARGS}}'
 
   tui:prepare:
     internal: true

@@ -300,7 +300,16 @@ fn program(task: Task) -> [&'static str; 2] {
 }
 
 fn check(task: Task) -> Result<Observation> {
-    let mut command = Command::new("/usr/bin/timeout");
+    // Work clears the inherited environment. A missing job here means slot
+    // could not admit the runner through its gate. Never run the task then.
+    let job = std::env::var("SLOT_JOB")
+        .ok()
+        .and_then(|id| id.parse::<u64>().ok());
+    if job.is_none() {
+        return Err("slot-admission-required");
+    }
+    let [binary, arg] = program(task);
+    let mut command = Command::new(binary);
     let scratch;
     if task == Task::Build {
         let home = std::env::var_os("HOME").ok_or("no-home")?;
@@ -309,8 +318,7 @@ fn check(task: Task) -> Result<Observation> {
         command.current_dir(scratch.path());
     }
     let mut child = command
-        .args(["--kill-after=5", "300", "slot"])
-        .args(program(task))
+        .arg(arg)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

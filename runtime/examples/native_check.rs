@@ -309,6 +309,16 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                         assert!(result.contains("User denied"));
                         "edit was denied"
                     }
+                    "validate" => {
+                        assert_eq!(report["ok"], true, "{report}");
+                        assert!(result.contains("0 errors"), "{report}");
+                        "spec validated"
+                    }
+                    "build" => {
+                        assert_eq!(report["ok"], true, "{report}");
+                        assert!(result.contains("build-passed"), "{report}");
+                        "build succeeded"
+                    }
                     _ => panic!("cancelled task was dispatched"),
                 };
                 None
@@ -325,6 +335,8 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                         json!({"path":"approval.txt","before":"first","after":"second"}),
                     ),
                     "check" => tool("task", "run_check", json!({"task":"check"})),
+                    "validate" => tool("validate", "run_check", json!({"task":"validate"})),
+                    "build" => tool("build", "run_check", json!({"task":"build"})),
                     _ => panic!("unexpected approval prompt"),
                 })
             }
@@ -512,6 +524,11 @@ mod terminal;
 
 fn approvals(f: &Fixture) {
     let path = f.workspace.join("approval.txt");
+    fs::write(
+        f.workspace.join(".spec"),
+        "systems 2\nversion = 2;\nProject project { name: \"sample\"; sources: [\"spec/file.spec\"]; }\n",
+    )
+    .unwrap();
     terminal::drive(
         f.program("entaxis-chat", "approval")
             .args(["--native", "--workspace"])
@@ -538,6 +555,15 @@ fn approvals(f: &Fixture) {
             frame("run_check check");
             writer.write_all(b"\x1b").unwrap();
             frame("Cancelled");
+            writer.write_all(b"validate\r").unwrap();
+            frame("spec check");
+            writer.write_all(b"\x19").unwrap();
+            frame("spec validated");
+            writer.write_all(b"build\r").unwrap();
+            frame("disposable copy");
+            writer.write_all(b"\x19").unwrap();
+            frame("build succeeded");
+            assert!(!f.workspace.join("artifact").exists());
             writer.write_all(b"\x04").unwrap();
         },
     );
@@ -552,7 +578,9 @@ fn approvals(f: &Fixture) {
             writer.write_all(b"\x04").unwrap();
         },
     );
-    println!("terminal one-shot approval, denied edit, cancelled task and read-only grants");
+    println!(
+        "terminal one-shot approval, denied edit, cancelled task, validation, disposable build and read-only grants"
+    );
 }
 
 fn controls(f: &Fixture) {
@@ -672,9 +700,10 @@ fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>
 fn main() {
     let args: Vec<_> = env::args_os().skip(1).map(PathBuf::from).collect();
     let [bin, roles] = args.as_slice() else {
-        panic!("native_check BIN_DIR WORKER_ROLES|--preview")
+        panic!("native_check BIN_DIR WORKER_ROLES|--preview|--gpu-preview")
     };
-    let preview = roles == "--preview";
+    let window = roles == "--gpu-preview";
+    let preview = roles == "--preview" || window;
     let temp = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(PathBuf::from(env::var_os("HOME").unwrap()).join(".cache"))
@@ -686,7 +715,7 @@ fn main() {
     fs::write(workspace.join("sample.txt"), format!("{SAMPLE}\n")).unwrap();
     fs::write(
         workspace.join("Taskfile.yml"),
-        "version: '3'\ntasks:\n  check:\n    cmds: ['test ! -s .git', 'echo check-passed']\n",
+        "version: '3'\ntasks:\n  check:\n    cmds: ['test ! -s .git', 'echo check-passed']\n  build:\n    cmds: ['cp approval.txt artifact', 'test -s artifact', 'echo build-passed']\n",
     )
     .unwrap();
     symlink("../fixture.json", workspace.join("outside")).unwrap();
@@ -778,8 +807,18 @@ fn main() {
         .unwrap();
     assert!(ready.starts_with("ready "), "{ready}");
     if preview {
-        let result = f
-            .program("entaxis-chat", "preview")
+        let mut client = f.program(
+            if window {
+                "entaxis-window"
+            } else {
+                "entaxis-chat"
+            },
+            "preview",
+        );
+        if window {
+            client.arg("--gpu");
+        }
+        let result = client
             .args(["--native", "--workspace"])
             .arg(&f.workspace)
             .status()
