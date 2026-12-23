@@ -45,13 +45,15 @@ struct Subagent {
 }
 
 /// Both clients draw one row from this. `state` and `note` are words for the
-/// person, and `asks` marks the one whose question is open.
+/// person. `asks` marks the one whose question is open, and `queued` one that
+/// asks after it.
 struct SubagentRow {
     title: String;
     state: String;
     note: String;
     doing: Doing?;
     asks: Bool;
+    queued: Bool;
     calls: Int;
     units: Units;
     changed: List<String>;
@@ -63,6 +65,15 @@ struct DelegateView {
     spent: Units;
     held: Units;
     ended: Bool;
+    /// The one that the host starts now.
+    next: Int?;
+}
+
+/// The numbers that the texts for the models name.
+struct DelegateLimits {
+    tasks: Int;
+    atOnce: Int;
+    characters: Int;
 }
 
 /// The room that is left for `many` answers after the shorter ones.
@@ -166,8 +177,7 @@ fn swapped(members: List<Subagent>, who: Int, one: Subagent) -> List<Subagent> {
 system Delegation {
     state {
         members: List<Subagent> = [];
-        /// The rest of the budget of the chat, without one call that the chat
-        /// needs to use the answers.
+        /// What all of them can spend together.
         budget: Units = 0;
         /// Those that want to change a file, in the order of their wish. The
         /// first one holds the only question until its change has run.
@@ -197,11 +207,13 @@ system Delegation {
     invariant all(state.members, |m| m.state != SubagentState.waiting || m.meter.calls == 0);
     invariant state.halted == null || !any(state.members, |m| m.state == SubagentState.waiting);
 
-    operation begin(tasks: List<agents::DelegatedTask>, budget: Units) {
+    /// `rest` is what the chat has left. One call that costs `kept` stays with
+    /// the chat, or nobody could use the answers.
+    operation begin(tasks: List<agents::DelegatedTask>, rest: Units, kept: Units) {
         require len(state.members) == 0 else already-started;
         require agents::validTasks(tasks) else invalid-tasks;
-        require budget >= 0 else invalid-budget;
-        update { members: map(tasks, |t| fresh(t)), budget: budget };
+        require rest >= 0, kept >= 0 else invalid-budget;
+        update { members: map(tasks, |t| fresh(t)), budget: max(rest - kept, 0) };
     }
 
     operation start(who: Int) {
@@ -303,12 +315,23 @@ system Delegation {
                 state: if contains(state.asking, i) { if holder == i { "asks you" } else { "waits to ask you" } }
                     else { stateWord(state.members[i].state) },
                 note: stateNote(state.members[i].state),
-                doing: state.members[i].doing, asks: holder == i, calls: state.members[i].meter.calls,
+                doing: state.members[i].doing, asks: holder == i,
+                queued: contains(state.asking, i) && holder != i, calls: state.members[i].meter.calls,
                 units: state.members[i].meter.units + default(state.members[i].meter.open, 0),
                 changed: state.members[i].changed,
             }),
-            spent: spent, held: held, ended: ended,
+            spent: spent, held: held, ended: ended, next: next,
         }
+    }
+
+    query limits() -> DelegateLimits {
+        DelegateLimits {tasks: agents::mostTasks(), atOnce: atOnce(), characters: answerRoom()}
+    }
+
+    /// The characters that every answer has for sure.
+    query part() -> Int {
+        require len(state.members) > 0 else not-started;
+        floor(answerRoom() / len(state.members))
     }
 
     /// What the agent of the chat reads. It went well when one answer came.

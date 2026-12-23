@@ -3,12 +3,22 @@
 use super::config::{Route, Upstream, Wire};
 use agents_runtime::native::context::{Fit, Room, Shown, cost};
 use agents_runtime::native::work::{Field, Fields, Given, Kind};
-use agents_runtime::native::{Result, protocol::*};
+use agents_runtime::native::{Result, delegate, protocol::*};
 use serde::{
     Deserialize,
     de::{Error, MapAccess, Visitor},
 };
 use serde_json::{Value, json};
+
+/// The arguments of `delegate`. How many tasks it takes is a rule of the Spec.
+fn tasks() -> Value {
+    let most = delegate::limits().map_or(1, |limits| limits.tasks);
+    json!({"type":"array","minItems":1,"maxItems":most,"items":{"type":"object",
+    "properties":{
+        "title":{"type":"string","description":"A short name of the part for the user. No two tasks have the same."},
+        "instruction":{"type":"string","description":"Everything the sub-agent needs, in full. It sees nothing of this chat."}},
+    "required":["title","instruction"],"additionalProperties":false}})
+}
 
 fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
     let path = json!({"type":"string","description":"Path relative to the project root. Use . for the root."});
@@ -47,6 +57,10 @@ fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
         Tool::Outline => (
             "Show the structure of one file without its text: the headings, functions, types or keys, each with its lines and with the offset and limit that read them. Use it before you read a large file. It knows Markdown, Spec, Rust, Go, TypeScript, JavaScript, Python, YAML, JSON and TOML.",
             json!({"path":path}),
+        ),
+        Tool::Delegate => (
+            "Hand parts of the work to sub-agents and wait for their answers. Each one starts with an empty context and has your other tools. What it reads stays out of your context.",
+            json!({"tasks":tasks()}),
         ),
     };
     let required = properties

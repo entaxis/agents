@@ -65,10 +65,11 @@ pub enum Tool {
     RunCheck,
     DeleteFile,
     Outline,
+    Delegate,
 }
 
 impl Tool {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::ListFiles,
         Self::ReadFile,
         Self::Search,
@@ -77,6 +78,7 @@ impl Tool {
         Self::RunCheck,
         Self::DeleteFile,
         Self::Outline,
+        Self::Delegate,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -88,6 +90,7 @@ impl Tool {
             Self::RunCheck => "run_check",
             Self::DeleteFile => "delete_file",
             Self::Outline => "outline",
+            Self::Delegate => "delegate",
         }
     }
     pub(crate) fn value(self) -> Val {
@@ -134,6 +137,26 @@ fn or_whole<'de, D: serde::Deserializer<'de>, const N: i64>(
     Ok(Option::deserialize(decoder)?.unwrap_or(N))
 }
 
+/// One part of the work for one sub-agent.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DelegatedTask {
+    pub title: String,
+    pub instruction: String,
+}
+
+impl DelegatedTask {
+    pub(super) fn value(&self) -> Val {
+        record(
+            "agents::DelegatedTask",
+            &[
+                ("title", text(&self.title)),
+                ("instruction", text(&self.instruction)),
+            ],
+        )
+    }
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum Action {
@@ -175,6 +198,9 @@ pub enum Action {
     Outline {
         path: String,
     },
+    Delegate {
+        tasks: Vec<DelegatedTask>,
+    },
 }
 
 impl Action {
@@ -188,6 +214,7 @@ impl Action {
             Self::RunCheck { .. } => Tool::RunCheck,
             Self::DeleteFile { .. } => Tool::DeleteFile,
             Self::Outline { .. } => Tool::Outline,
+            Self::Delegate { .. } => Tool::Delegate,
         }
     }
 
@@ -201,6 +228,15 @@ impl Action {
             | Self::DeleteFile { path }
             | Self::Outline { path } => path,
             Self::RunCheck { task } => task.name(),
+            Self::Delegate { tasks } => match tasks.len() {
+                1 => "1 sub-agent",
+                2 => "2 sub-agents",
+                3 => "3 sub-agents",
+                4 => "4 sub-agents",
+                5 => "5 sub-agents",
+                6 => "6 sub-agents",
+                _ => "sub-agents",
+            },
         }
     }
 
@@ -230,6 +266,9 @@ impl Action {
             Self::EditFile { before, .. } if before.is_empty() => "the text to replace is empty",
             Self::EditFile { before, after, .. } if before == after => {
                 "the old and the new text are the same"
+            }
+            Self::Delegate { .. } => {
+                "each task needs a full instruction and a title of its own with at most 80 characters, and a call takes no more tasks than the tool says"
             }
             _ => "its arguments are not valid",
         }
@@ -276,6 +315,13 @@ impl Action {
             ),
             Self::DeleteFile { path } => record("agents::DeleteFile", &[("path", text(path))]),
             Self::Outline { path } => record("agents::Outline", &[("path", text(path))]),
+            Self::Delegate { tasks } => record(
+                "agents::Delegate",
+                &[(
+                    "tasks",
+                    V2_ListOf(&tasks.iter().map(DelegatedTask::value).collect()),
+                )],
+            ),
         };
         V2_Ctor(
             &key("agents::WorkspaceAction"),

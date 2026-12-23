@@ -598,6 +598,7 @@ pub(super) mod tests {
                     task: None,
                     allowed: None,
                     reviewer: true,
+                    delegates: false,
                     max_turns: 1,
                     budget: 1,
                     timeout: Duration::from_secs(1),

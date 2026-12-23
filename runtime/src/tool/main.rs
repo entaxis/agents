@@ -322,6 +322,8 @@ fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
         // The parent answers a check itself and starts no tool for it.
         Action::RunCheck { .. } => return Err("no-checks"),
         Action::DeleteFile { path } => return delete(Path::new(&path), version.ok_or(CHANGED)?),
+        // The parent runs sub-agents, and no tool can start one.
+        Action::Delegate { .. } => return Err("no-sub-agents"),
     };
     Ok(Observation { ok: true, output })
 }

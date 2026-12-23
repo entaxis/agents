@@ -14,7 +14,7 @@ fn long(size: Int) -> String { fold(range(size), "", |text, i| text + "x") }
 extend system Delegation {
     /// Two parts are read at the same time, and the chat gets both answers.
     scenario two-read-and-answer {
-        step begin([part("Gateway"), part("Clients")], 100);
+        step begin([part("Gateway"), part("Clients")], 100, 0);
         step expect { next == 0; };
         step start(1) refused(no-place);
         step start(0);
@@ -48,7 +48,7 @@ extend system Delegation {
 
     /// The fourth part waits for a place.
     scenario three-at-once {
-        step begin(map(range(4), |i| part("Part " + str(i))), 100);
+        step begin(map(range(4), |i| part("Part " + str(i))), 100, 0);
         step start(0);
         step start(1);
         step start(2);
@@ -62,19 +62,23 @@ extend system Delegation {
     }
 
     scenario wrong-tasks {
-        step begin([], 10) refused(invalid-tasks);
-        step begin([part("Same"), part("Same")], 10) refused(invalid-tasks);
-        step begin(map(range(agents::mostTasks() + 1), |i| part("Part " + str(i))), 10) refused(invalid-tasks);
-        step begin([part("One")], -1) refused(invalid-budget);
-        step begin([part("One")], 10);
-        step begin([part("One")], 10) refused(already-started);
+        step begin([], 10, 0) refused(invalid-tasks);
+        step begin([part("Same"), part("Same")], 10, 0) refused(invalid-tasks);
+        step begin(map(range(agents::mostTasks() + 1), |i| part("Part " + str(i))), 10, 0) refused(invalid-tasks);
+        step begin([part("One")], -1, 0) refused(invalid-budget);
+        step begin([part("One")], 10, -1) refused(invalid-budget);
+        step part() refused(not-started);
+        step limits() expect { result.tasks == 6; result.atOnce == 3; result.characters == 24000; };
+        step begin([part("One")], 10, 0);
+        step begin([part("One")], 10, 0) refused(already-started);
+        step part() expect { result == 24000; };
         expect { len(state.members) == 1; !ended; }
     }
 
     /// The question of one does not stop the reads of another one. The next
     /// question comes only after the first change has run.
     scenario one-question-at-a-time {
-        step begin([part("Start"), part("Usage"), part("Limits")], 100);
+        step begin([part("Start"), part("Usage"), part("Limits")], 100, 0);
         step start(0);
         step start(1);
         step start(2);
@@ -105,7 +109,7 @@ extend system Delegation {
 
     /// Only the reads are named, so a tool that comes later asks as well.
     scenario every-change-asks {
-        step begin([part("One"), part("Two")], 100);
+        step begin([part("One"), part("Two")], 100, 0);
         step start(0);
         step start(1);
         step act(0, agents::Tool.run_check, "test");
@@ -121,7 +125,7 @@ extend system Delegation {
     /// second one is compared with the file, so the second one finds the new
     /// text and fails. The tool compares, and only a change that ran counts.
     scenario same-file {
-        step begin([part("One"), part("Two")], 100);
+        step begin([part("One"), part("Two")], 100, 0);
         step start(0);
         step start(1);
         step act(0, agents::Tool.edit_file, "notes.txt");
@@ -139,7 +143,7 @@ extend system Delegation {
     /// A call waits while the bill of another one can make room, and its
     /// sub-agent stops when nothing can.
     scenario budget-ends {
-        step begin([part("One"), part("Two")], 25);
+        step begin([part("One"), part("Two")], 25, 0);
         step start(0);
         step start(1);
         step reserve(0, 10);
@@ -159,7 +163,7 @@ extend system Delegation {
 
     /// Not even one call fits. The chat still has the call that it kept back.
     scenario budget-for-none {
-        step begin([part("One")], 9);
+        step begin([part("One")], 19, 10);
         step start(0);
         step reserve(0, 10) refused(over-budget);
         step fail(0, "over-budget");
@@ -169,7 +173,7 @@ extend system Delegation {
 
     /// A call without a bill can have cost everything that it held.
     scenario unknown-charge {
-        step begin([part("One"), part("Two")], 25);
+        step begin([part("One"), part("Two")], 25, 0);
         step start(0);
         step start(1);
         step reserve(0, 10);
@@ -182,7 +186,7 @@ extend system Delegation {
     }
 
     scenario one-fails {
-        step begin([part("One"), part("Two"), part("Three")], 100);
+        step begin([part("One"), part("Two"), part("Three")], 100, 0);
         step start(0);
         step start(1);
         step start(2);
@@ -202,7 +206,7 @@ extend system Delegation {
 
     /// A bill still comes for the call that was open. A file stays.
     scenario cancelled {
-        step begin(map(range(4), |i| part("Part " + str(i))), 100);
+        step begin(map(range(4), |i| part("Part " + str(i))), 100, 0);
         step cancel();
         step cancel() refused(ended);
         expect { ended; all(state.members, |m| m.state == SubagentState.cancelled); }
@@ -210,7 +214,7 @@ extend system Delegation {
 
     scenario cancelled-at-work {
         step cancel() refused(ended);
-        step begin(map(range(4), |i| part("Part " + str(i))), 100);
+        step begin(map(range(4), |i| part("Part " + str(i))), 100, 0);
         step start(0);
         step start(1);
         step act(0, agents::Tool.write_file, "a.md");
@@ -237,7 +241,7 @@ extend system Delegation {
     /// The time of the prompt ends while a question waits. What is finished
     /// still reaches the chat.
     scenario time-ends-at-a-question {
-        step begin(map(range(4), |i| part("Part " + str(i))), 100);
+        step begin(map(range(4), |i| part("Part " + str(i))), 100, 0);
         step start(0);
         step start(1);
         step start(2);
@@ -257,7 +261,7 @@ extend system Delegation {
     /// A short answer leaves its room to the longer ones. A cut one keeps its
     /// beginning and says what is missing.
     scenario shared-room {
-        step begin([part("One"), part("Two"), part("Three")], 100);
+        step begin([part("One"), part("Two"), part("Three")], 100, 0);
         step start(0);
         step start(1);
         step start(2);

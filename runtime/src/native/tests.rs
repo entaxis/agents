@@ -60,6 +60,7 @@ fn local_native_round() {
         task: None,
         allowed: None,
         reviewer: false,
+        delegates: false,
         max_turns: 3,
         budget: 5500,
         timeout: std::time::Duration::from_secs(30),
@@ -167,6 +168,7 @@ fn a_refused_reply_is_asked_again_with_the_reason() {
             task: None,
             allowed: None,
             reviewer: false,
+            delegates: false,
             max_turns: 4,
             budget: 50000,
             timeout: std::time::Duration::from_secs(30),
@@ -246,7 +248,7 @@ fn a_prompt_reads_that_its_calls_run_out() {
     #[derive(Debug)]
     struct Person;
     impl sandbox::Approval for Person {
-        fn confirm(&self, _: &Action) -> Result<bool> {
+        fn confirm(&self, _: &Action, _: Option<&sandbox::Asker>) -> Result<bool> {
             panic!("nothing to approve")
         }
     }
@@ -273,6 +275,7 @@ fn a_prompt_reads_that_its_calls_run_out() {
             task: None,
             allowed: None,
             reviewer: false,
+            delegates: false,
             max_turns: 8,
             budget,
             timeout: std::time::Duration::from_secs(30),
@@ -356,6 +359,7 @@ fn a_task_can_finish_in_its_last_call() {
             }),
             allowed: Some(vec![Tool::RunCheck]),
             reviewer: false,
+            delegates: false,
             max_turns: 8,
             budget: 50000,
             timeout: std::time::Duration::from_secs(30),
@@ -415,7 +419,7 @@ fn a_later_tool_is_offered_only_through_a_gateway_that_knows_it() {
     #[derive(Debug)]
     struct Person;
     impl sandbox::Approval for Person {
-        fn confirm(&self, _: &Action) -> Result<bool> {
+        fn confirm(&self, _: &Action, _: Option<&sandbox::Asker>) -> Result<bool> {
             panic!("nothing to approve")
         }
     }
@@ -459,6 +463,7 @@ fn a_later_tool_is_offered_only_through_a_gateway_that_knows_it() {
             task: None,
             allowed: None,
             reviewer: false,
+            delegates: false,
             max_turns: 4,
             budget: 50000,
             timeout: std::time::Duration::from_secs(30),
@@ -482,6 +487,8 @@ fn a_later_tool_is_offered_only_through_a_gateway_that_knows_it() {
     let outline = [Tool::Outline];
     let expected = [&reads[..], &outline, &changes, &delete].concat();
     assert_eq!(offered(Response::Tools(newer.clone()), true), expected);
+    // Sub-agents need a client that shows them. This run did not ask for them.
+    assert!(newer.contains(&"delegate".to_owned()));
     // A chat that only reads gets the outline too.
     assert_eq!(offered(refused(), false), [&reads[..], &changes].concat());
     let expected = [&reads[..], &outline, &changes].concat();

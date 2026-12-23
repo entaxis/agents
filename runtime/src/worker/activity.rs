@@ -92,7 +92,12 @@ impl Activity {
                     &[("tool", tool), ("text", target), ("reason", text(reason))],
                 )
             }
-            Progress::Delta(_) | Progress::Completed(_) => Ok(()),
+            // A task has no sub-agents.
+            Progress::Delta(_)
+            | Progress::Completed(_)
+            | Progress::OlderGateway
+            | Progress::Delegated(_)
+            | Progress::Sub { .. } => Ok(()),
         }
     }
 

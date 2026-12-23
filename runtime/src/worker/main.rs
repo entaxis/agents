@@ -347,6 +347,7 @@ fn supervise(place: &Place) -> Result<()> {
             allowed: Some(role.workspace_tools()?),
             task: Some(task.clone()),
             reviewer: task.reviewer()?,
+            delegates: false,
             max_turns: TURNS,
             budget: task.budget(0)?,
             timeout: Duration::from_secs(task.deadline.try_into().map_err(|_| "over-deadline")?),

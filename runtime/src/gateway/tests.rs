@@ -478,6 +478,22 @@ fn a_chat_reads_the_limits_of_its_tools_before_the_first_call() {
     assert_eq!(outline["parameters"]["required"], json!(["path"]));
     let list = tool("list_files")["description"].to_string();
     assert!(list.contains("size and lines of each file"));
+
+    let tasks = tool("delegate")["parameters"]["properties"]["tasks"].clone();
+    assert_eq!(
+        (&tasks["minItems"], &tasks["maxItems"]),
+        (&json!(1), &json!(6))
+    );
+    assert_eq!(tasks["items"]["required"], json!(["title", "instruction"]));
+    let decode = |args: &str| wire::function("c1".into(), "delegate".into(), args);
+    let part = r#"{"title":"Start","instruction":"Read README.md."}"#;
+    let Some(Content::Call(call)) = decode(&format!(r#"{{"tasks":[{part}]}}"#)) else {
+        panic!("no call")
+    };
+    assert_eq!(call.action.target(), "1 sub-agent");
+    // A part cannot ask for another model, folder or right.
+    let wide = part.replace('}', r#","model":"other"}"#);
+    assert!(decode(&format!(r#"{{"tasks":[{wide}]}}"#)).is_none());
 }
 
 /// The model reads a note last. The text before it stays the same from call

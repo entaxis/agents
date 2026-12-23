@@ -198,6 +198,7 @@ fn main() {
             #[cfg(feature = "worker")]
             task: None,
             reviewer: true,
+            delegates: false,
             max_turns: 2,
             budget: 100000,
             timeout: Duration::from_secs(30),

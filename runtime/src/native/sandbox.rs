@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
 pub mod rules;
@@ -25,9 +26,18 @@ fn command_for(task: Task) -> String {
     format!("The app runs no checks. Run this yourself: {command}")
 }
 
-/// A decision applies only to the action passed to this invocation.
+/// The sub-agent that asks, and until when it can use an answer.
+#[derive(Clone, Debug)]
+pub struct Asker {
+    pub number: usize,
+    pub title: String,
+    pub until: Instant,
+}
+
+/// A decision applies only to the action passed to this invocation. Without
+/// an `asker` the agent of the chat asks.
 pub trait Approval: Send + Sync + std::fmt::Debug {
-    fn confirm(&self, action: &Action) -> Result<bool>;
+    fn confirm(&self, action: &Action, asker: Option<&Asker>) -> Result<bool>;
 }
 
 #[derive(Clone, Debug)]
@@ -37,6 +47,7 @@ pub struct Workspace {
     program: PathBuf,
     pub(crate) writes: bool,
     approval: Option<Arc<dyn Approval>>,
+    asker: Option<Asker>,
     own: Arc<Mutex<OwnFiles>>,
 }
 
@@ -82,6 +93,7 @@ impl Workspace {
             program,
             writes,
             approval: None,
+            asker: None,
             own: Arc::default(),
         };
         if writes && !workspace.can_write() {
@@ -99,6 +111,7 @@ impl Workspace {
             program: "/opt/agents-tool".into(),
             writes: true,
             approval: None,
+            asker: None,
             own: Arc::default(),
         }
     }
@@ -127,6 +140,14 @@ impl Workspace {
             approval: Some(Arc::new(approval)),
             ..self.clone()
         })
+    }
+
+    /// The same workspace for a sub-agent. Each question names it.
+    pub(super) fn asked_by(self, asker: Asker) -> Self {
+        Self {
+            asker: Some(asker),
+            ..self
+        }
     }
 
     /// A person approves each change in this workspace.
@@ -208,6 +229,10 @@ impl Workspace {
     }
 
     pub fn execute(&self, action: &Action) -> Result<Observation> {
+        // The engine runs sub-agents itself. They are no tool of the sandbox.
+        if let Action::Delegate { .. } = action {
+            return Err("no-sub-agents".into());
+        }
         if let Action::RunCheck { task } = action {
             return Ok(refused(command_for(*task)));
         }
@@ -232,7 +257,7 @@ impl Workspace {
                 }
             }
             if let Some(approval) = &self.approval
-                && !approval.confirm(action)?
+                && !approval.confirm(action, self.asker.as_ref())?
             {
                 return Ok(refused("User denied this action. Do not retry it."));
             }
@@ -296,7 +321,7 @@ mod tests {
     #[derive(Debug)]
     struct Unasked;
     impl Approval for Unasked {
-        fn confirm(&self, action: &Action) -> Result<bool> {
+        fn confirm(&self, action: &Action, _: Option<&Asker>) -> Result<bool> {
             panic!("the user was asked about {action:?}")
         }
     }

@@ -1,6 +1,8 @@
 //! Drive the generated NativeSession and its AgentSession part. Only
 //! settled, delivered workspace intents can reach the private tool runner.
-use super::{Result, connect, live::*, protocol::*, read_frame, sandbox::Workspace, write_frame};
+use super::{
+    Result, connect, delegate, live::*, protocol::*, read_frame, sandbox::Workspace, write_frame,
+};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
@@ -46,6 +48,15 @@ pub enum Progress {
         why: &'static str,
     },
     Completed(super::work::Fields),
+    /// The running gateway does not know the tool for sub-agents.
+    OlderGateway,
+    /// The sub-agents of the open `delegate` call, after each of their steps.
+    Delegated(delegate::Rows),
+    /// What the sub-agent at this place, counted from 0, did.
+    Sub {
+        who: usize,
+        step: Box<Progress>,
+    },
 }
 
 #[derive(Clone)]
@@ -58,6 +69,9 @@ pub struct Run {
     #[cfg(feature = "worker")]
     pub task: Option<super::work::Task>,
     pub reviewer: bool,
+    /// The agent may hand parts of its work to sub-agents. Only a client that
+    /// shows them sets this.
+    pub delegates: bool,
     pub max_turns: i64,
     pub budget: i64,
     pub timeout: Duration,
@@ -118,7 +132,12 @@ struct Engine {
 }
 
 impl Engine {
-    fn new(options: &Run, quote: &Quote, served: Option<Vec<Tool>>) -> Result<Self> {
+    fn new(
+        options: &Run,
+        quote: &Quote,
+        served: Option<Vec<Tool>>,
+        instructions: &str,
+    ) -> Result<Self> {
         let role = member(
             "native::Role",
             if options.reviewer {
@@ -168,7 +187,8 @@ impl Engine {
             ("allowedWorkspace", grants(options.allowed.as_ref())),
             ("served", grants(served.as_ref())),
             ("workspace", workspace),
-            ("instructions", text(&options.instructions)),
+            ("delegates", ValBool(options.delegates)),
+            ("instructions", text(instructions)),
             ("maxTurns", V2_Int(options.max_turns)),
             ("repairs", V2_Int(options.repairs())),
         ]);
@@ -234,6 +254,10 @@ impl Engine {
 
     fn field(&self, name: &str) -> Val {
         native_NativeSession_Let(&self.world.i0, &key(name), &self.world, &self.handle)
+    }
+    /// What the chat paid, with its sub-agents.
+    fn paid(&self) -> i64 {
+        self.world.i0.s_spent.n + self.world.i0.s_delegated.n
     }
     fn at(&self) -> Val {
         V2_Int(self.started.elapsed().as_millis() as i64)
@@ -448,6 +472,30 @@ impl Engine {
         )
     }
 
+    /// Run the sub-agents of one call and book what they cost.
+    fn delegate(
+        &mut self,
+        chat: &Run,
+        kept: i64,
+        (id, call): (&Val, &str),
+        tasks: &[DelegatedTask],
+        cancel: &AtomicBool,
+        emit: &mut impl FnMut(Progress) -> Result<()>,
+    ) -> Result<Observation> {
+        let rest = chat.budget - self.paid();
+        let deadline = self.started + chat.timeout;
+        let (units, report) = delegate::run(chat, tasks, (rest, kept), deadline, cancel, emit)?;
+        self.step(
+            "bookDelegated",
+            &[
+                ("id", id.clone()),
+                ("call", text(call)),
+                ("units", V2_Int(units)),
+            ],
+        )?;
+        Ok(report)
+    }
+
     fn cancel(&mut self) -> Result<()> {
         self.step("cancel", &[("run", self.run.clone())])?;
         Err("cancelled".into())
@@ -568,7 +616,7 @@ impl Run {
         if self.task.is_some() {
             return false;
         }
-        self.budget - engine.world.i0.s_spent.n < quote.ceiling
+        self.budget - engine.paid() < quote.ceiling
     }
 
     /// The tools that the gateway knows. Only a session that can offer
@@ -633,7 +681,18 @@ impl Run {
             Response::Refused(reason) => return Err(reason),
             _ => return Err("invalid-quote".into()),
         };
-        let mut engine = Engine::new(self, &quote, self.served()?)?;
+        let served = self.served()?;
+        let knows = served.as_ref().is_some_and(|t| t.contains(&Tool::Delegate));
+        let wanted = self.delegates && self.workspace.is_some();
+        let older = wanted && !knows;
+        let mut instructions = self.instructions.clone();
+        if wanted {
+            instructions.push_str(&delegate::guide(older)?);
+        }
+        if older {
+            emit(Progress::OlderGateway)?;
+        }
+        let mut engine = Engine::new(self, &quote, served, &instructions)?;
         engine.step(
             "start",
             &[
@@ -699,7 +758,7 @@ impl Run {
             engine.settle(&id, &bill)?;
             usage = Usage {
                 turns: turn,
-                units: engine.world.i0.s_spent.n,
+                units: engine.paid(),
                 input: usage.input + bill.input,
                 output: usage.output + bill.output,
             };
@@ -741,9 +800,13 @@ impl Run {
                 Ok(None) => {}
                 Err(reason) => {
                     let tools = !body.tools.is_empty();
-                    let Some(why) = objection(&reason, action.as_ref(), tools) else {
+                    let Some(mut why) = objection(&reason, action.as_ref(), tools) else {
                         return Err(reason);
                     };
+                    // An older gateway drops the name of a tool it does not know.
+                    if older && tools && reason == "invalid-provider-result" {
+                        why = "a change must be the only call in a reply, without text and with valid arguments, and the running gateway is older than this app, so it has no delegate";
+                    }
                     let call = action.map(|action| (action.tool(), action.target().to_owned()));
                     let subject = call.as_ref().map_or(String::new(), |(tool, target)| {
                         format!(" {} {target}:", tool.name())
@@ -798,7 +861,17 @@ impl Run {
                 tool,
                 target: call.action.target().to_owned(),
             })?;
-            let observation = match workspace.execute(&call.action) {
+            let ran = match &call.action {
+                Action::Delegate { tasks } => {
+                    let at = (&id, call.id.as_str());
+                    let ran = engine.delegate(self, quote.ceiling, at, tasks, cancel, &mut emit);
+                    usage.units = engine.paid();
+                    emit(Progress::Charged(usage))?;
+                    ran
+                }
+                action => workspace.execute(action),
+            };
+            let observation = match ran {
                 Ok(result) => result,
                 Err(reason) => {
                     engine.step("missingWorkspace", &[("id", id), ("call", text(&call.id))])?;
