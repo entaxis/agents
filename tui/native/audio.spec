@@ -66,6 +66,12 @@ fn failure(problem: AudioProblem?, speaking: Bool) -> String {
     else { "Recording stopped · the window was not visible" }
 }
 
+/// A microphone that is muted or turned down still delivers samples. 20 is
+/// -48 dB of full scale.
+fn quiet(peak: Int) -> String {
+    if peak < 20 { " · almost no sound, check the microphone's mute and volume" } else { "" }
+}
+
 fn marked(chosen: Bool) -> String {
     if chosen { "  · current" } else { "" }
 }
@@ -107,11 +113,12 @@ system Recorder {
         AudioPage {
             phase: state.phase,
             line: if state.phase == AudioPhase.idle { "" }
-                else if state.phase == AudioPhase.recording { "Recording " + kept + " of " + clock(recordingLimit()) + " · Ctrl+R stops · " + state.label }
+                else if state.phase == AudioPhase.recording { "Recording " + kept + " of " + clock(recordingLimit())
+                    + (if state.length < 3000 { "" } else { quiet(state.peak) }) + " · Ctrl+R stops · " + state.label }
                 else if state.phase == AudioPhase.playing { (if state.tone { "Test tone" } else { "Playing " + kept }) + " · Ctrl+R stops · " + state.label }
                 else if state.phase == AudioPhase.failed { failure(state.problem, state.speaking) + (if state.length > 0 { " · kept " + kept } else { "" }) }
                 else { "Recorded " + kept + (if state.length == recordingLimit() { ", the limit" } else { "" })
-                    + (if state.peak < 20 { " · almost no sound" } else { "" }) + " · /audio to play or delete" },
+                    + quiet(state.peak) + " · /audio to play or delete" },
             control: if review && state.phase != AudioPhase.recording { null }
                 else { Button {action: ScreenAction.record, label: if open { "Stop" } else { "Record" }, shortcut: "Ctrl+R"} },
             target: state.target, level: state.level, length: state.length, limit: recordingLimit(),
@@ -247,7 +254,18 @@ system Recorder {
         step heard(119999, 9) expect { state.phase == AudioPhase.recording; };
         step heard(120040, 9) expect { state.phase == AudioPhase.recorded; state.target == ""; state.length == 120000; };
         step heard(120080, 9) refused(not-recording);
-        step page(false) expect { result.line == "Recorded 2:00, the limit · almost no sound · /audio to play or delete"; };
+        step page(false) expect { result.line == "Recorded 2:00, the limit · almost no sound, check the microphone's mute and volume · /audio to play or delete"; };
+    }
+
+    scenario a-silent-microphone-is-named-while-it-records {
+        step record([{name: "mic", label: "Desk", preferred: true}]);
+        step heard(2900, 12);
+        step page(false) expect { result.line == "Recording 0:02 of 2:00 · Ctrl+R stops · Desk"; };
+        step heard(3000, 12);
+        step page(false) expect { result.line == "Recording 0:03 of 2:00 · almost no sound, check the microphone's mute and volume · Ctrl+R stops · Desk"; };
+        step heard(3100, 45);
+        step heard(3200, 0);
+        step page(false) expect { result.line == "Recording 0:03 of 2:00 · Ctrl+R stops · Desk"; };
     }
 
     scenario a-lost-device-keeps-what-was-heard {
