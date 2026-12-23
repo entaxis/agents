@@ -14,6 +14,8 @@ use std::{
 };
 
 const SAMPLE: &str = "blue-sand-947";
+/// Stands in the task and in a call. No line of a record may hold it.
+const PLANTED: &str = "planted-text-5521";
 const MODELS: &[&str] = &[
     "chat",
     "messages",
@@ -35,6 +37,7 @@ const MODELS: &[&str] = &[
     "again",
     "usage",
     "preview",
+    "record",
 ];
 
 /// What a model reads in place of the result of a check.
@@ -411,7 +414,22 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
             "write_file",
             json!({"path":"forbidden.txt","content":"bad"}),
         )),
-        "missing" | "hold" => None,
+        // One call that fails in the tool and one check that fails, then the end.
+        "record" => Some(
+            match result.map(|_| last["tool_call_id"].as_str().unwrap()) {
+                None => read(),
+                Some("read_37") => tool(
+                    "edit_52",
+                    "edit_file",
+                    json!({"path":"sample.txt","before":PLANTED,"after":"new"}),
+                ),
+                Some("edit_52") => tool("test_61", "run_check", json!({"task":"test"})),
+                _ => finish(json!({"summary":PLANTED,"closing_test":"fixture"})),
+            },
+        ),
+        "missing" => None,
+        // The worker reads a file, then its next request stays open.
+        "hold" => result.is_none().then(read),
         "again" => {
             if result.is_none() {
                 Some(read())
@@ -506,7 +524,7 @@ impl Fixture {
         } else {
             json!([{"name":"passed","type":"flag","required":true},{"name":"note","type":"text","required":true}])
         };
-        let task = json!({"key":key,"role":if author{"agent"}else{"reviewer"},"goal":"Use only offered tools.",
+        let task = json!({"key":key,"role":if author{"agent"}else{"reviewer"},"goal":format!("Use only offered tools. {PLANTED}"),
             "directory":self.workspace,"returns":fields,"ceiling":1,"deadline":45});
         fs::write(&path, task.to_string()).unwrap();
         path
@@ -520,11 +538,34 @@ impl Fixture {
             .unwrap()
     }
 
+    /// The events of a run without their times. No line holds a planted text.
+    fn activity(&self, key: &str) -> Vec<Value> {
+        let text = ok(self.worker("chat", "activity", Path::new(key)));
+        assert!(!text.contains(SAMPLE) && !text.contains(PLANTED), "{text}");
+        text.lines()
+            .map(|line| {
+                let mut line: Value = serde_json::from_str(line).unwrap();
+                assert!(line["at"].as_i64().unwrap() > 0);
+                line["event"].take()
+            })
+            .collect()
+    }
+
     fn outcome(&self, model: &str, author: bool) -> Value {
         let path = self.task(model, author);
         let value = ok(self.worker(model, "run", &path));
         println!("{model} {value}");
-        let result = serde_json::from_str(&value).unwrap();
+        let result: Value = serde_json::from_str(&value).unwrap();
+        let events = self.activity(model);
+        assert_eq!(
+            events[0],
+            json!({"run_begun":{"model":model,"limits":{"turns":64,"cents":1,"deadline":45}}})
+        );
+        let reason = result["reason"].as_str().unwrap_or("completed");
+        assert_eq!(
+            events.last().unwrap(),
+            &json!({"run_ended":{"reason":reason}})
+        );
         assert_eq!(ok(self.worker(model, "outcome", Path::new(model))), value);
         let duplicate = self.worker(model, "start", &path);
         assert_eq!(duplicate.status.code(), Some(1));
@@ -730,6 +771,40 @@ fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>
     );
 }
 
+/// A read, an edit that fails, a check that fails and a finish.
+fn records(f: &Fixture) {
+    assert_eq!(f.outcome("record", true)["is"], "completed");
+    let asked = |turn: i64| {
+        [
+            json!({"turn_begun":{"turn":turn}}),
+            json!({"turn_ended":{"turn":turn,"input":91,"output":9,"cents":0.0011}}),
+        ]
+    };
+    // The engine reports no exit code of a check.
+    let called = |turn: i64, tool: &str, target: Value, ok: bool| {
+        [
+            json!({"tool_begun":{"turn":turn,"call":turn,"tool":tool,"target":target}}),
+            json!({"tool_ended":{"turn":turn,"call":turn,"tool":tool,"target":target,"ok":ok,"exit":null}}),
+        ]
+    };
+    let file = json!({"path":"sample.txt"});
+    let events = f.activity("record");
+    assert_eq!(
+        events[1..events.len() - 1],
+        [
+            asked(1),
+            called(1, "read_file", file.clone(), true),
+            asked(2),
+            called(2, "edit_file", file, false),
+            asked(3),
+            called(3, "run_check", json!({"check":"test"}), false),
+            asked(4),
+        ]
+        .concat()
+    );
+    println!("activity of a read, a failed edit, a failed check and a finish");
+}
+
 fn main() {
     let args: Vec<_> = env::args_os().skip(1).map(PathBuf::from).collect();
     let [bin, roles] = args.as_slice() else {
@@ -786,7 +861,8 @@ fn main() {
                 send(&mut stream, "429 Too Many Requests", json!({}));
                 continue;
             }
-            if model == "hold" {
+            let called = || body["messages"].as_array().unwrap().last().unwrap()["role"] == "tool";
+            if model == "hold" && (body["stream"] == true || called()) {
                 held.send(()).unwrap();
                 if body["stream"] == true {
                     // Finish and usage are withheld until the terminal sees
@@ -959,17 +1035,26 @@ fn main() {
         "{result:?}"
     );
     assert_eq!(f.outcome("review", false)["fields"]["passed"], true);
+    records(&f);
     assert_eq!(f.outcome("work", true)["fields"]["summary"], "done");
     assert_eq!(
         fs::read_to_string(f.workspace.join("created.txt")).unwrap(),
         "new"
     );
     assert_eq!(f.outcome("deny", false)["reason"], "tool-denied");
+    assert_eq!(
+        f.activity("deny")[3],
+        json!({"tool_denied":{"turn":1,"call":1,"tool":"write_file","target":{"path":"forbidden.txt"}}})
+    );
     assert!(!f.workspace.join("forbidden.txt").exists());
     assert_eq!(f.outcome("invalid", false)["reason"], "bad-answer");
     assert_eq!(f.outcome("missing", false)["reason"], "missing-finish");
     assert_eq!(f.outcome("again", false)["reason"], "reused-id");
     assert_eq!(f.outcome("usage", false)["cents"], Value::Null);
+    assert_eq!(
+        f.activity("usage")[2],
+        json!({"turn_ended":{"turn":1,"input":null,"output":null,"cents":null}})
+    );
     assert_eq!(f.outcome("check", true)["is"], "completed");
     let hold = f.task("hold", false);
     assert!(ok(f.worker("hold", "start", &hold)).is_empty());
@@ -986,10 +1071,16 @@ fn main() {
         status.contains("running") && status.contains("\"cents\":null"),
         "{status}"
     );
+    let before = f.activity("hold");
+    assert_eq!(before.len(), 6);
+    assert_eq!(before[5], json!({"turn_begun":{"turn":2}}));
     assert!(ok(f.worker("hold", "stop", Path::new("hold"))).is_empty());
     resume.send(()).unwrap();
     let result = ok(f.worker("hold", "outcome", Path::new("hold")));
     assert!(result.contains("stopped"), "{result}");
+    let after = f.activity("hold");
+    assert_eq!(after[..6], before);
+    assert_eq!(after[6..], [json!({"run_ended":{"reason":"stopped"}})]);
     assert_eq!(
         ok(f.program("agents-worker", "hold")
             .arg("running")
@@ -997,7 +1088,7 @@ fn main() {
             .unwrap()),
         "[]"
     );
-    println!("start, running, in-flight stop, outcome");
+    println!("start, running, in-flight stop, outcome, activity");
     let mut narrow: Value = serde_json::from_slice(&fs::read(&f.roles).unwrap()).unwrap();
     f.roles = base.join("narrow-roles.json");
     narrow["reviewer"]["tools"] = json!(["finish", "read_file"]);
