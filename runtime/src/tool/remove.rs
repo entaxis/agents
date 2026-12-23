@@ -1,6 +1,9 @@
-//! Takes a file or a folder away, but only in the state that a person saw.
+//! Takes a file or a folder away, but only in the state that a person saw, or
+//! gives it another path.
 //! Nothing here follows a link: a link in a folder goes as the link it is.
-use super::{MAX_FILE, Observation, Result, above, allowed, open, reach};
+use super::{
+    MAX_FILE, Observation, Result, above, allowed, make, missing, names, open, reach, unmake,
+};
 use agents_runtime::native::sandbox::{Found, Item};
 use rustix::{
     fs::{self, AtFlags, Dir, FileType, RenameFlags},
@@ -20,11 +23,12 @@ const BYTES: u64 = 256 * 1024 * 1024;
 
 pub(super) const CHANGED: &str =
     "Not done: it changed after the user saw it. Look at it again before you ask once more.";
-const MANY: &str = "Not done: the folder holds more than 1000 files and folders, or more than 256 MiB. Ask the user to delete it.";
-const CLOSED: &str = "Not done: the folder holds something that is closed to you, such as a Git repository or a secret. Ask the user to delete it.";
+const MANY: &str = "Not done: the folder holds more than 1000 files and folders, or more than 256 MiB. Ask the user to do it.";
+const CLOSED: &str = "Not done: the folder holds something that is closed to you, such as a Git repository or a secret. Ask the user to do it.";
+const TAKEN: &str = "Not done: something has the new path already, and nothing is overwritten. Choose another path.";
 const KIND: &str = "Not done: only files, folders and links in a folder can go.";
 const SHARED: &str =
-    "Not done: a file has a second name elsewhere, as a hard link. Ask the user to delete it.";
+    "Not done: a file has a second name elsewhere, as a hard link. Ask the user to do it.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -218,6 +222,45 @@ pub(super) fn delete(place: &Path, folder: bool, version: &str) -> Result<Observ
     let dir = open(above(place), true)?;
     let aside = set_aside(&dir, place)?;
     settle(&dir, place, folder, &aside, version)
+}
+
+/// What can move, when its new path is free. The limits of a delete hold too.
+pub(super) fn movable(place: &Path, to: &Path) -> Result<Found> {
+    if !allowed(place) || !allowed(to) || to.file_name().is_none() {
+        return Err("path-denied");
+    }
+    let kind = reach(place, false).and_then(|file| Ok(fs::fstat(&file)?.st_mode));
+    let kind = FileType::from_raw_mode(kind.map_err(|_| "not-accessible")?);
+    missing(above(to))?;
+    match reach(to, false) {
+        Err(Errno::NOENT) => found(place, kind == FileType::Directory),
+        _ => Err(TAKEN),
+    }
+}
+
+/// Give a file or a folder its new path. A failure leaves everything in place.
+pub(super) fn relocate(place: &Path, to: &Path) -> Result<String> {
+    movable(place, to)?;
+    let made = make(above(to))?;
+    let step = || {
+        let (old, new) = (open(above(place), true)?, open(above(to), true)?);
+        let name = place.file_name().ok_or("missing-file-name")?;
+        let other = to.file_name().ok_or("missing-file-name")?;
+        fs::renameat_with(&old, name, &new, other, RenameFlags::NOREPLACE).map_err(|reason| {
+            match reason {
+                Errno::EXIST => TAKEN,
+                _ => "cannot-move",
+            }
+        })?;
+        old.sync_all().map_err(|_| "directory-sync-failed")?;
+        new.sync_all().map_err(|_| "directory-sync-failed")
+    };
+    step().inspect_err(|_| unmake(&made))?;
+    let mut output = format!("Moved to {}", to.display());
+    if !made.is_empty() {
+        output.push_str(&format!(". New folders: {}", names(&made).join(", ")));
+    }
+    Ok(output)
 }
 
 /// Whoever writes under the name from now on writes something else. After a crash the content is
@@ -505,6 +548,63 @@ mod tests {
         assert_eq!(seen(&folder, true).unwrap_err(), MANY);
         assert!(MANY.contains(&ENTRIES.to_string()));
         assert!(MANY.contains(&format!("{} MiB", BYTES >> 20)));
+    }
+
+    #[test]
+    fn a_move_brings_the_folders_and_never_replaces_anything() {
+        let (_project, root) = project();
+        let step = |path: &str, to: &str| Action::MoveFile {
+            path: root.join(path).to_str().unwrap().into(),
+            to: root.join(to).to_str().unwrap().into(),
+        };
+        let seen = |path: &str, to: &str| -> Result<Look> {
+            let output = look(step(path, to))?.output;
+            Ok(serde_json::from_str(&output).unwrap())
+        };
+        let write = |path: &str| fs::write(root.join(path), path).unwrap();
+        fs::create_dir_all(root.join("docs/deep")).unwrap();
+        for path in ["a.md", "docs/b.md", "docs/deep/c.md", "taken"] {
+            write(path);
+        }
+        symlink("nowhere", root.join("link")).unwrap();
+        symlink("nowhere", root.join("docs/link")).unwrap();
+
+        // A look names the new folders and changes nothing.
+        let look = seen("a.md", "new/deep/a.md").unwrap();
+        assert_eq!(look.folders.len(), 2);
+        assert!(!look.found.unwrap().folder && !root.join("new").exists());
+        let result = execute(step("a.md", "new/deep/a.md"), None).unwrap();
+        assert!(result.ok && result.output.starts_with("Moved to "));
+        assert!(result.output.contains(". New folders: "));
+        assert_eq!(names(&root), ["docs", "link", "new", "taken"]);
+        // A folder goes as it is, with the links in it.
+        assert!(seen("docs", "guide").unwrap().found.unwrap().folder);
+        assert!(execute(step("docs", "guide"), None).unwrap().ok);
+        assert_eq!(names(&root.join("guide")), ["b.md", "deep", "link"]);
+        let text = fs::read_to_string(root.join("guide/deep/c.md")).unwrap();
+        assert_eq!(text, "docs/deep/c.md");
+
+        for to in ["taken", "link", "new", "guide/b.md"] {
+            assert_eq!(seen("new/deep/a.md", to).unwrap_err(), TAKEN, "{to}");
+            let result = execute(step("new/deep/a.md", to), None);
+            assert_eq!(result.unwrap_err(), TAKEN, "{to}");
+        }
+        fs::create_dir_all(root.join("nested/.git")).unwrap();
+        for (path, to) in [
+            ("missing", "other/one"),
+            ("link", "other/one"),
+            ("nested", "other/one"),
+            ("nested/.git", "other/one"),
+            ("taken", ".git/config"),
+            ("taken", "../other"),
+            ("taken", "taken/one"),
+            ("taken", "link/one"),
+            ("guide", "guide/other/one"),
+        ] {
+            assert!(execute(step(path, to), None).is_err(), "{path} {to}");
+        }
+        assert_eq!(names(&root), ["guide", "link", "nested", "new", "taken"]);
+        assert_eq!(names(&root.join("guide")), ["b.md", "deep", "link"]);
     }
 
     // The tests below start where `delete` has compared the state already.

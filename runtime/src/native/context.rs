@@ -59,7 +59,7 @@ impl Shown {
         };
         let why = match (self, action) {
             (Self::Changed, Action::ListFiles { .. }) => {
-                "A later call created or deleted something below it. Call it again if you need the new list"
+                "A later call created, moved or deleted something below it. Call it again if you need the new list"
             }
             _ => self.reason(),
         };
@@ -91,7 +91,9 @@ fn change(action: &Action) -> Option<&str> {
 /// The path that is empty after this call, with all that was below it.
 fn emptied(action: &Action) -> Option<Vec<&str>> {
     match action {
-        Action::DeleteFile { path } | Action::DeleteFolder { path } => Some(parts(path)),
+        Action::DeleteFile { path }
+        | Action::DeleteFolder { path }
+        | Action::MoveFile { path, .. } => Some(parts(path)),
         _ => None,
     }
 }
@@ -101,17 +103,21 @@ fn parts(path: &str) -> Vec<&str> {
     path.split('/').filter(|part| *part != ".").collect()
 }
 
-/// Every folder above a path that a call creates or deletes.
+/// Every folder above a path that a call creates, moves or deletes.
 fn above(action: &Action) -> Vec<Vec<&str>> {
-    let (Action::WriteFile { path, .. }
-    | Action::DeleteFile { path }
-    | Action::CreateFolder { path }
-    | Action::DeleteFolder { path }) = action
-    else {
-        return Vec::new();
+    let paths = match action {
+        Action::WriteFile { path, .. }
+        | Action::DeleteFile { path }
+        | Action::CreateFolder { path }
+        | Action::DeleteFolder { path } => vec![path.as_str()],
+        Action::MoveFile { path, to } => vec![path.as_str(), to.as_str()],
+        _ => Vec::new(),
     };
-    let parts = parts(path);
-    (0..parts.len()).map(|n| parts[..n].to_vec()).collect()
+    let folders = |path| {
+        let parts = parts(path);
+        (0..parts.len()).map(move |n| parts[..n].to_vec())
+    };
+    paths.into_iter().flat_map(folders).collect()
 }
 
 /// The bytes that a value adds to a JSON array.

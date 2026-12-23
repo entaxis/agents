@@ -482,7 +482,7 @@ fn a_later_tool_is_offered_only_through_a_gateway_that_knows_it() {
     let expected = [&reads[..], &changes, &delete].concat();
     assert_eq!(offered(Response::Tools(between), true), expected);
     let outline = [Tool::Outline];
-    let folder = [Tool::CreateFolder, Tool::DeleteFolder];
+    let folder = [Tool::CreateFolder, Tool::DeleteFolder, Tool::MoveFile];
     let expected = [&reads[..], &outline, &changes, &delete, &folder].concat();
     assert_eq!(offered(Response::Tools(newer.clone()), true), expected);
     // A chat that only reads gets the outline too.
@@ -692,6 +692,10 @@ fn a_change_makes_an_outline_old_and_a_moved_file_the_listings_above_it() {
     let delete = |path: &str| Action::DeleteFile { path: path.into() };
     let folder = |path: &str| Action::CreateFolder { path: path.into() };
     let gone = |path: &str| Action::DeleteFolder { path: path.into() };
+    let moved = |path: &str, to: &str| Action::MoveFile {
+        path: path.into(),
+        to: to.into(),
+    };
     // Each history has one byte too many.
     for (calls, expected) in [
         (vec![outline("a"), (edit("a"), true)], vec![Changed, Whole]),
@@ -725,6 +729,18 @@ fn a_change_makes_an_outline_old_and_a_moved_file_the_listings_above_it() {
         ),
         (
             vec![outline("a"), (delete("a"), true)],
+            vec![Changed, Whole],
+        ),
+        (
+            vec![list("src"), (moved("src/a", "docs/a"), true)],
+            vec![Changed, Whole],
+        ),
+        (
+            vec![list("docs"), (moved("src/a", "docs/a"), true)],
+            vec![Changed, Whole],
+        ),
+        (
+            vec![outline("src/a"), (moved("src", "lib"), true)],
             vec![Changed, Whole],
         ),
     ] {

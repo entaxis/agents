@@ -106,6 +106,16 @@ fn proposal(action: &Action, look: &Look) -> Result<String> {
             goes(&mut text, look)?;
             format!("delete_folder {path:?} · delete the folder with everything in it")
         }
+        Action::MoveFile { path, to } => {
+            folders(&mut text, look);
+            let found = look.found.as_ref().ok_or("missing-facts")?;
+            let what = if found.folder {
+                "the folder with everything in it"
+            } else {
+                "this file"
+            };
+            format!("move_file {path:?} → {to:?} · move {what}")
+        }
         _ => return Err("unexpected-approval".into()),
     };
     Ok(format!("{text}{label}"))
@@ -251,6 +261,18 @@ mod tests {
             "! Git does not hold 1 of 2 files as they are now. Nobody can restore \"docs/b\"\n  2 files, 1.5 KiB: \"docs/a\\u{202e}\", \"docs/b\"\ndelete_folder \"docs\" · delete the folder with everything in it"
         );
         assert!(proposal(&folder, &Look::default()).is_err());
+        // A move names both paths and the folders that it needs.
+        let step = Action::MoveFile {
+            path: path(),
+            to: "old/docs".into(),
+        };
+        let mut look = look(true, &[]);
+        look.folders.push("old".into());
+        assert_eq!(
+            proposal(&step, &look).unwrap(),
+            "new folder \"old\"\nmove_file \"docs\" → \"old/docs\" · move the folder with everything in it"
+        );
+        assert!(proposal(&step, &Look::default()).is_err());
     }
 
     #[test]

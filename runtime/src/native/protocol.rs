@@ -68,6 +68,7 @@ pub enum Tool {
     Outline,
     CreateFolder,
     DeleteFolder,
+    MoveFile,
 }
 
 impl Tool {
@@ -76,11 +77,11 @@ impl Tool {
     pub fn needs_person(self) -> bool {
         matches!(
             self,
-            Self::DeleteFile | Self::CreateFolder | Self::DeleteFolder
+            Self::DeleteFile | Self::CreateFolder | Self::DeleteFolder | Self::MoveFile
         )
     }
 
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::ListFiles,
         Self::ReadFile,
         Self::Search,
@@ -91,6 +92,7 @@ impl Tool {
         Self::Outline,
         Self::CreateFolder,
         Self::DeleteFolder,
+        Self::MoveFile,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -104,6 +106,7 @@ impl Tool {
             Self::Outline => "outline",
             Self::CreateFolder => "create_folder",
             Self::DeleteFolder => "delete_folder",
+            Self::MoveFile => "move_file",
         }
     }
     pub(crate) fn value(self) -> Val {
@@ -197,6 +200,10 @@ pub enum Action {
     DeleteFolder {
         path: String,
     },
+    MoveFile {
+        path: String,
+        to: String,
+    },
 }
 
 impl Action {
@@ -212,6 +219,7 @@ impl Action {
             Self::Outline { .. } => Tool::Outline,
             Self::CreateFolder { .. } => Tool::CreateFolder,
             Self::DeleteFolder { .. } => Tool::DeleteFolder,
+            Self::MoveFile { .. } => Tool::MoveFile,
         }
     }
 
@@ -226,6 +234,7 @@ impl Action {
             | Self::Outline { path } => path,
             Self::CreateFolder { path } => path,
             Self::DeleteFolder { path } => path,
+            Self::MoveFile { path, .. } => path,
             Self::RunCheck { task } => task.name(),
         }
     }
@@ -239,8 +248,15 @@ impl Action {
                     .split('/')
                     .any(|part| matches!(part, "" | ".." | ".git"))
         };
+        let project = |path: &str| path.split('/').all(|part| part == ".");
+        let to: &str = match self {
+            Self::MoveFile { to, .. } => to,
+            _ => self.target(),
+        };
         match self {
-            _ if !matches!(self, Self::RunCheck { .. }) && outside(self.target()) => {
+            _ if !matches!(self, Self::RunCheck { .. })
+                && (outside(self.target()) || outside(to)) =>
+            {
                 "the path must be relative to the project, without `..`, `.git` or a slash at its start or end"
             }
             Self::ReadFile { .. } => "a read takes 1 to 1000 lines from line 0 on",
@@ -252,10 +268,12 @@ impl Action {
             Self::CreateFolder { path }
             | Self::DeleteFile { path }
             | Self::DeleteFolder { path }
-                if path.split('/').all(|part| part == ".") =>
+            | Self::MoveFile { path, .. }
+                if project(path) || project(to) =>
             {
                 "the path names the project folder itself"
             }
+            Self::MoveFile { .. } => "nothing can move to its own path or into itself",
             _ => "its arguments are not valid",
         }
     }
@@ -303,6 +321,10 @@ impl Action {
             Self::Outline { path } => record("agents::Outline", &[("path", text(path))]),
             Self::CreateFolder { path } => record("agents::CreateFolder", &[("path", text(path))]),
             Self::DeleteFolder { path } => record("agents::DeleteFolder", &[("path", text(path))]),
+            Self::MoveFile { path, to } => record(
+                "agents::MoveFile",
+                &[("path", text(path)), ("to", text(to))],
+            ),
         };
         V2_Ctor(
             &key("agents::WorkspaceAction"),

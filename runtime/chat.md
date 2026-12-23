@@ -96,8 +96,8 @@ task gpu WORKSPACE=/path/to/project -- --read-only
 ```
 
 Reads run without a prompt. Native can propose creating a file or a folder,
-replacing one exact match or deleting a file or a folder. Scroll to review the
-quoted lines.
+replacing one exact match, and moving or deleting a file or a folder. Scroll to
+review the quoted lines.
 A new file can bring new folders. The question names each one.
 Ctrl+Y allows only that action. Ctrl+X denies it and tells the model, and its
 row reads `denied by you`. A call that a tool or the app refuses reads
@@ -119,11 +119,13 @@ Native gets a refusal, and you get no question, for the project folder, for
 `.git` and secrets and a folder that holds one, for a path through a symbolic
 link, for a file with a second hard link, and for a folder with more than 1000
 files and folders or 256 MiB. A symbolic link in a folder goes itself. What it
-names stays.
+names stays. A move has the same limits. It never takes the place of something
+that exists.
 
 A gateway from before a tool still works: the client then leaves out the tool
 that the gateway does not know. Restart the gateway to get it. `delete_file`,
-`outline`, `create_folder` and `delete_folder` came later than the others.
+`outline`, `create_folder`, `delete_folder` and `move_file` came later than the
+others.
 
 The app runs no checks, tests or builds, and it offers Native no tool for
 them. Native reads the project, names the command, such as `task check`, and
@@ -140,7 +142,7 @@ the command stands below its row, with a `Copy` button in the window:
 Use `--read-only` to offer just the read tools. Piped input and one-shot
 `-p` requests default to read-only. In those two modes `--write` grants
 Native the change tools without an interactive approval, but never
-`delete_file`, `create_folder` or `delete_folder`.
+`delete_file`, `create_folder`, `delete_folder` or `move_file`.
 Vendor agents stay read-only.
 
 ## Choose an agent and model

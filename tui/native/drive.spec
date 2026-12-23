@@ -521,6 +521,39 @@ system Person {
         step misses("notes.txt");
     }
 
+    /// A move names both paths, and never takes the place of something else.
+    scenario reviewed-move {
+        step answers(Script.call(agents::WorkspaceAction.move_file(agents::MoveFile {path: "notes.txt", to: "docs/note.txt"})));
+        step answers(Script.text("The note stays."));
+        step types("Move the note");
+        step presses("Enter");
+        step sees(Sign.review);
+        step sees(Sign.text("new folder \"docs\"\nmove_file \"notes.txt\" → \"docs/note.txt\""));
+        step clicks("Deny");
+        step sees(Sign.answered);
+        step sees(Sign.text("The note stays."));
+        step finds("notes.txt", "first\n");
+        step misses("docs");
+        step answers(Script.call(agents::WorkspaceAction.move_file(agents::MoveFile {path: "notes.txt", to: "docs/note.txt"})));
+        step answers(Script.text("The note has moved."));
+        step types("Move it now");
+        step presses("Enter");
+        step sees(Sign.review);
+        step clicks("Allow once");
+        step sees(Sign.answered);
+        step sees(Sign.text("The note has moved."));
+        step finds("docs/note.txt", "first\n");
+        step misses("notes.txt");
+        step answers(Script.call(agents::WorkspaceAction.move_file(agents::MoveFile {path: "docs/note.txt", to: "docs"})));
+        step answers(Script.text("The folder is in the way."));
+        step types("Name it like the folder");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("Not done: something has the new path already"));
+        step sees(Sign.unasked);
+        step finds("docs/note.txt", "first\n");
+    }
+
     /// A folder goes with everything in it, after one question.
     scenario reviewed-folder-delete {
         step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "docs/guide/intro.md", content: "# Intro\n"})));

@@ -34,7 +34,7 @@ pub const LOOK: &str = "look";
 pub struct Look {
     /// The folders that a new file needs and that do not exist yet.
     pub folders: Vec<String>,
-    /// What a delete takes away.
+    /// What a delete takes away and a move takes along.
     pub found: Option<Found>,
 }
 
@@ -217,6 +217,7 @@ impl Workspace {
                 | Action::DeleteFile { .. }
                 | Action::CreateFolder { .. }
                 | Action::DeleteFolder { .. }
+                | Action::MoveFile { .. }
         ) && rest.first().is_none_or(|word| word != LOOK);
         Command::new("/usr/bin/bwrap")
             .args(self.words(&home()?, ways, changes, rest)?)
@@ -270,7 +271,8 @@ impl Workspace {
             Action::WriteFile { path, .. } if path.contains('/') => {}
             Action::CreateFolder { .. }
             | Action::DeleteFile { .. }
-            | Action::DeleteFolder { .. } => {}
+            | Action::DeleteFolder { .. }
+            | Action::MoveFile { .. } => {}
             _ => return Ok(Ok(Look::default())),
         }
         let seen = self.run(action, Some(LOOK.into()))?;
@@ -279,7 +281,10 @@ impl Workspace {
         }
         let mut look: Look =
             serde_json::from_str(&seen.output).map_err(|_| "invalid-tool-output")?;
-        if let Some(found) = &mut look.found {
+        // Nothing is lost in a move.
+        if let Some(found) = &mut look.found
+            && !matches!(action, Action::MoveFile { .. })
+        {
             found.lost = git::lost(&self.directory, action.target(), &found.files);
         }
         if matches!(action, Action::CreateFolder { .. }) && look.folders.is_empty() {
@@ -375,6 +380,10 @@ mod tests {
             Action::CreateFolder { path: path() },
             Action::DeleteFile { path: path() },
             Action::DeleteFolder { path: path() },
+            Action::MoveFile {
+                path: path(),
+                to: "guide".into(),
+            },
         ] {
             let result = alone.execute(&action).unwrap();
             assert!(!result.ok && result.output.starts_with("Not done: a person"));

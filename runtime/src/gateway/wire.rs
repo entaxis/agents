@@ -56,6 +56,10 @@ fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
             "Delete a folder of the project with everything in it. The user approves each call and sees what goes. Refused for a folder with more than 1000 files and folders.",
             json!({"path":path}),
         ),
+        Tool::MoveFile => (
+            "Move or rename a file or a folder of the project to the path in to, and create the missing folders above that path. Never replaces something that exists. The user approves each call. Refused for a folder with more than 1000 files and folders.",
+            json!({"path":path,"to":path}),
+        ),
     };
     let required = properties
         .as_object()

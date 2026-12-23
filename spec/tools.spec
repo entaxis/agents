@@ -3,7 +3,7 @@ systems 2
 package agents;
 
 /// The closed set of operations in this SDK build. A deployment can bind or omit each one.
-enum Tool { lookup, proposePatch, retryMatrix, issueStatus, list_files, read_file, search, edit_file, write_file, run_check, delete_file, outline, create_folder, delete_folder }
+enum Tool { lookup, proposePatch, retryMatrix, issueStatus, list_files, read_file, search, edit_file, write_file, run_check, delete_file, outline, create_folder, delete_folder, move_file }
 
 type OrderNumber = Int;
 type IssueNumber = Int;
@@ -77,9 +77,16 @@ struct DeleteFolder {
     path: String;
 }
 
+/// Gives a file or a folder another path in the project. Something that has
+/// this path already stays as it is.
+struct MoveFile {
+    path: String;
+    to: String;
+}
+
 enum WorkspaceAction {
     list_files(ListFiles), read_file(ReadFile), search(Search), edit_file(EditFile), write_file(WriteFile), run_check(RunCheck),
-    delete_file(DeleteFile), outline(Outline), create_folder(CreateFolder), delete_folder(DeleteFolder)
+    delete_file(DeleteFile), outline(Outline), create_folder(CreateFolder), delete_folder(DeleteFolder), move_file(MoveFile)
 }
 
 struct WorkspaceCall {
@@ -130,6 +137,7 @@ fn workspaceTool(action: WorkspaceAction) -> Tool {
         WorkspaceAction.outline(details) => Tool.outline,
         WorkspaceAction.create_folder(details) => Tool.create_folder,
         WorkspaceAction.delete_folder(details) => Tool.delete_folder,
+        WorkspaceAction.move_file(details) => Tool.move_file,
     }
 }
 
@@ -141,6 +149,13 @@ fn workspacePath(path: String) -> Bool {
 /// A path below the project folder. That folder itself can neither go nor move.
 fn innerPath(path: String) -> Bool {
     workspacePath(path) && any(split(path, "/"), |part| part != ".")
+}
+
+/// Whether a path names this folder or something below it.
+fn within(path: String, folder: String) -> Bool {
+    let inner = filter(split(path, "/"), |part| part != ".");
+    let outer = filter(split(folder, "/"), |part| part != ".");
+    len(inner) >= len(outer) && slice(inner, 0, len(outer)) == outer
 }
 
 fn validWorkspaceCall(call: WorkspaceCall) -> Bool {
@@ -160,6 +175,7 @@ fn validWorkspaceCall(call: WorkspaceCall) -> Bool {
             WorkspaceAction.outline(details) => type_problems(details, Outline) == [] && workspacePath(details.path),
             WorkspaceAction.create_folder(details) => type_problems(details, CreateFolder) == [] && innerPath(details.path),
             WorkspaceAction.delete_folder(details) => type_problems(details, DeleteFolder) == [] && innerPath(details.path),
+            WorkspaceAction.move_file(details) => type_problems(details, MoveFile) == [] && innerPath(details.path) && innerPath(details.to) && !within(details.to, details.path),
         }
 }
 
@@ -361,6 +377,18 @@ extend system AgentSession {
         update { phase: Phase.waitingTool, pending: Call.workspace(call) };
     }
 
+    operation requestMoveFile(run: RunId, turn: Turn, id: String, details: MoveFile) {
+        require state.phase == Phase.waitingModel else not-waiting-model;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        require contains(params.tools, Tool.move_file) else tool-denied;
+        require turn < params.maxTurns else turn-limit;
+        let call = WorkspaceCall {id: id, action: WorkspaceAction.move_file(details)};
+        require validWorkspaceCall(call) else invalid-call;
+        require !contains(workspaceIds(state.history), id) else reused-id;
+        update { phase: Phase.waitingTool, pending: Call.workspace(call) };
+    }
+
     operation reportWorkspace(run: RunId, turn: Turn, id: String, report: WorkspaceReport) {
         require state.phase == Phase.waitingTool else not-waiting-tool;
         require run == state.run else wrong-run;
@@ -425,6 +453,25 @@ extend system AgentSession {
         step reportWorkspace("r", 1, "d", WorkspaceReport {tool: Tool.delete_folder, result: WorkspaceResult {ok: true, output: "deleted"}});
         step finish("r", 2, "The folder is gone.");
         expect { workspaceIds(state.history) == ["d"]; }
+    }
+
+    scenario move-inputs {
+        given { params: {tools: [Tool.write_file, Tool.move_file], maxTurns: 3} }
+        step start("r", "Rename the guide.");
+        step requestMoveFile("r", 1, "m", MoveFile {path: ".", to: "docs"}) refused(invalid-call);
+        step requestMoveFile("r", 1, "m", MoveFile {path: "docs", to: "."}) refused(invalid-call);
+        step requestMoveFile("r", 1, "m", MoveFile {path: "docs", to: "../docs"}) refused(invalid-call);
+        step requestMoveFile("r", 1, "m", MoveFile {path: "docs", to: "/srv/docs"}) refused(invalid-call);
+        step requestMoveFile("r", 1, "m", MoveFile {path: ".git/config", to: "config"}) refused(invalid-call);
+        step requestMoveFile("r", 1, "m", MoveFile {path: "config", to: ".git/config"}) refused(invalid-call);
+        // Neither to its own path nor into itself.
+        step requestMoveFile("r", 1, "m", MoveFile {path: "docs", to: "./docs"}) refused(invalid-call);
+        step requestMoveFile("r", 1, "m", MoveFile {path: "./docs", to: "docs/old/docs"}) refused(invalid-call);
+        step requestMoveFile("r", 1, "m", MoveFile {path: "docs", to: "docs-old"});
+        step reportWorkspace("r", 1, "m", WorkspaceReport {tool: Tool.write_file, result: WorkspaceResult {ok: true, output: "Moved"}}) refused(wrong-tool);
+        step reportWorkspace("r", 1, "m", WorkspaceReport {tool: Tool.move_file, result: WorkspaceResult {ok: true, output: "Moved"}});
+        step finish("r", 2, "The folder has its new name.");
+        expect { workspaceIds(state.history) == ["m"]; }
     }
 
     scenario delete-needs-grant {

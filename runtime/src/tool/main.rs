@@ -341,6 +341,7 @@ fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
         }
         // The parent answers a check itself and starts no tool for it.
         Action::RunCheck { .. } => return Err("no-checks"),
+        Action::MoveFile { path, to } => remove::relocate(Path::new(&path), Path::new(&to))?,
         Action::DeleteFile { path } => {
             return remove::delete(Path::new(&path), false, version.ok_or(remove::CHANGED)?);
         }
@@ -359,6 +360,11 @@ fn look(action: Action) -> Result<Observation> {
         Action::CreateFolder { path } => folders = missing(Path::new(&path))?,
         Action::DeleteFile { path } => found = Some(remove::found(Path::new(&path), false)?),
         Action::DeleteFolder { path } => found = Some(remove::found(Path::new(&path), true)?),
+        Action::MoveFile { path, to } => {
+            let (path, to) = (Path::new(&path), Path::new(&to));
+            found = Some(remove::movable(path, to)?);
+            folders = missing(above(to))?;
+        }
         _ => return Err("nothing-to-look-at"),
     }
     let look = Look {

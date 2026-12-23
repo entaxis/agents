@@ -183,6 +183,7 @@ system AgentSession {
             requestOutline: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{path: "file"}]},
             requestCreateFolder: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{path: "file"}]},
             requestDeleteFolder: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{path: "file"}]},
+            requestMoveFile: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{path: "file", to: "other"}]},
             reportWorkspace: {run: ["r", "other"], turn: [1, 2], id: ["c1", "other"], report: [{
                 tool: "list_files", result: {ok: true, output: "file"},
             }]},

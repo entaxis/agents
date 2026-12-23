@@ -362,7 +362,8 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                             "write_file",
                             "delete_file",
                             "create_folder",
-                            "delete_folder"
+                            "delete_folder",
+                            "move_file"
                         ]
                     );
                 } else {
@@ -380,6 +381,7 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                     && names.contains(&"delete_file") != alone
                     && names.contains(&"create_folder") != alone
                     && names.contains(&"delete_folder") != alone
+                    && names.contains(&"move_file") != alone
                     && !names.contains(&"run_check")
             );
             if alone {

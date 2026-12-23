@@ -313,7 +313,7 @@ extend system NativeSession {
         step start("r", "Undo the new file.", 1);
         step reserve("r", 1, workspaceOffers(Role.coder), 2);
         step sendModel(attempt(1, 1), 7, 3);
-        step expect { contains(modelRequest.tools, agents::Tool.delete_file); len(modelRequest.tools) == 9; };
+        step expect { contains(modelRequest.tools, agents::Tool.delete_file); len(modelRequest.tools) == 10; };
         step settle(charge(attempt(1, 1), Route.primary, 1));
         step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "../new.toml"})), 7, 4) refused(invalid-call);
         step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "new.toml"})), 7, 4);
@@ -421,7 +421,7 @@ extend system NativeSession {
         step sendModel(attempt(1, 1), 7, 3);
         step expect {
             contains(modelRequest.tools, agents::Tool.delete_file);
-            all([agents::Tool.outline, agents::Tool.create_folder, agents::Tool.delete_folder], |t| !contains(modelRequest.tools, t));
+            all([agents::Tool.outline, agents::Tool.create_folder, agents::Tool.delete_folder, agents::Tool.move_file], |t| !contains(modelRequest.tools, t));
         };
         step settle(charge(attempt(1, 1), Route.primary, 1));
         step receiveWorkspace(workspaceReply(1, "c1", outlineOf("src/main.rs")), 7, 4) refused(tool-denied);
@@ -480,7 +480,7 @@ extend system NativeSession {
         step settle(charge(attempt(1, 1), Route.primary, 3));
         step receiveWorkspace(workspaceReply(1, "c1", listRoot()), 7, 4);
         step workspaceCounts() expect {
-            len(result) == 10; result[0].tool == agents::Tool.list_files;
+            len(result) == 11; result[0].tool == agents::Tool.list_files;
             result[0].dispatched == 0; result[0].failed == 0;
         };
         step sendWorkspace(attempt(1, 1), "c1", 7, 5);

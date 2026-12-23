@@ -51,6 +51,10 @@ fn deleteFolderOf(path: String) -> Past {
     weighed(agents::WorkspaceAction.delete_folder(agents::DeleteFolder {path: path}), 10)
 }
 
+fn moveOf(path: String, to: String) -> Past {
+    weighed(agents::WorkspaceAction.move_file(agents::MoveFile {path: path, to: to}), 10)
+}
+
 fn folderOf(path: String) -> Past {
     weighed(agents::WorkspaceAction.create_folder(agents::CreateFolder {path: path}), 10)
 }
@@ -79,6 +83,7 @@ fn emptied(action: agents::WorkspaceAction) -> String? {
     match action {
         agents::WorkspaceAction.delete_file(details) => details.path,
         agents::WorkspaceAction.delete_folder(details) => details.path,
+        agents::WorkspaceAction.move_file(details) => details.path,
         _ => null,
     }
 }
@@ -97,6 +102,7 @@ fn moves(move: agents::WorkspaceAction, folder: String) -> Bool {
         agents::WorkspaceAction.delete_file(details) => isBelow(details.path, folder),
         agents::WorkspaceAction.create_folder(details) => isBelow(details.path, folder),
         agents::WorkspaceAction.delete_folder(details) => isBelow(details.path, folder),
+        agents::WorkspaceAction.move_file(details) => isBelow(details.path, folder) || isBelow(details.to, folder),
         _ => false,
     }
 }
@@ -226,6 +232,16 @@ extend system ModelIngress {
             expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
         step fit(165, 10, 5, [], told([readOf("b", 50), readOf("src/older/a", 50), deleteFolderOf("src/old"), readOf("c", 50)]))
             expect { result.shown == [Shown.room, Shown.whole, Shown.whole, Shown.whole]; };
+    }
+
+    /// A move changes the listings on both sides, and leaves nothing behind.
+    scenario a-move-makes-both-places-old {
+        step fit(165, 10, 5, [], told([readOf("b", 50), listOf("src", 50), moveOf("src/a", "docs/a"), readOf("c", 50)]))
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], told([readOf("b", 50), listOf("docs", 50), moveOf("src/a", "docs/a"), readOf("c", 50)]))
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], told([readOf("b", 50), readOf("src/a", 50), moveOf("src", "lib"), readOf("c", 50)]))
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
     }
 
     /// The agent reads that it has to ask for less, and does not ask again.
