@@ -638,6 +638,18 @@ system Person {
         step sees(Sign.latest);
     }
 
+    /// The page says it when a request leaves the oldest prompts out.
+    scenario forgotten-prompts {
+        step prompts(33);
+        step sees(Sign.lacks("The oldest prompts and answers"));
+        step answers(Script.text("The chat goes on."));
+        step types("Do you still know the first one?");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("The chat goes on."));
+        step sees(Sign.text("The oldest prompts and answers of this chat no longer fit. The model does not see them"));
+    }
+
     /// Text that a person types during an answer stays a draft, and only an
     /// `Enter` after the answer sends it.
     scenario draft-during-answer {
