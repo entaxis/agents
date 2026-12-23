@@ -198,7 +198,11 @@ pub(super) fn board(
     if !compact {
         summary.add(
             if view.workspace.is_some() {
-                "  ·  read only"
+                if view.read_only {
+                    "  ·  read only"
+                } else {
+                    "  ·  ask before changes"
+                }
             } else {
                 "  ·  chat only"
             },
