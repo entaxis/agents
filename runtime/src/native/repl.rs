@@ -16,6 +16,7 @@ pub enum Intent {
     Agent,
     Model,
     Theme,
+    Audio,
     Clear,
     Quit,
     Unknown,

@@ -234,7 +234,7 @@ pub(super) struct Remote {
 }
 
 impl Remote {
-    fn new(orders: mpsc::Receiver<Order>, trial: bool) -> Self {
+    pub(super) fn new(orders: mpsc::Receiver<Order>, trial: bool) -> Self {
         Self {
             name: String::new(),
             orders,

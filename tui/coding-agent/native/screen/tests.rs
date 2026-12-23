@@ -10,6 +10,7 @@ use agents_runtime::native::{
 pub(super) fn sample() -> View<'static> {
     View {
         activity: None,
+        audio: None,
         details: false,
         spent: 0,
         budget: 250000,
@@ -359,6 +360,46 @@ fn welcome_and_complete_turn_fit_all_sizes() {
         );
         assert!(display.lines().last().unwrap().contains("Enter sends"));
     }
+}
+
+#[test]
+fn an_open_microphone_is_on_the_page_at_every_size() {
+    use super::super::audio::tests::{recorded, recording};
+    let (open, kept) = (recording(), recorded());
+    let messages = [Message::Agent("line\n".repeat(90))];
+    for (width, height) in [(16, 8), (12, 6), (40, 12), (80, 24), (120, 40)] {
+        for (busy, scroll) in [(false, 0), (true, 5)] {
+            let view = View {
+                audio: Some(&open),
+                messages: &messages,
+                busy,
+                status: "Reading",
+                ..sample()
+            };
+            let mut scroll = scroll;
+            let frame = compose(&view, width, height, &mut scroll, 0).unwrap();
+            assert_eq!(frame.lines.len(), height);
+            let mark = frame
+                .lines
+                .iter()
+                .find(|row| row.0.first() == Some(&('●', Error)));
+            let row: String = mark.expect("a mark").0.iter().map(|&(c, _)| c).collect();
+            assert!(row.contains("▮▮▮▮▮▮"), "{row}");
+            if width >= 40 {
+                assert!(row.contains("Recording 0:07 of 2:00"), "{row}");
+            }
+        }
+    }
+    let view = View {
+        audio: Some(&kept),
+        ..sample()
+    };
+    let output = plain(&view, 80, 24);
+    assert!(output.contains("· Recorded 0:07 · /audio to play or delete"));
+    assert!(!output.contains('▮'));
+    let frame = compose(&view, 80, 24, &mut 0, 0).unwrap();
+    let marked = |row: &Line| row.0.first() == Some(&('●', Error));
+    assert!(!frame.lines.iter().any(marked));
 }
 
 #[test]

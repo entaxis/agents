@@ -1,6 +1,7 @@
 //! Pictures of the real pages, drawn on the GPU without a window. Set
 //! `ENTAXIS_GALLERY` to a directory and run the ignored test.
 use super::super::{
+    super::audio::tests as audio,
     Activity, Message, SessionRow,
     tests::{sample, settings},
 };
@@ -467,6 +468,24 @@ fn pages_as_pictures() {
         &ready,
     );
 
+    let (open, kept) = (audio::recording(), audio::recorded());
+    for (name, width, sound) in [
+        ("recording", 1140., &open),
+        ("recording-small", 480., &open),
+        ("recorded", 1140., &kept),
+    ] {
+        studio.take(
+            Shot {
+                size: Vec2::new(width, 780.),
+                ..shot(name)
+            },
+            &View {
+                audio: Some(sound),
+                ..sample()
+            },
+        );
+    }
+
     let mut log = vec![Message::User(
         "Explain the retry policy of the client, and list what changed 🙏".into(),
     )];
@@ -626,6 +645,7 @@ fn pages_as_pictures() {
     studio.take(
         shot("review"),
         &View {
+            audio: Some(&open),
             activity: Some(&asking),
             details: true,
             spent: 8400,
