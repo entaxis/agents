@@ -184,7 +184,7 @@ impl Page<'_> {
     /// The scrollbar is also a map: it marks prompts, actions and failures. A
     /// click on a mark leads there. Returns true while the pointer moves the
     /// page.
-    fn scrollbar(
+    pub(super) fn scrollbar(
         &mut self,
         p: &Painter,
         body: Rect,

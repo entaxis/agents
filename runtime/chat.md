@@ -217,7 +217,8 @@ without opening a window. It needs a GPU and the programs of
 Press F5, enter `/settings` or click `Settings` in the header. A running turn
 goes on behind the page. Up and Down choose a row, Left and Right change its
 value, and Enter takes the next one. Ctrl+L sets everything back to the
-defaults after a question: Ctrl+L again resets, and Esc keeps every setting.
+defaults after a question above the list: Ctrl+L again resets, and Esc keeps
+every setting.
 Ctrl+R records only in the chat and changes nothing here. Esc goes back.
 
 | Setting | Values | Default | Counts |

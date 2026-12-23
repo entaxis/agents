@@ -8,7 +8,7 @@ mod transcript;
 
 use super::super::super::{
     activity::{DENIED, Kind, Step, duration},
-    describe, dollars, price,
+    describe, dollars, drive, price,
 };
 use super::super::{
     Activity, Button, Call, Ink, Landmark, Layout, LivePage, Message, PageFocus, ScreenAction,
@@ -26,6 +26,10 @@ use eframe::egui::{
     vec2,
 };
 use std::{io, sync::Arc, time::Duration};
+
+/// A page below this width has a low header, with the route below its line.
+const NARROW: f32 = 740.;
+const LOW: f32 = 54.;
 
 fn rgb(n: u32) -> Color {
     Color::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
@@ -142,6 +146,13 @@ fn write(p: &Painter, at: Pos2, align: Align2, text: &str, font: FontId, color: 
 
 fn label(p: &Painter, at: Pos2, align: Align2, text: &str, size: f32, color: Color) {
     write(p, at, align, text, FontId::proportional(size), color);
+}
+
+/// The top of the sign of remote control: above a wide header, and below the
+/// line of a narrow one, where it would touch the logo.
+pub(super) fn sign_top(bounds: Rect) -> f32 {
+    let narrow = bounds.width() < NARROW;
+    bounds.top() + if narrow { LOW } else { 0. }
 }
 
 fn fit(p: &Painter, rect: Rect, text: &str, font: FontId, color: Color) -> f32 {
@@ -570,9 +581,9 @@ impl Page<'_> {
 
     fn draw(&mut self, bounds: Rect, scroll: &mut usize, prior: usize) {
         let c = self.colors;
-        let narrow = bounds.width() < 740.;
+        let narrow = bounds.width() < NARROW;
         let margin = if narrow { 16. } else { 34. };
-        let height = if narrow { 54. } else { 64. };
+        let height = if narrow { LOW } else { 64. };
         let side = if self.layout.sidebar > 0 { 306. } else { 0. };
         let width = (bounds.width() - 2. * margin).min(980. + side);
         let x = bounds.center().x - width / 2.;
@@ -583,7 +594,8 @@ impl Page<'_> {
             self.canvas.settings = None;
         }
         let info = if narrow {
-            area(x, header.bottom() + 6., width, 24.)
+            let sign = drive::sign().map_or(0., |_| 14.);
+            area(x, header.bottom() + 6. + sign, width, 24.)
         } else {
             Rect::NOTHING
         };
@@ -654,6 +666,8 @@ impl Page<'_> {
         }
         let foot = area(body.left(), body.bottom() - 20., body.width(), 20.);
         let notice = match self.view.settings {
+            // The question stands above the list, and its keys stand here.
+            Some(page) if page.asks => "",
             Some(_) => self.view.status,
             None => &self.view.background,
         };

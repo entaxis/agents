@@ -173,6 +173,29 @@ fn settings_and_facts_are_readable_at_every_terminal_size() {
 }
 
 #[test]
+fn the_question_of_a_reset_stands_above_the_list() {
+    let mut page = settings(false);
+    page.asks = true;
+    page.notice = "Reset all settings? Ctrl+L again resets them, Esc keeps them".into();
+    let view = View {
+        settings: Some(&page),
+        status: &page.notice,
+        ..sample()
+    };
+    for (width, height) in [(140, 40), (80, 24), (40, 24), (16, 8)] {
+        let output = plain(&view, width, height);
+        assert_eq!(output.split('\n').count(), height);
+        assert_eq!(output.matches("Reset all").count(), 1, "{output}");
+        if width == 16 {
+            continue;
+        }
+        let place = |text: &str| output.lines().position(|line| line.contains(text));
+        let list = place("Model calls").unwrap_or_else(|| panic!("{output}"));
+        assert!(place("Reset all").unwrap() < list, "{output}");
+    }
+}
+
+#[test]
 fn activity_and_agent_list_fit_at_every_supported_size() {
     let mut activity = Activity::default();
     activity.start("Explain the terminal");

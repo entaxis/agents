@@ -77,6 +77,14 @@ pub(super) fn board(page: &Page, view: &View<'_>, layout: &Layout, rows: usize) 
     let call = layout.attention.as_ref().map(super::attention);
     let mut lines = vec![heading.right(call.unwrap_or_default(), width)];
     lines.resize(1 + layout.header_gap, Line::default());
+    if page.asks {
+        // The question stands above the list, which keeps three rows.
+        let mut asked = Vec::new();
+        let plain = Line::default;
+        line(&page.notice, Warning).wrap(&mut asked, width, plain(), plain(), true);
+        lines.extend(asked.into_iter().take(rows.saturating_sub(lines.len() + 5)));
+        lines.resize(lines.len() + layout.header_gap, Line::default());
+    }
 
     let (text, place) = text(page, view.selected, width, layout.compact);
     let top = lines.len();
@@ -87,7 +95,8 @@ pub(super) fn board(page: &Page, view: &View<'_>, layout: &Layout, rows: usize) 
     let start = middle.saturating_sub(height / 2).min(overflow);
     lines.extend(text.into_iter().skip(start).take(height));
     lines.resize(rows - 2, Line::default());
-    lines.push(line(view.status, Warning).clipped(width));
+    let status = if page.asks { "" } else { view.status };
+    lines.push(line(status, Warning).clipped(width));
     lines.push(super::footer(layout, "", Quiet, width));
     Frame {
         lines,
