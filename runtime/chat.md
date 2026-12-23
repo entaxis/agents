@@ -74,7 +74,8 @@ task gpu WORKSPACE=/path/to/project -- --read-only
 
 Reads run without a prompt. Native can propose creating a file or replacing
 one exact match. Scroll to review the quoted lines. Ctrl+Y allows only that
-action. Ctrl+X denies it and tells the model. Esc cancels the turn. Opening
+action. Ctrl+X denies it and tells the model. The window also offers
+`Allow once` and `Deny` beside the editor. Esc cancels the turn. Opening
 another conversation leaves the decision with its original chat.
 
 Each program also needs approval. The gateway offers four names to Native.

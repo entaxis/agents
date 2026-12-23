@@ -155,6 +155,8 @@ impl Canvas {
             ScreenAction::Theme => self.press(KeyCode::F(4)),
             ScreenAction::Back | ScreenAction::Cancel => self.press(KeyCode::Esc),
             ScreenAction::Create => self.push(KeyCode::Char('n'), KeyModifiers::CONTROL),
+            ScreenAction::Approve => self.push(KeyCode::Char('y'), KeyModifiers::CONTROL),
+            ScreenAction::Deny => self.push(KeyCode::Char('x'), KeyModifiers::CONTROL),
             ScreenAction::Select | ScreenAction::Send | ScreenAction::Save => {
                 self.press(KeyCode::Enter)
             }

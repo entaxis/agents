@@ -113,7 +113,44 @@ fn busy_window_keeps_controls_and_wrapped_log_accessible() {
 }
 
 #[test]
-fn approval_requires_keyboard_input_and_paste_stays_inert() {
+fn decisions_only_appear_during_review_and_share_the_terminal_keys() {
+    let messages = [Message::Proposal("- old\n+ new".into())];
+    let mut view = View {
+        messages: &messages,
+        busy: true,
+        approval: true,
+        ..sample()
+    };
+    let (active, mut canvas) = paint(&view, 1140., 780.);
+    let text = plain(&view, 80, 24);
+    for hint in ["Ctrl+Y allow once", "Ctrl+X deny", "- old", "+ new"] {
+        assert!(
+            active.contains(hint) && text.contains(hint),
+            "{active}\n{text}"
+        );
+    }
+    for (action, key, label) in [
+        (ScreenAction::Approve, 'y', "Allow once"),
+        (ScreenAction::Deny, 'x', "Deny"),
+    ] {
+        assert!(active.lines().any(|line| line == label));
+        canvas.action(action);
+        assert_eq!(
+            canvas.events.pop_front(),
+            Some(Event::Key(KeyEvent::new(
+                KeyCode::Char(key),
+                KeyModifiers::CONTROL
+            )))
+        );
+    }
+    view.approval = false;
+    let (idle, _) = paint(&view, 1140., 780.);
+    assert!(!idle.contains("Allow once"));
+    assert!(!idle.contains("Ctrl+Y"));
+}
+
+#[test]
+fn approval_shortcuts_ignore_repeats_and_paste_stays_inert() {
     let mut canvas = Canvas::default();
     let paste = "\u{19}/quit\n";
     canvas.key(&egui::Event::Paste(paste.into()));

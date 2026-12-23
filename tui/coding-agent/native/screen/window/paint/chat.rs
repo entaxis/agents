@@ -154,7 +154,8 @@ impl Page<'_> {
         let c = self.colors;
         let view = self.view;
         let palette = self.layout.focus == PageFocus::Palette;
-        let editor_width = (body.width() - 140.).max(40.);
+        let review = self.layout.focus == PageFocus::Review;
+        let editor_width = (body.width() - if review { 314. } else { 140. }).max(40.);
         let mut job = LayoutJob::default();
         job.wrap.max_width = editor_width;
         let ghost = if view.draft.is_empty() {
@@ -227,8 +228,17 @@ impl Page<'_> {
         }
         clip.galley(origin, draft, c.text);
         let sent = area(rect.right() - 98., rect.top() + 12., 85., 40.);
-        if !palette && self.button(sent, &self.layout.primary, true) {
+        if !palette && self.button(sent, &self.layout.primary, !review) {
             self.canvas.action(self.layout.primary.action);
+        }
+        let mut x = sent.left();
+        for choice in self.layout.decisions.iter().rev() {
+            let allow = choice.action == ScreenAction::Approve;
+            let w = if allow { 108. } else { 68. };
+            x -= w + 4.;
+            if self.button(area(x, sent.top(), w, sent.height()), choice, allow) {
+                self.canvas.action(choice.action);
+            }
         }
         let meta = area(
             rect.left() + 19.,

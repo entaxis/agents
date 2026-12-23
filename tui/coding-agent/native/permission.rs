@@ -14,7 +14,7 @@ use std::{
     },
 };
 
-pub(super) const STATUS: &str = "Awaiting approval · ^Y allow once · ^X deny";
+pub(super) const STATUS: &str = "Awaiting approval";
 pub(super) const PHASE: &str = "Awaiting approval";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -76,9 +76,7 @@ fn proposal(action: &Action) -> Result<String> {
         }
         _ => return Err("unexpected-approval".into()),
     };
-    Ok(format!(
-        "{text}{label}\nCtrl+Y allow once · Ctrl+X deny · Esc cancel turn"
-    ))
+    Ok(format!("{text}{label}"))
 }
 
 impl Approval for Prompt {

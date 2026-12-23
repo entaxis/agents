@@ -114,6 +114,16 @@ impl Page<'_> {
                     Style::Meta,
                     6.,
                 ),
+                Message::Proposal(text) => {
+                    for part in text.lines() {
+                        let ink = super::super::super::proposal_ink(part);
+                        add(
+                            p.layout(clean(part), FontId::monospace(14.), c.ink(ink), width - 52.),
+                            Style::Code,
+                            0.,
+                        );
+                    }
+                }
                 Message::Note(text) => add(
                     p.layout(clean(text), FontId::proportional(16.), c.text, width - 38.),
                     Style::Meta,

@@ -19,6 +19,7 @@ pub(super) fn sample() -> View<'static> {
         draft: "",
         cursor: 0,
         busy: false,
+        approval: false,
         menu: &[],
         selected: 0,
         theme_picker: None,

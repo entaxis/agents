@@ -28,6 +28,7 @@ pub(super) enum Message {
     User(String),
     Agent(String),
     Tool(String),
+    Proposal(String),
     Note(String),
     Error(String),
     Summary(String),
@@ -51,6 +52,7 @@ pub(super) struct View<'a> {
     pub draft: &'a str,
     pub cursor: usize,
     pub busy: bool,
+    pub approval: bool,
     pub menu: &'a [String],
     pub selected: usize,
     pub theme_picker: Option<usize>,
@@ -96,6 +98,7 @@ enum PageFocus {
     Sessions,
     Palette,
     Waiting,
+    Review,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +113,8 @@ enum ScreenAction {
     Send,
     Select,
     Save,
+    Approve,
+    Deny,
 }
 
 #[derive(Deserialize)]
@@ -139,6 +144,7 @@ struct Layout {
     welcome: Vec<Suggestion>,
     #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     toolbar: Vec<Button>,
+    decisions: Vec<Button>,
     #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     primary: Button,
     width: usize,
@@ -168,6 +174,7 @@ fn layout(view: &View<'_>, cols: usize, rows: usize) -> io::Result<Option<Layout
             ("browsing", ValBool(view.sessions.is_some())),
             ("busy", ValBool(view.busy)),
             ("palette", ValBool(view.theme_picker.is_some())),
+            ("approval", ValBool(view.approval)),
         ]),
         &Map_::default(),
         &Val::default(),
@@ -323,6 +330,17 @@ fn transcript(messages: &[Message], width: usize) -> Vec<Line> {
             }
             Message::Agent(text) => markdown::render(text, width, &mut lines),
             Message::Summary(text) => lines.push(line(&format!("  {text}"), Quiet).clipped(width)),
+            Message::Proposal(text) => {
+                for part in text.lines() {
+                    line(part, proposal_ink(part)).wrap(
+                        &mut lines,
+                        width,
+                        line("  ", Body),
+                        line("    ", Body),
+                        false,
+                    );
+                }
+            }
             Message::Note(text) | Message::Error(text) => {
                 let (prefix, ink) = if matches!(message, Message::Error(_)) {
                     ("! ", Error)
@@ -347,6 +365,16 @@ fn transcript(messages: &[Message], width: usize) -> Vec<Line> {
         }
     }
     lines
+}
+
+fn proposal_ink(part: &str) -> Ink {
+    if part.starts_with("+ ") {
+        Literal
+    } else if part.starts_with("- ") {
+        Error
+    } else {
+        Warning
+    }
 }
 
 /// Preserve a character-indexed cursor even when the previous glyph used
@@ -515,7 +543,14 @@ fn compose(
     let (mut draft, (x, y)) = editor(view.draft, view.cursor, width);
     if view.draft.is_empty() {
         let mut placeholder = line("› ", Accent);
-        placeholder.add(&layout.placeholder, Quiet);
+        placeholder.add(
+            &layout.placeholder,
+            if layout.decisions.is_empty() {
+                Quiet
+            } else {
+                Strong
+            },
+        );
         draft[0] = placeholder.clipped(width);
     } else if !view.ghost.is_empty() && view.cursor == view.draft.chars().count() && x < width {
         let suffix = line(view.ghost, Ghost).clipped(width - x);
