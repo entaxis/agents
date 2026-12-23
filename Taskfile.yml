@@ -1,7 +1,7 @@
 version: '3'
 
 vars:
-  SPEC_REV: '1442de23750ef4f2ea3d0c99dde2d7cd1baab623'
+  SPEC_REV: 'c3e6568813a9813777a6ca65d2bb9e87e1b7404a'
   SPEC_ROOT: '{{.TASKFILE_DIR}}/target/spec-tool/{{.SPEC_REV}}'
   SPEC: '{{.SPEC_ROOT}}/bin/spec'
   ENTAXIS_UI: 'entaxis-ui'

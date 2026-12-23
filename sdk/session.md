@@ -105,7 +105,7 @@ from the SDK and its checkpoints.
 Keep real session records outside build caches and protect them like the
 prompt. Supply the entire `.state` snapshot. The CLI checks computed values
 against the restored state and [rejects inconsistent values or changed
-parameters](https://github.com/entaxis/spec/blob/1442de23750ef4f2ea3d0c99dde2d7cd1baab623/crates/sim/tests/v2_restore.rs#L53-L97).
+parameters](https://github.com/entaxis/spec/blob/c3e6568813a9813777a6ca65d2bb9e87e1b7404a/crates/sim/tests/v2_restore.rs#L53-L110).
 `task test:restore` runs each command and query in a new process. It checks
 every returned trace line against one uninterrupted run, including the
 refused duplicate, final answer and measurements.
