@@ -411,6 +411,46 @@ impl Fixture {
 
 mod terminal;
 
+fn controls(f: &Fixture) {
+    let state = f.base.join("terminal-state");
+    let client = || {
+        let mut cmd = f.program("entaxis-chat", "history");
+        cmd.arg("--native")
+            .env("XDG_STATE_HOME", &state)
+            .env_remove("NO_COLOR");
+        cmd
+    };
+    terminal::drive(&mut client(), |writer, frame| {
+        frame("Enter sends");
+        writer.write_all(b"/th\t").unwrap();
+        frame("› /theme terminal");
+        writer.write_all(b"\x1b[B").unwrap();
+        frame("› /theme dark");
+        writer.write_all(b"\t\r").unwrap();
+        frame("Theme · dark");
+        writer.write_all(b"/mo\this").unwrap();
+        frame("› /model history");
+        writer.write_all(b"\x1b").unwrap();
+        frame("Enter sends");
+        writer.write_all(b"\x04").unwrap();
+    });
+    terminal::drive(&mut client(), |writer, frame| {
+        frame("Enter sends");
+        writer.write_all(b"/theme\r").unwrap();
+        frame("› dark");
+        writer.write_all(b"\x1b[B").unwrap();
+        frame("› light");
+        writer.write_all(b"\x1b").unwrap();
+        frame("Enter sends");
+        writer.write_all(b"\x04").unwrap();
+    });
+    assert_eq!(
+        fs::read_to_string(state.join("entaxis/agents/theme")).unwrap(),
+        "dark\n"
+    );
+    println!("terminal command and alias completion, theme persistence and preview cancellation");
+}
+
 fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>) {
     terminal::drive(
         f.program("entaxis-chat", "history").arg("--native"),
@@ -448,13 +488,23 @@ fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>
             writer
                 .write_all(b"/help\r/help\r/help\r/help\r\x1b[5~")
                 .unwrap();
-            frame("8 rows above latest");
+            frame("12 rows above latest");
+            writer.write_all(b"\x1b[<64;10;5M").unwrap();
+            frame("15 rows above latest");
+            writer.write_all(b"\x1b[<65;10;5M").unwrap();
+            frame("12 rows above latest");
             writer.write_all(b"\x0f").unwrap();
             frame("2 sessions");
             writer.write_all(b"\x1b[B\r").unwrap();
             frame("unsent draft");
             writer.write_all(b"\x0f\x1b[A\r").unwrap();
-            frame("8 rows above latest");
+            frame("12 rows above latest");
+            writer.write_all(b"\x1b[1;5H").unwrap();
+            frame("rows above latest");
+            writer.write_all(b"\x1b[1;5F").unwrap();
+            frame("Chat only");
+            writer.write_all(b"\x1b[<64;10;5M").unwrap();
+            frame("3 rows above latest");
             writer.write_all(b"/agent\r").unwrap();
             frame("Claude Code");
             writer.write_all(b"\x1b[B\r").unwrap();
@@ -647,12 +697,15 @@ fn main() {
             writer.write_all(b"list all files in this dir\r").unwrap();
             // Wait for settlement, not a preview that could vanish on failure.
             frame("182 in  18 out");
+            writer.write_all(b"\x14").unwrap();
+            frame("3 parallel reads");
             writer.write_all(b"/usage\r").unwrap();
             frame("0.000022 spent");
             writer.write_all(b"\x04").unwrap();
         },
     );
     println!("terminal parallel reads + answer, repeated finish with usage settled once per turn");
+    controls(&f);
     terminal(&f, &arrived, &resume);
     let result = f
         .program("coding-agent", "usage")

@@ -70,15 +70,17 @@ pub(super) fn strip(view: &View<'_>, width: usize, height: usize) -> Vec<Line> {
         lines.push(title.right(line(&duration(a.elapsed()), Muted), width));
         let first = a.first.map(duration).unwrap_or_else(|| "—".into());
         lines.push(line(&tokens(a), Body).right(line(&format!("First {first}"), Quiet), width));
-        lines.push(
-            line(&format!("Calls {}  Tools {}", a.calls, a.tools), Muted).right(
-                line(
-                    &format!("{} failed", a.failed),
-                    if a.failed > 0 { Error } else { Quiet },
-                ),
-                width,
+        let mut tools = line(&format!("Calls {}  Tools {}", a.calls, a.tools), Muted);
+        if a.peak_reads > 1 && width >= 50 {
+            tools.add(&format!("  ·  {} parallel reads", a.peak_reads), Accent);
+        }
+        lines.push(tools.right(
+            line(
+                &format!("{} failed", a.failed),
+                if a.failed > 0 { Error } else { Quiet },
             ),
-        );
+            width,
+        ));
         if height > 3 {
             let mut trend = line("Turn times  ", Quiet);
             trend.add(&a.history(), Accent);
@@ -120,13 +122,18 @@ pub(super) fn sidebar(view: &View<'_>, lines: &mut [Line], width: usize, side: u
         ),
         pair("Model calls", &a.calls.to_string(), n),
         pair("Tools", &format!("{} · {} failed", a.tools, a.failed), n),
+    ];
+    if a.peak_reads > 1 {
+        panel.push(pair("Peak parallel reads", &a.peak_reads.to_string(), n));
+    }
+    panel.extend([
         pair("Tokens", &tokens(a), n),
         Line::default(),
         line("Session budget", Strong),
         budget(view, n),
         pair("Used", &dollars(view.spent), n),
         pair("Limit", &dollars(view.budget), n),
-    ];
+    ]);
     if let Some(held) = view.held {
         panel.push(pair("Reserved", &dollars(held), n));
     }

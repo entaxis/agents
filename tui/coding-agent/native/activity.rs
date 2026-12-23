@@ -27,7 +27,7 @@ pub(super) struct Activity {
     ended: Option<Duration>,
     observed: Duration,
     pending: VecDeque<(usize, Duration)>,
-    peak_reads: usize,
+    pub peak_reads: usize,
     pub first: Option<Duration>,
     pub usage: Usage,
     pub calls: i64,

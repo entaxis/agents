@@ -108,7 +108,7 @@ system ModelClient {
     /// Keep ownership, attempt numbers and policy outside the dialogue.
     query project(request: agents::ModelRequest, quote: Quote, previous: List<Round>, fields: List<Field>) -> Request {
         require request.model == quote.alias, validQuote(quote) else bad-quote;
-        let history = map(request.history, |e| observations(e));
+        let history: List<List<agents::WorkspaceObservation>> = map(request.history, |e| observations(e));
         require all(history, |items| len(items) > 0) else wrong-history;
         let reads = any(request.tools, |t| contains(agents::readTools(), t)) || any(history, |items| len(items) > 1);
         let body = Request {
