@@ -323,12 +323,39 @@ system Person {
         step sees(Sign.text("Effects  Off"));
         step clicks("Reset all");
         step sees(Sign.text("Model calls per prompt  64"));
+        step clicks("Reset now");
         step sees(Sign.text("Effects  On"));
         step presses("Esc");
         step sees(Sign.focus(PageFocus.editor));
     }
 
     /// The person decides what an agent may use. A program can still give it
+    /// All settings go only after a second word.
+    scenario reset-asks-first {
+        step presses("F5");
+        step sees(Sign.page(LivePage.settings));
+        step raises("Model calls per prompt");
+        step sees(Sign.text("Model calls per prompt  96"));
+        step clicks("Reset all");
+        step sees(Sign.text("Reset all settings to their defaults?"));
+        step sees(Sign.text("Model calls per prompt  96"));
+        step presses("Esc");
+        step sees(Sign.text("Nothing was reset"));
+        step sees(Sign.page(LivePage.settings));
+        step sees(Sign.text("Model calls per prompt  96"));
+        step presses("Ctrl+L");
+        step clicks("Keep");
+        step sees(Sign.lacks("Reset now"));
+        step sees(Sign.text("Model calls per prompt  96"));
+        step presses("Ctrl+L");
+        step sees(Sign.text("Reset now"));
+        step presses("Ctrl+L");
+        step sees(Sign.text("Everything is back to the defaults"));
+        step sees(Sign.text("Model calls per prompt  64"));
+        step presses("Esc");
+        step sees(Sign.focus(PageFocus.editor));
+    }
+
     /// less.
     scenario raising-stays-with-the-person {
         given { params: {trial: false} }

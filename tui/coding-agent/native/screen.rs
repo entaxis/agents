@@ -287,6 +287,10 @@ fn layout(view: &View<'_>, cols: usize, rows: usize) -> io::Result<Option<Layout
     );
     if answer.as_ref().is_err_and(|reason| reason == "too-small") {
         return Ok(None);
+            (
+                "resets",
+                ValBool(view.settings.is_some_and(|page| page.asks)),
+            ),
     }
     answer
         .and_then(|fields| decode_record("live::ChatLayout", fields))
