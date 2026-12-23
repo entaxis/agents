@@ -43,12 +43,15 @@ pub(super) struct NativeOptions {
     /// Configured route alias. Defaults to AGENTS_MODEL or code.
     #[arg(long, requires = "native")]
     model: Option<String>,
-    /// Read a Git worktree. Omit for chat without tools.
+    /// Select a Git worktree. Interactive Native asks before each change or task.
     #[arg(long, requires = "native")]
     workspace: Option<PathBuf>,
-    /// Allow edits, new files and the check and test Tasks.
+    /// Allow noninteractive Native to edit files and run named tasks without prompting.
     #[arg(long, requires = "workspace")]
     write: bool,
+    /// Only offer workspace reads. Vendor agents always use this mode.
+    #[arg(long, requires = "native", conflicts_with = "write")]
+    read_only: bool,
     /// One prompt, then exit. Otherwise open the terminal or read lines.
     #[arg(long, short = 'p', requires = "native")]
     prompt: Option<String>,
@@ -137,6 +140,7 @@ impl Turn {
 }
 
 mod activity;
+mod permission;
 mod screen;
 use activity::Activity;
 
@@ -155,7 +159,10 @@ fn perform(
     match agent {
         "native" if stream => run.perform_stream(prompt, prior, stop, emit),
         "native" => run.perform(prompt, prior, stop, emit),
-        "codex" | "claude" => vendor::perform(agent, run, prompt, prior, stop, emit),
+        "codex" | "claude" if run.reviewer => {
+            vendor::perform(agent, run, prompt, prior, stop, emit)
+        }
+        "codex" | "claude" => Err("vendor-needs-read-only".into()),
         _ => Err("unknown-agent".into()),
     }
 }
@@ -230,6 +237,10 @@ fn lines(
 
 enum Update {
     Step(Progress),
+    Approval {
+        text: String,
+        reply: mpsc::Sender<permission::Decision>,
+    },
     Done(Result<String>),
 }
 
@@ -285,6 +296,7 @@ struct Chat {
     overflow: usize,
     turn: Turn,
     preview: Option<usize>,
+    approval: Option<mpsc::Sender<permission::Decision>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -308,8 +320,17 @@ impl Chat {
             overflow: 0,
             turn: Turn::default(),
             preview: None,
+            approval: None,
             stop: Arc::default(),
         };
+        if chat
+            .run
+            .workspace
+            .as_ref()
+            .is_some_and(|workspace| !workspace.can_write())
+        {
+            chat.status = "Read only · install agents-tool outside this workspace to edit".into();
+        }
         if let Err(e) = chat
             .refresh()
             .and_then(|_| chat.ui.select(&chat.agent, &chat.run.model, &chat.catalog))
@@ -333,9 +354,6 @@ impl Chat {
     }
 
     fn select(&mut self, agent: String, alias: String) -> Result<()> {
-        if agent != "native" && !self.run.reviewer {
-            return Err("vendor-needs-read-only".into());
-        }
         self.ui.select(&agent, &alias, &self.catalog)?;
         let changed = self.agent != agent || self.run.model != alias;
         self.agent = agent;
@@ -399,9 +417,13 @@ impl Chat {
             agent: agent_name(&self.agent),
             model: &self.run.model,
             workspace: self.run.workspace.as_ref().and_then(|w| w.root().to_str()),
-            read_only: self.run.reviewer,
+            read_only: self.run.reviewer || self.agent != "native",
             usage: cost,
-            status: &self.status,
+            status: if self.approval.is_some() {
+                permission::STATUS
+            } else {
+                &self.status
+            },
             messages: &self.log,
             draft: &state.draft,
             cursor: state.cursor,
@@ -420,6 +442,15 @@ impl Chat {
     fn update(&mut self, at: Instant, event: Update) {
         self.activity.stamp(at);
         match event {
+            Update::Approval { text, reply } => {
+                if self.stop.load(Ordering::Acquire) {
+                    return;
+                }
+                self.scroll = 0;
+                self.log.push(Message::Note(text));
+                self.activity.phase = permission::PHASE;
+                self.approval = Some(reply);
+            }
             Update::Step(Progress::Delta(text)) => {
                 if self.stop.load(Ordering::Acquire) {
                     return;
@@ -448,6 +479,7 @@ impl Chat {
                 }
             }
             Update::Done(result) => {
+                self.approval = None;
                 if let Some(i) = self.preview.take() {
                     self.log.remove(i);
                 }
@@ -468,7 +500,9 @@ impl Chat {
 
     fn row(&self, active: bool) -> Result<screen::SessionRow<'_>> {
         let state = self.ui.screen()?;
-        let last = if !state.draft.is_empty() {
+        let last = if self.approval.is_some() {
+            format!("Open this chat to review · {}", self.status)
+        } else if !state.draft.is_empty() {
             format!("Draft · {}", state.draft.lines().next().unwrap_or_default())
         } else if !self.status.is_empty() {
             self.status.clone()
@@ -495,9 +529,27 @@ impl Chat {
         })
     }
 
+    fn decide(&mut self, decision: permission::Decision) {
+        let Some(reply) = self.approval.take() else {
+            return;
+        };
+        let label = match decision {
+            permission::Decision::Allow => "Approved once",
+            permission::Decision::Deny => "Action denied",
+        };
+        if reply.send(decision).is_ok() {
+            self.scroll = 0;
+            self.activity.phase = "Tool";
+            self.status = label.into();
+            self.log.push(Message::Note(label.into()));
+        }
+    }
+
     fn cancel(&mut self) {
         if self.activity.running() {
             self.stop.store(true, Ordering::Release);
+            self.approval = None;
+            self.activity.phase = "Cancelling";
             self.status = "Cancelling · waiting for settlement".into();
         }
     }
@@ -513,6 +565,17 @@ impl Chat {
         self.stop = Arc::default();
         let stop = self.stop.clone();
         let tx = self.tx.clone();
+        if agent != "native" {
+            run.reviewer = true;
+        } else if !run.reviewer
+            && let Some(workspace) = &run.workspace
+        {
+            run.workspace = Some(workspace.with_approval(permission::Prompt {
+                tx: tx.clone(),
+                stop: stop.clone(),
+                deadline: Instant::now() + run.timeout,
+            })?);
+        }
         std::thread::spawn(move || {
             let result = perform(
                 &run,
@@ -622,6 +685,7 @@ fn problem(error: &str) -> String {
             "Context full · shorten the prompt or choose a larger route with /model".into()
         }
         "vendor-needs-read-only" => "Reopen without --write for this agent".into(),
+        "approval-timeout" => "Approval expired · action skipped".into(),
         _ => visible(error),
     }
 }
@@ -693,7 +757,9 @@ fn interactive(run: Run, agent: String, print: bool, browse: bool) -> Result<()>
                 let Ok((at, update)) = chat.rx.try_recv() else {
                     break;
                 };
-                if matches!(update, Update::Done(_)) && (focus.browsing || i != focus.active) {
+                if matches!(update, Update::Done(_) | Update::Approval { .. })
+                    && (focus.browsing || i != focus.active)
+                {
                     chat.unread = true;
                 }
                 chat.update(at, update);
@@ -735,6 +801,7 @@ fn interactive(run: Run, agent: String, print: bool, browse: bool) -> Result<()>
                 view.selected = focus.selected;
                 let selected = &chats[focus.selected];
                 view.activity = Some(&selected.activity);
+                view.read_only = selected.run.reviewer || selected.agent != "native";
                 view.spent = rows[focus.selected].spent;
                 view.held = selected.turn.pending;
                 view.budget = selected.run.budget;
@@ -879,6 +946,12 @@ fn interactive(run: Run, agent: String, print: bool, browse: bool) -> Result<()>
             }
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                if chat.approval.is_some()
+                    && let Some(decision) = permission::decision(key)
+                {
+                    chat.decide(decision);
+                    continue;
+                }
                 match key.code {
                     _ if painter.navigate(key, &mut chat.scroll) => Ok(()),
                     KeyCode::Esc | KeyCode::Char('c')
@@ -972,9 +1045,17 @@ fn interactive(run: Run, agent: String, print: bool, browse: bool) -> Result<()>
 
 pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
     let terminal = io::stdin().is_terminal() && io::stdout().is_terminal();
-    if options.write && (print || terminal && options.prompt.is_none()) {
-        return Err("interactive chat requires a read-only workspace".into());
-    }
+    let ask = print || terminal && options.prompt.is_none();
+    let workspace = options
+        .workspace
+        .as_deref()
+        .map(|p| Workspace::open(p, !ask && options.write))
+        .transpose()?;
+    let reviewer = if ask {
+        options.read_only || workspace.as_ref().is_none_or(|w| !w.can_write())
+    } else {
+        !options.write
+    };
     let model = options
         .model
         .or_else(|| std::env::var("AGENTS_MODEL").ok())
@@ -992,15 +1073,11 @@ pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
         },
         model,
         instructions: INSTRUCTIONS.into(),
-        workspace: options
-            .workspace
-            .as_deref()
-            .map(|p| Workspace::open(p, options.write))
-            .transpose()?,
+        workspace,
         #[cfg(feature = "worker")]
         task: None,
         allowed: None,
-        reviewer: !options.write,
+        reviewer,
         max_turns: options.max_turns,
         budget: options.budget_cents * 10000,
         timeout: Duration::from_secs(3600),

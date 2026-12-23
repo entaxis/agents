@@ -10,7 +10,13 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::Arc,
 };
+
+/// A decision applies only to the action passed to this invocation.
+pub trait Approval: Send + Sync + std::fmt::Debug {
+    fn confirm(&self, action: &Action) -> Result<bool>;
+}
 
 #[derive(Clone, Debug)]
 pub struct Workspace {
@@ -18,6 +24,7 @@ pub struct Workspace {
     metadata_dir: bool,
     program: PathBuf,
     pub(crate) writes: bool,
+    approval: Option<Arc<dyn Approval>>,
 }
 
 fn path(p: &Path) -> Result<&str> {
@@ -52,14 +59,33 @@ impl Workspace {
             .with_file_name("agents-tool")
             .canonicalize()
             .map_err(|_| "install-agents-tool")?;
-        if program.starts_with(&dir) && writes {
-            return Err("use-tools-outside-the-workspace".into());
-        }
-        Ok(Self {
+        let workspace = Self {
             directory: dir,
             metadata_dir: metadata.is_dir(),
             program,
             writes,
+            approval: None,
+        };
+        if writes && !workspace.can_write() {
+            return Err("use-tools-outside-the-workspace".into());
+        }
+        Ok(workspace)
+    }
+
+    pub fn can_write(&self) -> bool {
+        !self.program.starts_with(&self.directory)
+    }
+
+    /// Only the interactive turn gets a writable copy. The source remains
+    /// read-only for other chats, vendor processes and future requests.
+    pub fn with_approval(&self, approval: impl Approval + 'static) -> Result<Self> {
+        if !self.can_write() {
+            return Err("use-tools-outside-the-workspace".into());
+        }
+        Ok(Self {
+            writes: true,
+            approval: Some(Arc::new(approval)),
+            ..self.clone()
         })
     }
 
@@ -68,13 +94,21 @@ impl Workspace {
     }
 
     pub fn execute(&self, action: &Action) -> Result<Observation> {
-        if !self.writes
-            && !matches!(
-                action,
-                Action::ListFiles { .. } | Action::ReadFile { .. } | Action::Search { .. }
-            )
-        {
-            return Err("read-only".into());
+        if !matches!(
+            action,
+            Action::ListFiles { .. } | Action::ReadFile { .. } | Action::Search { .. }
+        ) {
+            if !self.writes {
+                return Err("read-only".into());
+            }
+            if let Some(approval) = &self.approval
+                && !approval.confirm(action)?
+            {
+                return Ok(Observation {
+                    ok: false,
+                    output: "User denied this action. Do not retry it.".into(),
+                });
+            }
         }
         let home = PathBuf::from(env::var_os("HOME").ok_or("no-home")?);
         let ways = tempfile::Builder::new()

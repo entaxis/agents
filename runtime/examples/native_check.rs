@@ -28,6 +28,7 @@ const MODELS: &[&str] = &[
     "check",
     "history",
     "listing",
+    "approval",
     "large",
     "parallel",
     "hold",
@@ -272,8 +273,60 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                 };
                 None
             } else {
-                assert_eq!(names, ["list_files", "read_file", "search"]);
+                if model == "preview" {
+                    assert_eq!(
+                        names,
+                        [
+                            "list_files",
+                            "read_file",
+                            "search",
+                            "edit_file",
+                            "write_file",
+                            "run_check"
+                        ]
+                    );
+                } else {
+                    assert_eq!(names, ["list_files", "read_file", "search"]);
+                }
                 Some(read())
+            }
+        }
+        "approval" => {
+            assert!(
+                names.contains(&"write_file")
+                    && names.contains(&"edit_file")
+                    && names.contains(&"run_check")
+            );
+            if let Some(result) = result {
+                let report: Value = serde_json::from_str(result).unwrap();
+                text = match last["tool_call_id"].as_str().unwrap() {
+                    "create" => {
+                        assert_eq!(report["ok"], true);
+                        "created with permission"
+                    }
+                    "change" => {
+                        assert_eq!(report["ok"], false);
+                        assert!(result.contains("User denied"));
+                        "edit was denied"
+                    }
+                    _ => panic!("cancelled task was dispatched"),
+                };
+                None
+            } else {
+                Some(match last["content"].as_str().unwrap() {
+                    "create" => tool(
+                        "create",
+                        "write_file",
+                        json!({"path":"approval.txt","content":"first"}),
+                    ),
+                    "change" => tool(
+                        "change",
+                        "edit_file",
+                        json!({"path":"approval.txt","before":"first","after":"second"}),
+                    ),
+                    "check" => tool("task", "run_check", json!({"task":"check"})),
+                    _ => panic!("unexpected approval prompt"),
+                })
             }
         }
         "history" => {
@@ -456,6 +509,51 @@ impl Fixture {
 }
 
 mod terminal;
+
+fn approvals(f: &Fixture) {
+    let path = f.workspace.join("approval.txt");
+    terminal::drive(
+        f.program("entaxis-chat", "approval")
+            .args(["--native", "--workspace"])
+            .arg(&f.workspace),
+        |writer, frame| {
+            frame("Enter sends");
+            writer.write_all(b"create\r").unwrap();
+            frame("Ctrl+Y allow once");
+            // Neither Enter nor a bracketed paste containing Ctrl+Y grants access.
+            writer.write_all(b"\r\x1b[200~\x19\x1b[201~\x0f").unwrap();
+            frame("Open this chat to review");
+            assert!(!path.exists());
+            writer.write_all(b"\r").unwrap();
+            frame("Ctrl+Y allow once");
+            writer.write_all(b"\x19").unwrap();
+            frame("created with permission");
+            assert_eq!(fs::read_to_string(&path).unwrap(), "first");
+            writer.write_all(b"change\r").unwrap();
+            frame("+ \"second\"");
+            writer.write_all(b"\x18").unwrap();
+            frame("edit was denied");
+            assert_eq!(fs::read_to_string(&path).unwrap(), "first");
+            writer.write_all(b"check\r").unwrap();
+            frame("run_check check");
+            writer.write_all(b"\x1b").unwrap();
+            frame("Cancelled");
+            writer.write_all(b"\x04").unwrap();
+        },
+    );
+    terminal::drive(
+        f.program("entaxis-chat", "chat")
+            .args(["--native", "--read-only", "--workspace"])
+            .arg(&f.workspace),
+        |writer, frame| {
+            frame("Enter sends");
+            writer.write_all(b"read\r").unwrap();
+            frame(SAMPLE);
+            writer.write_all(b"\x04").unwrap();
+        },
+    );
+    println!("terminal one-shot approval, denied edit, cancelled task and read-only grants");
+}
 
 fn controls(f: &Fixture) {
     let state = f.base.join("terminal-state");
@@ -775,6 +873,7 @@ fn main() {
         },
     );
     println!("terminal four oversized parallel results, two settled model calls");
+    approvals(&f);
     controls(&f);
     terminal(&f, &arrived, &resume);
     let result = f
