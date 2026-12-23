@@ -157,7 +157,10 @@ fn save(path: &Path, content: &str, replace: Option<u32>) -> Result<String> {
         fs::renameat_with(&dir, &stage, &dir, name, flags)
             .map_err(|_| "cannot-publish-or-already-exists")?;
         dir.sync_all().map_err(|_| "directory-sync-failed")?;
-        Ok(format!("{} bytes written", content.len()))
+        // In the words of a listing, whose row for this file is old now.
+        let size = list::size(content.len() as u64);
+        let lines = list::counted(content.lines().count(), "line", "lines");
+        Ok(format!("Written. The file has {size}, {lines} now"))
     })();
     if result.is_err() {
         let _ = fs::unlinkat(&dir, &stage, AtFlags::empty());

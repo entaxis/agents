@@ -105,6 +105,7 @@ pub(super) fn list(path: &Path, budget: usize) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Action, execute};
     use std::{fs, os::unix::fs::symlink};
 
     #[test]
@@ -150,6 +151,31 @@ mod tests {
         assert_eq!(shown(10), cut.join("\n"));
         assert!(list(&root.join("outside"), BUDGET).is_err());
         assert!(list(Path::new("/etc"), BUDGET).is_err());
+    }
+
+    #[test]
+    fn a_change_names_the_size_and_lines_that_a_new_listing_shows() {
+        let base = std::env::current_dir().unwrap();
+        let workspace = tempfile::tempdir_in(&base).unwrap();
+        let root = workspace.path().strip_prefix(&base).unwrap();
+        let path = root.join("a.txt").to_str().unwrap().to_owned();
+        let create = Action::WriteFile {
+            path: path.clone(),
+            content: "one\n".into(),
+        };
+        let edit = Action::EditFile {
+            path,
+            before: "one".into(),
+            after: "one\ntwo".into(),
+        };
+        for (action, said, row) in [
+            (create, "4 B, 1 line now", "\n4 B  1 line  "),
+            (edit, "8 B, 2 lines now", "\n8 B  2 lines  "),
+        ] {
+            let result = execute(action, None).unwrap();
+            assert_eq!(result.output, format!("Written. The file has {said}"));
+            assert!(list(root, BUDGET).unwrap().contains(row));
+        }
     }
 
     #[test]
