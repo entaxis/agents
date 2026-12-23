@@ -227,6 +227,7 @@ Ctrl+R records only in the chat and changes nothing here. Esc goes back.
 | Agent, Model route | the routes the gateway names | Native, `code` | in the next chat |
 | Access | Ask before changes, Read only | Ask before changes | in the next chat |
 | Theme, Effects, Motion, Text size | | `terminal`, on, on, 100 % | at once |
+| Microphone, Sound output | the connected devices | the system's default | from the next recording or sound |
 
 The budget cannot go below what a chat has spent and reserved. No value lets
 an agent change a file without asking. Effects, motion and text size belong to
@@ -250,17 +251,18 @@ until that gateway is restarted with a newer build.
 In an open chat, in the window or the terminal:
 
 1. Enter `/audio` and choose a microphone and an output. Without a choice the
-   client uses the system's default.
+   client uses the system's default. The [settings](#settings) keep the choice.
 2. Press Ctrl+R, or click `Record` beside `Send`, and speak.
 3. Press Ctrl+R again, or click `Stop`.
 4. Enter `/audio` and choose `Play the recording`. `Play a test tone` tries the
    output without a recording.
 
 A red mark, the length and a moving level stay on the page while the
-microphone is open. When it is muted or turned down, the row says after three
-seconds that there is almost no sound. The client never changes a volume. A
-chosen device that is not connected is named and never replaced by a different
-one.
+microphone is open. The first recording of a client also says that it stays in
+memory and never leaves this computer. When the microphone is muted or turned
+down, the row says after three seconds that there is almost no sound. The client
+never changes a volume. A chosen device that is not connected is named and never
+replaced by a different one.
 
 The microphone also closes after two minutes, when the device goes away, when
 you open the overview, the settings or the theme list, when the window is

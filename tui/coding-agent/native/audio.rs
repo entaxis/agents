@@ -1,12 +1,14 @@
 //! The recorder of the two clients. The generated Recorder holds the state;
 //! this file opens and closes the streams it names. Only the key press of
 //! the control and the menu of `/audio` call it.
+use super::settings::{Preferences, Values};
 use agents_runtime::native::{
     Result,
     audio::{
         Action, Capture, Choice, Device, Devices, Page, Phase, Playback, Problem, Recorder, length,
         level, tone,
     },
+    settings::Setting,
 };
 use std::{collections::VecDeque, time::Duration};
 
@@ -49,22 +51,22 @@ impl Voice {
 
     /// The one control: record, or stop what runs. A client that a program
     /// can use does not even look for a microphone.
-    pub(super) fn toggle(&mut self, driven: bool) -> Result<()> {
+    pub(super) fn toggle(&mut self, driven: bool, device: &str) -> Result<()> {
         if self.open() {
             return self.stop();
         }
         if driven {
-            return self.recorder.record(true, &[]);
+            return self.recorder.record(true, device, &[]);
         }
-        self.record(Devices::scan())
+        self.record(device, Devices::scan())
     }
 
-    fn record(&mut self, found: Found) -> Result<()> {
+    fn record(&mut self, device: &str, found: Found) -> Result<()> {
         let found = match found {
             Ok(found) => found,
             Err(problem) => return self.recorder.fail(problem),
         };
-        self.recorder.record(false, &found.inputs)?;
+        self.recorder.record(false, device, &found.inputs)?;
         let page = self.recorder.page(false)?;
         if page.phase != Phase::Recording {
             return Ok(());
@@ -81,8 +83,8 @@ impl Voice {
         Ok(())
     }
 
-    fn play(&mut self, test: bool, outputs: &[Device]) -> Result<()> {
-        self.recorder.play(test, outputs)?;
+    fn play(&mut self, test: bool, device: &str, outputs: &[Device]) -> Result<()> {
+        self.recorder.play(test, device, outputs)?;
         let page = self.recorder.page(false)?;
         if page.phase != Phase::Playing {
             return Ok(());
@@ -168,10 +170,14 @@ impl Voice {
 
     /// The entries of the menu. Without a device list there is none, and the
     /// page names the problem.
-    pub(super) fn menu(&mut self) -> Result<Vec<String>> {
+    pub(super) fn menu(&mut self, now: &Values) -> Result<Vec<String>> {
         self.stop()?;
         match Devices::scan() {
-            Ok(found) => self.choices = self.recorder.choices(&found)?,
+            Ok(found) => {
+                self.choices = self
+                    .recorder
+                    .choices(&now.microphone, &now.output, &found)?;
+            }
             Err(problem) => {
                 self.choices.clear();
                 self.recorder.fail(problem)?;
@@ -180,21 +186,33 @@ impl Voice {
         Ok(self.choices.iter().map(|c| c.label.clone()).collect())
     }
 
-    pub(super) fn choose(&mut self, index: usize) -> Result<()> {
+    /// The settings keep the choice of a device.
+    pub(super) fn choose(&mut self, index: usize, prefs: &mut Preferences) -> Result<()> {
         let choice = self.choices.get(index).ok_or("no-match")?.clone();
-        match choice.action {
-            Action::Play | Action::Tone => match Devices::scan() {
-                Ok(found) => self.play(choice.action == Action::Tone, &found.outputs),
-                Err(problem) => self.recorder.fail(problem),
-            },
+        let setting = match choice.action {
+            Action::Play | Action::Tone => {
+                return match Devices::scan() {
+                    Ok(found) => self.play(
+                        choice.action == Action::Tone,
+                        &prefs.now.output,
+                        &found.outputs,
+                    ),
+                    Err(problem) => self.recorder.fail(problem),
+                };
+            }
             Action::Delete => {
                 self.recorder.delete()?;
                 self.kept = Vec::new();
-                Ok(())
+                return Ok(());
             }
-            Action::Input | Action::Output => self
-                .recorder
-                .choose(choice.action == Action::Output, choice.device.as_deref()),
+            Action::Input => Setting::Microphone,
+            Action::Output => Setting::Output,
+        };
+        self.recorder.dismiss()?;
+        if prefs.look(setting, &choice.device.ok_or("no-match")?)? {
+            Ok(())
+        } else {
+            Err("settings-not-saved".into())
         }
     }
 
@@ -260,7 +278,7 @@ pub(super) mod tests {
                 .collect(),
             ..sound(
                 Phase::Recording,
-                "Recording 0:07 of 2:00 · Ctrl+R stops · Desk microphone",
+                "Recording 0:07 of 2:00 · Ctrl+R stops · stays in memory, never leaves this computer · Desk microphone",
                 "Stop",
             )
         }
@@ -566,6 +584,7 @@ pub(super) mod tests {
             ctx: egui::Context,
             texts: Vec<(String, Pos2)>,
             clock: Instant,
+            settings: tempfile::TempDir,
         }
 
         impl Client {
@@ -585,13 +604,16 @@ pub(super) mod tests {
                 };
                 let mut controller = Controller::new(run, &[], false).unwrap();
                 // A test neither uses nor changes the settings of the user.
-                controller.prefs = Preferences::at(None, None, &[], &[]).unwrap();
+                let settings = tempfile::tempdir().unwrap();
+                let folder = Some(settings.path().into());
+                controller.prefs = Preferences::at(folder, None, &[], &[]).unwrap();
                 Self {
                     controller,
                     canvas: Canvas::default(),
                     ctx: egui::Context::default(),
                     texts: Vec::new(),
                     clock: Instant::now(),
+                    settings,
                 }
             }
 
@@ -700,6 +722,8 @@ pub(super) mod tests {
             client.settle();
             client.choose(&format!("Microphone · {}", MIC));
             client.choose(&format!("Output · {}", OUT));
+            let stored = std::fs::read_to_string(client.settings.path().join("settings"));
+            assert_eq!(stored.unwrap(), format!("microphone {MIC}\noutput {OUT}\n"));
 
             // Text that names the command or carries its control character
             // opens nothing.

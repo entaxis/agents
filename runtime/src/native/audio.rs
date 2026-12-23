@@ -75,7 +75,7 @@ pub struct Device {
     pub preferred: bool,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Devices {
     pub inputs: Vec<Device>,
     pub outputs: Vec<Device>,
@@ -565,7 +565,7 @@ impl Default for Recorder {
     }
 }
 
-fn listed(devices: &[Device]) -> Val {
+pub(super) fn listed(devices: &[Device]) -> Val {
     let devices = devices
         .iter()
         .map(|device| {
@@ -588,7 +588,7 @@ impl Recorder {
             &self.state,
             &key(name),
             &Map_::default(),
-            args(fields),
+            &args(fields),
             &Map_::default(),
             &Val::default(),
             &self.world,
@@ -607,8 +607,11 @@ impl Recorder {
         )
     }
 
-    pub fn choices(&self, found: &Devices) -> Result<Vec<Choice>> {
+    /// `microphone` and `speaker` are the chosen devices.
+    pub fn choices(&self, microphone: &str, speaker: &str, found: &Devices) -> Result<Vec<Choice>> {
         let fields = [
+            ("microphone", text(microphone)),
+            ("speaker", text(speaker)),
             ("inputs", listed(&found.inputs)),
             ("outputs", listed(&found.outputs)),
         ];
@@ -622,7 +625,7 @@ impl Recorder {
             &self.state,
             &op,
             &facts,
-            values.clone(),
+            &values,
             &Map_::default(),
             &Val::default(),
             &self.world,
@@ -649,10 +652,14 @@ impl Recorder {
         Ok(())
     }
 
-    pub fn record(&mut self, driven: bool, inputs: &[Device]) -> Result<()> {
+    pub fn record(&mut self, driven: bool, device: &str, inputs: &[Device]) -> Result<()> {
         self.fire(
             "record",
-            &[("driven", ValBool(driven)), ("inputs", listed(inputs))],
+            &[
+                ("driven", ValBool(driven)),
+                ("device", text(device)),
+                ("inputs", listed(inputs)),
+            ],
         )
     }
     pub fn heard(&mut self, length: i64, level: i64) -> Result<()> {
@@ -661,10 +668,14 @@ impl Recorder {
             &[("length", V2_Int(length)), ("level", V2_Int(level))],
         )
     }
-    pub fn play(&mut self, tone: bool, outputs: &[Device]) -> Result<()> {
+    pub fn play(&mut self, tone: bool, device: &str, outputs: &[Device]) -> Result<()> {
         self.fire(
             "play",
-            &[("tone", ValBool(tone)), ("outputs", listed(outputs))],
+            &[
+                ("tone", ValBool(tone)),
+                ("device", text(device)),
+                ("outputs", listed(outputs)),
+            ],
         )
     }
     pub fn finish(&mut self) -> Result<()> {
@@ -679,13 +690,6 @@ impl Recorder {
     }
     pub fn delete(&mut self) -> Result<()> {
         self.fire("delete", &[])
-    }
-    pub fn choose(&mut self, speaker: bool, device: Option<&str>) -> Result<()> {
-        let device = device.map(text).unwrap_or_else(none);
-        self.fire(
-            "choose",
-            &[("speaker", ValBool(speaker)), ("device", device)],
-        )
     }
 }
 
@@ -878,8 +882,11 @@ mod tests {
             preferred: true,
         }];
         let mut recorder = Recorder::default();
-        recorder.record(false, &mic).unwrap();
-        assert_eq!(recorder.record(false, &mic).unwrap_err(), "still-open");
+        recorder.record(false, "default", &mic).unwrap();
+        assert_eq!(
+            recorder.record(false, "default", &mic).unwrap_err(),
+            "still-open"
+        );
         recorder.heard(1500, 40).unwrap();
         let page = recorder.page(true).unwrap();
         assert_eq!(
@@ -889,7 +896,7 @@ mod tests {
         assert_eq!((page.level, page.length, page.limit), (40, 1500, 120_000));
         assert_eq!(page.control.unwrap().action, "record");
         recorder.finish().unwrap();
-        recorder.play(false, &mic).unwrap();
+        recorder.play(false, "mic", &mic).unwrap();
         for problem in [
             Problem::Tools,
             Problem::Service,
@@ -903,13 +910,11 @@ mod tests {
             assert_eq!(recorder.page(false).unwrap().phase, Phase::Failed);
         }
         recorder.dismiss().unwrap();
-        recorder.choose(true, Some("mic")).unwrap();
-        recorder.choose(true, None).unwrap();
         let found = Devices {
             inputs: mic.to_vec(),
             outputs: Vec::new(),
         };
-        let choices = recorder.choices(&found).unwrap();
+        let choices = recorder.choices("mic", "default", &found).unwrap();
         let actions: Vec<_> = choices.iter().map(|c| c.action).collect();
         assert_eq!(
             actions,
