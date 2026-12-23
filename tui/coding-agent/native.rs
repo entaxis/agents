@@ -99,7 +99,7 @@ impl Turn {
                 self.units = u.units;
                 format!("{} in · {} out · {}", u.input, u.output, dollars(u.units))
             }
-            Progress::Tool { tool, target } => format!("{}  {}", tool.name(), visible(&target)),
+            Progress::Tool { tool, target } => activity::tool_label(tool, &target),
             Progress::Observed { ok } => {
                 if ok {
                     "Tool completed".into()
@@ -435,23 +435,9 @@ impl Chat {
                 self.status = "Responding…".into();
             }
             Update::Step(progress) => {
-                self.activity.observe(&progress);
-                let tool = matches!(progress, Progress::Tool { .. });
-                let observed = matches!(progress, Progress::Observed { .. });
+                self.activity
+                    .observe(&progress, self.agent == "native", &mut self.log);
                 let label = self.turn.update(progress);
-                if tool {
-                    self.log.push(Message::Tool(label.clone()));
-                }
-                if observed && let Some(Message::Tool(text)) = self.log.last_mut() {
-                    text.push_str(if label == "Tool completed" {
-                        "  ✓"
-                    } else {
-                        "  failed"
-                    });
-                    if let Some(duration) = self.activity.last_tool {
-                        text.push_str(&format!("  {}", activity::duration(duration)));
-                    }
-                }
                 if !self.stop.load(Ordering::Acquire) {
                     self.status = label;
                 }

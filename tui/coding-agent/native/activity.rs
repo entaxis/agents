@@ -1,7 +1,12 @@
 //! Timings are local monotonic observations. Tokens come only from the
 //! gateway's cumulative charge for this prompt, never from counting text.
-use super::{Duration, Instant, Progress, Result, dollars};
-use agents_runtime::native::Usage;
+use super::{Duration, Instant, Message, Progress, Result, dollars, visible};
+use agents_runtime::native::{Usage, protocol::Tool};
+use std::collections::VecDeque;
+
+pub(super) fn tool_label(tool: Tool, target: &str) -> String {
+    format!("{}  {}", tool.name(), visible(target))
+}
 
 pub(super) fn duration(t: Duration) -> String {
     if t.as_secs() >= 60 {
@@ -21,9 +26,9 @@ pub(super) struct Activity {
     started: Option<Instant>,
     ended: Option<Duration>,
     observed: Duration,
-    tool: Option<Duration>,
+    pending: VecDeque<(usize, Duration)>,
+    peak_reads: usize,
     pub first: Option<Duration>,
-    pub last_tool: Option<Duration>,
     pub usage: Usage,
     pub calls: i64,
     pub tools: usize,
@@ -97,7 +102,7 @@ impl Activity {
             self.phase = "Streaming";
         }
     }
-    pub fn observe(&mut self, event: &Progress) {
+    pub fn observe(&mut self, event: &Progress, native: bool, log: &mut Vec<Message>) {
         match event {
             Progress::Reserved { turn, .. } => {
                 self.calls = *turn;
@@ -107,14 +112,28 @@ impl Activity {
                 self.usage = *usage;
                 self.record("Processing", "Usage received".into());
             }
-            Progress::Tool { tool, .. } => {
+            Progress::Tool { tool, target } => {
                 self.tools += 1;
-                self.tool = Some(self.observed);
-                self.last_tool = None;
+                // Native emits all starts, then results in the same order.
+                // A vendor can report a start without a matching result.
+                if !native {
+                    self.pending.clear();
+                }
+                self.pending.push_back((log.len(), self.observed));
+                if native && matches!(tool, Tool::ListFiles | Tool::ReadFile | Tool::Search) {
+                    self.peak_reads = self.peak_reads.max(self.pending.len());
+                }
+                log.push(Message::Tool(tool_label(*tool, target)));
                 self.record("Tool", tool.name().into());
             }
             Progress::Observed { ok } => {
-                self.last_tool = self.tool.take().map(|t| self.observed.saturating_sub(t));
+                if let Some((index, start)) = self.pending.pop_front()
+                    && let Some(Message::Tool(text)) = log.get_mut(index)
+                {
+                    let mark = if *ok { "✓" } else { "failed" };
+                    let elapsed = duration(self.observed.saturating_sub(start));
+                    text.push_str(&format!("  {mark}  {elapsed}"));
+                }
                 self.failed += usize::from(!ok);
                 self.record(
                     "Processing",
@@ -125,6 +144,7 @@ impl Activity {
         }
     }
     pub fn end(&mut self, result: &Result<String>) {
+        self.pending.clear();
         let elapsed = self.observed;
         if result.is_ok() && self.first.is_none() {
             self.first = Some(elapsed);
@@ -143,6 +163,9 @@ impl Activity {
     }
     pub fn summary(&self) -> String {
         let mut text = duration(self.elapsed());
+        if self.peak_reads > 1 {
+            text.push_str(&format!("  ·  {} parallel reads", self.peak_reads));
+        }
         if let Some(first) = self.first {
             text.push_str(&format!("  ·  first text {}", duration(first)));
         }
@@ -174,16 +197,21 @@ impl Activity {
 #[test]
 fn timing_and_usage_follow_worker_events_across_turns() {
     let mut activity = Activity::default();
+    let mut log = Vec::new();
     activity.start("Read sample.txt");
     let start = activity.started.unwrap();
     for turn in 1..=2 {
-        activity.observe(&Progress::Reserved { turn, ceiling: 100 });
-        activity.observe(&Progress::Charged(Usage {
-            units: 7 * turn,
-            input: 30 * turn,
-            output: 4 * turn,
-            turns: turn,
-        }));
+        activity.observe(&Progress::Reserved { turn, ceiling: 100 }, true, &mut log);
+        activity.observe(
+            &Progress::Charged(Usage {
+                units: 7 * turn,
+                input: 30 * turn,
+                output: 4 * turn,
+                turns: turn,
+            }),
+            true,
+            &mut log,
+        );
     }
     activity.stamp(start + Duration::from_millis(24));
     activity.text();
@@ -204,4 +232,41 @@ fn timing_and_usage_follow_worker_events_across_turns() {
     assert_eq!(activity.label(), "Cancelled");
     assert_eq!(activity.history(), "█▁");
     assert_eq!(activity.summary(), "1ms");
+}
+
+#[test]
+fn native_reads_finish_on_their_own_rows_in_dispatch_order() {
+    let mut activity = Activity::default();
+    activity.start("Compare three files");
+    let start = activity.started.unwrap();
+    let mut log = vec![Message::User("Compare three files".into())];
+    let read = |tool| Progress::Tool {
+        tool,
+        target: "src".into(),
+    };
+    for (ms, tool) in [(1, Tool::ListFiles), (3, Tool::ReadFile), (7, Tool::Search)] {
+        activity.stamp(start + Duration::from_millis(ms));
+        activity.observe(&read(tool), true, &mut log);
+    }
+    for (ms, ok) in [(11, true), (15, false), (21, true)] {
+        activity.stamp(start + Duration::from_millis(ms));
+        activity.observe(&Progress::Observed { ok }, true, &mut log);
+    }
+    assert!(matches!(&log[1], Message::Tool(t) if t == "list_files  src  ✓  10ms"));
+    assert!(matches!(&log[2], Message::Tool(t) if t == "read_file  src  failed  12ms"));
+    assert!(matches!(&log[3], Message::Tool(t) if t == "search  src  ✓  14ms"));
+    assert_eq!((activity.tools, activity.failed), (3, 1));
+    activity.observe(&read(Tool::ReadFile), true, &mut log);
+    activity.end(&Err("cancelled".into()));
+    assert!(activity.pending.is_empty());
+    assert!(activity.summary().contains("3 parallel reads"));
+
+    activity.start("Next");
+    for _ in 0..3 {
+        activity.observe(&read(Tool::ReadFile), false, &mut log);
+    }
+    assert_eq!(activity.pending.len(), 1);
+    assert!(!activity.summary().contains("parallel"));
+    activity.start("Fresh");
+    assert!(activity.pending.is_empty());
 }
