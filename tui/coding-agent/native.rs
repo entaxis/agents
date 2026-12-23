@@ -88,7 +88,7 @@ fn usage(screen: &Screen, run: &Run) -> String {
         "{} spent of {} · {} exchanges in context",
         dollars(screen.spent),
         dollars(run.budget),
-        screen.previous.len()
+        agents_runtime::native::protocol::recent(&screen.previous).len()
     )
 }
 
@@ -152,6 +152,7 @@ impl Turn {
             }
             Progress::Delta(_) => "Responding…".into(),
             Progress::Completed(_) => "Completed".into(),
+            Progress::Forgotten => FORGOTTEN.into(),
         }
     }
 
@@ -194,6 +195,10 @@ impl Turn {
         })
     }
 }
+
+/// The prompt carries a line for the model that says the same.
+const FORGOTTEN: &str =
+    "The oldest prompts and answers of this chat no longer fit. The model does not see them";
 
 /// A turn that ends at a limit has not failed. Its text starts like this.
 const LIMIT: &str = "Stopped at a limit · ";

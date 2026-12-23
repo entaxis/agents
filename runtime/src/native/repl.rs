@@ -398,6 +398,20 @@ mod tests {
             "incompatible-model"
         );
         assert_eq!(ui.screen().unwrap().previous.len(), 1);
+        // One more stays than a request takes, so that the loss is seen.
+        for _ in 0..40 {
+            ui.insert("Next").unwrap();
+            ui.enter().unwrap();
+            ui.finish(Some("Reply"), 0).unwrap();
+        }
+        let previous = ui.screen().unwrap().previous;
+        assert_eq!(
+            (
+                previous.len(),
+                super::super::protocol::recent(&previous).len()
+            ),
+            (33, 32)
+        );
         ui.select("codex", "code", &routes).unwrap();
         let selected = ui.screen().unwrap();
         assert_eq!(selected.agent, "codex");

@@ -143,6 +143,14 @@ extend system ModelIngress {
         step removed(0) refused(invalid-size);
     }
 
+    /// The line for the oldest prompts and answers when they are gone. A chat
+    /// keeps only its newest ones, so nobody knows how many there were.
+    query forgotten() -> String { "[Removed to save room: the oldest prompts and answers of this chat.]" }
+
+    scenario the-model-reads-that-the-chat-began-earlier {
+        step forgotten() expect { result == "[Removed to save room: the oldest prompts and answers of this chat.]"; };
+    }
+
     /// Keep the newest results whole. A result that a later call replaced
     /// goes first, then the reads of files that changed, then the oldest.
     /// The earlier exchanges keep half of the room when the results of this

@@ -92,7 +92,7 @@ impl Activity {
                     &[("tool", tool), ("text", target), ("reason", text(reason))],
                 )
             }
-            Progress::Delta(_) | Progress::Completed(_) => Ok(()),
+            Progress::Delta(_) | Progress::Completed(_) | Progress::Forgotten => Ok(()),
         }
     }
 
