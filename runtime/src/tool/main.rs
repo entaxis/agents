@@ -5,7 +5,7 @@ use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, Resolv
 use std::{
     fs::File,
     io::{Read, Write},
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -46,7 +46,7 @@ fn allowed(path: &Path) -> bool {
         })
 }
 
-fn open(path: &Path, dir: bool) -> Result<File> {
+fn confined(path: &Path, dir: bool) -> Result<File> {
     if !allowed(path) {
         return Err("path-denied");
     }
@@ -62,7 +62,11 @@ fn open(path: &Path, dir: bool) -> Result<File> {
         ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
     )
     .map_err(|_| "not-accessible")?;
-    let file = File::from(fd);
+    Ok(File::from(fd))
+}
+
+fn open(path: &Path, dir: bool) -> Result<File> {
+    let file = confined(path, dir)?;
     if !dir {
         let meta = file.metadata().map_err(|_| "not-accessible")?;
         if !meta.is_file() || meta.nlink() != 1 || meta.len() > MAX_FILE as u64 {
@@ -137,9 +141,17 @@ fn save(path: &Path, content: &str, replace: Option<u32>) -> Result<String> {
 }
 
 fn entries(path: &Path) -> Result<Vec<(PathBuf, bool)>> {
+    scan(path, None)
+}
+
+fn scan(path: &Path, mut budget: Option<&mut usize>) -> Result<Vec<(PathBuf, bool)>> {
     let dir = Dir::new(open(path, true)?).map_err(|_| "cannot-list")?;
     let mut items = Vec::new();
     for entry in dir.take(MAX_ENTRIES + 1) {
+        // A build must never silently use a truncated directory listing.
+        if let Some(left) = budget.as_deref_mut() {
+            *left = left.checked_sub(1).ok_or("too-many-build-entries")?;
+        }
         let entry = entry.map_err(|_| "cannot-list")?;
         let Ok(name) = entry.file_name().to_str() else {
             continue;
@@ -218,9 +230,87 @@ fn capture(mut input: impl Read) -> Vec<u8> {
     output
 }
 
+// The original workspace remains mounted read-only. Work gives each invocation a
+// fresh tmpfs home, so no build artifact or generated file survives the sandbox.
+fn copy_inputs(source: &Path, destination: &Path) -> Result<()> {
+    let mut pending = vec![(source.to_owned(), destination.to_owned())];
+    let mut entries = MAX_ENTRIES;
+    let mut bytes = (32 * MAX_FILE) as u64;
+    while let Some((dir, out)) = pending.pop() {
+        for (path, directory) in scan(&dir, Some(&mut entries))? {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or("bad-input")?;
+            if matches!(name, ".hg" | ".svn" | ".bzr" | ".jj")
+                || directory
+                    && matches!(
+                        name,
+                        "target"
+                            | "build"
+                            | "dist"
+                            | "node_modules"
+                            | ".cache"
+                            | ".task"
+                            | ".venv"
+                            | "__pycache__"
+                    )
+            {
+                continue;
+            }
+            let target = out.join(name);
+            if directory {
+                std::fs::create_dir(&target).map_err(|_| "cannot-stage-build")?;
+                pending.push((path, target));
+                continue;
+            }
+            let file = confined(&path, false)?;
+            let meta = file.metadata().map_err(|_| "file-metadata")?;
+            if !meta.is_file() || meta.nlink() != 1 {
+                continue;
+            }
+            let limit = bytes.min(MAX_FILE as u64);
+            if meta.len() > limit {
+                return Err("build-input-too-large");
+            }
+            let mut output = File::options()
+                .write(true)
+                .create_new(true)
+                .mode(0o600 | (meta.mode() & 0o100))
+                .open(target)
+                .map_err(|_| "cannot-stage-build")?;
+            let copied = std::io::copy(&mut file.take(limit + 1), &mut output)
+                .map_err(|_| "cannot-stage-build")?;
+            if copied > limit {
+                return Err("build-input-too-large");
+            }
+            bytes -= copied;
+        }
+    }
+    Ok(())
+}
+
+fn program(task: Task) -> [&'static str; 2] {
+    match task {
+        Task::Check => ["task", "check"],
+        Task::Test => ["task", "test"],
+        Task::Build => ["task", "build"],
+        Task::Validate => ["spec", "check"],
+    }
+}
+
 fn check(task: Task) -> Result<Observation> {
-    let mut child = Command::new("/usr/bin/timeout")
-        .args(["--kill-after=5", "300", "slot", "task", task.name()])
+    let mut command = Command::new("/usr/bin/timeout");
+    let scratch;
+    if task == Task::Build {
+        let home = std::env::var_os("HOME").ok_or("no-home")?;
+        scratch = tempfile::tempdir_in(home).map_err(|_| "no-build-directory")?;
+        copy_inputs(Path::new("."), scratch.path())?;
+        command.current_dir(scratch.path());
+    }
+    let mut child = command
+        .args(["--kill-after=5", "300", "slot"])
+        .args(program(task))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -296,5 +386,72 @@ fn main() {
         });
     if serde_json::to_writer(std::io::stdout().lock(), &result).is_err() {
         std::process::exit(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn fixed_slot_programs() {
+        assert_eq!(program(Task::Check), ["task", "check"]);
+        assert_eq!(program(Task::Test), ["task", "test"]);
+        assert_eq!(program(Task::Build), ["task", "build"]);
+        assert_eq!(program(Task::Validate), ["spec", "check"]);
+    }
+
+    #[test]
+    fn build_inputs_are_bounded_and_disposable() {
+        let base = std::env::current_dir().unwrap();
+        let workspace = tempfile::tempdir_in(&base).unwrap();
+        let root = workspace.path().strip_prefix(&base).unwrap();
+        let scratch = tempfile::tempdir_in(&base).unwrap();
+        let out = scratch.path();
+        for dir in ["src", ".git", ".hg", "build", "target", "node_modules"] {
+            fs::create_dir(root.join(dir)).unwrap();
+        }
+        for name in [".spec", ".env", "src/input", "src/key.pem", "linked"] {
+            fs::write(root.join(name), "original").unwrap();
+        }
+        symlink("src/input", root.join("alias")).unwrap();
+        fs::hard_link(root.join("linked"), root.join("second")).unwrap();
+        copy_inputs(root, out).unwrap();
+        assert_eq!(fs::read_to_string(out.join(".spec")).unwrap(), "original");
+        assert_eq!(
+            fs::read_to_string(out.join("src/input")).unwrap(),
+            "original"
+        );
+        for skipped in [
+            ".git",
+            ".hg",
+            "build",
+            "target",
+            "node_modules",
+            ".env",
+            "src/key.pem",
+            "alias",
+            "linked",
+            "second",
+        ] {
+            assert!(!out.join(skipped).exists(), "{skipped}");
+        }
+        fs::write(out.join("src/input"), "generated").unwrap();
+        fs::write(out.join("result"), "artifact").unwrap();
+        assert!(!root.join("result").exists());
+        assert_eq!(
+            fs::read_to_string(root.join("src/input")).unwrap(),
+            "original"
+        );
+
+        assert_eq!(scan(root, Some(&mut 1)), Err("too-many-build-entries"));
+        let large = tempfile::tempdir_in(&base).unwrap();
+        let input = large.path().strip_prefix(&base).unwrap();
+        File::create(input.join("large"))
+            .unwrap()
+            .set_len(MAX_FILE as u64 + 1)
+            .unwrap();
+        assert_eq!(copy_inputs(input, out), Err("build-input-too-large"));
     }
 }

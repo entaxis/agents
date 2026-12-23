@@ -198,6 +198,64 @@ fn an_oversized_prompt_never_reaches_the_provider_or_holds_tokens() {
 }
 
 #[test]
+fn named_programs_match_the_grant_and_reject_arbitrary_arguments() {
+    let cfg = example();
+    let mut request = Request {
+        version: 1,
+        quote: cfg.quote("code").unwrap(),
+        previous: vec![],
+        instructions: "Review".into(),
+        prompt: "Check".into(),
+        fields: vec![],
+        tools: vec![Tool::RunCheck],
+        history: vec![],
+    };
+    let schema = |r: &Request| {
+        let data = wire::encode(&cfg.routes[0], &cfg.upstreams[0], r, false).unwrap();
+        let sent: Value = serde_json::from_slice(&data).unwrap();
+        sent["tools"][0]["function"]["parameters"]["properties"]["task"]["enum"].clone()
+    };
+    let decode = |args: &str| wire::function("c1".into(), "run_check".into(), args);
+    for bad in [
+        r#"{"task":"task build"}"#,
+        r#"{"task":"test; ls"}"#,
+        r#"{"task":"build","args":["-v"]}"#,
+        r#"{"task":"validate","command":"sh"}"#,
+        r#"{"task":"test","task":"build"}"#,
+        r#"{"task":{"build":null}}"#,
+        r#"{"task":["build"]}"#,
+    ] {
+        assert!(decode(bad).is_none(), "{bad}");
+    }
+    for worker in [false, true] {
+        if worker {
+            request.fields.push(Field {
+                name: "passed".into(),
+                kind: Kind::Flag,
+                required: true,
+            });
+            assert_eq!(schema(&request), json!(["check", "test"]));
+        } else {
+            assert_eq!(
+                schema(&request),
+                json!(["check", "test", "build", "validate"])
+            );
+        }
+        for name in ["check", "test", "build", "validate"] {
+            let args = json!({"task": name}).to_string();
+            let Some(Content::Call(call)) = decode(&args) else {
+                panic!("{args}")
+            };
+            assert_eq!(call.action.target(), name);
+            assert_eq!(
+                request.allows_program(&call.action),
+                !worker || matches!(name, "check" | "test")
+            );
+        }
+    }
+}
+
+#[test]
 fn final_worker_turn_only_offers_finish() {
     let cfg = example();
     let route = &cfg.routes[0];
