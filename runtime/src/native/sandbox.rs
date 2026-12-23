@@ -3,7 +3,7 @@
 use super::{
     Result,
     protocol::{Action, Observation, Task},
-    work,
+    work::{self, Walls},
 };
 use rules::OwnFiles;
 use std::{
@@ -40,6 +40,10 @@ pub struct Workspace {
     own: Arc<Mutex<OwnFiles>>,
 }
 
+fn home() -> Result<PathBuf> {
+    Ok(PathBuf::from(env::var_os("HOME").ok_or("no-home")?))
+}
+
 /// Nothing ran, or nothing came of it. The words go to the agent.
 fn refused(output: impl Into<String>) -> Observation {
     Observation {
@@ -57,7 +61,7 @@ fn path(p: &Path) -> Result<&str> {
 impl Workspace {
     pub fn open(root: &Path, writes: bool) -> Result<Self> {
         let dir = root.canonicalize().map_err(|_| "not-a-worktree")?;
-        let home = PathBuf::from(env::var_os("HOME").ok_or("no-home")?);
+        let home = home()?;
         let metadata = fs::symlink_metadata(dir.join(".git")).map_err(|_| "not-a-worktree")?;
         if home.starts_with(&dir)
             || dir.starts_with("/usr")
@@ -92,7 +96,7 @@ impl Workspace {
         Self {
             directory: root.into(),
             metadata_dir: true,
-            program: PathBuf::new(),
+            program: "/opt/agents-tool".into(),
             writes: true,
             approval: None,
             own: Arc::default(),
@@ -143,6 +147,36 @@ impl Workspace {
         &self.directory
     }
 
+    /// The words that start the sandbox of a tool.
+    fn words(
+        &self,
+        home: &Path,
+        ways: &Path,
+        changes: bool,
+        version: Option<String>,
+    ) -> Result<Vec<String>> {
+        let tool = path(&self.program)?.to_owned();
+        let mut command = vec![tool.clone()];
+        command.extend(version);
+        work::sandbox(
+            path(home)?,
+            path(&self.directory)?,
+            path(&self.directory.join(".git"))?,
+            path(ways)?,
+            self.writes && changes,
+            std::slice::from_ref(&tool),
+            &command,
+        )
+    }
+
+    /// What a tool of this workspace can reach. `changes` names a tool that
+    /// changes a file.
+    pub fn walls(&self, changes: bool) -> Result<Walls> {
+        let home = home()?;
+        let ways = home.join(".local/state/ways-…");
+        Walls::of(&self.words(&home, &ways, changes, None)?)
+    }
+
     pub fn execute(&self, action: &Action) -> Result<Observation> {
         if let Action::RunCheck { task } = action {
             return Ok(refused(command_for(*task)));
@@ -170,7 +204,7 @@ impl Workspace {
                 return Ok(refused("User denied this action. Do not retry it."));
             }
         }
-        let home = PathBuf::from(env::var_os("HOME").ok_or("no-home")?);
+        let home = home()?;
         let ways = tempfile::Builder::new()
             .prefix("ways-")
             .tempdir_in(home.join(".local/state"))
@@ -182,22 +216,11 @@ impl Workspace {
             fs::write(&empty, [])
         }
         .map_err(|_| "no-cover")?;
-        let tool = path(&self.program)?.to_owned();
-        let mut command = vec![tool.clone()];
-        command.extend(version);
-        let words = work::sandbox(
-            path(&home)?,
-            path(&self.directory)?,
-            path(&self.directory.join(".git"))?,
-            path(ways.path())?,
-            self.writes
-                && matches!(
-                    action,
-                    Action::EditFile { .. } | Action::WriteFile { .. } | Action::DeleteFile { .. }
-                ),
-            std::slice::from_ref(&tool),
-            &command,
-        )?;
+        let changes = matches!(
+            action,
+            Action::EditFile { .. } | Action::WriteFile { .. } | Action::DeleteFile { .. }
+        );
+        let words = self.words(&home, ways.path(), changes, version)?;
         let mut child = Command::new("/usr/bin/bwrap")
             .args(words)
             .env_clear()
@@ -292,6 +315,54 @@ mod tests {
             ..workspace.clone()
         };
         assert!(unattended.version("new.toml").unwrap().is_none());
+    }
+
+    /// The page takes its facts from the words that start a tool, so a wider
+    /// sandbox shows there. A word that nobody has read yet is refused.
+    #[test]
+    fn the_walls_of_a_tool_are_those_of_its_sandbox() {
+        let root = "/nowhere/project";
+        let reader = Workspace {
+            writes: false,
+            ..Workspace::without_tools(Path::new(root))
+        };
+        let asking = workspace(Path::new(root));
+        let home = home().unwrap();
+        for (workspace, changes, writes) in [
+            (&reader, false, false),
+            (&reader, true, false),
+            (&asking, false, false),
+            (&asking, true, true),
+        ] {
+            let walls = workspace.walls(changes).unwrap();
+            assert!(!walls.network);
+            let scratch = path(&home.join(".local/state/ways-…")).unwrap().to_owned();
+            let mut written = vec![scratch];
+            written.extend(writes.then(|| root.to_owned()));
+            assert_eq!(walls.write, written);
+            assert_eq!(walls.read.contains(&root.to_owned()), !writes);
+            assert!(walls.read.contains(&"/opt/agents-tool".into()));
+            assert!(walls.empty.contains(&format!("{root}/.git")));
+            assert!(walls.empty.contains(&path(&home).unwrap().to_owned()));
+        }
+
+        let ways = home.join(".local/state/ways-…");
+        let words = asking.words(&home, &ways, true, None).unwrap();
+        let narrow = Walls::of(&words).unwrap();
+        let open: Vec<_> = words
+            .iter()
+            .filter(|word| *word != "--unshare-net")
+            .cloned()
+            .collect();
+        assert!(Walls::of(&open).unwrap().network);
+        let with = |more: &[&str]| {
+            let more = more.iter().map(|word| word.to_string());
+            Walls::of(&more.chain(words.clone()).collect::<Vec<_>>())
+        };
+        let wide = with(&["--bind", "/srv", "/srv"]).unwrap();
+        assert_eq!(wide.write.len(), narrow.write.len() + 1);
+        assert!(wide.write.contains(&"/srv".to_owned()));
+        assert_eq!(with(&["--share-net"]).unwrap_err(), "unknown-sandbox-word");
     }
 
     #[test]
