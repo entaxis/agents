@@ -404,6 +404,9 @@ and says why the text is gone. It is never cut in the middle. The rule is
    a smaller part.
 4. The oldest prompt and answer pairs go when they leave less than half
    of the room for the results of this prompt.
+   A chat also sends no more than its 32 newest pairs. When older ones are
+   gone, one line in the prompt says so to the model, and one note in the
+   chat says so to you.
 5. If the calls and the lines leave no room for the newest round, the
    oldest rounds go as a whole. One line says how many. A call never loses
    its result, and no prompt or answer goes for that round.

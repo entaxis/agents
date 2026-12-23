@@ -71,9 +71,10 @@ fn completions(draft: String, models: List<String>, themes: List<String>) -> Lis
     else { matches }
 }
 
-/// The oldest exchange leaves a full context.
+/// A request takes the 32 newest exchanges. One more stays, so that a client
+/// sees that the chat has older ones and says so.
 fn kept(previous: List<Round>) -> List<Round> {
-    if len(previous) == 32 { slice(previous, 1, 32) } else { previous }
+    if len(previous) == 33 { slice(previous, 1, 33) } else { previous }
 }
 
 /// One tool call of a turn, how it ended and the text that came back.
@@ -147,7 +148,7 @@ system Repl {
     };
 
     invariant state.cursor >= 0 && state.cursor <= len(state.draft);
-    invariant len(state.previous) <= 32;
+    invariant len(state.previous) <= 33;
     invariant state.recalled >= 0 && state.recalled <= len(state.previous);
     invariant (state.saved != null) == (state.recalled > 0);
     invariant (state.intent == Intent.submit) == (state.pending != null);
