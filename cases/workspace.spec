@@ -320,6 +320,45 @@ extend system NativeSession {
         step workspaceCounts() expect { result[4].dispatched == 1; result[4].failed == 0; };
     }
 
+    /// Each call of a grouped read counts on its own, like a single call.
+    scenario workspace-counts-grouped {
+        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read, maxTurns: 3} }
+        step start("r", "Inspect files.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 3));
+        step receiveReads(parallelReply(parallelCalls()), 7, 4);
+        step workspaceCounts() expect { all(result, |count| count.dispatched == 0 && count.failed == 0); };
+        step sendReads(attempt(1, 1), parallelCalls(), 7, 5);
+        step workspaceCounts() expect {
+            result[0].dispatched == 1; result[1].tool == agents::Tool.read_file; result[1].dispatched == 1;
+            sum(map(result, |count| count.dispatched)) == 2; all(result, |count| count.failed == 0);
+        };
+        step missingReads(attempt(1, 1));
+        step workspaceCounts() expect { sum(map(result, |count| count.dispatched)) == 2; };
+        step observeReads(attempt(1, 1), parallelResults(), 7, 6);
+        step observeReads(attempt(1, 1), parallelResults(), 7, 6) refused(not-sent);
+        step workspaceCounts() expect {
+            result[0].dispatched == 1; result[0].failed == 0; result[1].dispatched == 1; result[1].failed == 1;
+            sum(map(result, |count| count.dispatched)) == 2;
+        };
+    }
+
+    scenario workspace-counts-grouped-cancelled {
+        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read, maxTurns: 3} }
+        step start("r", "Inspect files.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 3));
+        step receiveReads(parallelReply(parallelCalls()), 7, 4);
+        step sendReads(attempt(1, 1), parallelCalls(), 7, 5);
+        step cancel("r");
+        step workspaceCounts() expect {
+            result[0].dispatched == 1; result[1].dispatched == 1;
+            sum(map(result, |count| count.dispatched)) == 2; all(result, |count| count.failed == 0);
+        };
+    }
+
     scenario worker-turn-limit {
         given { params: {
             needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read,

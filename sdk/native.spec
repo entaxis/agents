@@ -15,16 +15,31 @@ struct WorkspaceToolCount {
     failed: Int;
 }
 
-fn workspaceFailed(exchange: agents::Exchange) -> Bool {
+struct WorkspaceOutcome {
+    tool: agents::Tool;
+    failed: Bool;
+}
+
+/// A grouped read has one outcome for each of its calls.
+fn workspaceOutcomes(exchange: agents::Exchange) -> List<WorkspaceOutcome> {
     match exchange.reply {
-        agents::ToolReply.workspace(report) => !report.result.ok,
-        _ => false,
+        agents::ToolReply.workspace(report) => [WorkspaceOutcome {tool: report.tool, failed: !report.result.ok}],
+        agents::ToolReply.reads(items) => map(items, |item| WorkspaceOutcome {
+            tool: agents::workspaceTool(item.call.action), failed: !item.result.ok,
+        }),
+        _ => [],
     }
 }
 
 fn countedDispatch(intent: WorkspaceIntent?, tool: agents::Tool) -> Int {
     if intent != null && intent.stage != ToolStage.prepared
         && agents::workspaceTool(intent.call.action) == tool { 1 } else { 0 }
+}
+
+fn countedReads(intent: ReadsIntent?, tool: agents::Tool) -> Int {
+    if intent != null && intent.stage != ToolStage.prepared {
+        len(filter(intent.calls, |c| agents::workspaceTool(c.action) == tool))
+    } else { 0 }
 }
 
 struct TokenUsage {
@@ -452,13 +467,12 @@ system NativeSession {
         map([agents::Tool.list_files, agents::Tool.read_file, agents::Tool.search,
              agents::Tool.edit_file, agents::Tool.write_file, agents::Tool.run_check], |tool| WorkspaceToolCount {
             tool: tool,
-            dispatched: len(filter(parts.agent.history, |e| agents::workspaceCall(e.call) != null
-                    && agents::workspaceTool(agents::workspaceCall(e.call).action) == tool))
+            dispatched: len(filter(flatten(map(parts.agent.history, |e| workspaceOutcomes(e))), |o| o.tool == tool))
                 + countedDispatch(state.workspacePending, tool)
-                + countedDispatch(state.stoppedWorkspace, tool),
-            failed: len(filter(parts.agent.history, |e| agents::workspaceCall(e.call) != null
-                    && agents::workspaceTool(agents::workspaceCall(e.call).action) == tool
-                    && workspaceFailed(e))),
+                + countedDispatch(state.stoppedWorkspace, tool)
+                + countedReads(state.readsPending, tool)
+                + countedReads(state.stoppedReads, tool),
+            failed: len(filter(flatten(map(parts.agent.history, |e| workspaceOutcomes(e))), |o| o.tool == tool && o.failed)),
         })
     }
 
