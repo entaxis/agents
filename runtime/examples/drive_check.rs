@@ -24,6 +24,7 @@ use std::{
 const LIMIT: u64 = 30;
 const NAME: &str = "scenario";
 const PERSON: &str = "live::Person";
+const TRIAL: &str = "--test-project";
 
 #[derive(Deserialize)]
 struct Scenario {
@@ -76,13 +77,14 @@ enum Deed {
     Misses { file: String },
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "lowercase", deny_unknown_fields)]
 enum Script {
     Text(String),
     Lines(usize),
     Held { start: String, rest: String },
     Call(Map<String, Value>),
+    Always(Map<String, Value>),
 }
 
 /// A constant of the model, as the wire of the client writes it.
@@ -125,14 +127,19 @@ impl Step {
 }
 
 impl Scenario {
-    fn trial(&self) -> Result<bool> {
-        match self.given.params.as_slice() {
-            [] => Ok(true),
-            [param] if param.field == "trial" => {
-                plain(&param.value)?.as_bool().ok_or("trial".into())
+    /// What the client starts with.
+    fn options(&self) -> Result<Vec<String>> {
+        let mut options = vec![TRIAL.to_owned()];
+        for param in &self.given.params {
+            match (param.field.as_str(), plain(&param.value)?) {
+                ("trial", Value::Bool(trial)) => options.retain(|o| trial || o != TRIAL),
+                ("turns", Value::Number(turns)) => {
+                    options.extend(["--max-turns".into(), turns.to_string()]);
+                }
+                _ => return Err("unknown parameter".into()),
             }
-            _ => Err("unknown parameter".into()),
         }
+        Ok(options)
     }
 }
 
@@ -188,7 +195,7 @@ fn events(script: &Script, turn: usize) -> (String, String) {
             (text(&lines.join("\n\n")), String::new())
         }
         Script::Held { start, rest } => (text(start), text(rest)),
-        Script::Call(action) => {
+        Script::Call(action) | Script::Always(action) => {
             let calls: Vec<_> = action
                 .iter()
                 .enumerate()
@@ -201,7 +208,7 @@ fn events(script: &Script, turn: usize) -> (String, String) {
         }
     };
     let reason = match script {
-        Script::Call(_) => "tool_calls",
+        Script::Call(_) | Script::Always(_) => "tool_calls",
         _ => "stop",
     };
     let end = event(json!([{"index":0,"delta":{},"finish_reason":reason}]));
@@ -211,6 +218,22 @@ fn events(script: &Script, turn: usize) -> (String, String) {
     (first, rest)
 }
 
+/// The scripts in their order.
+struct Queue {
+    next: mpsc::Receiver<Script>,
+    standing: Option<Script>,
+}
+
+impl Queue {
+    fn take(&mut self) -> Option<Script> {
+        let Ok(script) = self.next.try_recv() else {
+            return self.standing.clone();
+        };
+        self.standing = matches!(script, Script::Always(_)).then(|| script.clone());
+        Some(script)
+    }
+}
+
 /// The model service takes one script for each request. It returns the
 /// address, the way in for scripts and the bell that resumes a held answer.
 fn service(hold: Duration) -> Result<(u16, mpsc::Sender<Script>, mpsc::Sender<()>)> {
@@ -218,15 +241,19 @@ fn service(hold: Duration) -> Result<(u16, mpsc::Sender<Script>, mpsc::Sender<()
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let (scripts, next) = mpsc::channel();
     let (resume, resumed) = mpsc::channel();
-    let shared = Arc::new((Mutex::new(next), Mutex::new(resumed)));
+    let queue = Queue {
+        next,
+        standing: None,
+    };
+    let shared = Arc::new((Mutex::new(queue), Mutex::new(resumed)));
     thread::spawn(move || {
         for (turn, stream) in listener.incoming().enumerate() {
             let shared = shared.clone();
             thread::spawn(move || -> std::io::Result<()> {
                 let mut stream = stream?;
                 request(&stream)?;
-                let script = shared.0.lock().unwrap().try_recv();
-                let Ok(script) = script else {
+                let script = shared.0.lock().unwrap().take();
+                let Some(script) = script else {
                     return write!(
                         stream,
                         "HTTP/1.1 500 No script\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
@@ -322,7 +349,7 @@ struct World {
     _folder: tempfile::TempDir,
 }
 
-fn begin(stage: &Stage, side: Side, trial: bool, hold: Duration) -> Result<World> {
+fn begin(stage: &Stage, side: Side, options: &[String], hold: Duration) -> Result<World> {
     let text = |e: std::io::Error| e.to_string();
     let private = fs::Permissions::from_mode(0o700);
     let folder = tempfile::Builder::new()
@@ -383,12 +410,10 @@ fn begin(stage: &Stage, side: Side, trial: bool, hold: Duration) -> Result<World
     if side == Side::Window {
         client.arg("--gpu");
     }
-    if trial {
-        client.arg("--test-project");
-    }
     client
         .args(["--native", "--drive", NAME, "--workspace"])
         .arg(&project)
+        .args(options)
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     let mut client = Running(client.spawn().map_err(text)?);
@@ -491,7 +516,7 @@ impl World {
 /// The report of the first step that does not go as the scenario says.
 fn play(stage: &Stage, side: Side, scenario: &Scenario) -> Result<()> {
     let hold = Duration::from_secs(4 * LIMIT);
-    let world = begin(stage, side, scenario.trial()?, hold)?;
+    let world = begin(stage, side, &scenario.options()?, hold)?;
     let path = stage
         .pictures
         .join(format!("{}-{}", scenario.name, side.name()));
@@ -528,7 +553,7 @@ fn play(stage: &Stage, side: Side, scenario: &Scenario) -> Result<()> {
 /// Start one client and leave it to a person with a shell. Its model service
 /// gives the scripts of all scenarios in their order.
 fn by_hand(stage: &Stage, side: Side, scenarios: &[Scenario]) -> Result<()> {
-    let mut world = begin(stage, side, true, Duration::from_secs(10))?;
+    let mut world = begin(stage, side, &[TRIAL.into()], Duration::from_secs(10))?;
     for step in scenarios.iter().flat_map(|s| &s.steps) {
         if let (_, Deed::Answers { script }) = step.read()? {
             world.scripts.send(script).map_err(|e| e.to_string())?;

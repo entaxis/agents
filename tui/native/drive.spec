@@ -168,11 +168,13 @@ struct Held {
     rest: String;
 }
 
+/// `always` repeats its call for each request until there is a next script.
 enum Script {
     text(String),
     lines(Int),
     held(Held),
     call(agents::WorkspaceAction),
+    always(agents::WorkspaceAction),
 }
 
 fn keyName(name: String) -> Bool {
@@ -182,9 +184,10 @@ fn keyName(name: String) -> Bool {
 /// A person in front of a client. `task drive:check` runs every scenario of
 /// this system against the final terminal and window programs, with a
 /// synthetic model service, a real gateway and a new project each time.
-/// `trial` tells whether the client was started for a test project.
+/// `trial` tells whether the client was started for a test project, and
+/// `turns` how many replies of the model one prompt may take.
 system Person {
-    params { trial: Bool = true; }
+    params { trial: Bool = true; turns: Int = 16; }
 
     state { held: Bool = false; }
 
@@ -412,6 +415,22 @@ system Person {
         step sees(Sign.text("Refused: the path must be relative to the project"));
         step sees(Sign.text("I stay inside the project."));
         step finds("notes.txt", "first\n");
+    }
+
+    /// The agent wants more replies than one prompt may take. The page says
+    /// which limit ended the prompt, and the chat goes on.
+    scenario named-limit {
+        given { params: {turns: 2} }
+        step answers(Script.always(agents::WorkspaceAction.read_file(agents::ReadFile {path: "notes.txt", offset: 0, limit: 10})));
+        step types("Read the note until you know it");
+        step presses("Enter");
+        step sees(Sign.idle);
+        step answers(Script.text("I used all my replies."));
+        step types("What happened?");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("I used all my replies."));
+        step sees(Sign.text("limit"));
     }
 
     scenario cancelled-answer {
