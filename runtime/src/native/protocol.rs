@@ -4,6 +4,7 @@ use super::{
     context::{Room, cost},
     live::*,
     local::MAX,
+    sandbox::Found,
     work::{Field, Fields},
 };
 use serde::{Deserialize, Serialize};
@@ -66,16 +67,20 @@ pub enum Tool {
     DeleteFile,
     Outline,
     CreateFolder,
+    DeleteFolder,
 }
 
 impl Tool {
     /// A person decides about each call of these tools. No run without a
     /// person has them. The rule for a chat is `askedTools` in the Spec.
     pub fn needs_person(self) -> bool {
-        matches!(self, Self::DeleteFile | Self::CreateFolder)
+        matches!(
+            self,
+            Self::DeleteFile | Self::CreateFolder | Self::DeleteFolder
+        )
     }
 
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::ListFiles,
         Self::ReadFile,
         Self::Search,
@@ -85,6 +90,7 @@ impl Tool {
         Self::DeleteFile,
         Self::Outline,
         Self::CreateFolder,
+        Self::DeleteFolder,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -97,6 +103,7 @@ impl Tool {
             Self::DeleteFile => "delete_file",
             Self::Outline => "outline",
             Self::CreateFolder => "create_folder",
+            Self::DeleteFolder => "delete_folder",
         }
     }
     pub(crate) fn value(self) -> Val {
@@ -187,6 +194,9 @@ pub enum Action {
     CreateFolder {
         path: String,
     },
+    DeleteFolder {
+        path: String,
+    },
 }
 
 impl Action {
@@ -201,6 +211,7 @@ impl Action {
             Self::DeleteFile { .. } => Tool::DeleteFile,
             Self::Outline { .. } => Tool::Outline,
             Self::CreateFolder { .. } => Tool::CreateFolder,
+            Self::DeleteFolder { .. } => Tool::DeleteFolder,
         }
     }
 
@@ -214,6 +225,7 @@ impl Action {
             | Self::DeleteFile { path }
             | Self::Outline { path } => path,
             Self::CreateFolder { path } => path,
+            Self::DeleteFolder { path } => path,
             Self::RunCheck { task } => task.name(),
         }
     }
@@ -237,7 +249,11 @@ impl Action {
             Self::EditFile { before, after, .. } if before == after => {
                 "the old and the new text are the same"
             }
-            Self::CreateFolder { path } if path.split('/').all(|part| part == ".") => {
+            Self::CreateFolder { path }
+            | Self::DeleteFile { path }
+            | Self::DeleteFolder { path }
+                if path.split('/').all(|part| part == ".") =>
+            {
                 "the path names the project folder itself"
             }
             _ => "its arguments are not valid",
@@ -286,6 +302,7 @@ impl Action {
             Self::DeleteFile { path } => record("agents::DeleteFile", &[("path", text(path))]),
             Self::Outline { path } => record("agents::Outline", &[("path", text(path))]),
             Self::CreateFolder { path } => record("agents::CreateFolder", &[("path", text(path))]),
+            Self::DeleteFolder { path } => record("agents::DeleteFolder", &[("path", text(path))]),
         };
         V2_Ctor(
             &key("agents::WorkspaceAction"),
@@ -540,6 +557,38 @@ pub fn outlined(lines: usize, size: &str, items: Option<usize>, hidden: usize) -
     let mut answer = client("outlined", &values)?;
     let line = answer.remove(b"returns".as_slice());
     decode(&line.ok_or("missing-outline")?)
+}
+
+/// What a person reads before this goes. A line with `!` is a warning.
+pub fn going(found: &Found) -> Result<Vec<String>> {
+    let count = |files: usize| V2_Int(files as i64);
+    let first = |names: &mut dyn Iterator<Item = &String>| {
+        V2_ListOf(
+            &names
+                .take(5)
+                .map(|name| text(&format!("{name:?}")))
+                .collect(),
+        )
+    };
+    let what = record(
+        "live::Going",
+        &[
+            ("folder", ValBool(found.folder)),
+            ("files", count(found.files.len())),
+            ("size", text(&found.size)),
+            ("names", first(&mut found.files.iter().map(|f| &f.path))),
+            ("lost", count(found.lost.len())),
+            ("lostNames", first(&mut found.lost.iter())),
+        ],
+    );
+    let mut values = vec![("what", what)];
+    values.extend(found.lines.map(|lines| ("lines", count(lines))));
+    let mut answer = client("going", &values)?;
+    decode(
+        &answer
+            .remove(b"returns".as_slice())
+            .ok_or("missing-facts")?,
+    )
 }
 
 /// How many items an outline holds, in the words of `outlined`, and its rows.

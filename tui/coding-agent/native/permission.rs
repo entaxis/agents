@@ -2,7 +2,7 @@
 //! channel is consumed by one decision and never reused by the next tool.
 use super::{Instant, Result, Update, mpsc};
 use agents_runtime::native::{
-    protocol::Action,
+    protocol::{Action, going},
     sandbox::{Approval, Look},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -59,6 +59,14 @@ fn folders(text: &mut String, look: &Look) {
     }
 }
 
+/// Nobody decides about a delete without the facts.
+fn goes(text: &mut String, look: &Look) -> Result<()> {
+    for line in going(look.found.as_ref().ok_or("missing-facts")?)? {
+        writeln!(text, "{line}").unwrap();
+    }
+    Ok(())
+}
+
 fn proposal(action: &Action, look: &Look) -> Result<String> {
     let mut text = String::new();
     let label = match action {
@@ -91,7 +99,12 @@ fn proposal(action: &Action, look: &Look) -> Result<String> {
             format!("create_folder {path:?} · create folder")
         }
         Action::DeleteFile { path } => {
-            format!("delete_file {path:?} · delete the file created in this chat")
+            goes(&mut text, look)?;
+            format!("delete_file {path:?} · delete this file")
+        }
+        Action::DeleteFolder { path } => {
+            goes(&mut text, look)?;
+            format!("delete_folder {path:?} · delete the folder with everything in it")
         }
         _ => return Err("unexpected-approval".into()),
     };
@@ -130,6 +143,7 @@ impl Approval for Prompt {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agents_runtime::native::sandbox::{Found, Item};
 
     #[test]
     fn only_dedicated_control_presses_decide() {
@@ -175,6 +189,7 @@ mod tests {
         };
         let look = Look {
             folders: vec!["a".into(), "a/b\u{202e}".into()],
+            ..Look::default()
         };
         assert_eq!(
             proposal(&write, &look).unwrap(),
@@ -187,11 +202,55 @@ mod tests {
         let create = Action::CreateFolder { path: "a/b".into() };
         let look = Look {
             folders: vec!["a".into(), "a/b".into()],
+            ..Look::default()
         };
         assert_eq!(
             proposal(&create, &look).unwrap(),
             "new folder \"a\"\nnew folder \"a/b\"\ncreate_folder \"a/b\" · create folder"
         );
+    }
+
+    #[test]
+    fn a_proposal_for_a_delete_starts_with_what_nobody_can_restore() {
+        let path = || "docs".to_owned();
+        let file = Action::DeleteFile { path: path() };
+        let folder = Action::DeleteFolder { path: path() };
+        let look = |folder, lost: &[&str]| Look {
+            found: Some(Found {
+                folder,
+                version: "0".into(),
+                size: "1.5 KiB".into(),
+                lines: (!folder).then_some(12),
+                files: ["docs/a\u{202e}", "docs/b"][..if folder { 2 } else { 1 }]
+                    .iter()
+                    .map(|path| Item {
+                        path: path.to_string(),
+                        link: false,
+                        sum: "0".into(),
+                    })
+                    .collect(),
+                lost: lost.iter().map(|path| path.to_string()).collect(),
+            }),
+            ..Look::default()
+        };
+        let label = "delete_file \"docs\" · delete this file";
+        assert_eq!(
+            proposal(&file, &look(false, &["docs/a"])).unwrap(),
+            format!(
+                "! Git does not hold this content. Nobody can restore it\n  12 lines, 1.5 KiB\n{label}"
+            )
+        );
+        assert_eq!(
+            proposal(&file, &look(false, &[])).unwrap(),
+            format!(
+                "  12 lines, 1.5 KiB\n  Git holds this content. `git restore` brings it back\n{label}"
+            )
+        );
+        assert_eq!(
+            proposal(&folder, &look(true, &["docs/b"])).unwrap(),
+            "! Git does not hold 1 of 2 files as they are now. Nobody can restore \"docs/b\"\n  2 files, 1.5 KiB: \"docs/a\\u{202e}\", \"docs/b\"\ndelete_folder \"docs\" · delete the folder with everything in it"
+        );
+        assert!(proposal(&folder, &Look::default()).is_err());
     }
 
     #[test]

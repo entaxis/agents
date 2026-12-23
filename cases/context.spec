@@ -47,6 +47,10 @@ fn deleteOf(path: String) -> Past {
     weighed(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: path}), 10)
 }
 
+fn deleteFolderOf(path: String) -> Past {
+    weighed(agents::WorkspaceAction.delete_folder(agents::DeleteFolder {path: path}), 10)
+}
+
 fn folderOf(path: String) -> Past {
     weighed(agents::WorkspaceAction.create_folder(agents::CreateFolder {path: path}), 10)
 }
@@ -66,7 +70,15 @@ fn fileOf(action: agents::WorkspaceAction) -> String? {
         agents::WorkspaceAction.outline(details) => details.path,
         agents::WorkspaceAction.edit_file(details) => details.path,
         agents::WorkspaceAction.write_file(details) => details.path,
+        _ => null,
+    }
+}
+
+/// The path that is empty after this call, with all that was below it.
+fn emptied(action: agents::WorkspaceAction) -> String? {
+    match action {
         agents::WorkspaceAction.delete_file(details) => details.path,
+        agents::WorkspaceAction.delete_folder(details) => details.path,
         _ => null,
     }
 }
@@ -84,16 +96,20 @@ fn moves(move: agents::WorkspaceAction, folder: String) -> Bool {
         agents::WorkspaceAction.write_file(details) => isBelow(details.path, folder),
         agents::WorkspaceAction.delete_file(details) => isBelow(details.path, folder),
         agents::WorkspaceAction.create_folder(details) => isBelow(details.path, folder),
+        agents::WorkspaceAction.delete_folder(details) => isBelow(details.path, folder),
         _ => false,
     }
 }
 
 /// Whether the change `by` makes the result of `action` old.
 fn makesOld(by: agents::WorkspaceAction, action: agents::WorkspaceAction) -> Bool {
-    match action {
-        agents::WorkspaceAction.list_files(details) => moves(by, details.path),
-        _ => fileOf(by) != null && fileOf(by) == fileOf(action),
-    }
+    let gone = emptied(by);
+    let target = match action { agents::WorkspaceAction.list_files(details) => details.path, _ => fileOf(action) };
+    gone != null && target != null && isBelow(target + "/x", gone)
+        || match action {
+            agents::WorkspaceAction.list_files(details) => moves(by, details.path),
+            _ => fileOf(by) != null && fileOf(by) == fileOf(action),
+        }
 }
 
 /// `later` holds the results after this one. This is what `again` and
@@ -187,6 +203,8 @@ extend system ModelIngress {
             expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
         step fit(165, 10, 5, [], told([readOf("b", 50), listOf("src", 50), folderOf("src/deep/new"), readOf("c", 50)]))
             expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], told([readOf("b", 50), listOf(".", 50), deleteFolderOf("src/old"), readOf("c", 50)]))
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
         // Another folder, an edit, a refused call and an earlier one leave it.
         step fit(165, 10, 5, [], told([readOf("b", 50), listOf("src", 50), createOf("srcs/new"), readOf("c", 50)]))
             expect { result.shown == [Shown.room, Shown.whole, Shown.whole, Shown.whole]; };
@@ -195,6 +213,18 @@ extend system ModelIngress {
         step fit(165, 10, 5, [], told([readOf("b", 50), listOf("src", 50), failedCall(createOf("src/new")), readOf("c", 50)]))
             expect { result.shown == [Shown.room, Shown.whole, Shown.whole, Shown.whole]; };
         step fit(165, 10, 5, [], told([readOf("b", 50), createOf("src/new"), listOf("src", 50), readOf("c", 50)]))
+            expect { result.shown == [Shown.room, Shown.whole, Shown.whole, Shown.whole]; };
+    }
+
+    /// What was read in a folder is old when the folder goes.
+    scenario a-deleted-folder-makes-all-below-it-old {
+        step fit(165, 10, 5, [], told([readOf("b", 50), readOf("src/old/a", 50), deleteFolderOf("./src/old"), readOf("c", 50)]))
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], told([readOf("b", 50), listOf("src/old", 50), deleteFolderOf("src/old"), readOf("c", 50)]))
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], told([readOf("b", 50), readOf("a", 50), deleteOf("a"), readOf("c", 50)]))
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], told([readOf("b", 50), readOf("src/older/a", 50), deleteFolderOf("src/old"), readOf("c", 50)]))
             expect { result.shown == [Shown.room, Shown.whole, Shown.whole, Shown.whole]; };
     }
 

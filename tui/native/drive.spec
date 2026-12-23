@@ -495,45 +495,62 @@ system Person {
         step finds("notes.txt", "first\n");
     }
 
-    /// The agent can take back a file that it created in this chat, and no
-    /// other file. A person decides about each delete.
+    /// A person decides about each delete, and reads first that nobody can
+    /// bring the content back.
     scenario reviewed-delete {
         step answers(Script.call(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "notes.txt"})));
-        step answers(Script.text("The note is yours to delete."));
+        step answers(Script.text("The note stays."));
         step types("Delete the note");
         step presses("Enter");
-        step sees(Sign.answered);
-        step sees(Sign.text("The note is yours to delete."));
-        step sees(Sign.unasked);
-        step finds("notes.txt", "first\n");
-        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "draft.txt", content: "one\n"})));
-        step answers(Script.text("The draft is there."));
-        step types("Write a draft");
-        step presses("Enter");
         step sees(Sign.review);
-        step clicks("Allow once");
-        step sees(Sign.answered);
-        step sees(Sign.text("The draft is there."));
-        step finds("draft.txt", "one\n");
-        step answers(Script.call(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "draft.txt"})));
-        step answers(Script.text("The draft stays."));
-        step types("Delete the draft");
-        step presses("Enter");
-        step sees(Sign.review);
-        step sees(Sign.text("delete_file \"draft.txt\""));
+        step sees(Sign.text("! Git does not hold this content. Nobody can restore it"));
+        step sees(Sign.text("1 line, 6 B"));
+        step sees(Sign.text("delete_file \"notes.txt\""));
         step clicks("Deny");
         step sees(Sign.answered);
-        step sees(Sign.text("The draft stays."));
-        step finds("draft.txt", "one\n");
-        step answers(Script.call(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "draft.txt"})));
-        step answers(Script.text("The draft is gone."));
+        step sees(Sign.text("The note stays."));
+        step finds("notes.txt", "first\n");
+        step answers(Script.call(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "notes.txt"})));
+        step answers(Script.text("The note is gone."));
         step types("Delete it now");
         step presses("Enter");
         step sees(Sign.review);
         step clicks("Allow once");
         step sees(Sign.answered);
-        step sees(Sign.text("The draft is gone."));
-        step misses("draft.txt");
+        step sees(Sign.text("The note is gone."));
+        step misses("notes.txt");
+    }
+
+    /// A folder goes with everything in it, after one question.
+    scenario reviewed-folder-delete {
+        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "docs/guide/intro.md", content: "# Intro\n"})));
+        step answers(Script.text("The guide is there."));
+        step types("Write a guide");
+        step presses("Enter");
+        step sees(Sign.review);
+        step clicks("Allow once");
+        step sees(Sign.answered);
+        step finds("docs/guide/intro.md", "# Intro\n");
+        step answers(Script.call(agents::WorkspaceAction.delete_folder(agents::DeleteFolder {path: "docs"})));
+        step answers(Script.text("The guide stays."));
+        step types("Delete the guide");
+        step presses("Enter");
+        step sees(Sign.review);
+        step sees(Sign.text("1 file, 8 B: \"docs/guide/intro.md\""));
+        step sees(Sign.text("delete_folder \"docs\""));
+        step clicks("Deny");
+        step sees(Sign.answered);
+        step sees(Sign.text("The guide stays."));
+        step finds("docs/guide/intro.md", "# Intro\n");
+        step answers(Script.call(agents::WorkspaceAction.delete_folder(agents::DeleteFolder {path: "docs"})));
+        step answers(Script.text("The guide is gone."));
+        step types("Delete it now");
+        step presses("Enter");
+        step sees(Sign.review);
+        step clicks("Allow once");
+        step sees(Sign.answered);
+        step sees(Sign.text("The guide is gone."));
+        step misses("docs");
         step finds("notes.txt", "first\n");
     }
 
@@ -713,13 +730,13 @@ system Person {
         step sees(Sign.text("edit_file  notes.txt  denied by you"));
         step sees(Sign.lacks("  failed  "));
         step sees(Sign.lacks("Action denied"));
-        step answers(Script.call(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "notes.txt"})));
-        step answers(Script.text("The note is yours to delete."));
-        step types("Delete the note");
+        step answers(Script.call(agents::WorkspaceAction.delete_folder(agents::DeleteFolder {path: "notes.txt"})));
+        step answers(Script.text("The note is no folder."));
+        step types("Delete the folder of the note");
         step presses("Enter");
         step sees(Sign.answered);
-        step sees(Sign.text("Not deleted: you can delete only a file that you created in this chat"));
-        step sees(Sign.text("delete_file  notes.txt  refused  "));
+        step sees(Sign.text("Not done: this is not a folder"));
+        step sees(Sign.text("delete_folder  notes.txt  refused  "));
         step sees(Sign.lacks("  failed  "));
         step finds("notes.txt", "first\n");
     }

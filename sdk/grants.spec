@@ -13,7 +13,7 @@ enum WorkspaceAccess { disabled, read, write, ask }
 /// A person decides about each call of these tools, so a chat without a person
 /// to ask does not have them.
 fn askedTools() -> agents::ToolGrants {
-    [agents::Tool.delete_file, agents::Tool.create_folder]
+    [agents::Tool.delete_file, agents::Tool.create_folder, agents::Tool.delete_folder]
 }
 
 /// One workspace chosen by the trusted caller for the lifetime of a run.

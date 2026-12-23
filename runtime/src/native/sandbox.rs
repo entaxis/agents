@@ -5,17 +5,16 @@ use super::{
     protocol::{Action, Observation, Task},
     work::{self, Walls},
 };
-use rules::OwnFiles;
 use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
     io::{Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
-pub mod rules;
+mod git;
 
 /// The result of every check. The agent hands the command to the person.
 fn command_for(task: Task) -> String {
@@ -35,6 +34,32 @@ pub const LOOK: &str = "look";
 pub struct Look {
     /// The folders that a new file needs and that do not exist yet.
     pub folders: Vec<String>,
+    /// What a delete takes away.
+    pub found: Option<Found>,
+}
+
+/// A file or a folder in the state that a person decides about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Found {
+    pub folder: bool,
+    /// Names this state. The tool deletes no other one.
+    pub version: String,
+    pub size: String,
+    /// The lines of a single text file.
+    pub lines: Option<usize>,
+    pub files: Vec<Item>,
+    /// The files that nobody can bring back. The parent fills them in.
+    pub lost: Vec<String>,
+}
+
+/// One file or link with the sum of its content.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Item {
+    pub path: String,
+    pub link: bool,
+    pub sum: String,
 }
 
 /// A decision applies only to the action passed to this invocation.
@@ -49,7 +74,6 @@ pub struct Workspace {
     program: PathBuf,
     pub(crate) writes: bool,
     approval: Option<Arc<dyn Approval>>,
-    own: Arc<Mutex<OwnFiles>>,
 }
 
 fn home() -> Result<PathBuf> {
@@ -94,7 +118,6 @@ impl Workspace {
             program,
             writes,
             approval: None,
-            own: Arc::default(),
         };
         if writes && !workspace.can_write() {
             return Err("use-tools-outside-the-workspace".into());
@@ -111,7 +134,6 @@ impl Workspace {
             program: "/opt/agents-tool".into(),
             writes: true,
             approval: None,
-            own: Arc::default(),
         }
     }
 
@@ -144,24 +166,6 @@ impl Workspace {
     /// A person approves each change in this workspace.
     pub fn asks(&self) -> bool {
         self.approval.is_some()
-    }
-
-    /// The same workspace for a conversation that has created no file yet.
-    pub fn fresh(self) -> Self {
-        Self {
-            own: Arc::default(),
-            ..self
-        }
-    }
-
-    /// The version that a file must still have before it goes. Without a
-    /// person to ask, or without a file from this chat, there is none.
-    fn version(&self, path: &str) -> Result<Option<String>> {
-        if !self.asks() {
-            return Ok(None);
-        }
-        let own = self.own.lock().map_err(|_| "lost-own-files")?;
-        Ok(own.written(path)?.map(|content| rules::version(&content)))
     }
 
     pub fn root(&self) -> &Path {
@@ -212,6 +216,7 @@ impl Workspace {
                 | Action::WriteFile { .. }
                 | Action::DeleteFile { .. }
                 | Action::CreateFolder { .. }
+                | Action::DeleteFolder { .. }
         ) && rest.first().is_none_or(|word| word != LOOK);
         Command::new("/usr/bin/bwrap")
             .args(self.words(&home()?, ways, changes, rest)?)
@@ -244,14 +249,6 @@ impl Workspace {
                 ));
             }
             // Say what cannot work before a person has to decide about it.
-            if let Action::DeleteFile { path } = action {
-                version = self.version(path)?;
-                if version.is_none() {
-                    return Ok(refused(
-                        "Not deleted: you can delete only a file that you created in this chat and that nobody else changed. Ask the user to delete it.",
-                    ));
-                }
-            }
             if let Some(approval) = &self.approval {
                 let look = match self.look(action)? {
                     Ok(look) => look,
@@ -260,14 +257,10 @@ impl Workspace {
                 if !approval.confirm(action, &look)? {
                     return Ok(refused("User denied this action. Do not retry it."));
                 }
+                version = look.found.map(|found| found.version);
             }
         }
-        let result = self.run(action, version)?;
-        if result.ok && self.asks() {
-            let mut own = self.own.lock().map_err(|_| "lost-own-files")?;
-            own.record(action)?;
-        }
-        Ok(result)
+        self.run(action, version)
     }
 
     /// What the change would meet, or the answer when a person has nothing to
@@ -275,14 +268,20 @@ impl Workspace {
     fn look(&self, action: &Action) -> Result<std::result::Result<Look, Observation>> {
         match action {
             Action::WriteFile { path, .. } if path.contains('/') => {}
-            Action::CreateFolder { .. } => {}
+            Action::CreateFolder { .. }
+            | Action::DeleteFile { .. }
+            | Action::DeleteFolder { .. } => {}
             _ => return Ok(Ok(Look::default())),
         }
         let seen = self.run(action, Some(LOOK.into()))?;
         if !seen.ok {
             return Ok(Err(seen));
         }
-        let look: Look = serde_json::from_str(&seen.output).map_err(|_| "invalid-tool-output")?;
+        let mut look: Look =
+            serde_json::from_str(&seen.output).map_err(|_| "invalid-tool-output")?;
+        if let Some(found) = &mut look.found {
+            found.lost = git::lost(&self.directory, action.target(), &found.files);
+        }
         if matches!(action, Action::CreateFolder { .. }) && look.folders.is_empty() {
             return Ok(Err(Observation {
                 ok: true,
@@ -294,6 +293,11 @@ impl Workspace {
 
     /// Run the tool once in its sandbox.
     fn run(&self, action: &Action, word: Option<String>) -> Result<Observation> {
+        // A look at a folder names each file in it.
+        let most = match word.as_deref() {
+            Some(LOOK) => 4 * 1024 * 1024,
+            _ => 256 * 1024,
+        };
         let home = home()?;
         let ways = tempfile::Builder::new()
             .prefix("ways-")
@@ -320,10 +324,10 @@ impl Workspace {
                 .stdout
                 .take()
                 .ok_or("no-tool-output")?
-                .take(256 * 1024 + 1)
+                .take(most + 1)
                 .read_to_end(&mut output)
                 .map_err(|_| "sandbox-output")?;
-            if output.len() > 256 * 1024 {
+            if output.len() as u64 > most {
                 return Err("oversized-tool-output".into());
             }
             Ok(())
@@ -359,50 +363,23 @@ mod tests {
     }
 
     #[test]
-    fn nobody_is_asked_to_delete_a_file_from_elsewhere() {
-        let dir = tempfile::tempdir_in(env::current_dir().unwrap()).unwrap();
-        fs::write(dir.path().join("README.md"), "text").unwrap();
-        let workspace = workspace(dir.path());
-        let delete = |path: &str| {
-            let action = Action::DeleteFile { path: path.into() };
-            workspace.execute(&action).unwrap()
-        };
-        let created = Action::WriteFile {
-            path: "new.toml".into(),
-            content: String::new(),
-        };
-        workspace.own.lock().unwrap().record(&created).unwrap();
-        for path in ["README.md", "missing", "new.toml/x"] {
-            let result = delete(path);
-            assert!(!result.ok && result.output.starts_with("Not deleted"));
-        }
-        assert!(dir.path().join("README.md").exists());
-
-        // The file stays an own file for the next prompt of the same chat.
-        let next = workspace.with_approval(Unasked).unwrap();
-        assert!(next.version("new.toml").unwrap().is_some());
-        assert!(next.fresh().version("new.toml").unwrap().is_none());
-        let unattended = Workspace {
-            approval: None,
-            ..workspace.clone()
-        };
-        assert!(unattended.version("new.toml").unwrap().is_none());
-    }
-
-    #[test]
-    fn a_new_folder_needs_a_person() {
-        let action = Action::CreateFolder {
-            path: "docs".into(),
-        };
+    fn a_folder_and_a_delete_need_a_person() {
         // Without its tool this workspace could start nothing.
         let alone = Workspace::without_tools(Path::new("/nowhere"));
-        let result = alone.execute(&action).unwrap();
-        assert!(!result.ok && result.output.starts_with("Not done: a person"));
         let reading = Workspace {
             writes: false,
-            ..alone
+            ..alone.clone()
         };
-        assert_eq!(reading.execute(&action).unwrap_err(), "read-only");
+        let path = || "docs".to_owned();
+        for action in [
+            Action::CreateFolder { path: path() },
+            Action::DeleteFile { path: path() },
+            Action::DeleteFolder { path: path() },
+        ] {
+            let result = alone.execute(&action).unwrap();
+            assert!(!result.ok && result.output.starts_with("Not done: a person"));
+            assert_eq!(reading.execute(&action).unwrap_err(), "read-only");
+        }
     }
 
     /// The page takes its facts from the words that start a tool, so a wider

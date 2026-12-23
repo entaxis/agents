@@ -96,7 +96,8 @@ task gpu WORKSPACE=/path/to/project -- --read-only
 ```
 
 Reads run without a prompt. Native can propose creating a file or a folder,
-replacing one exact match or deleting a file. Scroll to review the quoted lines.
+replacing one exact match or deleting a file or a folder. Scroll to review the
+quoted lines.
 A new file can bring new folders. The question names each one.
 Ctrl+Y allows only that action. Ctrl+X denies it and tells the model, and its
 row reads `denied by you`. A call that a tool or the app refuses reads
@@ -104,17 +105,25 @@ row reads `denied by you`. A call that a tool or the app refuses reads
 window also offers `Allow once` and `Deny` beside the editor. Esc cancels
 the turn. Opening another chat leaves the decision with its original one.
 
-Native can delete only a file that it created in the same chat, and
-only while the file still has the text it last wrote. For any other file it
-gets a refusal and you get no question. A change that you save during the
-delete is kept. When the name is in use again by then, the changed text stays
-beside it as `.deleted-by-agent-…`, and the answer names that file. Such a file
-also stays when the app stops in the middle of a delete.
+Each delete asks you, and the question says what goes: the lines and the size
+of a file, or how many files a folder holds, their size and the first names.
+A first line with `!` warns you when Git does not hold this exact content, so
+that nobody can restore it. Without that line `git restore` brings it back.
 
-`/new`, `/reset` and another agent or model start a new chat, which
-has created no file yet. A gateway from before a tool still works: the client
-then leaves out the tool that the gateway does not know. Restart the gateway to
-get it. `delete_file`, `outline` and `create_folder` came later than the others.
+What you saw is what goes. When the file or anything in the folder changes
+before the delete, all of it stays. When the name is in use again by then, the
+content stays beside it as `.deleted-by-agent-…`, and the answer names it. It
+also stays there when the app stops in the middle of a delete.
+
+Native gets a refusal, and you get no question, for the project folder, for
+`.git` and secrets and a folder that holds one, for a path through a symbolic
+link, for a file with a second hard link, and for a folder with more than 1000
+files and folders or 256 MiB. A symbolic link in a folder goes itself. What it
+names stays.
+
+A gateway from before a tool still works: the client then leaves out the tool
+that the gateway does not know. Restart the gateway to get it. `delete_file`,
+`outline`, `create_folder` and `delete_folder` came later than the others.
 
 The app runs no checks, tests or builds, and it offers Native no tool for
 them. Native reads the project, names the command, such as `task check`, and
@@ -131,7 +140,7 @@ the command stands below its row, with a `Copy` button in the window:
 Use `--read-only` to offer just the read tools. Piped input and one-shot
 `-p` requests default to read-only. In those two modes `--write` grants
 Native the change tools without an interactive approval, but never
-`delete_file` or `create_folder`.
+`delete_file`, `create_folder` or `delete_folder`.
 Vendor agents stay read-only.
 
 ## Choose an agent and model

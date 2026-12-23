@@ -361,7 +361,8 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                             "edit_file",
                             "write_file",
                             "delete_file",
-                            "create_folder"
+                            "create_folder",
+                            "delete_folder"
                         ]
                     );
                 } else {
@@ -378,6 +379,7 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                     && names.contains(&"edit_file")
                     && names.contains(&"delete_file") != alone
                     && names.contains(&"create_folder") != alone
+                    && names.contains(&"delete_folder") != alone
                     && !names.contains(&"run_check")
             );
             if alone {
@@ -395,19 +397,15 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                         assert!(result.contains("User denied"));
                         "edit was denied"
                     }
-                    "foreign" => {
-                        assert_eq!(report["ok"], false);
-                        assert!(result.contains("only a file that you created"), "{report}");
-                        "foreign file kept"
+                    "clear" => {
+                        assert_eq!(report["ok"], true, "{report}");
+                        "old folder is gone"
                     }
                     "remove" if report["ok"] == false => {
-                        assert!(
-                            result.contains("changed after you last wrote it"),
-                            "{report}"
-                        );
+                        assert!(result.contains("changed after the user saw it"), "{report}");
                         "changed file kept"
                     }
-                    "remove" => "own file taken back",
+                    "remove" => "the file is gone",
                     _ => panic!("cancelled task was dispatched"),
                 };
                 None
@@ -428,7 +426,7 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                         "edit_file",
                         json!({"path":"approval.txt","before":"first","after":"third"}),
                     ),
-                    "foreign" => tool("foreign", "delete_file", json!({"path":"sample.txt"})),
+                    "clear" => tool("clear", "delete_folder", json!({"path":"old"})),
                     "remove" => tool("remove", "delete_file", json!({"path":"approval.txt"})),
                     _ => panic!("unexpected approval prompt"),
                 })
@@ -716,22 +714,30 @@ fn approvals(f: &Fixture) {
             writer.write_all(b"\x1b").unwrap();
             frame("Cancelled");
             assert_eq!(fs::read_to_string(&path).unwrap(), "first");
-            // Nobody is asked about a file that was there before the chat.
-            writer.write_all(b"foreign\r").unwrap();
-            frame("foreign file kept");
-            assert!(f.workspace.join("sample.txt").exists());
-            fs::write(&path, "changed by the user").unwrap();
+            // What changes while the person decides stays.
             writer.write_all(b"remove\r").unwrap();
             frame("Ctrl+Y allow once");
+            fs::write(&path, "changed by the user").unwrap();
             writer.write_all(b"\x19").unwrap();
             frame("changed file kept");
-            assert!(path.exists());
-            fs::write(&path, "first").unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), "changed by the user");
             writer.write_all(b"remove\r").unwrap();
             frame("Ctrl+Y allow once");
             writer.write_all(b"\x19").unwrap();
-            frame("own file taken back");
+            frame("the file is gone");
             assert!(!path.exists());
+            // A folder that was there before the chat goes with its link, and
+            // what the link names stays.
+            let old = f.workspace.join("old");
+            fs::create_dir_all(old.join("deep")).unwrap();
+            fs::write(old.join("deep/a.txt"), "a").unwrap();
+            symlink("../sample.txt", old.join("link")).unwrap();
+            writer.write_all(b"clear\r").unwrap();
+            frame("Git does not hold this content");
+            frame("Ctrl+Y allow once");
+            writer.write_all(b"\x19").unwrap();
+            frame("old folder is gone");
+            assert!(!old.exists() && f.workspace.join("sample.txt").exists());
             writer.write_all(b"\x04").unwrap();
         },
     );
@@ -756,7 +762,7 @@ fn approvals(f: &Fixture) {
     let answer = String::from_utf8_lossy(&alone.stdout);
     assert!(answer.contains("nobody to ask"), "{alone:?}");
     println!(
-        "terminal one-shot approval, denied edit, cancelled edit, own files taken back and read-only grants"
+        "terminal one-shot approval, denied edit, cancelled edit, deleted file and folder and read-only grants"
     );
 }
 
