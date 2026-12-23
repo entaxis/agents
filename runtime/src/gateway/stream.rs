@@ -64,10 +64,49 @@ struct FunctionDelta {
     arguments: Option<String>,
 }
 
+/// Never display a suffix that could be the start of the private key,
+/// including when the next event completes the key.
+#[derive(Default)]
+pub(super) struct Preview {
+    pending: String,
+}
+
+impl Preview {
+    pub(super) fn push(
+        &mut self,
+        text: &str,
+        upstream: &Upstream,
+        mut send: impl FnMut(String) -> Result<()>,
+    ) -> Result<()> {
+        self.pending.push_str(text);
+        let mut end = self.pending.len();
+        if let Some(key) = &upstream.secret {
+            if self.pending.contains(key.as_str()) {
+                return Err("private-provider-reply".into());
+            }
+            end -= (1..=key.len().min(end))
+                .rev()
+                .find(|&n| self.pending.ends_with(&key[..n]))
+                .unwrap_or(0);
+        }
+        if end > 0 {
+            send(self.pending.drain(..end).collect())?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(self, mut send: impl FnMut(String) -> Result<()>) -> Result<()> {
+        if !self.pending.is_empty() {
+            send(self.pending)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct Answer {
     text: String,
-    sent: usize,
+    preview: Preview,
     call: Option<(String, String, String)>,
 }
 
@@ -88,24 +127,7 @@ impl Answer {
                 return Err("mixed-stream".into());
             }
             self.text.push_str(&text);
-            let pending = &self.text[self.sent..];
-            let mut end = self.text.len();
-            // The private credential may straddle two JSON events. Never
-            // emit a suffix until it can no longer be the start of the key.
-            if let Some(key) = &upstream.secret {
-                if pending.contains(key.as_str()) {
-                    return Err("private-provider-reply".into());
-                }
-                let hold = (1..=key.len().min(pending.len()))
-                    .rev()
-                    .find(|&n| pending.ends_with(&key[..n]))
-                    .unwrap_or(0);
-                end -= hold;
-            }
-            if self.sent < end {
-                send(self.text[self.sent..end].to_owned())?;
-                self.sent = end;
-            }
+            self.preview.push(&text, upstream, send)?;
         }
         if calls.is_empty() {
             return Ok(());
@@ -187,9 +209,7 @@ pub(super) fn chat(
     };
     let content = match (done && outcome.is_ok(), finish.as_deref(), answer.call) {
         (true, Some("stop"), None) if !answer.text.trim().is_empty() => {
-            if answer.sent < answer.text.len() {
-                let _ = send(answer.text[answer.sent..].to_owned());
-            }
+            let _ = answer.preview.finish(send);
             Content::Answer(answer.text)
         }
         (true, Some("tool_calls"), Some((id, name, args)))

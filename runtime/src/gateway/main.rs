@@ -175,6 +175,23 @@ impl Gateway {
                     .next()
                     .is_some_and(|s| s.trim().eq_ignore_ascii_case("text/event-stream"))
             });
+        if supervised {
+            let reader = reply
+                .body_mut()
+                .with_config()
+                .limit(2 * 1024 * 1024)
+                .reader();
+            let mut client = client;
+            // Text is provisional. The CLI only receives the validated
+            // event stream once usage is settled and can then invoke tools.
+            let response = relay::decode(route, upstream, reader, sse, |delta| {
+                if let Some(socket) = client.as_deref_mut() {
+                    write_frame(socket, &Response::Delta(delta))?;
+                }
+                Ok(())
+            });
+            return Attempt::Done(response.unwrap_or_else(Response::Uncertain));
+        }
         if sse
             && let Some(client) = client
             && upstream.wire == Wire::ChatCompletions
@@ -203,11 +220,6 @@ impl Gateway {
             .is_some_and(|s| bytes.windows(s.len()).any(|v| v == s.as_bytes()))
         {
             return Attempt::Done(Response::Uncertain("private-provider-reply".into()));
-        }
-        if supervised {
-            return Attempt::Done(
-                relay::decode(route, upstream, &bytes, sse).unwrap_or_else(Response::Uncertain),
-            );
         }
         let response = wire::decode(route, upstream, &bytes);
         if let (Some(s), Response::Billed { content, .. }) = (&upstream.secret, &response) {
@@ -279,7 +291,9 @@ impl Gateway {
             Ok(Command::Stream(request)) => {
                 self.exchange(Inquiry::Native(request), Some(&mut stream))
             }
-            Ok(Command::Relay(request)) => self.exchange(Inquiry::Supervised(request), None),
+            Ok(Command::Relay(request)) => {
+                self.exchange(Inquiry::Supervised(request), Some(&mut stream))
+            }
             Err(_) => Err("invalid-request".into()),
         }
         .unwrap_or_else(Response::Refused);

@@ -254,29 +254,45 @@ fn vendor_streams_replace_private_model_and_require_a_final_bill() {
     ]);
     let messages = events(&[
         json!({"type":"message_start","message":{"model":"thing","usage":{"input_tokens":19,"output_tokens":0}}}),
-        json!({"type":"content_block_delta","delta":{"text":"Hi"}}),
+        json!({"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}),
         json!({"type":"message_delta","usage":{"output_tokens":5}}),
         json!({"type":"message_stop"}),
     ]);
     for (index, data) in [(0, messages), (1, responses)] {
         let upstream = &mut cfg.upstreams[index];
+        let mut preview = String::new();
         let Response::Relayed {
             body,
             bill,
             streaming,
-        } = relay::decode(route, upstream, data.as_bytes(), true).unwrap()
+        } = relay::decode(route, upstream, data.as_bytes(), true, |text| {
+            preview.push_str(&text);
+            Ok(())
+        })
+        .unwrap()
         else {
             panic!()
         };
+        assert_eq!(preview, "Hi");
         assert!(streaming && body.contains("Hi") && !body.contains("thing"));
         assert_eq!((bill.input, bill.output, bill.units), (19, 5, 19));
-        assert!(relay::decode(route, upstream, data.trim_end().as_bytes(), true).is_err());
+        assert!(
+            relay::decode(
+                route,
+                upstream,
+                data.trim_end().as_bytes(),
+                true,
+                |_| Ok(())
+            )
+            .is_err()
+        );
         assert!(
             relay::decode(
                 route,
                 upstream,
                 data.replace("thing", "wrong").as_bytes(),
-                true
+                true,
+                |_| Ok(())
             )
             .is_err()
         );
@@ -286,7 +302,8 @@ fn vendor_streams_replace_private_model_and_require_a_final_bill() {
                 route,
                 upstream,
                 data.replace("Hi", r"hid\u0064en").as_bytes(),
-                true
+                true,
+                |_| panic!("credential reached preview")
             )
             .is_err()
         );

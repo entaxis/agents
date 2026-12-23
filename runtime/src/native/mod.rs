@@ -55,6 +55,15 @@ macro_rules! binding {
                 serde_json::from_slice(&V2_ToJson(v, &Vec::new(), true))
                     .map_err(|_| "invalid-model-output".into())
             }
+            /// Generated queries put each field of a returned record in
+            /// the answer map. Only non-record values use "returns".
+            pub fn decode_record<T: serde::de::DeserializeOwned>(
+                name: &str,
+                fields: Map_<Val>,
+            ) -> super::Result<T> {
+                let (names, values) = fields.into_iter().unzip();
+                decode(&V2_RecOf(&key(name), &names, &values))
+            }
             pub fn reason(value: &Str_) -> String {
                 if value.is_empty() {
                     return "invalid-model-transition".to_string();

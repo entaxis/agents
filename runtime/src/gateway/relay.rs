@@ -85,8 +85,14 @@ pub(super) fn encode(
         _ => return Err("unsupported-wire".into()),
     };
     fields.retain(|name, _| keys.contains(&name.as_str()));
-    if let Some(tools) = fields.get("tools") {
-        for tool in tools.as_array().ok_or("invalid-tools")? {
+    if let Some(tools) = fields.get_mut("tools") {
+        let tools = tools.as_array_mut().ok_or("invalid-tools")?;
+        if upstream.wire == Wire::Responses {
+            // Codex advertises interactive namespaces even in an ephemeral
+            // read-only thread. The terminal has no handler for them.
+            tools.retain(|tool| tool["type"] != "namespace");
+        }
+        for tool in tools {
             // Hosted search, MCP, computer use and other server-side
             // effects are outside the supervised workspace grant.
             if !matches!(
@@ -134,8 +140,9 @@ fn check_model(route: &Route, upstream: &Upstream, response: &Value) -> Result<(
 pub(super) fn decode(
     route: &Route,
     upstream: &Upstream,
-    bytes: &[u8],
+    reader: impl std::io::Read,
     streaming: bool,
+    mut send: impl FnMut(String) -> Result<()>,
 ) -> Result<Response> {
     let mut body = String::new();
     let mut usage = Value::Null;
@@ -143,8 +150,9 @@ pub(super) fn decode(
     let mut final_usage = false;
     let mut decoded = String::new();
     let mut parts = String::new();
+    let mut preview = stream::Preview::default();
     if streaming {
-        stream::events(bytes, |data| {
+        stream::events(reader, |data| {
             if data == "[DONE]" && done {
                 return Ok(());
             }
@@ -175,6 +183,9 @@ pub(super) fn decode(
                     }
                     if let Some(delta) = item["delta"].as_str() {
                         parts.push_str(delta);
+                        if ty == "response.output_text.delta" {
+                            preview.push(delta, upstream, &mut send)?;
+                        }
                     }
                 }
                 (Wire::Messages, "message_start") if usage.is_null() => {
@@ -202,6 +213,12 @@ pub(super) fn decode(
                             parts.push_str(delta);
                         }
                     }
+                    if ty == "content_block_delta"
+                        && item["delta"]["type"] == "text_delta"
+                        && let Some(delta) = item["delta"]["text"].as_str()
+                    {
+                        preview.push(delta, upstream, &mut send)?;
+                    }
                 }
                 _ => return Err("unsupported-event".into()),
             }
@@ -213,7 +230,7 @@ pub(super) fn decode(
             return Err("incomplete-stream".into());
         }
     } else {
-        let mut item: Value = serde_json::from_slice(bytes).map_err(|_| "invalid-reply")?;
+        let mut item: Value = serde_json::from_reader(reader).map_err(|_| "invalid-reply")?;
         check_model(route, upstream, &item)?;
         item["model"] = json!(route.alias);
         usage = item["usage"].clone();
@@ -232,6 +249,7 @@ pub(super) fn decode(
     if bill.units > route.cost(route.context, route.output)? {
         return Err("unbounded-charge".into());
     }
+    preview.finish(send)?;
     Ok(Response::Relayed {
         bill,
         body,

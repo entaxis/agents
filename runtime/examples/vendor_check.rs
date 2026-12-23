@@ -1,5 +1,5 @@
 //! Run both installed clients in their normal sandbox against an offline model.
-use agents_runtime::native::{Progress, Run, protocol::Round, vendor};
+use agents_runtime::native::{Progress, Run, protocol::Round, sandbox::Workspace, vendor};
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -7,7 +7,10 @@ use std::{
     net::{TcpListener, TcpStream},
     os::unix::fs::PermissionsExt,
     process::{Child, Command, Stdio},
-    sync::atomic::AtomicBool,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
@@ -65,7 +68,7 @@ fn messages() -> Vec<Value> {
     ]
 }
 
-fn serve(mut stream: TcpStream) {
+fn serve(mut stream: TcpStream, displayed: &mpsc::Receiver<()>) {
     stream
         .set_read_timeout(Some(Duration::from_secs(8)))
         .unwrap();
@@ -93,6 +96,13 @@ fn serve(mut stream: TcpStream) {
     let frames = match path.as_str() {
         "/v1/responses" => {
             assert_eq!(body["model"], "engine-codex");
+            assert!(
+                body["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|tool| tool["type"] != "namespace")
+            );
             responses()
         }
         "/v1/messages" => {
@@ -113,7 +123,15 @@ fn serve(mut stream: TcpStream) {
             )
         })
         .collect();
-    write!(stream,"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{data}",data.len()).unwrap();
+    let split = data.find(ANSWER).unwrap();
+    let (preview, final_events) = data.split_at(split + data[split..].find("\n\n").unwrap() + 2);
+    write!(stream,"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{preview}",data.len()).unwrap();
+    // The test provider cannot finish until the terminal gets the first
+    // answer delta. A buffered implementation fails this check.
+    displayed
+        .recv_timeout(Duration::from_secs(8))
+        .expect("preview before settlement");
+    stream.write_all(final_events.as_bytes()).unwrap();
 }
 
 fn main() {
@@ -129,9 +147,10 @@ fn main() {
         routes(listener.local_addr().unwrap().port()).to_string(),
     )
     .unwrap();
+    let (display, displayed) = mpsc::channel();
     let fixture = thread::spawn(move || {
-        for _ in 0..2 {
-            serve(listener.accept().unwrap().0);
+        for _ in 0..4 {
+            serve(listener.accept().unwrap().0, &displayed);
         }
     });
     let mut gateway = Service(
@@ -150,12 +169,19 @@ fn main() {
         .read_line(&mut ready)
         .unwrap();
     assert!(ready.starts_with("ready "));
-    for agent in ["codex", "claude"] {
+    let workspace = temp.path().join("workspace");
+    fs::create_dir_all(workspace.join(".git")).unwrap();
+    for (agent, interrupt) in [
+        ("codex", false),
+        ("claude", false),
+        ("codex", true),
+        ("claude", true),
+    ] {
         let run = Run {
             gateway: socket.clone(),
             model: format!("{agent}-test"),
             instructions: "Reply briefly.".into(),
-            workspace: None,
+            workspace: Some(Workspace::open(&workspace, false).unwrap()),
             allowed: None,
             #[cfg(feature = "worker")]
             task: None,
@@ -170,26 +196,36 @@ fn main() {
         }];
         let mut streamed = String::new();
         let mut used = 0;
-        let answer = vendor::perform(
-            agent,
-            &run,
-            "question-marker-24",
-            &prior,
-            &AtomicBool::new(false),
-            |p| {
-                match p {
-                    Progress::Delta(text) => streamed.push_str(&text),
-                    Progress::Charged(usage) => used = usage.units,
-                    _ => (),
+        let cancelled = AtomicBool::new(false);
+        let answer = vendor::perform(agent, &run, "question-marker-24", &prior, &cancelled, |p| {
+            match p {
+                Progress::Delta(text) => {
+                    streamed.push_str(&text);
+                    cancelled.store(interrupt, Ordering::Release);
+                    display.send(()).unwrap();
                 }
-                Ok(())
-            },
-        )
-        .unwrap_or_else(|reason| panic!("{agent} failed {reason}"));
-        assert_eq!(answer, ANSWER);
-        assert!(streamed.contains(ANSWER));
+                Progress::Charged(usage) => {
+                    assert_eq!((usage.input, usage.output), (100, 10));
+                    used = usage.units;
+                }
+                _ => (),
+            }
+            Ok(())
+        });
+        if interrupt {
+            assert_eq!(answer.unwrap_err(), "cancelled");
+        } else {
+            assert_eq!(
+                answer.unwrap_or_else(|reason| panic!("{agent} failed {reason}")),
+                ANSWER
+            );
+        }
+        assert_eq!(streamed, ANSWER);
         assert!(used > 0);
-        println!("{agent} follow-up, preview, answer and charge");
+        println!(
+            "{agent} follow-up, preview, charge and {}",
+            if interrupt { "cancel" } else { "answer" }
+        );
     }
     fixture.join().unwrap();
 }

@@ -80,6 +80,11 @@ impl Session {
 #[derive(Deserialize)]
 struct Identity {
     id: String,
+}
+
+#[derive(Deserialize)]
+struct Turn {
+    id: String,
     status: Option<String>,
 }
 
@@ -111,7 +116,7 @@ struct Action {
 struct Event {
     thread_id: Option<String>,
     turn_id: Option<String>,
-    turn: Option<Identity>,
+    turn: Option<Turn>,
     item: Option<Item>,
     delta: Option<String>,
 }
@@ -264,7 +269,7 @@ struct Message {
     subtype: Option<String>,
     is_error: Option<bool>,
     result: Option<String>,
-    event: Option<Stream>,
+    event: Option<Box<serde_json::value::RawValue>>,
 }
 
 #[derive(Deserialize)]
@@ -276,7 +281,7 @@ struct Stream {
 #[derive(Deserialize)]
 struct Part {
     #[serde(rename = "type")]
-    kind: String,
+    kind: Option<String>,
     text: Option<String>,
     name: Option<String>,
 }
@@ -310,14 +315,16 @@ impl Claude {
             self.session = None;
             return Ok(Some(msg.result.ok_or("missing-answer")?));
         }
-        let event = msg.event.ok_or("missing-event")?;
+        // System notifications can carry a string in the same field.
+        let event: Stream = serde_json::from_str(msg.event.ok_or("missing-event")?.get())
+            .map_err(|_| "invalid-event")?;
         if let Some(part) = event.delta
-            && part.kind == "text_delta"
+            && part.kind.as_deref() == Some("text_delta")
         {
             emit(Progress::Delta(part.text.ok_or("invalid-delta")?))?;
         }
         if let Some(part) = event.content_block
-            && part.kind == "tool_use"
+            && part.kind.as_deref() == Some("tool_use")
         {
             let tool = match part.name.as_deref() {
                 Some("Read") => Tool::ReadFile,
@@ -363,6 +370,11 @@ mod tests {
         let mut message =
             |data| state.consume(serde_json::from_value(data).unwrap(), &mut |_| Ok(()));
         message(json!({"type":"system","subtype":"init","session_id":"a"})).unwrap();
+        message(
+            json!({"type":"system","subtype":"ui_invalidate","event":"ui.render","session_id":"a"}),
+        )
+        .unwrap();
+        message(json!({"type":"stream_event","session_id":"a","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"}}})).unwrap();
         assert!(message(json!({"type":"result","subtype":"success","session_id":"b","result":"wrong","is_error":false})).is_err());
         let end = json!({"type":"result","subtype":"success","session_id":"a","result":"yes","is_error":false});
         assert_eq!(message(end.clone()).unwrap().as_deref(), Some("yes"));

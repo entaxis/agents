@@ -57,18 +57,21 @@ fn plan(agent: &str, options: &Run) -> Result<Plan> {
     let restricted = options.allowed.is_some();
     #[cfg(feature = "worker")]
     let restricted = restricted || options.task.is_some();
-    decode(&query(
-        "vendorPlan",
-        &[
-            ("agent", text(agent)),
-            ("alias", text(&options.model)),
-            ("turns", V2_Int(options.max_turns)),
-            ("workspace", ValBool(options.workspace.is_some())),
-            ("writable", ValBool(writable)),
-            ("restricted", ValBool(restricted)),
-            ("port", V2_Int(PORT)),
-        ],
-    )?)
+    decode_record(
+        "live::VendorPlan",
+        client(
+            "vendorPlan",
+            &[
+                ("agent", text(agent)),
+                ("alias", text(&options.model)),
+                ("turns", V2_Int(options.max_turns)),
+                ("workspace", ValBool(options.workspace.is_some())),
+                ("writable", ValBool(writable)),
+                ("restricted", ValBool(restricted)),
+                ("port", V2_Int(PORT)),
+            ],
+        )?,
+    )
 }
 
 fn clean(path: &Path) -> Result<String> {
@@ -111,6 +114,7 @@ impl Drop for Process {
 enum Input {
     Line(Vec<u8>),
     Http(UnixStream),
+    Preview(String),
     Reply(Result<super::RelayReply>, UnixStream),
     Closed,
 }
@@ -270,8 +274,9 @@ pub fn perform(
     )?;
     let mut usage = Usage::default();
     let mut pending = false;
+    let mut previewed = false;
     loop {
-        if cancel.load(Ordering::Acquire) {
+        if !pending && cancel.load(Ordering::Acquire) {
             session.interrupt();
             return Err("cancelled".into());
         }
@@ -308,23 +313,45 @@ pub fn perform(
                 let (socket, alias, tx) =
                     (options.gateway.clone(), options.model.clone(), send.clone());
                 pending = true;
+                previewed = false;
                 thread::spawn(move || {
-                    let result = relay(&socket, &alias, &path, &body, allowance);
+                    let result = relay(&socket, &alias, &path, &body, allowance, |delta| {
+                        tx.send(Input::Preview(delta)).map_err(|_| "closed".into())
+                    });
                     let _ = tx.send(Input::Reply(result, stream));
                 });
+            }
+            Ok(Input::Preview(text)) => {
+                if !cancel.load(Ordering::Acquire) {
+                    previewed = true;
+                    emit(Progress::Delta(text))?;
+                }
             }
             Ok(Input::Reply(result, mut stream)) => {
                 let reply = result?;
                 pending = false;
-                usage.units += reply.units;
+                usage.units += reply.bill.units;
+                usage.input += reply.bill.input;
+                usage.output += reply.bill.output;
                 emit(Progress::Charged(usage))?;
-                if reply.status != 200 {
-                    return Err("gateway-refused".into());
+                if cancel.load(Ordering::Acquire) {
+                    session.interrupt();
+                    return Err("cancelled".into());
+                }
+                if let Some(reason) = reply.refusal {
+                    return Err(reason);
                 }
                 http::answer(&mut stream, &reply)?;
             }
             Ok(Input::Line(line)) => {
-                if let Some(answer) = session.consume(&line, &mut emit)? {
+                let answer = session.consume(&line, &mut |event| {
+                    // CLI partials echo already displayed gateway deltas.
+                    if previewed && matches!(event, Progress::Delta(_)) {
+                        return Ok(());
+                    }
+                    emit(event)
+                })?;
+                if let Some(answer) = answer {
                     if pending || usage.turns == 0 || answer.trim().is_empty() {
                         return Err("unconfirmed-vendor-result".into());
                     }
