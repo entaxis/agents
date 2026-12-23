@@ -361,6 +361,8 @@ mod tests {
         names
     }
 
+    type Change = fn(&Path);
+
     /// A folder below the current one, which is the project of these tests.
     fn project() -> (tempfile::TempDir, PathBuf) {
         let base = std::env::current_dir().unwrap();
@@ -503,7 +505,7 @@ mod tests {
         assert_eq!((found.size.as_str(), found.lines), ("8 B", None));
 
         // Any difference keeps the whole folder.
-        let changes: [(&str, fn(&Path)); 5] = [
+        let changes: [(&str, Change); 5] = [
             ("a new file", |f| fs::write(f.join("new"), "").unwrap()),
             ("another text", |f| {
                 fs::write(f.join("a b.md"), "TEXT").unwrap()
