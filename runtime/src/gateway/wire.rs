@@ -9,7 +9,7 @@ use serde::{
 };
 use serde_json::{Value, json};
 
-fn definition(tool: Tool) -> (&'static str, Value) {
+fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
     let path = json!({"type":"string","description":"Path relative to the project root. Use . for the root."});
     let string = json!({"type":"string"});
     let (description, properties) = match tool {
@@ -32,8 +32,12 @@ fn definition(tool: Tool) -> (&'static str, Value) {
             json!({"path":path,"content":string}),
         ),
         Tool::RunCheck => (
-            "Run the project's check or test Task in its sandbox.",
-            json!({"task":{"type":"string","enum":["check","test"]}}),
+            if request.fields.is_empty() {
+                "Run Task check or test, validate with spec check, or run Task build in a disposable source copy. Build outputs are discarded."
+            } else {
+                "Run the project's check or test Task in its sandbox."
+            },
+            json!({"task":{"type":"string","enum":request.programs()}}),
         ),
     };
     let required = properties.as_object().unwrap().keys().collect::<Vec<_>>();
@@ -43,8 +47,8 @@ fn definition(tool: Tool) -> (&'static str, Value) {
     )
 }
 
-fn schema(wire: Wire, tool: Tool) -> Value {
-    let (description, parameters) = definition(tool);
+fn schema(wire: Wire, tool: Tool, request: &Request) -> Value {
+    let (description, parameters) = definition(tool, request);
     function_schema(wire, tool.name(), description, parameters)
 }
 
@@ -257,7 +261,10 @@ fn render(
             }
         }
     }
-    let mut schemas = tools.iter().map(|t| schema(u.wire, *t)).collect::<Vec<_>>();
+    let mut schemas = tools
+        .iter()
+        .map(|t| schema(u.wire, *t, request))
+        .collect::<Vec<_>>();
     if work {
         schemas.push(finish_schema(u.wire, &request.fields));
     }

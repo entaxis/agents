@@ -79,19 +79,29 @@ impl Tool {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Task {
     Check,
     Test,
+    Build,
+    Validate,
 }
 impl Task {
     pub fn name(self) -> &'static str {
         match self {
             Self::Check => "check",
             Self::Test => "test",
+            Self::Build => "build",
+            Self::Validate => "validate",
         }
     }
+}
+
+// JSON unit variants also accept {"build":null}. Require a literal string on this wire.
+fn task_name<'de, D: serde::Deserializer<'de>>(decoder: D) -> std::result::Result<Task, D::Error> {
+    let name = String::deserialize(decoder)?;
+    Task::deserialize(serde::de::value::StringDeserializer::new(name))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -119,6 +129,7 @@ pub enum Action {
         content: String,
     },
     RunCheck {
+        #[serde(deserialize_with = "task_name")]
         task: Task,
     },
 }
@@ -459,6 +470,22 @@ fn schema(fields: &[Field]) -> Val {
 }
 
 impl Request {
+    /// Work requires a nonempty result schema. Its existing grant only covers check and test.
+    pub fn programs(&self) -> &'static [Task] {
+        if self.fields.is_empty() {
+            &[Task::Check, Task::Test, Task::Build, Task::Validate]
+        } else {
+            &[Task::Check, Task::Test]
+        }
+    }
+
+    pub fn allows_program(&self, action: &Action) -> bool {
+        match action {
+            Action::RunCheck { task } => self.programs().contains(task),
+            _ => true,
+        }
+    }
+
     pub fn parallel(&self) -> bool {
         self.version == 2 && !self.tools.is_empty() && self.fields.is_empty()
     }

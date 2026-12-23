@@ -618,6 +618,9 @@ impl Run {
                 }
                 #[cfg(feature = "worker")]
                 Content::Answer(_) if self.task.is_some() => return Err("missing-finish".into()),
+                Content::Call(ref call) if !body.allows_program(&call.action) => {
+                    return Err("tool-denied".into());
+                }
                 reads @ Content::Reads(_) => {
                     if !body.parallel() {
                         return Err("tool-denied".into());

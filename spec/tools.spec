@@ -50,7 +50,8 @@ struct WriteFile {
     content: String;
 }
 
-enum CheckTask { check, test }
+/// Named programs only. No shell text, executable path or argument list crosses this boundary.
+enum CheckTask { check, test, build, validate }
 
 struct RunCheck {
     task: CheckTask;
@@ -123,7 +124,8 @@ fn validWorkspaceCall(call: WorkspaceCall) -> Bool {
             WorkspaceAction.edit_file(details) => type_problems(details, EditFile) == [] && workspacePath(details.path)
                 && details.before != "" && details.before != details.after,
             WorkspaceAction.write_file(details) => type_problems(details, WriteFile) == [] && workspacePath(details.path),
-            WorkspaceAction.run_check(details) => type_problems(details, RunCheck) == [] && contains([CheckTask.check, CheckTask.test], details.task),
+            WorkspaceAction.run_check(details) => type_problems(details, RunCheck) == []
+                && contains([CheckTask.check, CheckTask.test, CheckTask.build, CheckTask.validate], details.task),
         }
 }
 
@@ -290,6 +292,26 @@ extend system AgentSession {
             history: append(state.history, Exchange {call: state.pending, reply: ToolReply.workspace(report)}),
             pending: null,
         };
+    }
+
+    scenario named-checks {
+        given { params: {tools: [Tool.run_check], maxTurns: 3} }
+        step start("r", "Validate and build the project.");
+        step requestRunCheck("r", 1, "v", RunCheck {task: CheckTask.validate});
+        step reportWorkspace("r", 1, "v", WorkspaceReport {tool: Tool.run_check, result: WorkspaceResult {ok: true, output: "valid"}});
+        step requestRunCheck("r", 2, "v", RunCheck {task: CheckTask.build}) refused(reused-id);
+        step requestRunCheck("r", 2, "b", RunCheck {task: CheckTask.build});
+        step reportWorkspace("r", 2, "b", WorkspaceReport {tool: Tool.run_check, result: WorkspaceResult {ok: true, output: "built"}});
+        step finish("r", 3, "The project validated and built.");
+        expect { workspaceIds(state.history) == ["v", "b"]; }
+    }
+
+    scenario named-checks-need-grant {
+        given { params: {tools: [Tool.read_file], maxTurns: 3} }
+        step start("r", "Review the project.");
+        step requestRunCheck("r", 1, "v", RunCheck {task: CheckTask.validate}) refused(tool-denied);
+        step requestRunCheck("r", 1, "b", RunCheck {task: CheckTask.build}) refused(tool-denied);
+        expect { state.phase == Phase.waitingModel; }
     }
 
     scenario workspace-inputs {
