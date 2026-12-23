@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 fn quote() -> Quote {
     Quote {
         alias: "code".into(),
-        context: 8192,
+        context: 16384,
         output: 512,
         revision: 7,
         ceiling: 5000,
