@@ -94,6 +94,32 @@ fn installed(name: &str) -> Result<PathBuf> {
         .ok_or_else(|| format!("{name}-not-installed"))
 }
 
+/// Start a command in the sandbox of a vendor client.
+pub(super) fn start(
+    root: &Path,
+    ways: &Path,
+    files: &[String],
+    command: &[String],
+) -> Result<Child> {
+    let words = work::sandbox(
+        &clean(&env::home_dir().ok_or("no-home")?)?,
+        &clean(root)?,
+        &clean(&root.join(".git"))?,
+        &clean(ways)?,
+        false,
+        files,
+        command,
+    )?;
+    Command::new("/usr/bin/bwrap")
+        .args(words)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "sandbox-unavailable".into())
+}
+
 struct Process {
     child: Child,
     socket: PathBuf,
@@ -169,23 +195,7 @@ impl Process {
             options.model.clone(),
         ];
         command.extend_from_slice(&plan.arguments);
-        let words = work::sandbox(
-            &clean(&home)?,
-            &clean(root)?,
-            &clean(&git)?,
-            &clean(&ways)?,
-            false,
-            &files,
-            &command,
-        )?;
-        let mut child = Command::new("/usr/bin/bwrap")
-            .args(words)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "sandbox-unavailable")?;
+        let mut child = start(root, &ways, &files, &command)?;
         let mut output = BufReader::new(child.stdout.take().ok_or("no-output")?);
         let closed = Arc::new(AtomicBool::new(false));
         let done = closed.clone();

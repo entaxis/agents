@@ -10,7 +10,7 @@ use std::{
     env, fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
 };
 
@@ -99,6 +99,15 @@ impl Workspace {
         }
     }
 
+    /// A workspace whose tool is a program of the test.
+    #[cfg(test)]
+    pub(super) fn with_tool(root: &Path, program: &Path) -> Self {
+        Self {
+            program: program.into(),
+            ..Self::without_tools(root)
+        }
+    }
+
     pub fn can_write(&self) -> bool {
         !self.program.starts_with(&self.directory)
     }
@@ -143,6 +152,32 @@ impl Workspace {
         &self.directory
     }
 
+    /// Start a command in the sandbox of this action.
+    pub(super) fn start(&self, action: &Action, ways: &Path, command: &[String]) -> Result<Child> {
+        let home = PathBuf::from(env::var_os("HOME").ok_or("no-home")?);
+        let words = work::sandbox(
+            path(&home)?,
+            path(&self.directory)?,
+            path(&self.directory.join(".git"))?,
+            path(ways)?,
+            self.writes
+                && matches!(
+                    action,
+                    Action::EditFile { .. } | Action::WriteFile { .. } | Action::DeleteFile { .. }
+                ),
+            &[path(&self.program)?.to_owned()],
+            command,
+        )?;
+        Command::new("/usr/bin/bwrap")
+            .args(words)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "sandbox-unavailable".into())
+    }
+
     pub fn execute(&self, action: &Action) -> Result<Observation> {
         if let Action::RunCheck { task } = action {
             return Ok(refused(command_for(*task)));
@@ -182,30 +217,9 @@ impl Workspace {
             fs::write(&empty, [])
         }
         .map_err(|_| "no-cover")?;
-        let tool = path(&self.program)?.to_owned();
-        let mut command = vec![tool.clone()];
+        let mut command = vec![path(&self.program)?.to_owned()];
         command.extend(version);
-        let words = work::sandbox(
-            path(&home)?,
-            path(&self.directory)?,
-            path(&self.directory.join(".git"))?,
-            path(ways.path())?,
-            self.writes
-                && matches!(
-                    action,
-                    Action::EditFile { .. } | Action::WriteFile { .. } | Action::DeleteFile { .. }
-                ),
-            std::slice::from_ref(&tool),
-            &command,
-        )?;
-        let mut child = Command::new("/usr/bin/bwrap")
-            .args(words)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "sandbox-unavailable")?;
+        let mut child = self.start(action, ways.path(), &command)?;
         let mut output = Vec::new();
         let result = (|| -> Result<()> {
             let bytes = serde_json::to_vec(action).map_err(|_| "invalid-tool-input")?;
