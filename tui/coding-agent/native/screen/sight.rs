@@ -143,8 +143,7 @@ fn labels(view: &View<'_>, page: &super::Layout) -> Vec<String> {
     if let Some(sessions) = view.sessions {
         labels.extend([
             overview::counts(sessions),
-            overview::total(sessions),
-            overview::spent(sessions),
+            overview::spent(sessions, page.compact),
         ]);
     } else {
         labels.extend([view.background.clone(), view.usage.into()]);

@@ -668,6 +668,24 @@ system Person {
         step finds("notes.txt", "first\n");
     }
 
+    /// The counts name what they count, and the panel names its chat.
+    scenario counted-chats {
+        step answers(Script.held(Held {start: "The first part", rest: " and the end."}));
+        step types("Explain the project");
+        step presses("Enter");
+        step sees(Sign.streams("The first part"));
+        step presses("Ctrl+N");
+        step sees(Sign.chats(2));
+        step sees(Sign.text("2 of 2 chats  ·  1 running"));
+        step presses("Ctrl+O");
+        step sees(Sign.text("2 chats  ·  1 running"));
+        step sees(Sign.text("Activity · Chat 2"));
+        step focuses("Chat 1");
+        step sees(Sign.text("Activity · Chat 1"));
+        step resumes();
+        step sees(Sign.text("2 chats  ·  none running"));
+    }
+
     scenario approval-stays-with-the-person {
         given { params: {trial: false} }
         step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));

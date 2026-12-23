@@ -189,23 +189,34 @@ pub(super) fn cards(rows: usize, fixed: usize, chats: usize) -> usize {
         .unwrap_or(1)
 }
 
+/// How many chats there are and how many of them run.
+pub(in crate::native) fn chats(all: usize, running: usize) -> String {
+    let plural = if all == 1 { "" } else { "s" };
+    let running = match running {
+        0 => "none".to_owned(),
+        n => n.to_string(),
+    };
+    format!("{all} chat{plural}  ·  {running} running")
+}
+
 pub(super) fn counts(sessions: &[SessionRow<'_>]) -> String {
     let running = sessions.iter().filter(|s| s.activity.running()).count();
-    format!("{running} running")
+    chats(sessions.len(), running)
 }
 
-pub(super) fn total(sessions: &[SessionRow<'_>]) -> String {
-    let plural = if sessions.len() == 1 { "" } else { "s" };
-    format!("{} chat{plural}", sessions.len())
+pub(super) fn spent(sessions: &[SessionRow<'_>], compact: bool) -> String {
+    let sum = dollars(sessions.iter().map(|s| s.spent).sum());
+    let whose = if compact { "" } else { " in all chats" };
+    format!("{sum}{whose}")
 }
 
-pub(super) fn spent(sessions: &[SessionRow<'_>]) -> String {
-    dollars(sessions.iter().map(|s| s.spent).sum())
-}
-
-/// The title of the activity panel.
-pub(super) fn heading(_: &View<'_>) -> String {
-    "Activity".into()
+/// The title of the activity panel. The overview shows the selected chat.
+pub(super) fn heading(view: &View<'_>) -> String {
+    if view.sessions.is_some() {
+        format!("Activity · Chat {}", view.selected + 1)
+    } else {
+        "Activity".into()
+    }
 }
 
 pub(super) const BUDGET: &str = "Chat budget";
@@ -275,18 +286,13 @@ pub(super) fn strip(view: &View<'_>, width: usize, height: usize) -> Vec<Line> {
 pub(super) fn sidebar(view: &View<'_>, lines: &mut [Line], width: usize, side: usize) {
     let Some(a) = view.activity else { return };
     let n = side - 3;
+    let hide = if view.sessions.is_some() {
+        ""
+    } else {
+        "^T hide"
+    };
     let mut panel = vec![
-        line(&heading(view), Strong).right(
-            line(
-                if view.sessions.is_some() {
-                    "Selected chat"
-                } else {
-                    "^T hide"
-                },
-                Quiet,
-            ),
-            n,
-        ),
+        line(&heading(view), Strong).right(line(hide, Quiet), n),
         Line::default(),
         phase(a).right(line(&duration(a.elapsed()), Muted), n),
     ];
@@ -336,33 +342,19 @@ pub(super) fn board(
     let mut heading = super::brand();
     heading.add(" ", Body);
     heading.add(&layout.title, Strong);
-    let mut state = line(&counts(sessions), Muted);
-    match &layout.attention {
-        // A narrow page has room for one of the two.
-        Some(item) if compact => state = attention(item),
-        Some(item) => {
-            state.add("   ", Body);
-            state.0.extend(attention(item).0);
-        }
-        None => {}
+    // A narrow page has no room for the access.
+    let (counts, access) = (counts(sessions), view.access());
+    let (mut state, below) = if compact {
+        (Line::default(), counts)
+    } else {
+        (line(&counts, Muted), access)
+    };
+    if let Some(item) = &layout.attention {
+        state.add("   ", Body);
+        state.0.extend(attention(item).0);
     }
     lines[0] = heading.right(state, width);
-    let mut summary = line(&total(sessions), Quiet);
-    if !compact {
-        summary.add(
-            if view.workspace.is_some() {
-                if view.read_only {
-                    "  ·  read only"
-                } else {
-                    "  ·  ask before changes"
-                }
-            } else {
-                "  ·  chat only"
-            },
-            Quiet,
-        );
-    }
-    lines[1] = summary.right(line(&spent(sessions), Quiet), width);
+    lines[1] = line(&below, Quiet).right(line(&spent(sessions, compact), Quiet), width);
     let top = if compact { 2 } else { 3 };
     let most = if compact {
         0

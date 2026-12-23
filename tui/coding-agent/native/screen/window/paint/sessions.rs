@@ -11,11 +11,10 @@ impl Page<'_> {
         let sessions = self.view.sessions.unwrap_or_default();
         let selected = self.view.selected;
         let palette = self.layout.focus == PageFocus::Palette;
-        let count = overview::total(sessions);
         fit(
             &p,
-            area(body.left(), body.top(), body.width() - 150., 25.),
-            &format!("{count}   ·   {}", self.view.access()),
+            area(body.left(), body.top(), body.width() - 210., 25.),
+            &self.view.access(),
             FontId::proportional(15.5),
             c.muted,
         );
@@ -23,7 +22,7 @@ impl Page<'_> {
             &p,
             body.right_top() + vec2(0., 12.),
             Align2::RIGHT_CENTER,
-            &overview::spent(sessions),
+            &overview::spent(sessions, self.layout.compact),
             14.5,
             c.muted,
         );

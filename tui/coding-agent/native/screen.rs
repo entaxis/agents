@@ -20,7 +20,7 @@ use crossterm::{
     style::{Attribute, SetAttribute},
     terminal::{Clear, ClearType},
 };
-pub(super) use overview::SessionRow;
+pub(super) use overview::{SessionRow, chats};
 use scroll::Scrollbar;
 use serde::Deserialize;
 pub(super) use sight::sight;

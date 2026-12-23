@@ -250,7 +250,8 @@ agent, model and access of the [settings](#settings). Choose
 `/agent` or `/model` there to use a different backend. A new chat
 shares the selected workspace. Each chat has its own history, draft,
 scroll position and budget. The overview adds the charges of all
-chats. Exit with `q` in the overview after running requests have settled.
+chats, and its activity panel names the chat that it shows. Exit with `q`
+in the overview after running requests have settled.
 
 The header counts the chats that need you. Ctrl+G opens the most urgent
 one: first a chat that waits for your decision, then a failed turn, then

@@ -1317,12 +1317,8 @@ impl Controller {
                     view.budget = selected.run.budget;
                     view.background = notice.clone();
                 } else if chats.len() > 1 {
-                    view.background = format!(
-                        "{} / {}  ·  {} running",
-                        focus.active + 1,
-                        chats.len(),
-                        running
-                    );
+                    let all = screen::chats(chats.len(), running);
+                    view.background = format!("{} of {all}", focus.active + 1);
                 }
                 let palette = if let Some(index) = *theme_picker {
                     view.menu = themes;
