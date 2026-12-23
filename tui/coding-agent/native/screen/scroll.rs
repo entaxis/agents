@@ -1,5 +1,6 @@
 //! Map terminal cells back to positions in the wrapped transcript.
-use super::{Ink, Landmark, Painter};
+use super::{Ink, Landmark, Painter, sight};
+use agents_runtime::native::drive::Area;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 #[derive(Default)]
@@ -80,6 +81,29 @@ impl Painter {
             self.grab = None;
         }
         moved
+    }
+
+    /// What takes a click, for a program: the tool rows with an output and
+    /// the marks beside the thumb.
+    pub(in crate::native) fn drawn(&self) -> Vec<sight::Drawn> {
+        let (frame, bar) = (&self.frame, &self.frame.bar);
+        let area = |x: usize, row: usize, width: usize| Area {
+            x: x as i64,
+            y: row as i64,
+            width: width as i64,
+            height: 1,
+        };
+        let calls = frame.calls.iter().map(|&(row, call)| {
+            let width = frame.lines[row].width();
+            (sight::output(call), area(frame.inset, row, width))
+        });
+        let marks = sight::marks(&bar.marks)
+            .into_iter()
+            .filter_map(|(y, name)| {
+                let row = bar.top + y;
+                matches!(bar.cell(row), Some((_, '━', _))).then(|| (name, area(bar.column, row, 1)))
+            });
+        calls.chain(marks).collect()
     }
 
     pub(in crate::native) fn mouse(&mut self, event: MouseEvent, scroll: &mut usize) -> bool {

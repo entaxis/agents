@@ -9,7 +9,7 @@ use super::{
 };
 use agents_runtime::native::{
     Result, Socket,
-    drive::{self, Area, Ask, Order, Part, Reply, Server, Sight},
+    drive::{self, Ask, Order, Part, Reply, Server, Sight},
 };
 use clap::Args;
 use crossterm::event::{Event, KeyEvent};
@@ -181,7 +181,7 @@ fn plan(ask: &Ask, sight: &Sight) -> Result<Vec<Input>> {
                     y: area.y + area.height / 2,
                 }]);
             }
-            // A terminal has no pointer targets. Its keys do the same.
+            // Most parts of a terminal take no click. Their keys do the same.
             let mut names = part.focus.clone().unwrap_or_default();
             names.extend(part.press.clone());
             keys(&names)
@@ -286,12 +286,12 @@ impl Remote {
         scroll: usize,
         chats: &[SessionRow<'_>],
     ) -> Result<()> {
-        let drawn: Option<Vec<(String, Area)>> = match painter {
-            Surface::Terminal(_) => None,
+        let (drawn, pointer) = match painter {
+            Surface::Terminal(painter) => (painter.drawn(), false),
             #[cfg(feature = "gpu")]
-            Surface::Window(canvas, _) => Some(canvas.drawn()),
+            Surface::Window(canvas, _) => (canvas.drawn(), true),
         };
-        let page = screen::sight(view, theme, scroll, chats, drawn.as_deref())
+        let page = screen::sight(view, theme, scroll, chats, &drawn, pointer)
             .map_err(|_| "invalid-page")?;
         loop {
             let settled = match painter {
@@ -396,10 +396,21 @@ impl Remote {
     }
 }
 
+impl Drop for Remote {
+    /// The input of the last act can be the one that ends the client.
+    fn drop(&mut self) {
+        let orders = self.act.take().into_iter();
+        let orders = orders.chain(self.queue.drain(..));
+        for order in orders.chain(self.waits.drain(..)) {
+            order.close();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agents_runtime::native::drive::{Answer, Focus, Page};
+    use agents_runtime::native::drive::{Answer, Area, Focus, Page};
     use crossterm::event::{KeyCode, KeyModifiers};
 
     fn sight(parts: Vec<Part>) -> Sight {
@@ -511,6 +522,16 @@ mod tests {
         assert!(remote.show(&page, true).is_none());
         assert!(matches!(answer.try_recv().unwrap().reply, Reply::Sight(_)));
         assert!(!remote.curious());
+
+        let (order, answer) = Order::new(Ask::Press {
+            key: "Ctrl+D".into(),
+        });
+        orders.send(order).unwrap();
+        assert!(remote.curious());
+        assert!(remote.show(&page, true).is_some());
+        let driver = std::thread::spawn(move || answer.recv().unwrap().reply);
+        drop(remote);
+        assert!(matches!(driver.join().unwrap(), Reply::Closed {}));
     }
 
     #[test]

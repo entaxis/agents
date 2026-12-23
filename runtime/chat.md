@@ -253,16 +253,26 @@ fit is refused locally before that call incurs a charge.
 
 ## Use a client from a program
 
-Start either client with `--drive NAME` to let a program see and use it:
+Start either client with `--drive NAME` to let a program see and use it.
+The start takes a terminal of its own, and each request is one command in
+another one:
 
 ```sh
-task gpu -- --drive me
-build/bin/entaxis-window drive me snapshot
+task gpu -- --drive me                                     # start
+build/bin/entaxis-window drive me snapshot                 # read the page
+build/bin/entaxis-window drive me type "What is in here?"  # write
+build/bin/entaxis-window drive me key Enter                # send
+build/bin/entaxis-window drive me wait idle --within 600   # wait for the end
+build/bin/entaxis-window drive me picture page.png         # take a picture
+build/bin/entaxis-window drive me key Ctrl+D               # stop
 ```
+
+`task tui -- --drive me` starts the terminal client instead. The requests stay
+the same.
 
 The program sees the page as a person does, and its input takes the same
 way: events of the window, or bytes in the pseudo terminal of the terminal
-client. `drive NAME` takes one request at a time:
+client. These are the requests:
 
 | Request | Effect |
 |---|---|
@@ -273,6 +283,17 @@ client. `drive NAME` takes one request at a time:
 | `type TEXT`, `key KEY` | Enter a text, or a key such as `Enter`, `PageUp` or `Ctrl+N` |
 | `scroll N`, `resize W H` | Turn the wheel, up with a positive number, or change the size |
 | `wait SIGN [VALUE]` | Return when the page shows the sign, such as `answered`, `review` or `text VALUE` |
+
+The snapshot ends with the names of the parts. A button has the name that a
+person reads on it, such as `1 needs you`. The others have a number:
+
+- `Chat 2`: a card of the overview
+- `Output 1`: the row of a tool call, which opens and closes its output
+- `Prompt mark 1`, `Action mark 1`, `Failure mark 1`: a mark on the scrollbar
+- `Copy`, `Copy 2`: the buttons in view, from the top
+- `Step 3 · read_file a.rs`: the bar of a step, which takes no click
+
+A part that is out of view has no name yet. Scroll to it first.
 
 A request prints the page after its input took effect. `--json` prints all of
 it as data, and `wait --within SECONDS` sets the limit. A refusal or a sign

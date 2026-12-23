@@ -45,9 +45,9 @@ enum Act {
     },
     /// Resize the window in points, or a terminal without a person in cells.
     Resize { width: i64, height: i64 },
-    /// Wait until the page shows a sign: idle, answered, review, latest,
-    /// earlier, or one of page, focus, theme, draft, text, streams, offers
-    /// and chats with a value.
+    /// Wait until the page shows a sign: idle, answered, review, unasked,
+    /// latest, earlier, or one of page, focus, theme, draft, text, lacks,
+    /// streams, offers, part and chats with a value.
     Wait {
         sign: String,
         value: Option<String>,
@@ -101,6 +101,7 @@ fn send(hand: Hand) -> Result<bool> {
             seconds: within,
         },
     };
+    let acts = !matches!(ask, Ask::Snapshot {} | Ask::Picture {} | Ask::Wait { .. });
     let answer = drive::ask(&socket, &ask)?;
     let show = |sight: &Sight, whole: bool| -> Result<()> {
         if hand.json {
@@ -121,6 +122,10 @@ fn send(hand: Hand) -> Result<bool> {
             return Ok(false);
         }
         Reply::Refused(why) => return Err(why),
+        Reply::Closed {} => {
+            println!("The client closed");
+            return Ok(acts);
+        }
         Reply::Cells(cells) => match file {
             Some(path) => fs::write(path, cells).map_err(|e| e.to_string())?,
             None => println!("{cells}"),
@@ -161,6 +166,9 @@ mod tests {
             ("page", Some("agents"), Sign::Page(Page::Agents)),
             ("focus", Some("review"), Sign::Focus(Focus::Review)),
             ("text", Some("12"), Sign::Text("12".into())),
+            ("lacks", Some("12"), Sign::Lacks("12".into())),
+            ("part", Some("Latest"), Sign::Part("Latest".into())),
+            ("unasked", None, Sign::Unasked),
             ("chats", Some("2"), Sign::Chats(2)),
         ] {
             assert_eq!(sign(name, value.map(str::to_owned)), Ok(wanted));

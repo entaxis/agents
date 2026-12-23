@@ -1,5 +1,6 @@
 //! A program's hand on the window. Its input enters as events of egui, one
 //! step per frame, and its pictures are the frames that the GPU drew.
+use super::super::{Landmark, sight};
 use super::Canvas;
 use crate::native::drive::{self, Input, Step, Stroke};
 use agents_runtime::native::{
@@ -102,6 +103,17 @@ impl Canvas {
                 height: rect.height().round() as i64,
             };
             self.hand.parts.borrow_mut().push((name.to_owned(), area));
+        }
+    }
+
+    /// Keep the places of the marks on a track, one mark in each `cell`.
+    pub(super) fn marks(&self, marks: &[Option<(Landmark, usize)>], track: Rect, cell: f32) {
+        if self.hand.on {
+            for (n, name) in sight::marks(marks) {
+                let top = track.top() + n as f32 * cell;
+                let rows = top..=top + cell - 1.;
+                self.part(&name, Rect::from_x_y_ranges(track.x_range(), rows));
+            }
         }
     }
 
@@ -251,13 +263,22 @@ pub(super) fn sign(ctx: &Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{Theme, sight, tests::sample};
+    use super::super::super::{Call, Message, Theme, View, sight, tests::sample};
     use super::*;
     use crossterm::event::{Event as Entry, KeyCode, KeyModifiers};
 
     /// Draw frames as the window does until the act is over.
     fn act(ctx: &Context, canvas: &mut Canvas, inputs: Vec<Input>) -> Vec<Entry> {
-        let view = sample();
+        work(ctx, canvas, &sample(), &mut 0, inputs)
+    }
+
+    fn work(
+        ctx: &Context,
+        canvas: &mut Canvas,
+        view: &View<'_>,
+        scroll: &mut usize,
+        inputs: Vec<Input>,
+    ) -> Vec<Entry> {
         canvas.perform(ctx, Step::Enter(inputs)).unwrap();
         for _ in 0..20 {
             let mut input = RawInput {
@@ -270,7 +291,10 @@ mod tests {
                 for event in &events {
                     canvas.key(event);
                 }
-                canvas.draw(ctx, &view, &mut 0, 0, Theme::Terminal).unwrap();
+                let prior = canvas.overflow;
+                canvas
+                    .draw(ctx, view, scroll, prior, Theme::Terminal)
+                    .unwrap();
             });
             if canvas.hand.frames.is_empty() {
                 return canvas.events.drain(..).collect();
@@ -280,7 +304,61 @@ mod tests {
     }
 
     fn page(canvas: &Canvas) -> agents_runtime::native::drive::Sight {
-        sight(&sample(), Theme::Terminal, 0, &[], Some(&canvas.drawn())).unwrap()
+        sight(&sample(), Theme::Terminal, 0, &[], &canvas.drawn(), true).unwrap()
+    }
+
+    #[test]
+    fn a_program_opens_an_output_and_goes_to_a_mark() {
+        let ctx = Context::default();
+        let mut canvas = Canvas {
+            hand: Hand::new(true),
+            still: true,
+            ..Canvas::default()
+        };
+        let call = Call {
+            text: "read_file  a.txt  ✓  1ms".into(),
+            output: Some("one".into()),
+            command: None,
+        };
+        let long = ["A line"; 90].join("\n\n");
+        let log = [
+            Message::User("Go".into()),
+            Message::Tool(call),
+            Message::Agent(long.clone()),
+            Message::User("On".into()),
+            Message::Agent(long),
+        ];
+        let view = View {
+            messages: &log,
+            opened: Some(0),
+            ..sample()
+        };
+        let click = |canvas: &Canvas, name: &str| {
+            let drawn = canvas.drawn();
+            let part = drawn.iter().find(|(part, _)| part == name);
+            let area = part.unwrap_or_else(|| panic!("{name} in {drawn:?}")).1;
+            vec![Input::Click {
+                x: area.x + area.width / 2,
+                y: area.y + area.height / 2,
+            }]
+        };
+        let mut scroll = 0;
+        let rest = vec![Input::Key(Stroke {
+            ctrl: false,
+            shift: false,
+            key: "F2".into(),
+        })];
+        work(&ctx, &mut canvas, &view, &mut scroll, rest);
+        assert!(!canvas.drawn().iter().any(|(name, _)| name == "Output 1"));
+        let first = click(&canvas, "Prompt mark 1");
+        work(&ctx, &mut canvas, &view, &mut scroll, first);
+        assert_eq!(scroll, canvas.overflow);
+        let output = click(&canvas, "Open output");
+        work(&ctx, &mut canvas, &view, &mut scroll, output);
+        assert_eq!(canvas.chosen, None);
+        let row = click(&canvas, "Output 1");
+        work(&ctx, &mut canvas, &view, &mut scroll, row);
+        assert_eq!(canvas.chosen, Some(0));
     }
 
     #[test]

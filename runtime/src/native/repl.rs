@@ -1,6 +1,6 @@
 //! Terminal lifecycle and dialogue live in the generated Repl.
 use super::{Result, RouteInfo, live::*, protocol::Round};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -207,7 +207,8 @@ impl Repl {
 }
 
 /// What a chat wants from the user.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Need {
     None,
     Reply,

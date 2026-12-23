@@ -429,6 +429,7 @@ impl World {
         match drive::ask(&self.socket, &ask)?.reply {
             Reply::Refused(why) => Err(why),
             Reply::Late(_) => Err(format!("it did not show within {LIMIT} seconds")),
+            Reply::Closed {} => Err("the client closed".into()),
             Reply::Sight(_) | Reply::Image { .. } | Reply::Cells(_) => Ok(()),
         }
     }

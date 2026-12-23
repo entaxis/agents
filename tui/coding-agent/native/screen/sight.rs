@@ -1,12 +1,32 @@
 //! The page as data, for a program in a person's place.
-use super::{LivePage, Message, PageFocus, SessionRow, Theme, View, layout};
+use super::{Landmark, LivePage, Message, PageFocus, SessionRow, Theme, View, layout, outputs};
 use agents_runtime::native::drive::{Area, ChatEntry, Focus, Page, Part, Sight, Utterance, Voice};
 use std::io;
 
-/// A part that the window drew, under the name that a person reads on it.
+/// A part that takes a click where it was drawn. It has the name that a
+/// person reads on it, or its kind and number.
 pub(in crate::native) type Drawn = (String, Area);
 
-/// The keys that use each part. A terminal has only these.
+/// The row of a tool call that has an output. `call` counts from 0.
+pub(super) fn output(call: usize) -> String {
+    format!("Output {}", call + 1)
+}
+
+/// The cells of a scrollbar that hold a mark, and the names of the marks.
+pub(super) fn marks(track: &[Option<(Landmark, usize)>]) -> Vec<(usize, String)> {
+    let kind = |mark: &Option<(Landmark, usize)>| mark.map(|(kind, _)| kind);
+    let kinds: Vec<_> = track.iter().map(kind).collect();
+    let mut names = Vec::new();
+    for (at, kind) in kinds.iter().enumerate() {
+        if let Some(name) = kind {
+            let number = kinds[..=at].iter().filter(|k| *k == kind).count();
+            names.push((at, format!("{name:?} mark {number}")));
+        }
+    }
+    names
+}
+
+/// The parts that keys can use.
 fn parts(view: &View<'_>, page: &super::Layout, below: usize, chats: usize) -> Vec<Part> {
     let part = |name: &str, focus: Option<Vec<String>>, press: Option<&str>| Part {
         name: name.into(),
@@ -37,7 +57,8 @@ fn parts(view: &View<'_>, page: &super::Layout, below: usize, chats: usize) -> V
     if below > 0 && page.focus != PageFocus::Palette {
         parts.push(part("Latest", None, Some("Ctrl+End")));
     }
-    for button in page.toolbar.iter().chain(&page.decisions) {
+    let buttons = page.toolbar.iter().chain(&page.attention);
+    for button in buttons.chain(&page.decisions) {
         parts.push(part(&button.label, None, Some(&button.shortcut)));
     }
     parts.push(part(
@@ -48,9 +69,9 @@ fn parts(view: &View<'_>, page: &super::Layout, below: usize, chats: usize) -> V
     parts
 }
 
-/// What the window drew comes first. A part that is out of view has no area,
-/// and the keys still reach it.
-fn placed(known: Vec<Part>, drawn: &[Drawn]) -> Vec<Part> {
+/// What takes a click comes first. A part that is out of view has no area, and
+/// the keys still reach it. `pointer` tells that every other part has an area.
+fn placed(known: Vec<Part>, drawn: &[Drawn], pointer: bool) -> Vec<Part> {
     let mut parts: Vec<_> = drawn
         .iter()
         .map(|(name, area)| {
@@ -63,7 +84,8 @@ fn placed(known: Vec<Part>, drawn: &[Drawn]) -> Vec<Part> {
             }
         })
         .collect();
-    let hidden = |p: &Part| p.focus.is_some() && !drawn.iter().any(|(name, _)| *name == p.name);
+    let keyed = |p: &Part| !pointer || p.focus.is_some();
+    let hidden = |p: &Part| keyed(p) && !drawn.iter().any(|(name, _)| *name == p.name);
     parts.extend(known.into_iter().filter(hidden));
     parts
 }
@@ -79,37 +101,67 @@ fn unique(parts: &mut [Part]) {
     }
 }
 
+/// The messages with what the page shows below their rows.
+fn utterances(view: &View<'_>) -> Vec<Utterance> {
+    let opened = view.opened();
+    let calls: Vec<_> = outputs(view.messages).collect();
+    let utterance = |(n, message): (usize, &Message)| {
+        let mut part = None;
+        let (voice, text) = match message {
+            Message::User(text) => (Voice::User, text.clone()),
+            Message::Agent(text) => (Voice::Agent, text.clone()),
+            Message::Proposal(text) => (Voice::Proposal, text.clone()),
+            Message::Note(text) => (Voice::Note, text.clone()),
+            Message::Error(text) => (Voice::Error, text.clone()),
+            Message::Summary(text) => (Voice::Summary, text.clone()),
+            Message::Tool(call) => {
+                part = calls.iter().position(|call| *call == n).map(output);
+                let open = call.output.as_ref().filter(|_| opened == Some(n));
+                let below = call.command.iter().chain(open);
+                let rows: Vec<_> = std::iter::once(&call.text).chain(below).cloned().collect();
+                (Voice::Tool, rows.join("\n"))
+            }
+        };
+        Utterance { voice, text, part }
+    };
+    view.messages.iter().enumerate().map(utterance).collect()
+}
+
+fn entry(chat: &SessionRow<'_>) -> ChatEntry {
+    let row = |line: super::Line| line.0.iter().map(|(c, _)| c).collect::<String>();
+    let card: Vec<_> = chat.text(120, 8).into_iter().map(|(l, _)| row(l)).collect();
+    ChatEntry {
+        title: chat.title().into(),
+        agent: chat.agent.into(),
+        model: chat.model.into(),
+        state: chat.activity.label().into(),
+        card: card.join("\n"),
+        running: chat.activity.running(),
+        need: chat.need,
+        active: chat.active,
+    }
+}
+
 pub(in crate::native) fn sight(
     view: &View<'_>,
     theme: Theme,
     below: usize,
     chats: &[SessionRow<'_>],
-    drawn: Option<&[Drawn]>,
+    drawn: &[Drawn],
+    pointer: bool,
 ) -> io::Result<Sight> {
     // Actions and focus do not depend on the size of the page.
     let page = layout(view, 120, 40)?.ok_or_else(|| io::Error::other("no page"))?;
     let board = page.page == LivePage::Agents;
     let below = if board { 0 } else { below };
-    let mut parts = parts(view, &page, below, chats.len());
-    if let Some(drawn) = drawn {
-        parts = placed(parts, drawn);
-    }
+    // The terminal takes no click while a palette is open.
+    let drawn = if pointer || page.focus != PageFocus::Palette {
+        drawn
+    } else {
+        &[]
+    };
+    let mut parts = placed(parts(view, &page, below, chats.len()), drawn, pointer);
     unique(&mut parts);
-    let messages = view.messages.iter().map(|m| {
-        let (voice, text) = match m {
-            Message::User(text) => (Voice::User, text),
-            Message::Agent(text) => (Voice::Agent, text),
-            Message::Tool(text) => (Voice::Tool, text),
-            Message::Proposal(text) => (Voice::Proposal, text),
-            Message::Note(text) => (Voice::Note, text),
-            Message::Error(text) => (Voice::Error, text),
-            Message::Summary(text) => (Voice::Summary, text),
-        };
-        Utterance {
-            voice,
-            text: text.clone(),
-        }
-    });
     Ok(Sight {
         page: if board { Page::Agents } else { Page::Chat },
         focus: match page.focus {
@@ -131,35 +183,21 @@ pub(in crate::native) fn sight(
         .into(),
         busy: view.busy && !board,
         review: view.approval && !board,
-        messages: if board {
-            Vec::new()
-        } else {
-            messages.collect()
-        },
+        messages: if board { Vec::new() } else { utterances(view) },
         below: below as i64,
         menu: view.menu.to_vec(),
         selected: view.theme_picker.unwrap_or(view.selected) as i64,
-        chats: chats
-            .iter()
-            .map(|c| ChatEntry {
-                title: c.title().into(),
-                agent: c.agent.into(),
-                model: c.model.into(),
-                state: c.activity.label().into(),
-                last: c.last.clone(),
-                running: c.activity.running(),
-                unread: c.unread,
-                active: c.active,
-            })
-            .collect(),
+        chats: chats.iter().map(entry).collect(),
         parts,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Activity, tests::sample};
+    use super::super::{Activity, Call, Painter, compose, tests::sample};
     use super::*;
+    use agents_runtime::native::repl::Need;
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
     fn named<'a>(sight: &'a Sight, name: &str) -> Option<&'a Part> {
         sight.parts.iter().find(|p| p.name == name)
@@ -175,7 +213,7 @@ mod tests {
             cursor: 1,
             ..sample()
         };
-        let page = sight(&view, Theme::Terminal, 3, &[], None).unwrap();
+        let page = sight(&view, Theme::Terminal, 3, &[], &[], false).unwrap();
         assert_eq!((page.focus, page.below), (Focus::Choices, 3));
         let theme = named(&page, "/theme").unwrap();
         assert_eq!(theme.focus.as_deref(), Some(&["Up".to_owned()][..]));
@@ -192,7 +230,7 @@ mod tests {
             height: 4,
         };
         let drawn = ["Copy", "/theme", "Copy"].map(|name| (name.to_owned(), area));
-        let page = sight(&view, Theme::Terminal, 0, &[], Some(&drawn)).unwrap();
+        let page = sight(&view, Theme::Terminal, 0, &[], &drawn, true).unwrap();
         let names: Vec<_> = page.parts.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["Copy", "/theme", "Copy 2", "editor", "/quit"]);
         assert_eq!(named(&page, "/theme").unwrap().area, Some(area));
@@ -201,26 +239,34 @@ mod tests {
     #[test]
     fn the_overview_shows_the_chats_and_no_message() {
         let activity = Activity::default();
+        let log = [
+            Message::User("Go".into()),
+            Message::Agent("An answer".into()),
+        ];
         let row = |active| SessionRow {
             agent: "Native",
             model: "code",
             activity: &activity,
-            last: "An answer".into(),
+            state: String::new(),
+            log: &log,
             spent: 0,
             active,
-            unread: !active,
+            need: if active { Need::None } else { Need::Reply },
         };
         let rows = [row(true), row(false)];
-        let log = [Message::User("Go".into())];
         let view = View {
             sessions: Some(&rows),
             messages: &log,
+            needs: 1,
             ..sample()
         };
-        let page = sight(&view, Theme::Terminal, 5, &rows, None).unwrap();
+        let page = sight(&view, Theme::Terminal, 5, &rows, &[], false).unwrap();
         assert_eq!((page.page, page.below), (Page::Agents, 0));
         assert!(page.messages.is_empty());
-        assert_eq!(page.chats[1].last, "An answer");
+        assert!(page.chats[1].card.contains("An answer"));
+        assert_eq!(page.chats[1].need, Need::Reply);
+        let call = named(&page, "1 needs you").unwrap();
+        assert_eq!(call.press.as_deref(), Some("Ctrl+G"));
         let second = named(&page, "Chat 2").unwrap();
         assert_eq!(second.focus.as_deref(), Some(&["Down".to_owned()][..]));
         assert!(named(&page, "New chat").is_some());
@@ -229,8 +275,65 @@ mod tests {
             messages: &log,
             ..sample()
         };
-        let page = sight(&chat, Theme::Terminal, 0, &rows, None).unwrap();
-        assert_eq!(page.messages.len(), 1);
+        let page = sight(&chat, Theme::Terminal, 0, &rows, &[], false).unwrap();
+        assert_eq!(page.messages.len(), 2);
         assert!(named(&page, "Chat 2").is_none());
+    }
+
+    #[test]
+    fn a_terminal_names_the_rows_and_marks_that_take_a_click() {
+        let call = |text: &str, output: Option<&str>, command: Option<&str>| {
+            Message::Tool(Call {
+                text: text.into(),
+                output: output.map(str::to_owned),
+                command: command.map(str::to_owned),
+            })
+        };
+        let log = [
+            Message::User("Go".into()),
+            Message::Agent(["A line"; 60].join("\n\n")),
+            call("run_check  test  run it yourself", None, Some("task test")),
+            call("read_file  a.txt  ✓  1ms", Some("one"), None),
+            call("read_file  b.txt  ✓  1ms", Some("two"), None),
+        ];
+        let view = View {
+            messages: &log,
+            opened: Some(1),
+            ..sample()
+        };
+        let mut painter = Painter {
+            frame: compose(&view, 80, 24, &mut 0, 0).unwrap(),
+            ..Painter::default()
+        };
+        let page = sight(&view, Theme::Terminal, 0, &[], &painter.drawn(), false).unwrap();
+        let texts: Vec<_> = page.messages[2..].iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "run_check  test  run it yourself\ntask test",
+                "read_file  a.txt  ✓  1ms",
+                "read_file  b.txt  ✓  1ms\ntwo",
+            ]
+        );
+        assert_eq!(page.messages[2].part, None);
+        assert_eq!(page.messages[4].part.as_deref(), Some("Output 2"));
+        assert!(named(&page, "Agents").is_some());
+
+        let mut press = |name: &str, scroll: &mut usize| {
+            let area = named(&page, name).unwrap().area.unwrap();
+            let click = MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: (area.x + area.width / 2) as u16,
+                row: (area.y + area.height / 2) as u16,
+                modifiers: KeyModifiers::NONE,
+            };
+            assert!(painter.mouse(click, scroll), "{name}");
+            painter.chosen.take()
+        };
+        assert_eq!(press("Output 1", &mut 0), Some(0));
+        assert_eq!(press("Output 2", &mut 0), Some(1));
+        let mut scroll = 0;
+        assert_eq!(press("Prompt mark 1", &mut scroll), None);
+        assert!(scroll > 0);
     }
 }

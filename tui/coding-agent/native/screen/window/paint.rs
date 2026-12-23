@@ -10,7 +10,7 @@ use super::super::super::{
 };
 use super::super::{
     Activity, Button, Call, Ink, Landmark, Layout, LivePage, Message, PageFocus, ScreenAction,
-    Theme, View, anchor, chart, excerpt, highlight, layout, markdown, overview, printable,
+    Theme, View, anchor, chart, excerpt, highlight, layout, markdown, overview, printable, sight,
 };
 use super::effects::{self, Light, Shapes};
 use super::{Canvas, emoji, fonts};
@@ -656,6 +656,7 @@ impl Page<'_> {
         let width = text.size().x + 40.;
         let rect = area(end.x - width, end.y - height / 2., width, height);
         let hit = self.hit("attention", rect);
+        self.canvas.part(&item.label, rect);
         let lit = self.ease("attention-hover", hit.hovered());
         shell(
             &self.p,

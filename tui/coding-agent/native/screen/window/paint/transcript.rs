@@ -158,6 +158,10 @@ impl Page<'_> {
                 if top > body.bottom() || y < body.top() {
                     continue;
                 }
+                if place.open && part + 1 == parts {
+                    let output = area(body.left(), top, width, section.height);
+                    self.canvas.part("Open output", output.intersect(body));
+                }
                 let mut p = p.clone();
                 p.multiply_opacity(shown);
                 let at = pos2(body.left(), top + 7. * (1. - shown));
@@ -206,6 +210,7 @@ impl Page<'_> {
             .ui
             .interact(track, Id::new("scrollbar"), Sense::CLICK | Sense::DRAG);
         self.canvas.part("scrollbar", track);
+        self.canvas.marks(&marks, track, CELL);
         if response.dragged() {
             *scroll = scroll
                 .saturating_add_signed(
@@ -437,6 +442,9 @@ impl Page<'_> {
             return false;
         }
         let hit = self.hit(("call", call), clip);
+        if self.layout.focus != PageFocus::Palette {
+            self.canvas.part(&sight::output(call), clip);
+        }
         let lit = self.ease(("call-hover", call), hit.hovered());
         let turn = self.ease(("call-open", call), open);
         if lit > 0. {

@@ -1,7 +1,7 @@
 //! The wire between a running client and a program in a person's place.
 //! One Unix socket of the same user takes one request per connection. The
 //! Spec in `tui/native/drive.spec` judges signs and approvals.
-use super::{Result, Socket, connect, listen, live::*, peer, read_frame, write_frame};
+use super::{Result, Socket, connect, listen, live::*, peer, read_frame, repl::Need, write_frame};
 use serde::{Deserialize, Serialize};
 use std::{
     env, fmt,
@@ -53,6 +53,8 @@ pub enum Voice {
 pub struct Utterance {
     pub voice: Voice,
     pub text: String,
+    /// The part that opens and closes the output of a tool call.
+    pub part: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,9 +83,10 @@ pub struct ChatEntry {
     pub agent: String,
     pub model: String,
     pub state: String,
-    pub last: String,
+    /// The text on the card of this chat.
+    pub card: String,
     pub running: bool,
-    pub unread: bool,
+    pub need: Need,
     pub active: bool,
 }
 
@@ -119,9 +122,12 @@ pub enum Sign {
     Theme(String),
     Draft(String),
     Text(String),
+    Lacks(String),
     Streams(String),
     Offers(String),
+    Part(String),
     Chats(i64),
+    Unasked,
 }
 
 /// The Spec gives a member the name that it has on this wire.
@@ -145,12 +151,17 @@ impl Sign {
             Self::Theme(name) => with("theme", text(name)),
             Self::Draft(draft) => with("draft", text(draft)),
             Self::Text(part) => with("text", text(part)),
+            Self::Lacks(part) => with("lacks", text(part)),
             Self::Streams(part) => with("streams", text(part)),
             Self::Offers(item) => with("offers", text(item)),
+            Self::Part(name) => with("part", text(name)),
             Self::Chats(count) => with("chats", V2_Int(*count)),
-            Self::Idle | Self::Answered | Self::Review | Self::Latest | Self::Earlier => {
-                tag("live::Sign", self)
-            }
+            Self::Idle
+            | Self::Answered
+            | Self::Review
+            | Self::Latest
+            | Self::Earlier
+            | Self::Unasked => tag("live::Sign", self),
         }
     }
 }
@@ -163,6 +174,7 @@ impl Sight {
                 &[
                     ("voice", tag("live::Voice", &m.voice)),
                     ("text", text(&m.text)),
+                    ("part", m.part.as_deref().map_or_else(none, text)),
                 ],
             )
         };
@@ -196,9 +208,9 @@ impl Sight {
                     ("agent", text(&c.agent)),
                     ("model", text(&c.model)),
                     ("state", text(&c.state)),
-                    ("last", text(&c.last)),
+                    ("card", text(&c.card)),
                     ("running", ValBool(c.running)),
-                    ("unread", ValBool(c.unread)),
+                    ("need", tag("live::Need", &c.need)),
                     ("active", ValBool(c.active)),
                 ],
             )
@@ -293,7 +305,13 @@ impl fmt::Display for Sight {
         let (before, after) = self.draft.split_at(at);
         writeln!(f, "draft {:?}", format!("{before}|{after}"))?;
         for m in &self.messages {
-            writeln!(f, "\n[{}]", named(serde_json::to_value(m.voice)))?;
+            let part = m.part.as_ref().map(|p| format!(" {p:?}"));
+            writeln!(
+                f,
+                "\n[{}]{}",
+                named(serde_json::to_value(m.voice)),
+                part.unwrap_or_default()
+            )?;
             writeln!(f, "{}", m.text)?;
         }
         if !self.menu.is_empty() {
@@ -318,7 +336,12 @@ impl fmt::Display for Sight {
                 c.agent,
                 c.model,
                 c.state,
-                if c.unread { " · new" } else { "" },
+                match c.need {
+                    Need::None => "",
+                    Need::Reply => " · unread reply",
+                    Need::Failure => " · unread error",
+                    Need::Approval => " · waits for approval",
+                },
             )?;
         }
         writeln!(f, "\nparts")?;
@@ -395,12 +418,16 @@ pub enum Reply {
     Refused(String),
     /// The sign did not come within the limit.
     Late(Box<Sight>),
+    /// The client ended before it could show another page.
+    Closed {},
 }
 
 #[derive(Debug)]
 pub struct Answer {
     pub reply: Reply,
     pub image: Vec<u8>,
+    /// Ends with the last use of this answer.
+    sent: Option<mpsc::Sender<()>>,
 }
 
 impl From<Reply> for Answer {
@@ -408,6 +435,7 @@ impl From<Reply> for Answer {
         Self {
             reply,
             image: Vec::new(),
+            sent: None,
         }
     }
 }
@@ -434,8 +462,19 @@ impl Order {
     }
 
     pub fn image(self, image: Vec<u8>) {
-        let reply = Reply::Image { size: image.len() };
-        let _ = self.back.send(Answer { reply, image });
+        let mut answer = Answer::from(Reply::Image { size: image.len() });
+        answer.image = image;
+        let _ = self.back.send(answer);
+    }
+
+    /// The last answer of a client that ends. It returns when the answer is
+    /// on its way, so that the end of the process does not cut it off.
+    pub fn close(self) {
+        let (sent, gone) = mpsc::channel();
+        let mut answer = Answer::from(Reply::Closed {});
+        answer.sent = Some(sent);
+        let _ = self.back.send(answer);
+        let _ = gone.recv_timeout(Duration::from_secs(2));
     }
 }
 
@@ -498,7 +537,7 @@ fn converse(mut stream: UnixStream, orders: &mpsc::Sender<Order>, wake: impl Fn(
         wake();
         answer.recv_timeout(limit)
     };
-    let closing = || Answer::from(Reply::Refused("The client is closing".into()));
+    let closing = || Answer::from(Reply::Closed {});
     let answer: Answer = match &ask {
         Ask::Wait { seconds, .. } if !(1..=MAX_WAIT).contains(seconds) => {
             Reply::Refused(format!("A wait takes 1 to {MAX_WAIT} seconds")).into()
@@ -560,12 +599,22 @@ pub fn ask(socket: &Path, ask: &Ask) -> Result<Answer> {
             .read_exact(&mut image)
             .map_err(|_| "The picture is not complete")?;
     }
-    Ok(Answer { reply, image })
+    let mut answer = Answer::from(reply);
+    answer.image = image;
+    Ok(answer)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn said(voice: Voice, text: &str) -> Utterance {
+        Utterance {
+            voice,
+            text: text.into(),
+            part: None,
+        }
+    }
 
     fn sight() -> Sight {
         Sight {
@@ -577,20 +626,20 @@ mod tests {
             status: "Responding…".into(),
             busy: true,
             review: false,
-            messages: vec![
-                Utterance {
-                    voice: Voice::User,
-                    text: "Go".into(),
-                },
-                Utterance {
-                    voice: Voice::Agent,
-                    text: "One, two".into(),
-                },
-            ],
+            messages: vec![said(Voice::User, "Go"), said(Voice::Agent, "One, two")],
             below: 0,
             menu: vec!["/theme".into()],
             selected: 0,
-            chats: Vec::new(),
+            chats: vec![ChatEntry {
+                title: "Go".into(),
+                agent: "Native".into(),
+                model: "code".into(),
+                state: "Awaiting approval".into(),
+                card: "+ 1".into(),
+                running: true,
+                need: Need::Approval,
+                active: false,
+            }],
             parts: vec![
                 Part {
                     name: "Send".into(),
@@ -628,20 +677,41 @@ mod tests {
             (Sign::Draft("Café|".into()), true),
             (Sign::Text("Responding".into()), true),
             (Sign::Text("two".into()), true),
+            (Sign::Lacks("two".into()), false),
             (Sign::Streams("One".into()), true),
             (Sign::Offers("/theme".into()), true),
-            (Sign::Chats(0), true),
+            (Sign::Part("Send".into()), true),
+            (Sign::Part("Latest".into()), false),
+            (Sign::Chats(1), true),
+            (Sign::Unasked, true),
         ] {
             assert_eq!(sight.shows(&sign), Ok(shown), "{sign:?}");
         }
         sight.busy = false;
-        sight.messages.push(Utterance {
-            voice: Voice::Summary,
-            text: "1.2s".into(),
-        });
+        sight.messages.push(said(Voice::Summary, "1.2s"));
         assert_eq!(sight.shows(&Sign::Answered), Ok(true));
         assert_eq!(sight.shows(&Sign::Streams("One".into())), Ok(false));
-        assert!(sight.to_string().contains("draft \"Café||\""));
+        sight.messages.push(Utterance {
+            part: Some("Output 1".into()),
+            ..said(Voice::Tool, "read_file  a.rs")
+        });
+        let page = sight.to_string();
+        for part in ["draft \"Café||\"", "[tool] \"Output 1\"", "waits for"] {
+            assert!(page.contains(part), "{part}");
+        }
+    }
+
+    #[test]
+    fn a_client_that_ends_waits_until_its_answer_is_out() {
+        let (order, answer) = Order::new(Ask::Snapshot {});
+        let driver = thread::spawn(move || answer.recv().map(|a| a.reply));
+        order.close();
+        let reply = driver.join().unwrap();
+        assert!(matches!(reply, Ok(Reply::Closed {})), "{reply:?}");
+        // Nobody waits here.
+        let (order, answer) = Order::new(Ask::Snapshot {});
+        drop(answer);
+        order.close();
     }
 
     #[test]

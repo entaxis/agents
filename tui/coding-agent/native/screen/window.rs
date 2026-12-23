@@ -124,7 +124,10 @@ impl eframe::App for Window {
         let surface = Surface::Window(&mut self.canvas, ctx);
         match self.controller.pump(surface, false) {
             Ok(true) => {}
-            Ok(false) => self.closing = true,
+            Ok(false) => {
+                self.closing = true;
+                self.controller.remote = None;
+            }
             Err(error) => {
                 eprintln!("{error}");
                 self.closing = true;

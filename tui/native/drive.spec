@@ -8,12 +8,16 @@ use agents;
 /// page and enters the same keys and clicks. Both clients report one sight.
 enum Voice { user, agent, tool, proposal, note, error, summary }
 
+/// The text is what the page shows: an open output and the command of a check
+/// stand below the row of their call. `part` opens and closes the output.
 struct Utterance {
     voice: Voice;
     text: String;
+    part: String?;
 }
 
-/// Where the window draws a part, in points from the top left corner.
+/// Where a part is, from the top left corner: points of the window, or cells
+/// of the terminal.
 struct Area {
     x: Int;
     y: Int;
@@ -22,8 +26,8 @@ struct Area {
 }
 
 /// A part of the page that a person can use. The `focus` keys move the
-/// selection to it, if it can hold one, and the `press` key uses it. Only the
-/// window has areas.
+/// selection to it, if it can hold one, and the `press` key uses it. In the
+/// terminal only what takes a click there has an area.
 struct Part {
     name: String;
     area: Area?;
@@ -36,9 +40,9 @@ struct ChatEntry {
     agent: String;
     model: String;
     state: String;
-    last: String;
+    card: String;
     running: Bool;
-    unread: Bool;
+    need: Need;
     active: Bool;
 }
 
@@ -73,9 +77,16 @@ enum Sign {
     theme(String),
     draft(String),
     text(String),
+    lacks(String),
     streams(String),
     offers(String),
+    part(String),
     chats(Int),
+    unasked,
+}
+
+fn shown(sight: Sight, text: String) -> Bool {
+    contains(sight.status, text) || any(sight.messages, |m| contains(m.text, text))
 }
 
 /// The messages from the last prompt on.
@@ -100,10 +111,13 @@ system Drive {
             Sign.focus(focus) => sight.focus == focus,
             Sign.theme(theme) => sight.theme == theme,
             Sign.draft(draft) => sight.draft == draft,
-            Sign.text(text) => contains(sight.status, text) || any(sight.messages, |m| contains(m.text, text)),
+            Sign.text(text) => shown(sight, text),
+            Sign.lacks(text) => !shown(sight, text),
             Sign.streams(text) => sight.busy && any(lastTurn(sight), |m| m.voice == Voice.agent && contains(m.text, text)),
             Sign.offers(item) => contains(sight.menu, item),
+            Sign.part(name) => any(sight.parts, |p| p.name == name),
             Sign.chats(count) => len(sight.chats) == count,
+            Sign.unasked => !sight.review && !any(lastTurn(sight), |m| m.voice == Voice.proposal),
         }
     }
 
@@ -121,19 +135,29 @@ system Drive {
     }
 
     scenario signs {
-        step shows(sample(true, [Utterance {voice: Voice.user, text: "Go"}, Utterance {voice: Voice.agent, text: "One, two"}]), Sign.streams("One")) expect { result; };
-        step shows(sample(true, [Utterance {voice: Voice.user, text: "Go"}]), Sign.idle) expect { !result; };
-        step shows(sample(false, [Utterance {voice: Voice.user, text: "Go"}, Utterance {voice: Voice.agent, text: "One"}, Utterance {voice: Voice.summary, text: "1s"}]), Sign.answered) expect { result; };
-        step shows(sample(false, [Utterance {voice: Voice.agent, text: "One"}, Utterance {voice: Voice.summary, text: "1s"}, Utterance {voice: Voice.user, text: "Go"}, Utterance {voice: Voice.error, text: "No"}, Utterance {voice: Voice.summary, text: "1s"}]), Sign.answered) expect { !result; };
+        step shows(sample(true, [said(Voice.user, "Go"), said(Voice.agent, "One, two")]), Sign.streams("One")) expect { result; };
+        step shows(sample(true, [said(Voice.user, "Go")]), Sign.idle) expect { !result; };
+        step shows(sample(false, [said(Voice.user, "Go"), said(Voice.agent, "One"), said(Voice.summary, "1s")]), Sign.answered) expect { result; };
+        step shows(sample(false, [said(Voice.agent, "One"), said(Voice.summary, "1s"), said(Voice.user, "Go"), said(Voice.error, "No"), said(Voice.summary, "1s")]), Sign.answered) expect { !result; };
         step shows(sample(false, []), Sign.answered) expect { !result; };
         step shows(sample(false, []), Sign.text("Ready")) expect { result; };
+        step shows(sample(false, []), Sign.lacks("Ready")) expect { !result; };
+        step shows(sample(false, []), Sign.part("Agents")) expect { result; };
+        step shows(sample(false, []), Sign.part("Latest")) expect { !result; };
+        step shows(sample(false, [said(Voice.user, "Go"), said(Voice.proposal, "+ 1"), said(Voice.user, "On")]), Sign.unasked) expect { result; };
+        step shows(sample(false, [said(Voice.user, "Go"), said(Voice.proposal, "+ 1")]), Sign.unasked) expect { !result; };
     }
+}
+
+fn said(voice: Voice, text: String) -> Utterance {
+    Utterance {voice: voice, text: text, part: null}
 }
 
 fn sample(busy: Bool, messages: List<Utterance>) -> Sight {
     Sight {
         page: LivePage.chat, focus: PageFocus.editor, theme: "terminal", draft: "", cursor: 0, status: "Ready",
-        busy: busy, review: false, messages: messages, below: 0, menu: [], selected: 0, chats: [], parts: [],
+        busy: busy, review: false, messages: messages, below: 0, menu: [], selected: 0, chats: [],
+        parts: [Part {name: "Agents", area: null, focus: null, press: "Ctrl+O"}],
     }
 }
 
@@ -279,6 +303,56 @@ system Person {
         step sees(Sign.answered);
         step sees(Sign.text("The note is changed."));
         step finds("notes.txt", "second\n");
+    }
+
+    /// The app runs no checks: the page gives the command to the person.
+    scenario handed-check {
+        step answers(Script.call(agents::WorkspaceAction.run_check(agents::RunCheck {task: agents::CheckTask.test})));
+        step answers(Script.text("Tell me what it prints."));
+        step types("Test the project");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("run_check  test  run it yourself\ntask test"));
+        step sees(Sign.text("Tell me what it prints."));
+        step sees(Sign.unasked);
+    }
+
+    scenario tool-output {
+        step answers(Script.call(agents::WorkspaceAction.read_file(agents::ReadFile {path: "notes.txt", offset: 0, limit: 10})));
+        step answers(Script.text("The note has one word."));
+        step types("Read the note");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.lacks("\nfirst"));
+        step clicks("Output 1");
+        step sees(Sign.text("\nfirst"));
+        step clicks("Output 1");
+        step sees(Sign.lacks("\nfirst"));
+        step presses("Ctrl+E");
+        step sees(Sign.text("\nfirst"));
+        step presses("Esc");
+        step sees(Sign.lacks("\nfirst"));
+    }
+
+    scenario chat-that-needs-you {
+        step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));
+        step answers(Script.text("The note stays."));
+        step types("Change the note");
+        step presses("Enter");
+        step sees(Sign.review);
+        step presses("Ctrl+N");
+        step sees(Sign.chats(2));
+        step sees(Sign.lacks("Change the note"));
+        step sees(Sign.part("1 needs you"));
+        step clicks("1 needs you");
+        step sees(Sign.text("Change the note"));
+        step sees(Sign.review);
+        step clicks("Deny");
+        step sees(Sign.answered);
+        step sees(Sign.text("The note stays."));
+        step finds("notes.txt", "first\n");
+        step presses("Ctrl+G");
+        step sees(Sign.text("No other chat needs you"));
     }
 
     scenario refused-call {

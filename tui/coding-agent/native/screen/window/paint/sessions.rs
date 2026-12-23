@@ -458,6 +458,8 @@ impl Page<'_> {
                 if step.failed { c.error } else { c.text },
             );
             let track = area(x, y + 12., width, 4.);
+            let name = format!("Step {} · {}", n + 1, step.name);
+            self.canvas.part(&name, track);
             p.rect_filled(track, 2, c.edge.gamma_multiply(0.45));
             self.span(&p, track, step, a.elapsed());
             y += size;
