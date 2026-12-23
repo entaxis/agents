@@ -77,7 +77,7 @@ tasks:
     vars: {OUT: 'build/states/{{.SYSTEM | replace "::" "-"}}.json'}
     cmds:
       - mkdir -p build/states
-      - '{{.SPEC | shellQuote}} check-model {{.PROFILE}} --system {{.SYSTEM}} --no-reduce > {{.OUT}}'
+      - '{{.SPEC | shellQuote}} check-model --system {{.SYSTEM}} --no-reduce > {{.OUT}}'
       - >-
         jq -e 'all(.properties[]; .ok and .complete and (.vacuous | not) and ((.skipped // []) == []))' {{.OUT}} > /dev/null
 
