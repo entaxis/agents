@@ -19,10 +19,20 @@ pub struct Usage {
 
 #[derive(Debug)]
 pub enum Progress {
-    Reserved { turn: i64, ceiling: i64 },
+    Reserved {
+        turn: i64,
+        ceiling: i64,
+    },
+    /// Preview only. The final, settled answer replaces this text.
+    Delta(String),
     Charged(Usage),
-    Tool { tool: Tool, target: String },
-    Observed { ok: bool },
+    Tool {
+        tool: Tool,
+        target: String,
+    },
+    Observed {
+        ok: bool,
+    },
     Completed(super::work::Fields),
 }
 
@@ -324,6 +334,27 @@ impl Run {
         prompt: &str,
         prior: &[Round],
         cancel: &AtomicBool,
+        emit: impl FnMut(Progress) -> Result<()>,
+    ) -> Result<String> {
+        self.perform_turn(prompt, prior, cancel, false, emit)
+    }
+
+    pub fn perform_stream(
+        &self,
+        prompt: &str,
+        prior: &[Round],
+        cancel: &AtomicBool,
+        emit: impl FnMut(Progress) -> Result<()>,
+    ) -> Result<String> {
+        self.perform_turn(prompt, prior, cancel, true, emit)
+    }
+
+    fn perform_turn(
+        &self,
+        prompt: &str,
+        prior: &[Round],
+        cancel: &AtomicBool,
+        streaming: bool,
         mut emit: impl FnMut(Progress) -> Result<()>,
     ) -> Result<String> {
         if !(1..=128).contains(&self.max_turns) || self.budget < 0 {
@@ -364,7 +395,12 @@ impl Run {
                 turn,
                 ceiling: quote.ceiling,
             })?;
-            let (bill, content) = match request(&self.gateway, Command::Infer(body.clone())) {
+            let response = if streaming {
+                self.stream(&body, cancel, &mut emit)
+            } else {
+                request(&self.gateway, Command::Infer(body.clone()))
+            };
+            let (bill, content) = match response {
                 Ok(Response::Billed { bill, content }) => (bill, content),
                 Ok(Response::Refused(reason)) => {
                     // Only a positively unsent or explicitly unbilled rejection can release this reservation.
@@ -461,6 +497,33 @@ impl Run {
                 ],
             )?;
             emit(Progress::Observed { ok: observation.ok })?;
+        }
+    }
+
+    fn stream(
+        &self,
+        request: &Request,
+        cancel: &AtomicBool,
+        emit: &mut impl FnMut(Progress) -> Result<()>,
+    ) -> Result<Response> {
+        let mut connection = connect(&self.gateway)?;
+        write_frame(&mut connection, &Command::Stream(request.clone()))?;
+        let mut remaining = 2 * 1024 * 1024;
+        loop {
+            match read_frame::<Response>(&mut connection)? {
+                Response::Delta(text) => {
+                    if text.is_empty() || text.len() > remaining {
+                        return Err("invalid-stream".into());
+                    }
+                    remaining -= text.len();
+                    // Cancellation stops display, but keep the connection until
+                    // the terminal usage report settles this reservation.
+                    if !cancel.load(Ordering::Acquire) {
+                        emit(Progress::Delta(text))?;
+                    }
+                }
+                reply => return Ok(reply),
+            }
         }
     }
 }

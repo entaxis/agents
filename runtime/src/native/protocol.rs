@@ -249,6 +249,45 @@ pub struct Request {
 pub enum Command {
     Quote { alias: String },
     Infer(Request),
+    Stream(Request),
+    Routes {},
+    Relay(RelayRequest),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteInfo {
+    pub alias: String,
+    pub codex: bool,
+    pub claude: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RelayRequest {
+    pub alias: String,
+    pub path: String,
+    pub body: Box<serde_json::value::RawValue>,
+    pub budget: i64,
+}
+
+impl RelayRequest {
+    pub fn admit(&self, quote: &Quote, model: &str, size: usize) -> Result<()> {
+        let accepted = ingress(
+            "admitRelay",
+            &[
+                ("quote", quote.value()),
+                ("model", text(model)),
+                ("budget", V2_Int(self.budget)),
+                ("size", V2_Int(size as i64)),
+            ],
+        )?;
+        if self.alias == quote.alias && decode::<bool>(&accepted)? {
+            Ok(())
+        } else {
+            Err("invalid-relay".into())
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -272,7 +311,17 @@ pub enum Content {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Response {
     Quote(Quote),
-    Billed { bill: Bill, content: Content },
+    Routes(Vec<RouteInfo>),
+    Delta(String),
+    Relayed {
+        bill: Bill,
+        body: String,
+        streaming: bool,
+    },
+    Billed {
+        bill: Bill,
+        content: Content,
+    },
     Refused(String),
     Uncertain(String),
 }

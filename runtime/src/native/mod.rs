@@ -4,12 +4,15 @@ mod local;
 pub mod protocol;
 pub mod repl;
 pub mod sandbox;
+mod stream;
 #[cfg(test)]
 mod tests;
 pub mod work;
 
 pub use engine::{Progress, Run, Usage};
 pub use local::{Socket, connect, default_socket, listen, peer, read_frame, write_frame};
+pub use protocol::RouteInfo;
+pub use stream::{RelayReply, relay, routes};
 pub type Result<T> = std::result::Result<T, String>;
 
 // Each generated library owns its value type. Bind all three through the
