@@ -4,6 +4,7 @@ mod highlight;
 mod markdown;
 mod overview;
 mod scroll;
+mod sight;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -16,11 +17,12 @@ use crossterm::{
     cursor::{Hide, MoveTo, Show},
     queue,
     style::{Attribute, SetAttribute},
-    terminal::{self, Clear, ClearType},
+    terminal::{Clear, ClearType},
 };
 pub(super) use overview::SessionRow;
 use scroll::Scrollbar;
 use serde::Deserialize;
+pub(super) use sight::sight;
 use std::io::{self, Write};
 pub(super) use theme::Theme;
 use unicode_width::UnicodeWidthChar;
@@ -672,6 +674,14 @@ fn anchor(scroll: &mut usize, prior: usize, overflow: usize) -> usize {
     overflow - *scroll
 }
 
+/// The mark of the app, or the sign that a program can use this client.
+fn brand() -> Line {
+    match super::drive::sign() {
+        Some(sign) => line(&format!("[{sign}]"), Warning),
+        None => line("[•]", Accent),
+    }
+}
+
 fn compose(
     view: &View<'_>,
     cols: usize,
@@ -708,7 +718,7 @@ fn compose(
         return Ok(frame);
     }
     let width = layout.width;
-    let mut header = line("[•]", Accent);
+    let mut header = brand();
     let mut route = line(view.agent, Strong);
     route.add(" · ", Quiet);
     route.add(view.model, Muted);
@@ -869,7 +879,7 @@ impl Painter {
         prior: usize,
         theme: Theme,
     ) -> io::Result<usize> {
-        let size = terminal::size()?;
+        let size = super::drive::size()?;
         let mut frame = compose(view, size.0.into(), size.1.into(), scroll, prior)?;
         frame.theme = theme.effective(std::env::var_os("NO_COLOR").is_some());
         let mut out = io::BufWriter::new(io::stdout().lock());

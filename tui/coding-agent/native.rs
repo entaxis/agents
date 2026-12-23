@@ -67,6 +67,8 @@ pub(super) struct NativeOptions {
     /// Total model turns allowed per prompt, including tool rounds.
     #[arg(long,requires="native",default_value_t=16,value_parser=clap::value_parser!(i64).range(1..=128))]
     max_turns: i64,
+    #[command(flatten)]
+    drive: drive::DriveOptions,
 }
 
 fn visible(text: &str) -> String {
@@ -202,9 +204,11 @@ fn spoken(tool: Tool, target: &str) -> String {
 }
 
 mod activity;
+mod drive;
 mod permission;
 mod screen;
 use activity::Activity;
+pub(super) use drive::hand;
 
 use agents_runtime::native::{RouteInfo, protocol::Round, routes, vendor};
 use screen::{Message, Painter, Theme, View};
@@ -875,8 +879,15 @@ fn set_theme(theme: &mut Theme, choice: Theme) -> String {
     status
 }
 
-fn interactive(run: Run, agent: String, print: bool, browse: bool) -> Result<()> {
+fn interactive(
+    run: Run,
+    agent: String,
+    print: bool,
+    browse: bool,
+    remote: Option<drive::Remote>,
+) -> Result<()> {
     let mut controller = Controller::new(run, agent, browse)?;
+    controller.remote = remote;
     let _guard = if print {
         None
     } else {
@@ -955,6 +966,7 @@ struct Controller {
     theme: Theme,
     themes: [String; Theme::ALL.len()],
     theme_picker: Option<usize>,
+    remote: Option<drive::Remote>,
 }
 
 impl Controller {
@@ -971,6 +983,7 @@ impl Controller {
             theme: Theme::load(),
             themes: Theme::ALL.map(|t| t.name().to_owned()),
             theme_picker: None,
+            remote: None,
         })
     }
 
@@ -992,6 +1005,7 @@ impl Controller {
             theme,
             themes,
             theme_picker,
+            remote,
         } = self;
         let mut redraw = true;
         let mut last_tick = Instant::now();
@@ -1089,6 +1103,14 @@ impl Controller {
                 let overflow = painter
                     .draw(&view, &mut scroll, chat.overflow, palette)
                     .map_err(|_| "terminal-draw")?;
+                if let Some(remote) = remote
+                    && remote.curious()
+                {
+                    let rows = chats.iter().enumerate();
+                    let rows = rows.map(|(i, c)| c.row(i == focus.active));
+                    let rows = rows.collect::<Result<Vec<_>>>()?;
+                    remote.look(&mut painter, &view, palette, scroll, &rows)?;
+                }
                 if !focus.browsing {
                     chats[focus.active].scroll = scroll;
                     chats[focus.active].overflow = overflow;
@@ -1117,6 +1139,9 @@ impl Controller {
                     event
                 }
             };
+            if let Some(remote) = remote {
+                remote.hear(&event);
+            }
             if let Event::Mouse(mouse) = event {
                 redraw = !focus.browsing
                     && theme_picker.is_none()
@@ -1228,7 +1253,10 @@ impl Controller {
                     if chat.approval.is_some()
                         && let Some(decision) = permission::decision(key)
                     {
-                        chat.decide(decision);
+                        let driven = remote.as_mut().map(|remote| remote.decide(key));
+                        if let Some(decision) = driven.unwrap_or(Some(decision)) {
+                            chat.decide(decision);
+                        }
                         continue;
                     }
                     match key.code {
@@ -1334,7 +1362,8 @@ impl Controller {
 }
 
 pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
-    let terminal = io::stdin().is_terminal() && io::stdout().is_terminal();
+    let person = io::stdin().is_terminal() && io::stdout().is_terminal();
+    let terminal = person || options.drive.on();
     #[cfg(feature = "gpu")]
     let window = options.gpu;
     #[cfg(not(feature = "gpu"))]
@@ -1382,16 +1411,18 @@ pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
     };
     #[cfg(feature = "gpu")]
     if options.gpu {
-        return screen::window::open(Controller::new(run, options.agent, options.agents)?);
+        let controller = Controller::new(run, options.agent, options.agents)?;
+        return screen::window::open(controller, options.drive);
     }
     if print {
-        return interactive(run, options.agent, true, options.agents);
+        return interactive(run, options.agent, true, options.agents, None);
     }
     if let Some(prompt) = options.prompt {
         return lines(run, options.agent, std::iter::once(Ok(prompt)));
     }
     if terminal {
-        interactive(run, options.agent, false, options.agents)
+        let remote = options.drive.terminal(person)?;
+        interactive(run, options.agent, false, options.agents, remote)
     } else {
         lines(run, options.agent, io::stdin().lock().lines())
     }

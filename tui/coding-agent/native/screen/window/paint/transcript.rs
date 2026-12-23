@@ -205,6 +205,7 @@ impl Page<'_> {
         let response = self
             .ui
             .interact(track, Id::new("scrollbar"), Sense::CLICK | Sense::DRAG);
+        self.canvas.part("scrollbar", track);
         if response.dragged() {
             *scroll = scroll
                 .saturating_add_signed(
@@ -258,6 +259,7 @@ impl Page<'_> {
         p.multiply_opacity(shown);
         let rect = rect.translate(vec2(0., 6. * (1. - shown)));
         let hit = self.hit("latest", rect);
+        self.canvas.part("Latest", rect);
         let lit = self.ease("latest-hover", hit.hovered());
         shell(
             &p,
@@ -456,6 +458,7 @@ impl Page<'_> {
             return;
         }
         let hit = self.hit(("link", id), rect);
+        self.canvas.part(url, rect);
         if hit.hovered() {
             p.rect_filled(
                 rect.expand2(vec2(3., 1.)),
@@ -477,6 +480,7 @@ impl Page<'_> {
             return;
         }
         let hit = self.hit(id, clip);
+        self.canvas.part("Copy", clip);
         let lit = self.ease((id, "hover"), hit.hovered());
         let done = self
             .canvas

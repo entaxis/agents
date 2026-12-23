@@ -47,6 +47,7 @@ impl Page<'_> {
                 74.,
             );
             let hit = self.hit(("welcome", i), rect);
+            self.canvas.part(&item.command, rect);
             let lit = self.ease(("welcome-hover", i), hit.hovered());
             let rect = rect.translate(vec2(0., 10. * (1. - shown) - 2. * lit));
             let mut p = p.clone();
@@ -143,6 +144,7 @@ impl Page<'_> {
                 row_h - 2.,
             );
             let r = self.hit(("option", index), rect);
+            self.canvas.part(item, rect);
             let chosen = index == selected;
             let lit = self.ease(("option-hover", index), r.hovered() && !chosen);
             self.p
@@ -279,6 +281,7 @@ impl Page<'_> {
                 .ui
                 .interact(draft_area, Id::new("editor"), Sense::CLICK)
                 .on_hover_cursor(CursorIcon::Text);
+            self.canvas.part("editor", draft_area);
             if hit.clicked()
                 && let Some(at) = hit.interact_pointer_pos()
             {

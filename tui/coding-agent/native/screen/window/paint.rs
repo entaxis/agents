@@ -430,6 +430,7 @@ impl Page<'_> {
     fn button(&self, rect: Rect, item: &Button, primary: bool) -> bool {
         let c = self.colors;
         let response = self.hit(("button", &item.label), rect);
+        self.canvas.part(&item.label, rect);
         let hover = self.ease(("button-hover", &item.label), response.hovered());
         let down = response.is_pointer_button_down_on();
         let rect = if down { rect.shrink(1.) } else { rect };

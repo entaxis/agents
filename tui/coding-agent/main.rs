@@ -24,6 +24,12 @@ mod native;
 
 #[derive(Parser)]
 #[command(about = "Chat with a coding agent or attach to a recorded run")]
+#[cfg_attr(
+    feature = "native",
+    command(
+        after_help = "coding-agent drive NAME --help  Use a client that runs with --drive NAME"
+    )
+)]
 struct Options {
     #[cfg(feature = "native")]
     #[command(flatten)]
@@ -517,6 +523,13 @@ fn run(options: Options) -> Result<()> {
 }
 
 fn main() -> ExitCode {
+    #[cfg(feature = "native")]
+    {
+        let mut arguments = std::env::args_os().skip(1);
+        if arguments.next().is_some_and(|verb| verb == "drive") {
+            return native::hand(arguments);
+        }
+    }
     let options = Options::parse();
     #[cfg(feature = "native")]
     if options.native.native {

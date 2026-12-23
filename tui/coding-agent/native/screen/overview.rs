@@ -308,7 +308,8 @@ pub(super) fn board(
     let width = layout.width;
     let compact = layout.compact;
     let mut lines = vec![Line::default(); rows];
-    let mut heading = line("[•] ", Accent);
+    let mut heading = super::brand();
+    heading.add(" ", Body);
     heading.add(&layout.title, Strong);
     let mut state = line(&counts(sessions), Muted);
     match &layout.attention {

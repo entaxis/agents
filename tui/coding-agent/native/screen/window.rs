@@ -6,10 +6,11 @@ mod fonts;
 #[cfg(test)]
 mod gallery;
 mod paint;
+mod remote;
 #[cfg(test)]
 mod tests;
 
-use super::super::{Controller, Surface};
+use super::super::{Controller, Surface, drive::DriveOptions};
 use super::{ScreenAction, Theme, View, scroll};
 use agents_runtime::native::Result;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -20,7 +21,7 @@ use std::{
     time::Duration,
 };
 
-pub(in crate::native) fn open(controller: Controller) -> Result<()> {
+pub(in crate::native) fn open(mut controller: Controller, drive: DriveOptions) -> Result<()> {
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
@@ -41,11 +42,14 @@ pub(in crate::native) fn open(controller: Controller) -> Result<()> {
             );
             fonts::install(&cc.egui_ctx);
             effects::install(state);
+            let ctx = cc.egui_ctx.clone();
+            controller.remote = drive.open(None, move || ctx.request_repaint())?;
             Ok(Box::new(Window {
                 controller,
                 canvas: Canvas {
                     lights: true,
                     still: std::env::var_os("ENTAXIS_MOTION").is_some_and(|v| v == "off"),
+                    hand: remote::Hand::new(drive.on()),
                     ..Canvas::default()
                 },
                 closing: false,
@@ -85,7 +89,12 @@ impl Window {
 }
 
 impl eframe::App for Window {
+    fn raw_input_hook(&mut self, _: &Context, input: &mut egui::RawInput) {
+        self.canvas.feed(input);
+    }
+
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.canvas.develop(ctx);
         if ctx.input(|i| i.viewport().close_requested()) {
             self.closing = true;
             self.canvas.events.clear();
@@ -125,6 +134,7 @@ impl eframe::App for Window {
             }
         }
         self.announce(ctx, working);
+        remote::sign(ctx);
         let running = self.controller.chats.iter().any(|c| c.activity.running());
         if self.closing && !running {
             ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -169,6 +179,7 @@ pub(in crate::native) struct Canvas {
     /// page keeps it there when its output opens or closes.
     pub(in crate::native) chosen: Option<usize>,
     held: Option<(usize, f32)>,
+    hand: remote::Hand,
 }
 
 impl Canvas {
@@ -188,6 +199,7 @@ impl Canvas {
         self.frame += 1;
         self.slot = 1;
         self.followed = false;
+        self.hand.clear();
     }
 
     fn end(&mut self) {

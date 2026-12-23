@@ -75,6 +75,9 @@ impl Page<'_> {
             let mut p = p.clone();
             p.multiply_opacity(shown);
             let hit = self.hit(("session", i), rect);
+            if !palette {
+                self.canvas.part(&format!("Chat {}", i + 1), rect);
+            }
             let chosen = i == selected;
             let lit = self.ease(("session-hover", i), hit.hovered());
             let pick = self.ease(("session-pick", i), chosen);
