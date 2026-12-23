@@ -66,7 +66,7 @@ system Directory {
 
     query list(after: agents::RunId?) -> RunPage {
         require after == null || validName(after) else invalid-cursor;
-        let rows = map(params.snapshots, |s| summaryOf(s));
+        let rows: List<RunSummary> = map(params.snapshots, |s| summaryOf(s));
         RunPage {runs: rows, next: if params.more && len(rows) > 0 { last(rows).run } else { null }}
     }
 
