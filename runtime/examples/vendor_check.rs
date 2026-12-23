@@ -15,6 +15,8 @@ use std::{
     time::Duration,
 };
 
+mod terminal;
+
 struct Service(Child);
 
 impl Drop for Service {
@@ -68,7 +70,7 @@ fn messages() -> Vec<Value> {
     ]
 }
 
-fn serve(mut stream: TcpStream, displayed: &mpsc::Receiver<()>) {
+fn serve(mut stream: TcpStream, displayed: &mpsc::Receiver<()>, request: usize) {
     stream
         .set_read_timeout(Some(Duration::from_secs(8)))
         .unwrap();
@@ -113,7 +115,17 @@ fn serve(mut stream: TcpStream, displayed: &mpsc::Receiver<()>) {
     };
     assert_eq!(body["stream"], true);
     let text = body.to_string();
-    assert!(text.contains("context-marker-73") && text.contains("question-marker-24"));
+    if request < 4 {
+        assert!(text.contains("context-marker-73") && text.contains("question-marker-24"));
+    } else {
+        // A new agent must not see the previous agent's answer. Its own
+        // follow-up must contain exactly the completed exchange.
+        let follow_up = request % 2 == 1;
+        assert!(text.contains("first-question-24"));
+        assert_eq!(text.contains("follow-up-73"), follow_up);
+        assert_eq!(text.contains(ANSWER), follow_up);
+        assert_eq!(path == "/v1/responses", request < 6);
+    }
     let data: String = frames
         .into_iter()
         .map(|event| {
@@ -149,8 +161,8 @@ fn main() {
     .unwrap();
     let (display, displayed) = mpsc::channel();
     let fixture = thread::spawn(move || {
-        for _ in 0..4 {
-            serve(listener.accept().unwrap().0, &displayed);
+        for request in 0..8 {
+            serve(listener.accept().unwrap().0, &displayed, request);
         }
     });
     let mut gateway = Service(
@@ -227,5 +239,36 @@ fn main() {
             if interrupt { "cancel" } else { "answer" }
         );
     }
+    let mut client = Command::new(env::current_exe().unwrap().with_file_name("entaxis-chat"));
+    client
+        .env("AGENTS_GATEWAY", socket)
+        .args([
+            "--native",
+            "--agent",
+            "codex",
+            "--model",
+            "codex-test",
+            "--workspace",
+        ])
+        .arg(&workspace);
+    terminal::drive(&mut client, |writer, frame| {
+        frame("Enter sends");
+        for agent in ["codex", "claude"] {
+            if agent == "claude" {
+                writer.write_all(b"/agent claude\r").unwrap();
+                frame("Claude Code · choose a route");
+                writer.write_all(b"\r").unwrap();
+                frame("New conversation");
+            }
+            for prompt in ["first-question-24", "follow-up-73"] {
+                write!(writer, "{prompt}\r").unwrap();
+                frame(ANSWER);
+                display.send(()).unwrap();
+                frame("Enter sends");
+            }
+            println!("{agent} terminal prompt and follow-up");
+        }
+        writer.write_all(b"\x04").unwrap();
+    });
     fixture.join().unwrap();
 }

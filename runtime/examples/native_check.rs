@@ -327,100 +327,46 @@ impl Fixture {
     }
 }
 
-// Drive the full-screen client on a private pseudo-terminal. Each write
-// follows an observed frame so fast input cannot race the previous reply.
+mod terminal;
+
 fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>) {
-    use rustix::{
-        pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
-        termios::{Winsize, tcsetwinsize},
-    };
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC).unwrap();
-    grantpt(&master).unwrap();
-    unlockpt(&master).unwrap();
-    let path = ptsname(&master, Vec::new()).unwrap().into_string().unwrap();
-    let slave = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(path)
-        .unwrap();
-    tcsetwinsize(
-        &slave,
-        Winsize {
-            ws_row: 24,
-            ws_col: 80,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
+    terminal::drive(
+        f.program("entaxis-chat", "history").arg("--native"),
+        |writer, frame| {
+            frame("Enter sends");
+            writer.write_all(b"first\r").unwrap();
+            frame("observed");
+            writer.write_all(b"seconX\x7fd\r").unwrap();
+            frame("remembered");
+            writer.write_all(b"/reset\r").unwrap();
+            frame("0 exchanges in context");
+            writer.write_all(b"/model hold\r").unwrap();
+            frame("New conversation");
+            writer.write_all(b"wait\r").unwrap();
+            arrived.recv_timeout(Duration::from_secs(8)).unwrap();
+            frame("In progress");
+            writer.write_all(b"\x1b").unwrap();
+            frame("Cancelling");
+            resume.send(()).unwrap();
+            frame("Cancelled");
+            writer.write_all(b"/usage\r").unwrap();
+            frame("0.000033 spent");
+            writer.write_all(b"/agent\r").unwrap();
+            frame("Claude Code");
+            writer.write_all(b"\x1b[B\r").unwrap();
+            frame("Codex · choose a route");
+            writer.write_all(b"\r").unwrap();
+            frame("New conversation");
+            writer.write_all(b"/agent claude\r").unwrap();
+            frame("Claude Code · choose a route");
+            writer.write_all(b"\r").unwrap();
+            frame("New conversation");
+            writer.write_all(b"/model history\r").unwrap();
+            frame("Select a compatible route");
+            writer.write_all(b"\x04").unwrap();
         },
-    )
-    .unwrap();
-    let mut client = Service(
-        f.program("coding-agent", "history")
-            .arg("--native")
-            .stdin(slave.try_clone().unwrap())
-            .stdout(slave.try_clone().unwrap())
-            .stderr(slave)
-            .spawn()
-            .unwrap(),
     );
-    let mut writer = fs::File::from(master);
-    let mut reader = writer.try_clone().unwrap();
-    let (send, recv) = mpsc::channel();
-    thread::spawn(move || {
-        let mut bytes = [0; 4096];
-        while let Ok(n) = reader.read(&mut bytes) {
-            if n == 0 || send.send(bytes[..n].to_vec()).is_err() {
-                break;
-            }
-        }
-    });
-    let frame = |expected: &str| {
-        let mut output = Vec::new();
-        while output.len() < 1024 * 1024 {
-            let part = recv
-                .recv_timeout(Duration::from_secs(8))
-                .unwrap_or_else(|_| panic!("missing terminal text {expected:?}"));
-            output.extend(part);
-            if output
-                .windows(expected.len())
-                .any(|p| p == expected.as_bytes())
-            {
-                return;
-            }
-        }
-        panic!("runaway terminal");
-    };
-    frame("Enter sends");
-    writer.write_all(b"first\r").unwrap();
-    frame("observed");
-    writer.write_all(b"seconX\x7fd\r").unwrap();
-    frame("remembered");
-    writer.write_all(b"/reset\r").unwrap();
-    frame("0 exchanges in context");
-    writer.write_all(b"/model hold\r").unwrap();
-    frame("New conversation");
-    writer.write_all(b"wait\r").unwrap();
-    arrived.recv_timeout(Duration::from_secs(8)).unwrap();
-    writer.write_all(b"\x1b").unwrap();
-    frame("Cancelling");
-    resume.send(()).unwrap();
-    frame("Cancelled");
-    writer.write_all(b"/usage\r").unwrap();
-    frame("0.000033 spent");
-    writer.write_all(b"/agent\r").unwrap();
-    frame("Claude Code");
-    writer.write_all(b"\x1b[B\r").unwrap();
-    frame("Codex · choose a route");
-    writer.write_all(b"\r").unwrap();
-    frame("New conversation");
-    writer.write_all(b"/agent claude\r").unwrap();
-    frame("Claude Code · choose a route");
-    writer.write_all(b"\r").unwrap();
-    frame("New conversation");
-    writer.write_all(b"/model history\r").unwrap();
-    frame("Select a compatible route");
-    writer.write_all(b"\x04").unwrap();
-    assert!(client.0.wait().unwrap().success());
-    println!("terminal context, editing, cancellation, usage and route selection");
+    println!("terminal context, editing, streaming, cancellation, usage and route selection");
 }
 
 fn main() {
@@ -475,6 +421,19 @@ fn main() {
             }
             if model == "hold" {
                 held.send(()).unwrap();
+                if body["stream"] == true {
+                    // Finish and usage are withheld until the terminal sees
+                    // the first chunk and the operator cancels.
+                    let delta = json!({"model":model,"id":"turn","choices":[{"index":0,"delta":{"content":"In progress"}}]});
+                    let end = json!({"model":model,"id":"turn","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]});
+                    let usage = json!({"model":model,"id":"turn","choices":[],"usage":{"prompt_tokens":91,"completion_tokens":9,"total_tokens":100}});
+                    let first = format!("data: {delta}\n\n");
+                    let rest = format!("data: {end}\n\ndata: {usage}\n\ndata: [DONE]\n\n");
+                    write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{first}",first.len()+rest.len()).unwrap();
+                    release.recv_timeout(Duration::from_secs(30)).unwrap();
+                    stream.write_all(rest.as_bytes()).unwrap();
+                    continue;
+                }
                 release.recv_timeout(Duration::from_secs(30)).unwrap();
             }
             send(&mut stream, "200 OK", answer(model, &path, &body));
