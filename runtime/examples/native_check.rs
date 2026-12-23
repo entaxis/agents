@@ -1188,7 +1188,7 @@ fn main() {
     for (name, text) in [("one.txt", "first"), ("two.txt", "second")] {
         assert_eq!(fs::read_to_string(f.workspace.join(name)).unwrap(), text);
     }
-    let unreadable = |turn: i64| json!({"tool_denied":{"turn":turn,"call":null,"tool":null,"target":null,"reason":"invalid-provider-result"}});
+    let unreadable = |turn: i64| json!({"tool_denied":{"turn":turn,"call":null,"tool":null,"target":null,"fault":null,"reason":"invalid-provider-result"}});
     let events = f.activity("mixed");
     assert_eq!(events[2], json!({"remarked":{"turn":1}}));
     assert_eq!(
@@ -1202,7 +1202,7 @@ fn main() {
     assert_eq!(
         events[15..17],
         [
-            json!({"tool_denied":{"turn":4,"call":3,"tool":"list_files","target":"outside","reason":"invalid-call"}}),
+            json!({"tool_denied":{"turn":4,"call":3,"tool":"list_files","target":"outside","fault":"parent_folder","reason":"invalid-call"}}),
             json!({"turn_begun":{"turn":5}})
         ]
     );
@@ -1213,7 +1213,7 @@ fn main() {
     );
     assert_eq!(
         f.activity("cut")[3],
-        json!({"tool_denied":{"turn":1,"call":null,"tool":null,"target":null,"reason":"output-limit"}})
+        json!({"tool_denied":{"turn":1,"call":null,"tool":null,"target":null,"fault":null,"reason":"output-limit"}})
     );
     assert_eq!(f.outcome("garbled", false)["reason"], "tool-denied");
     assert_eq!(f.activity("garbled")[3], unreadable(1));
@@ -1231,7 +1231,7 @@ fn main() {
         [
             json!({"turn_begun":{"turn":1}}),
             json!({"turn_ended":{"turn":1,"input":91,"output":9,"cents":0.0011}}),
-            json!({"tool_denied":{"turn":1,"call":1,"tool":"write_file","target":{"path":"forbidden.txt"},"reason":"tool-denied"}}),
+            json!({"tool_denied":{"turn":1,"call":1,"tool":"write_file","target":{"path":"forbidden.txt"},"fault":null,"reason":"tool-denied"}}),
             json!({"run_ended":{"reason":"tool-denied"}}),
         ]
     );

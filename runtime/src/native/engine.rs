@@ -40,10 +40,12 @@ pub enum Progress {
     },
     /// The session refused this reply, so nothing ran. `call` is absent when
     /// the reply holds no single call. `reason` is a name such as
-    /// `tool-denied`, and `why` says it in words.
+    /// `tool-denied`, and `why` says it in words. `fault` names what is wrong
+    /// with the arguments, when they are the reason.
     Refused {
         call: Option<(Tool, String)>,
         reason: String,
+        fault: Option<Fault>,
         why: String,
     },
     Completed(super::work::Fields),
@@ -534,7 +536,12 @@ fn reads_overlap_and_report_in_call_order() {
 
 /// Why a reply cannot be used, for the refusals that a new reply can avoid.
 /// `limit` is the number of output tokens that a reply can have.
-fn objection(reason: &str, action: Option<&Action>, tools: bool, limit: i64) -> Option<String> {
+fn objection(
+    reason: &str,
+    action: Option<&Action>,
+    tools: bool,
+    limit: i64,
+) -> Result<Option<Objection>> {
     let why = match (reason, action) {
         ("output-limit", _) => {
             let next = if tools {
@@ -542,9 +549,10 @@ fn objection(reason: &str, action: Option<&Action>, tools: bool, limit: i64) -> 
             } else {
                 "Send a shorter answer"
             };
-            return Some(format!(
-                "the reply was cut off at the output limit of {limit} tokens. {next}"
-            ));
+            return Ok(Some(Objection {
+                fault: None,
+                why: format!("the reply was cut off at the output limit of {limit} tokens. {next}"),
+            }));
         }
         (
             "invalid-call"
@@ -554,16 +562,19 @@ fn objection(reason: &str, action: Option<&Action>, tools: bool, limit: i64) -> 
             | "tool-denied",
             _,
         ) if !tools => "this request offered no tool, so only an answer in text counts",
-        ("invalid-call", Some(action)) => action.objection(),
+        ("invalid-call", Some(action)) => return action.objection().map(Some),
         ("invalid-provider-result", _) => {
             "a change or check must be the only call in a reply and its arguments must be valid"
         }
         ("invalid-batch", _) => "a group takes 2 to 8 valid reads and nothing else",
         ("reused-id", _) => "the call repeats the ID of an earlier call",
         ("tool-denied", _) => "this tool is not offered",
-        _ => return None,
+        _ => return Ok(None),
     };
-    Some(why.into())
+    Ok(Some(Objection {
+        fault: None,
+        why: why.into(),
+    }))
 }
 
 impl Run {
@@ -753,8 +764,8 @@ impl Run {
                     let tools = !body.tools.is_empty();
                     let works = self.works();
                     let limit = quote.output;
-                    let why = objection(&reason, action.as_ref(), tools || works, limit);
-                    let Some(why) = why else {
+                    let found = objection(&reason, action.as_ref(), tools || works, limit)?;
+                    let Some(Objection { fault, why }) = found else {
                         return Err(reason);
                     };
                     let call = action.map(|action| (action.tool(), action.target().to_owned()));
@@ -773,6 +784,7 @@ impl Run {
                     emit(Progress::Refused {
                         call,
                         reason: reason.clone(),
+                        fault,
                         why,
                     })?;
                     if replaceable(&reason, works)? && engine.discard(&id)? {

@@ -234,7 +234,7 @@ time in milliseconds since 1970.
 {"at":1766480002310,"event":{"turn_ended":{"cents":0.0011,"input":91,"output":9,"turn":1}}}
 {"at":1766480002320,"event":{"tool_begun":{"call":1,"target":{"path":"src/main.rs"},"tool":"read_file","turn":1}}}
 {"at":1766480002480,"event":{"tool_ended":{"call":1,"exit":null,"ok":true,"target":{"path":"src/main.rs"},"tool":"read_file","turn":1}}}
-{"at":1766480004100,"event":{"tool_denied":{"call":2,"reason":"invalid-call","target":"outside","tool":"write_file","turn":2}}}
+{"at":1766480004100,"event":{"tool_denied":{"call":2,"fault":"absolute_path","reason":"invalid-call","target":"outside","tool":"write_file","turn":2}}}
 {"at":1766480004200,"event":"full"}
 {"at":1766480004300,"event":{"run_ended":{"reason":"completed"}}}
 ```
@@ -268,6 +268,24 @@ time in milliseconds since 1970.
   such replies in a run, whatever the reasons are, and the next refused reply ends
   the run. Each refused reply is charged and is one of the model calls. A reason
   that is no name becomes `refused`.
+- The `fault` of `tool_denied` names what is wrong with the arguments of an
+  `invalid-call`. The model reads the same reason in words:
+
+  | `fault` | The argument |
+  | --- | --- |
+  | `empty_path` | An empty path. |
+  | `absolute_path` | A path with a slash at its start. |
+  | `parent_folder` | A path with `..` in it. |
+  | `protected_folder` | A path with `.git` in it. |
+  | `extra_slash` | A path with a slash at its end or two in a row. |
+  | `line_range` | A read of no line, of more than 1,000 lines or from before the first line. |
+  | `empty_query` | A search without a text. |
+  | `empty_text` | An edit without a text to replace. |
+  | `same_text` | An edit whose old and new text are the same. |
+  | `other` | Anything else, such as an ID that is not valid. |
+
+  A path with more than one fault has the first name of this table. `fault` is
+  `null` for every other `reason`. A record of an earlier version has no `fault`.
 - `target` is `{"path":"…"}`, for a search the folder. It is `"outside"` for a
   path that leaves the project or enters `.git`. It is `"unprintable"` for a path
   with more than 512 characters, a control character, a line break or an invisible

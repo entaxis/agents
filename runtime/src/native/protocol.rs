@@ -90,6 +90,26 @@ impl Tool {
     }
 }
 
+/// The name of what is wrong with the arguments of a call, one of `Fault` in
+/// `runtime/native/activity.spec`. Only the Spec makes one.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
+pub struct Fault(String);
+
+impl Fault {
+    pub fn name(&self) -> &str {
+        &self.0
+    }
+}
+
+/// `why` is for the model and `fault` for a record.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Objection {
+    pub fault: Option<Fault>,
+    pub why: String,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Task {
@@ -173,34 +193,10 @@ impl Action {
         }
     }
 
-    /// Why the session refuses this action. The rule itself is
-    /// `validWorkspaceCall` in the Spec. This text only explains it.
-    pub fn objection(&self) -> &'static str {
-        let outside = |path: &str| {
-            path.trim().is_empty()
-                || path
-                    .split('/')
-                    .any(|part| matches!(part, "" | ".." | ".git"))
-        };
-        match self {
-            Self::ListFiles { path }
-            | Self::ReadFile { path, .. }
-            | Self::Search { path, .. }
-            | Self::EditFile { path, .. }
-            | Self::WriteFile { path, .. }
-            | Self::DeleteFile { path }
-                if outside(path) =>
-            {
-                "the path must be relative to the project, without `..`, `.git` or a slash at its start or end"
-            }
-            Self::ReadFile { .. } => "a read takes 1 to 1000 lines from line 0 on",
-            Self::Search { .. } => "the search text is empty",
-            Self::EditFile { before, .. } if before.is_empty() => "the text to replace is empty",
-            Self::EditFile { before, after, .. } if before == after => {
-                "the old and the new text are the same"
-            }
-            _ => "its arguments are not valid",
-        }
+    /// Why the session refuses the arguments of this action.
+    pub fn objection(&self) -> Result<Objection> {
+        let answer = client("objection", &[("action", self.value())])?;
+        decode_record("live::Objection", answer)
     }
 
     fn value(&self) -> Val {

@@ -82,14 +82,28 @@ impl Activity {
             Progress::Observed { ok, .. } => {
                 self.fire("observe", &[("ok", ValBool(*ok)), ("exit", none())])
             }
-            Progress::Refused { call, reason, .. } => {
+            Progress::Refused {
+                call,
+                reason,
+                fault,
+                ..
+            } => {
                 let (tool, target) = match call {
                     Some((tool, target)) => (tool_value(*tool), text(target)),
                     None => (none(), none()),
                 };
+                let fault = match fault {
+                    Some(fault) => member("live::Fault", fault.name()),
+                    None => none(),
+                };
                 self.fire(
                     "deny",
-                    &[("tool", tool), ("text", target), ("reason", text(reason))],
+                    &[
+                        ("tool", tool),
+                        ("text", target),
+                        ("fault", fault),
+                        ("reason", text(reason)),
+                    ],
                 )
             }
             Progress::Delta(text) if !text.trim().is_empty() => self.fire("remark", &[]),
@@ -184,7 +198,7 @@ mod tests {
     use super::*;
     use agents_runtime::native::{
         Usage,
-        protocol::Action,
+        protocol::{Action, Objection},
         work::{Fields, Given},
     };
     use serde_json::{Value, json};
@@ -394,11 +408,13 @@ mod tests {
         log.note(Progress::Refused {
             call: Some((Tool::WriteFile, format!("../{PLANTED}"))),
             reason: sentence(),
+            fault: None,
             why: PLANTED.into(),
         });
         log.note(Progress::Refused {
             call: None,
             reason: sentence(),
+            fault: None,
             why: PLANTED.into(),
         });
         log.activity.leave().unwrap();
@@ -423,8 +439,8 @@ mod tests {
         assert_eq!(
             events[18..],
             [
-                json!({"tool_denied":{"turn":1,"call":8,"tool":"write_file","target":"outside","reason":"refused"}}),
-                json!({"tool_denied":{"turn":1,"call":null,"tool":null,"target":null,"reason":"refused"}}),
+                json!({"tool_denied":{"turn":1,"call":8,"tool":"write_file","target":"outside","fault":null,"reason":"refused"}}),
+                json!({"tool_denied":{"turn":1,"call":null,"tool":null,"target":null,"fault":null,"reason":"refused"}}),
                 json!({"run_ended":{"reason":"worker-failed"}}),
             ]
         );
@@ -442,9 +458,10 @@ mod tests {
             log.note(Progress::Refused {
                 call: Some((Tool::WriteFile, "b".into())),
                 reason: reason.into(),
+                fault: None,
                 why: "this tool is not offered".into(),
             });
-            let denied = json!({"tool_denied":{"turn":1,"call":1,"tool":"write_file","target":{"path":"b"},"reason":reason}});
+            let denied = json!({"tool_denied":{"turn":1,"call":1,"tool":"write_file","target":{"path":"b"},"fault":null,"reason":reason}});
             assert_eq!(log.events().last(), Some(&denied));
             // A stopped worker is gone before the engine returns.
             if end != "stopped" {
@@ -454,6 +471,62 @@ mod tests {
             let ended = json!({"run_ended":{"reason":end}});
             assert_eq!(log.events()[3..], [denied, ended]);
         }
+    }
+
+    #[test]
+    fn a_refused_argument_leaves_its_kind_and_none_of_its_text() {
+        let mut log = Log::new();
+        log.turn(1, 11, 91, 9);
+        let edit = |before: &str, after: &str| Action::EditFile {
+            path: "a".into(),
+            before: before.into(),
+            after: after.into(),
+        };
+        let nothing = Action::ReadFile {
+            path: "a".into(),
+            offset: 0,
+            limit: 0,
+        };
+        let search = Action::Search {
+            path: "a".into(),
+            query: " ".into(),
+        };
+        for (action, kind) in [
+            (read_file(" "), "empty_path"),
+            (read_file(&format!("/etc/{PLANTED}")), "absolute_path"),
+            (read_file(&format!("../{PLANTED}")), "parent_folder"),
+            (read_file(&format!(".git/{PLANTED}")), "protected_folder"),
+            (read_file(&format!("{PLANTED}/")), "extra_slash"),
+            (nothing, "line_range"),
+            (search, "empty_query"),
+            (edit("", PLANTED), "empty_text"),
+            (edit(PLANTED, PLANTED), "same_text"),
+        ] {
+            let Objection { fault, why } = action.objection().unwrap();
+            log.note(Progress::Refused {
+                call: Some((action.tool(), action.target().to_owned())),
+                reason: "invalid-call".into(),
+                fault,
+                why,
+            });
+            let line = log.events().pop().unwrap();
+            assert_eq!(line["tool_denied"]["fault"], kind);
+        }
+        assert!(!log.text().contains(PLANTED));
+    }
+
+    /// A worker of an earlier version wrote no `fault`.
+    #[test]
+    fn an_older_record_stays_readable() {
+        let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let path = dir.path().join("activity.jsonl");
+        let old = "{\"at\":1766480004100,\"event\":{\"tool_denied\":{\"call\":2,\"reason\":\"invalid-call\",\"target\":\"outside\",\"tool\":\"write_file\",\"turn\":2}}}\n";
+        fs::write(&path, old).unwrap();
+        assert_eq!(read(&path).unwrap(), old.as_bytes());
+        finish(&path, "stopped").unwrap();
+        let text = String::from_utf8(read(&path).unwrap()).unwrap();
+        assert!(text.starts_with(old));
+        assert_eq!(text.lines().count(), 2);
     }
 
     #[test]

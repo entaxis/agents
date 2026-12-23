@@ -147,7 +147,12 @@ fn a_refused_reply_is_asked_again_with_the_reason() {
         let answer = run.perform("Shorten it", &[], &AtomicBool::new(false), |e| {
             match e {
                 Progress::Charged(usage) => spent = usage.units,
-                Progress::Refused { call, reason, .. } => refused.push((call, reason)),
+                Progress::Refused {
+                    call,
+                    reason,
+                    fault,
+                    ..
+                } => refused.push((call, reason, fault.map(|fault| fault.name().to_owned()))),
                 Progress::Tool { .. } => panic!("a refused call ran"),
                 _ => {}
             }
@@ -162,8 +167,11 @@ fn a_refused_reply_is_asked_again_with_the_reason() {
     assert_eq!(answer.unwrap(), "Done");
     assert_eq!(spent, 120);
     let edit = Some((Tool::EditFile, "README.md".into()));
-    assert_eq!(refused[0], (edit, "invalid-call".into()));
-    assert_eq!(refused[2], (None, "invalid-provider-result".into()));
+    let same_text = Some("same_text".into());
+    assert_eq!(refused[0], (edit, "invalid-call".into(), same_text));
+    assert_eq!(refused[1].2.as_deref(), Some("absolute_path"));
+    let unreadable = (None, "invalid-provider-result".into(), None);
+    assert_eq!(refused[2], unreadable);
     assert_eq!(prompts[0], "Shorten it");
     for (prompt, reason) in prompts[1..].iter().zip([
         "edit_file README.md: the old and the new text are the same",

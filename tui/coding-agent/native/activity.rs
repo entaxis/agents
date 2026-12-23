@@ -368,6 +368,7 @@ fn the_same_refusal_again_is_one_row_with_a_count() {
         let event = Progress::Refused {
             call: Some((Tool::ReadFile, target.into())),
             reason: "tool-denied".into(),
+            fault: None,
             why: "this request offered no tool".into(),
         };
         activity.observe(&event, true, &mut log);

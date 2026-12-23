@@ -942,6 +942,7 @@ fn a_prompt_that_ends_at_a_limit_is_not_lost() {
         turn.update(Progress::Refused {
             call: None,
             reason: "invalid-provider-result".into(),
+            fault: None,
             why: "this request offered no tool".into(),
         });
         let end = turn.finish(&mut repl, &sample(), Err(error.into()));
@@ -991,6 +992,7 @@ fn the_next_prompt_carries_the_error_of_a_failed_turn() {
     turn.update(Progress::Refused {
         call,
         reason,
+        fault: None,
         why: why.into(),
     });
     let shown = turn.finish(&mut repl, &sample(), Err("invalid-call".into()));

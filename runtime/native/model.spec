@@ -33,6 +33,11 @@ struct Profile {
 
 enum Kind { text, number, flag }
 
+struct Objection {
+    fault: Fault;
+    why: String;
+}
+
 /// The runner supplies the declaration of a terminal tool. It is absent
 /// from interactive chat. The work contract judges its typed result.
 struct Field {
@@ -151,6 +156,35 @@ system ModelClient {
         };
         require admissible(body) else bad-request;
         body
+    }
+
+    /// Why the arguments of a refused call are wrong: the name for a record and
+    /// the words for the model.
+    query objection(action: agents::WorkspaceAction) -> Objection {
+        let found = fault(action);
+        Objection {fault: found, why: faultText(found)}
+    }
+
+    scenario wrong-paths {
+        step objection(agents::WorkspaceAction.list_files(agents::ListFiles {path: " "})) expect { result.fault == Fault.empty_path; };
+        step objection(agents::WorkspaceAction.write_file(agents::WriteFile {path: "/etc/../a", content: ""})) expect { result.fault == Fault.absolute_path; };
+        step objection(agents::WorkspaceAction.read_file(agents::ReadFile {path: "a/../../b", offset: 0, limit: 1})) expect { result.fault == Fault.parent_folder; };
+        step objection(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "a/.git/config"})) expect { result.fault == Fault.protected_folder; };
+        step objection(agents::WorkspaceAction.search(agents::Search {path: "src/", query: "a"})) expect { result.fault == Fault.extra_slash; };
+        step objection(agents::WorkspaceAction.edit_file(agents::EditFile {path: "a//b", before: "", after: ""}))
+            expect { result == Objection {fault: Fault.extra_slash, why: "the path has a slash at its end or two in a row"}; };
+    }
+
+    scenario wrong-arguments {
+        step objection(agents::WorkspaceAction.read_file(agents::ReadFile {path: "a", offset: -1, limit: 1})) expect { result.fault == Fault.line_range; };
+        step objection(agents::WorkspaceAction.read_file(agents::ReadFile {path: "a", offset: 0, limit: 0})) expect { result.fault == Fault.line_range; };
+        step objection(agents::WorkspaceAction.read_file(agents::ReadFile {path: "a", offset: 0, limit: 1001})) expect { result.fault == Fault.line_range; };
+        step objection(agents::WorkspaceAction.search(agents::Search {path: "a", query: " "})) expect { result.fault == Fault.empty_query; };
+        step objection(agents::WorkspaceAction.edit_file(agents::EditFile {path: "a", before: "", after: ""})) expect { result.fault == Fault.empty_text; };
+        step objection(agents::WorkspaceAction.edit_file(agents::EditFile {path: "a", before: "b", after: "b"}))
+            expect { result == Objection {fault: Fault.same_text, why: "the old and the new text are the same"}; };
+        step objection(agents::WorkspaceAction.read_file(agents::ReadFile {path: "a", offset: 0, limit: 1000})) expect { result.fault == Fault.other; };
+        step objection(agents::WorkspaceAction.run_check(agents::RunCheck {task: agents::CheckTask.test})) expect { result.fault == Fault.other; };
     }
 }
 
