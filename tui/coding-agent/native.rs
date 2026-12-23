@@ -119,7 +119,7 @@ impl Turn {
                 self.tools.push((spoken(tool, &target), None));
                 activity::tool_label(tool, &target)
             }
-            Progress::Refused { call, why } => {
+            Progress::Refused { call, why, .. } => {
                 self.refused = Some(match call {
                     Some((tool, target)) => format!("{} · {why}", spoken(tool, &target)),
                     None => why.into(),
@@ -816,7 +816,8 @@ fn the_next_prompt_carries_the_error_of_a_failed_turn() {
     let (tool, target) = edit();
     let why = "the old and the new text are the same";
     let call = Some((tool, target));
-    turn.update(Progress::Refused { call, why });
+    let reason = "invalid-call".into();
+    turn.update(Progress::Refused { call, reason, why });
     let shown = turn.finish(&mut repl, Err("invalid-call".into()));
     let error = format!("Reply refused · edit_file README.md · {why}");
     assert_eq!(shown.unwrap_err(), error);

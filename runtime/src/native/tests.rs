@@ -147,7 +147,7 @@ fn a_refused_reply_is_asked_again_with_the_reason() {
         let answer = run.perform("Shorten it", &[], &AtomicBool::new(false), |e| {
             match e {
                 Progress::Charged(usage) => spent = usage.units,
-                Progress::Refused { call, why } => refused.push((call, why)),
+                Progress::Refused { call, reason, .. } => refused.push((call, reason)),
                 Progress::Tool { .. } => panic!("a refused call ran"),
                 _ => {}
             }
@@ -161,8 +161,9 @@ fn a_refused_reply_is_asked_again_with_the_reason() {
         ask(vec![call(same()), call(outside()), Content::Invalid, done]);
     assert_eq!(answer.unwrap(), "Done");
     assert_eq!(spent, 120);
-    assert_eq!(refused[0].0, Some((Tool::EditFile, "README.md".into())));
-    assert_eq!(refused[2].0, None);
+    let edit = Some((Tool::EditFile, "README.md".into()));
+    assert_eq!(refused[0], (edit, "invalid-call".into()));
+    assert_eq!(refused[2], (None, "invalid-provider-result".into()));
     assert_eq!(prompts[0], "Shorten it");
     for (prompt, reason) in prompts[1..].iter().zip([
         "edit_file README.md: the old and the new text are the same",

@@ -276,7 +276,7 @@ impl Activity {
                     call.output = printed(output);
                 }
             }
-            Progress::Refused { call, why } => {
+            Progress::Refused { call, why, .. } => {
                 let label = match call {
                     Some((tool, target)) => {
                         self.tools += 1;

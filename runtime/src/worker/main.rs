@@ -389,7 +389,7 @@ fn supervise(place: &Place) -> Result<()> {
             }
         }
     };
-    let left = activity.leave(end.reason());
+    let left = activity.leave();
     save(&place.file("end"), &end, false)?;
     left
 }

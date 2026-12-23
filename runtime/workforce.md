@@ -257,8 +257,6 @@ time in milliseconds since 1970.
   Its `reason` is a name: `tool-denied` is a limit of the role, and any other,
   such as `invalid-call`, is a wrong call of the model. A reason that is no name
   becomes `refused`.
-  The line is missing when the worker was killed before the session returned the
-  reason, and the reason is `deadline` when the deadline passed in that moment.
 - `target` is `{"path":"…"}`, for a search the folder. It is `"outside"` for a
   path that leaves the project or enters `.git`. It is `"unprintable"` for a path
   with more than 512 characters, a control character, a line break or an invisible

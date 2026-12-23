@@ -38,9 +38,11 @@ pub enum Progress {
         output: String,
     },
     /// The session refused this reply, so nothing ran. `call` is absent when
-    /// the reply holds no single call.
+    /// the reply holds no single call. `reason` is a name such as
+    /// `tool-denied`, and `why` says it in words.
     Refused {
         call: Option<(Tool, String)>,
+        reason: String,
         why: &'static str,
     },
     Completed(super::work::Fields),
@@ -707,7 +709,11 @@ impl Run {
                     refusal = Some(format!(
                         "\n\n[Your last reply was refused and nothing ran.{subject} {why}. Continue with a valid tool call or with the answer.]"
                     ));
-                    emit(Progress::Refused { call, why })?;
+                    emit(Progress::Refused {
+                        call,
+                        reason: reason.clone(),
+                        why,
+                    })?;
                     if engine.discard(&id)? {
                         continue;
                     }

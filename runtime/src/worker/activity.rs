@@ -13,9 +13,6 @@ use std::{
 pub struct Activity {
     file: File,
     state: live_Activity,
-    /// The call of a refused reply. The engine reports it without the name of
-    /// the reason and then returns that name, because a task repairs nothing.
-    refused: Option<[(&'static str, Val); 2]>,
     world: V2_W,
     handle: V2_H,
 }
@@ -37,7 +34,6 @@ impl Activity {
         Self {
             file,
             state,
-            refused: None,
             world,
             handle,
         }
@@ -64,8 +60,6 @@ impl Activity {
     }
 
     pub fn note(&mut self, event: &Progress) -> Result<()> {
-        // The run went on after a refusal, so its name is not known.
-        self.deny("refused")?;
         match event {
             Progress::Reserved { turn, .. } => self.fire("ask", &[("turn", V2_Int(*turn))]),
             Progress::Charged(usage) => {
@@ -88,29 +82,23 @@ impl Activity {
             Progress::Observed { ok, .. } => {
                 self.fire("observe", &[("ok", ValBool(*ok)), ("exit", none())])
             }
-            Progress::Refused { call, .. } => {
+            Progress::Refused { call, reason, .. } => {
                 let (tool, target) = match call {
                     Some((tool, target)) => (tool_value(*tool), text(target)),
                     None => (none(), none()),
                 };
-                self.refused = Some([("tool", tool), ("text", target)]);
-                Ok(())
+                self.fire(
+                    "deny",
+                    &[("tool", tool), ("text", target), ("reason", text(reason))],
+                )
             }
             Progress::Delta(_) | Progress::Completed(_) => Ok(()),
         }
     }
 
-    /// End what the engine left open when it returned with this reason.
-    pub fn leave(&mut self, reason: &str) -> Result<()> {
-        self.deny(reason)?;
+    /// End what the engine left open when it returned.
+    pub fn leave(&mut self) -> Result<()> {
         self.fire("leave", &[])
-    }
-
-    fn deny(&mut self, reason: &str) -> Result<()> {
-        let Some([tool, target]) = self.refused.take() else {
-            return Ok(());
-        };
-        self.fire("deny", &[tool, target, ("reason", text(reason))])
     }
 
     fn fire(&mut self, op: &str, fields: &[(&str, Val)]) -> Result<()> {
@@ -252,7 +240,8 @@ mod tests {
         }
 
         fn observe(&mut self, ok: bool) {
-            self.note(Progress::Observed { ok });
+            let output = PLANTED.into();
+            self.note(Progress::Observed { ok, output });
         }
 
         fn text(&self) -> String {
@@ -300,7 +289,7 @@ mod tests {
         log.observe(false);
         log.turn(3, 40, 300, 30);
         log.note(Progress::Completed(Fields::new()));
-        log.activity.leave("completed").unwrap();
+        log.activity.leave().unwrap();
         finish(&log.path, "completed").unwrap();
         let (read, edit) = ("read_file", "edit_file");
         let target = json!({"path":"src/main.rs"});
@@ -357,7 +346,7 @@ mod tests {
             log.call(read_file("a"));
             log.observe(true);
         }
-        log.activity.leave("turn-limit").unwrap();
+        log.activity.leave().unwrap();
         assert_eq!(log.events().len(), 999);
         assert_eq!(log.events()[998], json!("full"));
         finish(&log.path, "turn-limit").unwrap();
@@ -400,17 +389,19 @@ mod tests {
             planted(),
             Given::Text(planted()),
         )])));
+        let sentence = || format!("{PLANTED} is no name");
         log.note(Progress::Refused {
             call: Some((Tool::WriteFile, format!("../{PLANTED}"))),
+            reason: sentence(),
             why: PLANTED,
         });
         log.note(Progress::Refused {
             call: None,
+            reason: sentence(),
             why: PLANTED,
         });
-        let sentence = format!("{PLANTED} is no name");
-        log.activity.leave(&sentence).unwrap();
-        finish(&log.path, &sentence).unwrap();
+        log.activity.leave().unwrap();
+        finish(&log.path, &sentence()).unwrap();
         assert!(!log.text().contains(PLANTED));
         let events = log.events();
         assert_eq!(events.len(), 20);
@@ -438,23 +429,28 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_call_has_the_name_of_its_reason() {
-        for reason in ["tool-denied", "invalid-call"] {
+    fn a_refused_call_keeps_the_name_of_its_reason_however_the_run_ends() {
+        for (reason, end) in [
+            ("tool-denied", "tool-denied"),
+            ("invalid-call", "deadline"),
+            ("invalid-call", "stopped"),
+        ] {
             let mut log = Log::new();
             log.turn(1, 11, 91, 9);
             log.note(Progress::Refused {
                 call: Some((Tool::WriteFile, "b".into())),
+                reason: reason.into(),
                 why: "this tool is not offered",
             });
-            log.activity.leave(reason).unwrap();
-            finish(&log.path, reason).unwrap();
-            assert_eq!(
-                log.events()[3..],
-                [
-                    json!({"tool_denied":{"turn":1,"call":1,"tool":"write_file","target":{"path":"b"},"reason":reason}}),
-                    json!({"run_ended":{"reason":reason}}),
-                ]
-            );
+            let denied = json!({"tool_denied":{"turn":1,"call":1,"tool":"write_file","target":{"path":"b"},"reason":reason}});
+            assert_eq!(log.events().last(), Some(&denied));
+            // A stopped worker is gone before the engine returns.
+            if end != "stopped" {
+                log.activity.leave().unwrap();
+            }
+            finish(&log.path, end).unwrap();
+            let ended = json!({"run_ended":{"reason":end}});
+            assert_eq!(log.events()[3..], [denied, ended]);
         }
     }
 
@@ -471,7 +467,7 @@ mod tests {
             turn: 2,
             ceiling: 50,
         });
-        log.activity.leave("charge-unknown").unwrap();
+        log.activity.leave().unwrap();
         assert_eq!(
             log.events()[4..],
             [
