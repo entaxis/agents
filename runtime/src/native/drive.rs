@@ -258,7 +258,7 @@ fn query(op: &str, values: &[(&str, Val)]) -> Result<Val> {
         &drive,
         &key(op),
         &Map_::default(),
-        args(values),
+        &args(values),
         &Map_::default(),
         &Val::default(),
         &world,

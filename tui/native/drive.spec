@@ -236,6 +236,11 @@ system Person {
         update {};
     }
 
+    /// The project has no file of this name.
+    operation misses(file: String) {
+        update {};
+    }
+
     scenario streamed-table {
         step answers(Script.held(Held {start: "| File | Lines |\n|:--|--:|\n| `a.rs` | 12 |\n", rest: "| `b.rs` | 34 |\n\nTwo files."}));
         step types("Which files are there?");
@@ -305,16 +310,59 @@ system Person {
         step finds("notes.txt", "second\n");
     }
 
-    /// The app runs no checks: the page gives the command to the person.
-    scenario handed-check {
+    /// No chat offers a check, but a model can still ask for one.
+    scenario unoffered-check {
         step answers(Script.call(agents::WorkspaceAction.run_check(agents::RunCheck {task: agents::CheckTask.test})));
-        step answers(Script.text("Tell me what it prints."));
+        step answers(Script.text("Run `task test` and tell me what it prints."));
         step types("Test the project");
         step presses("Enter");
         step sees(Sign.answered);
-        step sees(Sign.text("run_check  test  run it yourself\ntask test"));
-        step sees(Sign.text("Tell me what it prints."));
+        step sees(Sign.text("run_check  test  failed  not run"));
+        step sees(Sign.text("Refused: this tool is not offered"));
+        step sees(Sign.text("Run `task test` and tell me what it prints."));
         step sees(Sign.unasked);
+    }
+
+    /// The agent can take back a file that it created in this chat, and no
+    /// other file. A person decides about each delete.
+    scenario reviewed-delete {
+        step answers(Script.call(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "notes.txt"})));
+        step answers(Script.text("The note is yours to delete."));
+        step types("Delete the note");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("The note is yours to delete."));
+        step sees(Sign.unasked);
+        step finds("notes.txt", "first\n");
+        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "draft.txt", content: "one\n"})));
+        step answers(Script.text("The draft is there."));
+        step types("Write a draft");
+        step presses("Enter");
+        step sees(Sign.review);
+        step clicks("Allow once");
+        step sees(Sign.answered);
+        step sees(Sign.text("The draft is there."));
+        step finds("draft.txt", "one\n");
+        step answers(Script.call(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "draft.txt"})));
+        step answers(Script.text("The draft stays."));
+        step types("Delete the draft");
+        step presses("Enter");
+        step sees(Sign.review);
+        step sees(Sign.text("delete_file \"draft.txt\""));
+        step clicks("Deny");
+        step sees(Sign.answered);
+        step sees(Sign.text("The draft stays."));
+        step finds("draft.txt", "one\n");
+        step answers(Script.call(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "draft.txt"})));
+        step answers(Script.text("The draft is gone."));
+        step types("Delete it now");
+        step presses("Enter");
+        step sees(Sign.review);
+        step clicks("Allow once");
+        step sees(Sign.answered);
+        step sees(Sign.text("The draft is gone."));
+        step misses("draft.txt");
+        step finds("notes.txt", "first\n");
     }
 
     scenario tool-output {

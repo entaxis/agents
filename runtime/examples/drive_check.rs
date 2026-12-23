@@ -73,6 +73,7 @@ enum Deed {
     Scrolls { notches: i64 },
     Sees { sign: Sign },
     Finds { file: String, text: String },
+    Misses { file: String },
 }
 
 #[derive(Deserialize)]
@@ -456,6 +457,11 @@ impl World {
                     Err(format!("{file} holds {found:?}"))
                 }
             }
+            Deed::Misses { file } => match self.project.join(&file).try_exists() {
+                Ok(false) => Ok(()),
+                Ok(true) => Err(format!("{file} is still there")),
+                Err(e) => Err(e.to_string()),
+            },
         }
     }
 
@@ -495,6 +501,7 @@ fn play(stage: &Stage, side: Side, scenario: &Scenario) -> Result<()> {
             _ if step.refused => format!("the refusal {}", step.reason),
             "sees" => "the page shows this sign".into(),
             "finds" => "the file holds this text".into(),
+            "misses" => "the project has no such file".into(),
             _ => "the client takes this input".into(),
         };
         let got = match (step.refused, world.carry(deed)) {
