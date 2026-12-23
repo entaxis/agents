@@ -214,6 +214,11 @@ tasks and with the cause of a stop. It compares that list with its processes.
 The [supervisor of the scenarios](../cases/workforceSupervisor.spec) shows the
 rules, also for its own restart. It starts no worker twice.
 
+The service can be killed between any two steps while its workers run on. The
+[search of a kill](../cases/workforceKill.spec) shows that no second worker
+begins, that a stop also holds for a start still on its way, and that a worker
+without a recorded end is `unknown`.
+
 A worker can write in its workspace until its end is seen. A start in the same
 workspace is refused as `occupied`, also after a stop that was only asked for.
 A caller that cannot wait names another workspace.

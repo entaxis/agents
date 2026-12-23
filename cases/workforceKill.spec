@@ -1,0 +1,326 @@
+systems 2
+
+package workforce;
+
+/// What a service can learn about the unit of a key. `absent`: nothing has used the key. `runs`: a process of it runs.
+/// `unknown`: the key is used, nothing of it runs and no end is on record.
+enum Sight { absent, runs, ended(Reply), unknown }
+
+/// What a service does next for one open worker.
+enum Move { wait, send, halt, miss, close(Reply) }
+
+/// A start on its way to a unit.
+struct Sent { key: Key; task: TaskDigest; }
+struct Used { key: Key; task: TaskDigest; end: Reply?; }
+struct Looked { key: Key; sight: Sight; }
+
+fn sightOf(live: List<Key>, used: List<Used>, key: Key) -> Sight {
+    let known = first(filter(used, |one| one.key == key));
+    if contains(live, key) { Sight.runs }
+    else if known == null { Sight.absent }
+    else if known.end == null { Sight.unknown }
+    else { Sight.ended(known.end) }
+}
+
+/// A stop is also sent for a key that nothing has used: a start that the service sent before its kill can still arrive.
+fn moveFor(one: Open, sight: Sight) -> Move {
+    match sight {
+        Sight.absent => if one.stop == null { Move.send } else { Move.halt },
+        Sight.runs => if one.stop == null { Move.wait } else { Move.halt },
+        Sight.ended(reply) => Move.close(reply),
+        Sight.unknown => if one.lost { Move.wait } else { Move.miss },
+    }
+}
+
+/// What outlives the service: the units, the used keys and the ends on the disk. It states what the host has to give, in whatever form:
+/// a key begins at most once, a stop also uses a key that has not begun, and an end is on record only after every process is gone.
+system Units {
+    event Told { key: Key; word: String; }
+
+    state {
+        /// Starts that no unit has read yet. A kill of the service does not take them back.
+        sent: List<Sent> = [];
+        live: List<Key> = [];
+        used: List<Used> = [];
+        begun: List<Key> = [];
+    }
+
+    operation send(key: Key, task: TaskDigest) {
+        require len(state.sent) < 2 else full;
+        update { sent: state.sent + [Sent {key: key, task: task}] };
+    }
+
+    operation arrive() {
+        require len(state.sent) > 0 else nothing-sent;
+        let one = state.sent[0];
+        let known = first(filter(state.used, |used| used.key == one.key));
+        emit Told {key: one.key, word: if known.task == one.task { "already-started" } else { "conflict" }} when known != null;
+        update {
+            sent: slice(state.sent, 1, len(state.sent)),
+            live: if known == null { state.live + [one.key] } else { state.live },
+            used: if known == null { state.used + [Used {key: one.key, task: one.task, end: null}] } else { state.used },
+            begun: if known == null { state.begun + [one.key] } else { state.begun },
+        };
+    }
+
+    /// Every process of the unit is gone. The end is not on record yet.
+    operation fall(key: Key) {
+        require contains(state.live, key) else no-unit;
+        update { live: filter(state.live, |one| one != key) };
+    }
+
+    /// The end comes on record after the processes are gone. After a kill of the whole unit this step can stay out.
+    operation note(key: Key, what: Seen) {
+        require any(state.used, |one| one.key == key && one.end == null) && !contains(state.live, key) else nothing-ended;
+        update { used: map(state.used, |one| if one.key == key { Used {key: key, task: one.task, end: seen(what)} } else { one }) };
+    }
+
+    operation halt(key: Key, task: TaskDigest) {
+        let sight = sightOf(state.live, state.used, key);
+        emit Told {key: key, word: match sight { Sight.runs => "asked", Sight.unknown => "unknown", _ => "ended" }};
+        update { used: if sight == Sight.absent { state.used + [Used {key: key, task: task, end: Reply.exited}] } else { state.used } };
+    }
+}
+
+/// The service and the units of one machine. `crew` is what the service has saved, and `looked` is only in its memory.
+/// A kill comes between any two steps. The caller then sends its last order again.
+system Outage {
+    part crew: Crew { limits: [Limit {role: "implementer", ceiling: 2, duration: 2, writes: true}] };
+    part units: Units {};
+
+    event Asked { key: Key; task: Task; }
+    event Stopped { key: Key; }
+    event Read { key: Key; }
+    event Sending { key: Key; task: TaskDigest; }
+    event Halting { key: Key; task: TaskDigest; }
+    event Closed { key: Key; reply: Reply; used: Cost?; }
+    event Missed { key: Key; }
+
+    deliver {
+        Asked: [{to: crew.start, with: {key: event.key, task: event.task, at: 0}}];
+        Stopped: [crew.stop];
+        Read: [crew.release];
+        Sending: [units.send];
+        Halting: [units.halt];
+        Closed: [{to: crew.finished, with: {key: event.key, reply: event.reply, used: event.used, at: 0}}];
+        Missed: [crew.lost];
+    }
+
+    state { looked: Looked? = null; }
+
+    let open: List<Open> = openOf(parts.crew.workers, [], []);
+    let one: Worker? = first(filter(parts.crew.workers, |worker| worker.key == "k1"));
+    let released: Bool = any(parts.crew.past, |past| past.key == "k1");
+    let settled: Bool = released || one != null && one.reply != null;
+    let unseen: Bool = one != null && workforce::unseen(one.end);
+    let process: Bool = contains(parts.units.live, "k1");
+    let noted: Bool = any(parts.units.used, |used| used.key == "k1" && used.end != null);
+
+    operation start(key: Key, second: Bool) {
+        emit Asked {key: key, task: small(second)};
+        update {};
+    }
+
+    operation stop(key: Key) {
+        emit Stopped {key: key};
+        update {};
+    }
+
+    operation release(key: Key) {
+        emit Read {key: key};
+        update {};
+    }
+
+    operation look(key: Key) {
+        require any(let.open, |entry| entry.key == key) else not-listed;
+        update { looked: Looked {key: key, sight: sightOf(parts.units.live, parts.units.used, key)} };
+    }
+
+    operation act() {
+        require state.looked != null else nothing-seen;
+        let entry = first(filter(let.open, |entry| entry.key == state.looked.key));
+        let move = if entry == null { Move.wait } else { moveFor(entry, state.looked.sight) };
+        let reply = match move { Move.close(reply) => reply, _ => null };
+        emit Sending {key: entry.key, task: taskDigest(entry.task)} when move == Move.send;
+        emit Halting {key: entry.key, task: taskDigest(entry.task)} when move == Move.halt;
+        emit Missed {key: entry.key} when move == Move.miss;
+        emit Closed {key: entry.key, reply: reply, used: if reply == Reply.exited { null } else { 1 }} when reply != null;
+        update { looked: null };
+    }
+
+    #[restart(true)]
+    operation kill() {
+        update {};
+    }
+
+    explore {
+        actions: ["start", "stop", "release", "look", "act", "kill", "units.arrive", "units.fall", "units.note"];
+        inputs: {
+            start: {key: ["k1"], second: [false]},
+            stop: {key: ["k1"]},
+            release: {key: ["k1"]},
+            look: {key: ["k1"]},
+            "units.fall": {key: ["k1"]},
+            "units.note": {key: ["k1"], what: ["fits", "exited"]},
+        };
+    }
+
+    property outage-stays-valid { formula: "AG invariants"; }
+
+    property no-worker-begins-twice {
+        formula: "AG {len(set(parts.units.begun)) == len(parts.units.begun)}";
+    }
+
+    property nothing-runs-after-a-seen-end {
+        formula: "AG ({let.settled} -> AG {!let.process})";
+    }
+
+    property a-seen-end-is-on-record {
+        formula: "AG {!let.settled || let.noted}";
+    }
+
+    property an-unseen-end-has-no-process {
+        formula: "AG {!let.unseen || !let.process}";
+    }
+
+    property a-kill-of-the-unit-can-stay-unknown {
+        formula: "EF ({let.unseen} && EG {let.unseen})";
+    }
+
+    property every-started-worker-can-be-released {
+        formula: "AG ({let.one != null} -> EF {let.released})";
+    }
+
+    /// The kill comes after each step of a start. The caller got no answer and asks again, and the start that the first service sent still arrives.
+    scenario killedDuringAStart {
+        step start(key: "k1", second: false) expect { len(let.open) == 1; };
+        step kill();
+        step start(key: "k1", second: false) expect { len(let.open) == 1; };
+        step look(key: "k1") expect { state.looked.sight == Sight.absent; };
+        step kill() expect { state.looked == null; };
+        step act() refused(nothing-seen);
+        step look(key: "k1");
+        step act() expect { len(parts.units.sent) == 1; };
+        step kill() expect { len(parts.units.sent) == 1; };
+        step look(key: "k1") expect { state.looked.sight == Sight.absent; };
+        step act() expect { len(parts.units.sent) == 2; };
+        step units.arrive() expect { let.process; };
+        step kill() expect { let.process; };
+        step units.arrive() expect { map(filter(events, |e| e.event == "Told"), |e| e.data.word) == ["already-started"]; };
+        step look(key: "k1") expect { state.looked.sight == Sight.runs; };
+        step act();
+        expect { parts.units.begun == ["k1"]; let.process; let.one.end == null; parts.units.sent == []; }
+    }
+
+    /// The kill comes after each step of a stop. The worker goes on until the stop reaches it, and `stopped` waits for the end on record.
+    scenario killedDuringAStop {
+        step start(key: "k1", second: false);
+        step look(key: "k1");
+        step act();
+        step units.arrive();
+        step stop(key: "k1");
+        step kill() expect { let.process; let.one.cause == Cause.caller; };
+        step stop(key: "k1");
+        step look(key: "k1");
+        step kill();
+        step look(key: "k1");
+        step act() expect { map(filter(events, |e| e.event == "Told"), |e| e.data.word) == ["asked"]; };
+        step kill();
+        step units.fall(key: "k1") expect { !let.process; let.one.end == null; };
+        step units.note(key: "k1", what: "exited");
+        step kill();
+        step look(key: "k1");
+        step kill() expect { let.one.end == null; };
+        step look(key: "k1");
+        step act() expect { let.one.end == End.stopped; };
+        step kill();
+        step stop(key: "k1") refused(ended);
+        expect { parts.units.begun == ["k1"]; let.one.end == End.stopped; }
+    }
+
+    /// The stop comes while the start of the killed service is still on its way. The stop uses the key, so that start begins nothing.
+    scenario stoppedBeforeTheStartArrives {
+        step start(key: "k1", second: false);
+        step look(key: "k1");
+        step act();
+        step kill() expect { len(parts.units.sent) == 1; };
+        step stop(key: "k1");
+        step look(key: "k1") expect { state.looked.sight == Sight.absent; };
+        step act();
+        step look(key: "k1");
+        step act() expect { let.one.end == End.stopped; };
+        step units.arrive() expect { parts.units.sent == []; };
+        expect { parts.units.begun == []; !let.process; }
+    }
+
+    /// The kill comes after each step of a release. The key stays used, and a start that arrives late begins nothing.
+    scenario killedDuringARelease {
+        step start(key: "k1", second: false);
+        step look(key: "k1");
+        step act();
+        step look(key: "k1");
+        step act() expect { len(parts.units.sent) == 2; };
+        step units.arrive();
+        step release(key: "k1") refused(unfinished);
+        step kill() expect { let.process; };
+        step units.fall(key: "k1");
+        step units.note(key: "k1", what: "fits");
+        step look(key: "k1");
+        step act() expect { let.one.end == End.completed(Result {fields: [Entry {name: "passed", value: Answer.flag(true)}], change: null}); };
+        step kill();
+        step release(key: "k1") expect { let.released; };
+        step kill();
+        step release(key: "k1");
+        step start(key: "k1", second: false);
+        step look(key: "k1") refused(not-listed);
+        step units.arrive();
+        expect { parts.units.begun == ["k1"]; !let.process; let.released; }
+    }
+
+    /// The whole unit was killed and left no end. Nobody can know what the worker did, and it never starts again.
+    scenario killedUnit {
+        step start(key: "k1", second: false);
+        step look(key: "k1");
+        step act();
+        step units.arrive();
+        step units.fall(key: "k1");
+        step look(key: "k1") expect { state.looked.sight == Sight.unknown; };
+        step kill();
+        step look(key: "k1");
+        step act() expect { let.one.end == End.unknown; };
+        step start(key: "k1", second: false);
+        step look(key: "k1");
+        step act() expect { parts.units.sent == []; };
+        step release(key: "k1") refused(unfinished);
+        step stop(key: "k1") expect { let.one.end == End.abandoned; };
+        step look(key: "k1");
+        step act() expect { let.one.end == End.abandoned; };
+        expect { parts.units.begun == ["k1"]; !let.settled; }
+    }
+
+    /// The service looks after the processes are gone and before the end is on record. The end still arrives.
+    scenario lookedBeforeTheEndWasNoted {
+        step start(key: "k1", second: false);
+        step look(key: "k1");
+        step act();
+        step units.arrive();
+        step units.fall(key: "k1");
+        step look(key: "k1");
+        step act() expect { let.one.end == End.unknown; };
+        step units.note(key: "k1", what: "fits");
+        step look(key: "k1");
+        step act() expect { let.settled; let.one.used == 1; };
+        step release(key: "k1");
+    }
+
+    /// Another order under the same key is a conflict for the service, and for the units too.
+    scenario otherContentUnderTheKey {
+        step start(key: "k1", second: false);
+        step start(key: "k1", second: true) refused(conflict);
+        step units.send(key: "k1", task: taskDigest(small(true)));
+        step units.arrive();
+        step units.send(key: "k1", task: taskDigest(small(false)));
+        step units.arrive();
+        expect { map(filter(events, |e| e.event == "Told"), |e| e.data.word) == ["conflict"]; parts.units.live == ["k1"]; }
+    }
+}
