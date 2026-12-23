@@ -429,6 +429,39 @@ system Person {
         step sees(Sign.unasked);
     }
 
+    /// A new file brings the missing folders of its path. The question names
+    /// them, and none is there before the answer.
+    scenario folders-of-a-new-file {
+        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "docs/guide/intro.md", content: "# Intro\n"})));
+        step answers(Script.text("The guide stays away."));
+        step types("Start a guide");
+        step presses("Enter");
+        step sees(Sign.review);
+        step sees(Sign.text("new folder \"docs\"\nnew folder \"docs/guide\"\nwrite_file \"docs/guide/intro.md\""));
+        step misses("docs");
+        step clicks("Deny");
+        step sees(Sign.answered);
+        step sees(Sign.text("The guide stays away."));
+        step misses("docs");
+        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "docs/guide/intro.md", content: "# Intro\n"})));
+        step answers(Script.text("The guide is there."));
+        step types("Do it now");
+        step presses("Enter");
+        step sees(Sign.review);
+        step clicks("Allow once");
+        step sees(Sign.answered);
+        step sees(Sign.text("The guide is there."));
+        step finds("docs/guide/intro.md", "# Intro\n");
+        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "notes.txt/a/b.md", content: "x"})));
+        step answers(Script.text("A file is in the way."));
+        step types("Write below the note");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("A file is in the way."));
+        step sees(Sign.unasked);
+        step finds("notes.txt", "first\n");
+    }
+
     /// The agent can take back a file that it created in this chat, and no
     /// other file. A person decides about each delete.
     scenario reviewed-delete {

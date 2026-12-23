@@ -246,7 +246,7 @@ fn a_prompt_reads_that_its_calls_run_out() {
     #[derive(Debug)]
     struct Person;
     impl sandbox::Approval for Person {
-        fn confirm(&self, _: &Action) -> Result<bool> {
+        fn confirm(&self, _: &Action, _: &sandbox::Look) -> Result<bool> {
             panic!("nothing to approve")
         }
     }
@@ -415,7 +415,7 @@ fn a_later_tool_is_offered_only_through_a_gateway_that_knows_it() {
     #[derive(Debug)]
     struct Person;
     impl sandbox::Approval for Person {
-        fn confirm(&self, _: &Action) -> Result<bool> {
+        fn confirm(&self, _: &Action, _: &sandbox::Look) -> Result<bool> {
             panic!("nothing to approve")
         }
     }

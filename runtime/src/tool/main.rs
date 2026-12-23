@@ -2,9 +2,12 @@
 //! binary inside work's networkless namespace with Git metadata hidden.
 use agents_runtime::native::{
     protocol::{Action, Observation, READ_LINES, extent},
-    sandbox::rules,
+    sandbox::{LOOK, Look, rules},
 };
-use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, ResolveFlags};
+use rustix::{
+    fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, ResolveFlags},
+    io::Errno,
+};
 use std::{
     fs::File,
     io::{Read, Write},
@@ -52,23 +55,21 @@ fn allowed(path: &Path) -> bool {
         })
 }
 
-fn open(path: &Path, dir: bool) -> Result<File> {
-    if !allowed(path) {
-        return Err("path-denied");
-    }
+/// Open a path of the project. No link and no other file system is followed.
+fn reach(path: &Path, dir: bool) -> rustix::io::Result<File> {
     let mut flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK;
     if dir {
         flags |= OFlags::DIRECTORY;
     }
-    let fd = fs::openat2(
-        fs::CWD,
-        path,
-        flags,
-        Mode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
-    )
-    .map_err(|_| "not-accessible")?;
-    let file = File::from(fd);
+    let resolve = ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV;
+    fs::openat2(fs::CWD, path, flags, Mode::empty(), resolve).map(File::from)
+}
+
+fn open(path: &Path, dir: bool) -> Result<File> {
+    if !allowed(path) {
+        return Err("path-denied");
+    }
+    let file = reach(path, dir).map_err(|_| "not-accessible")?;
     if !dir {
         let meta = file.metadata().map_err(|_| "not-accessible")?;
         if !meta.is_file() || meta.nlink() != 1 || meta.len() > MAX_FILE as u64 {
@@ -122,16 +123,82 @@ fn read(path: &Path) -> Result<(String, u32)> {
     Ok((content, mode))
 }
 
+/// The folder that holds a path.
+fn above(path: &Path) -> &Path {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+/// The folders of a path that do not exist yet, the outermost first.
+fn missing(folder: &Path) -> Result<Vec<PathBuf>> {
+    if !allowed(folder) {
+        return Err("path-denied");
+    }
+    let mut folders = Vec::new();
+    for folder in folder.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        match reach(folder, true) {
+            Ok(_) => break,
+            Err(Errno::NOENT) => folders.push(folder.to_owned()),
+            Err(_) => return Err("no-folder-can-be-made-there"),
+        }
+    }
+    folders.reverse();
+    Ok(folders)
+}
+
+/// Make the missing folders of a path. A failure leaves none of them.
+fn make(folder: &Path) -> Result<Vec<PathBuf>> {
+    let mut made = Vec::new();
+    for new in missing(folder)? {
+        let step = (|| {
+            let dir = open(above(&new), true)?;
+            let name = new.file_name().ok_or("missing-folder-name")?;
+            match fs::mkdirat(&dir, name, Mode::from_raw_mode(0o755)) {
+                Ok(()) => made.push(new.clone()),
+                // Someone else made it since.
+                Err(Errno::EXIST) => {}
+                Err(_) => return Err("cannot-make-folder"),
+            }
+            dir.sync_all().map_err(|_| "directory-sync-failed")
+        })();
+        if let Err(reason) = step {
+            unmake(&made);
+            return Err(reason);
+        }
+    }
+    Ok(made)
+}
+
+/// Take back the folders that `make` made. One that is in use by now stays.
+fn unmake(made: &[PathBuf]) {
+    for folder in made.iter().rev() {
+        if let (Ok(dir), Some(name)) = (open(above(folder), true), folder.file_name()) {
+            let _ = fs::unlinkat(&dir, name, AtFlags::REMOVEDIR);
+        }
+    }
+}
+
+/// Save a new file and make the missing folders of its path.
+fn create(path: &Path, content: &str) -> Result<String> {
+    let made = make(above(path))?;
+    let mut output = save(path, content, None).inspect_err(|_| unmake(&made))?;
+    if !made.is_empty() {
+        output.push_str(&format!(". New folders: {}", names(&made).join(", ")));
+    }
+    Ok(output)
+}
+
+fn names(paths: &[PathBuf]) -> Vec<String> {
+    paths.iter().map(|p| p.display().to_string()).collect()
+}
+
 fn save(path: &Path, content: &str, replace: Option<u32>) -> Result<String> {
     if !allowed(path) || content.len() > MAX_FILE || content.contains('\0') {
         return Err("invalid-write");
     }
     let name = path.file_name().ok_or("missing-file-name")?;
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let dir = open(parent, true)?;
+    let dir = open(above(path), true)?;
     let mut id = [0; 16];
     getrandom::getrandom(&mut id).map_err(|_| "no-stage")?;
     let stage = format!(".agent-{:032x}", u128::from_be_bytes(id));
@@ -177,11 +244,7 @@ fn delete(path: &Path, version: &str) -> Result<Observation> {
     if rules::version(&content) != version {
         return Err(CHANGED);
     }
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let dir = open(parent, true)?;
+    let dir = open(above(path), true)?;
     let aside = set_aside(&dir, path)?;
     settle(&dir, path, &aside, version)
 }
@@ -318,7 +381,7 @@ fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
             }
             save(path, &original.replacen(&before, &after, 1), Some(mode))?
         }
-        Action::WriteFile { path, content } => save(Path::new(&path), &content, None)?,
+        Action::WriteFile { path, content } => create(Path::new(&path), &content)?,
         // The parent answers a check itself and starts no tool for it.
         Action::RunCheck { .. } => return Err("no-checks"),
         Action::DeleteFile { path } => return delete(Path::new(&path), version.ok_or(CHANGED)?),
@@ -326,12 +389,27 @@ fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
     Ok(Observation { ok: true, output })
 }
 
+/// What a change would meet. A person reads it before the change starts.
+fn look(action: Action) -> Result<Observation> {
+    let look = match action {
+        Action::WriteFile { path, .. } => Look {
+            folders: names(&missing(above(Path::new(&path)))?),
+        },
+        _ => return Err("nothing-to-look-at"),
+    };
+    let output = serde_json::to_string(&look).map_err(|_| "invalid-look")?;
+    Ok(Observation { ok: true, output })
+}
+
 fn main() {
     // The version of a file to delete comes from the parent, never from a model.
-    let version = std::env::args().nth(1);
+    let word = std::env::args().nth(1);
     let result = serde_json::from_reader(std::io::stdin().lock().take(2 * 1024 * 1024))
         .map_err(|_| "invalid-action")
-        .and_then(|action| execute(action, version.as_deref()))
+        .and_then(|action| match word.as_deref() {
+            Some(LOOK) => look(action),
+            version => execute(action, version),
+        })
         .unwrap_or_else(|e| Observation {
             ok: false,
             output: e.into(),
@@ -415,7 +493,7 @@ mod tests {
         fs::write(root.join(".git/config"), "from the agent").unwrap();
         fs::write(root.join("one"), "from the agent").unwrap();
         fs::hard_link(root.join("one"), root.join("two")).unwrap();
-        let before = names(root);
+        let before = files(root);
         for other in ["alias", ".git/config", ".git", "missing", "two"] {
             assert!(delete(&root.join(other), &known).is_err(), "{other}");
         }
@@ -423,14 +501,77 @@ mod tests {
         fs::write(&file, "from the user").unwrap();
         assert_eq!(delete(&file, &known).unwrap_err(), CHANGED);
         assert_eq!(fs::read_to_string(&file).unwrap(), "from the user");
-        assert_eq!(names(root), before);
+        assert_eq!(files(root), before);
         fs::write(&file, "from the agent").unwrap();
         assert!(delete(&file, &known).unwrap().ok);
-        assert_eq!(names(root), [".git", "alias", "one", "two"]);
+        assert_eq!(files(root), [".git", "alias", "one", "two"]);
         assert!(root.join(".git/config").exists());
     }
 
-    fn names(root: &Path) -> Vec<String> {
+    #[test]
+    fn a_new_file_brings_the_missing_folders_of_its_path() {
+        let base = std::env::current_dir().unwrap();
+        let workspace = tempfile::tempdir_in(&base).unwrap();
+        let root = workspace.path().strip_prefix(&base).unwrap();
+        let write = |path: &str| {
+            let path = root.join(path).to_str().unwrap().to_owned();
+            let content = "text\n".to_owned();
+            Action::WriteFile { path, content }
+        };
+        let seen = |path: &str| -> Result<Vec<String>> {
+            let output = look(write(path))?.output;
+            Ok(serde_json::from_str::<Look>(&output).unwrap().folders)
+        };
+        let under = |path: &str| root.join(path).to_str().unwrap().to_owned();
+
+        // A look changes nothing, and it names what the write then makes.
+        let both = [under("a"), under("a/b")];
+        assert_eq!(seen("a/b/new.txt").unwrap(), both);
+        assert!(files(root).is_empty());
+        let result = execute(write("a/b/new.txt"), None).unwrap();
+        let ending = format!("1 line now. New folders: {}, {}", both[0], both[1]);
+        assert!(result.output.ends_with(&ending), "{}", result.output);
+        assert_eq!(
+            fs::read_to_string(root.join("a/b/new.txt")).unwrap(),
+            "text\n"
+        );
+        assert!(seen("a/b/other.txt").unwrap().is_empty());
+        let result = execute(write("a/b/other.txt"), None).unwrap();
+        assert!(result.output.ends_with("1 line now"), "{}", result.output);
+
+        // No folder below a file, through a link, in Git's own or outside.
+        fs::write(root.join("file"), "").unwrap();
+        symlink("a", root.join("link")).unwrap();
+        symlink("nowhere", root.join("dangling")).unwrap();
+        fs::create_dir(root.join(".git")).unwrap();
+        for path in [
+            "file/c/new",
+            "link/c/new",
+            "dangling/c/new",
+            ".git/c/new",
+            "../c/new",
+        ] {
+            assert!(seen(path).is_err(), "{path}");
+            assert!(execute(write(path), None).is_err(), "{path}");
+        }
+        assert!(!root.join("nowhere").exists());
+        assert_eq!(files(&root.join("a")), ["b"]);
+        assert!(files(&root.join(".git")).is_empty());
+
+        // A write that fails leaves no folder. One that holds a file stays.
+        let bad = Action::WriteFile {
+            path: under("c/d/new"),
+            content: "\0".into(),
+        };
+        assert!(execute(bad, None).is_err());
+        assert!(!root.join("c").exists());
+        let made = make(&root.join("c/d")).unwrap();
+        fs::write(root.join("c/kept"), "").unwrap();
+        unmake(&made);
+        assert_eq!(files(&root.join("c")), ["kept"]);
+    }
+
+    fn files(root: &Path) -> Vec<String> {
         let mut names: Vec<_> = fs::read_dir(root)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -449,13 +590,13 @@ mod tests {
         fs::write(&file, "from the user").unwrap();
         let aside = set_aside(&dir, &file).unwrap();
         // What a crash leaves here.
-        let left = names(root);
+        let left = files(root);
         assert!(left.len() == 1 && left[0].starts_with(".deleted-by-agent-"));
         assert!(left[0].ends_with("-new.toml"));
         let result = settle(&dir, &file, &aside, &rules::version("from the agent"));
         assert_eq!(result.unwrap_err(), CHANGED);
         assert_eq!(fs::read_to_string(&file).unwrap(), "from the user");
-        assert_eq!(names(root), ["new.toml"]);
+        assert_eq!(files(root), ["new.toml"]);
     }
 
     #[test]

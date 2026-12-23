@@ -97,6 +97,7 @@ task gpu WORKSPACE=/path/to/project -- --read-only
 
 Reads run without a prompt. Native can propose creating a file, replacing
 one exact match or deleting a file. Scroll to review the quoted lines.
+A new file can bring new folders. The question names each one.
 Ctrl+Y allows only that action. Ctrl+X denies it and tells the model, and its
 row reads `denied by you`. A call that a tool or the app refuses reads
 `refused`, and one that went wrong reads `failed`. Both show why. The

@@ -6,6 +6,7 @@ use super::{
     work::{self, Walls},
 };
 use rules::OwnFiles;
+use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
     io::{Read, Write},
@@ -25,9 +26,20 @@ fn command_for(task: Task) -> String {
     format!("The app runs no checks. Run this yourself: {command}")
 }
 
+/// Asks the tool what a change would meet. The tool then changes nothing.
+pub const LOOK: &str = "look";
+
+/// What a change would meet in the project. The approval shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Look {
+    /// The folders that a new file needs and that do not exist yet.
+    pub folders: Vec<String>,
+}
+
 /// A decision applies only to the action passed to this invocation.
 pub trait Approval: Send + Sync + std::fmt::Debug {
-    fn confirm(&self, action: &Action) -> Result<bool>;
+    fn confirm(&self, action: &Action, look: &Look) -> Result<bool>;
 }
 
 #[derive(Clone, Debug)]
@@ -193,10 +205,11 @@ impl Workspace {
         ways: &Path,
         rest: impl IntoIterator<Item = String>,
     ) -> Result<Child> {
+        let rest: Vec<_> = rest.into_iter().collect();
         let changes = matches!(
             action,
             Action::EditFile { .. } | Action::WriteFile { .. } | Action::DeleteFile { .. }
-        );
+        ) && rest.first().is_none_or(|word| word != LOOK);
         Command::new("/usr/bin/bwrap")
             .args(self.words(&home()?, ways, changes, rest)?)
             .env_clear()
@@ -231,12 +244,40 @@ impl Workspace {
                     ));
                 }
             }
-            if let Some(approval) = &self.approval
-                && !approval.confirm(action)?
-            {
-                return Ok(refused("User denied this action. Do not retry it."));
+            if let Some(approval) = &self.approval {
+                let look = match self.look(action)? {
+                    Ok(look) => look,
+                    Err(refusal) => return Ok(refusal),
+                };
+                if !approval.confirm(action, &look)? {
+                    return Ok(refused("User denied this action. Do not retry it."));
+                }
             }
         }
+        let result = self.run(action, version)?;
+        if result.ok && self.asks() {
+            let mut own = self.own.lock().map_err(|_| "lost-own-files")?;
+            own.record(action)?;
+        }
+        Ok(result)
+    }
+
+    /// What the change would meet, or the answer when it cannot work. A path
+    /// without a folder meets nothing that a person has to know.
+    fn look(&self, action: &Action) -> Result<std::result::Result<Look, Observation>> {
+        if !matches!(action, Action::WriteFile { path, .. } if path.contains('/')) {
+            return Ok(Ok(Look::default()));
+        }
+        let seen = self.run(action, Some(LOOK.into()))?;
+        if !seen.ok {
+            return Ok(Err(seen));
+        }
+        let look = serde_json::from_str(&seen.output).map_err(|_| "invalid-tool-output")?;
+        Ok(Ok(look))
+    }
+
+    /// Run the tool once in its sandbox.
+    fn run(&self, action: &Action, word: Option<String>) -> Result<Observation> {
         let home = home()?;
         let ways = tempfile::Builder::new()
             .prefix("ways-")
@@ -249,7 +290,7 @@ impl Workspace {
             fs::write(&empty, [])
         }
         .map_err(|_| "no-cover")?;
-        let mut child = self.start(action, ways.path(), version)?;
+        let mut child = self.start(action, ways.path(), word)?;
         let mut output = Vec::new();
         let result = (|| -> Result<()> {
             let bytes = serde_json::to_vec(action).map_err(|_| "invalid-tool-input")?;
@@ -279,13 +320,7 @@ impl Workspace {
         if !status.success() {
             return Err("sandbox-failed".into());
         }
-        let result: Observation =
-            serde_json::from_slice(&output).map_err(|_| "invalid-tool-output")?;
-        if result.ok && self.asks() {
-            let mut own = self.own.lock().map_err(|_| "lost-own-files")?;
-            own.record(action)?;
-        }
-        Ok(result)
+        serde_json::from_slice(&output).map_err(|_| "invalid-tool-output".into())
     }
 }
 
@@ -296,7 +331,7 @@ mod tests {
     #[derive(Debug)]
     struct Unasked;
     impl Approval for Unasked {
-        fn confirm(&self, action: &Action) -> Result<bool> {
+        fn confirm(&self, action: &Action, _: &Look) -> Result<bool> {
             panic!("the user was asked about {action:?}")
         }
     }

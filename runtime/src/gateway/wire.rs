@@ -33,7 +33,7 @@ fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
             json!({"path":path,"before":string,"after":string}),
         ),
         Tool::WriteFile => (
-            "Create a new UTF-8 file in an existing directory. Never overwrites.",
+            "Create a new UTF-8 file and the missing folders of its path. Never overwrites.",
             json!({"path":path,"content":string}),
         ),
         Tool::RunCheck => (

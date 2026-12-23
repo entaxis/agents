@@ -1,7 +1,10 @@
 //! Each proposal travels on one chat's progress channel. Its reply
 //! channel is consumed by one decision and never reused by the next tool.
 use super::{Instant, Result, Update, mpsc};
-use agents_runtime::native::{protocol::Action, sandbox::Approval};
+use agents_runtime::native::{
+    protocol::Action,
+    sandbox::{Approval, Look},
+};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::{
     fmt::Write,
@@ -50,7 +53,7 @@ fn lines(text: &mut String, sign: char, value: &str) {
     }
 }
 
-fn proposal(action: &Action) -> Result<String> {
+fn proposal(action: &Action, look: &Look) -> Result<String> {
     let mut text = String::new();
     let label = match action {
         Action::EditFile {
@@ -74,6 +77,9 @@ fn proposal(action: &Action) -> Result<String> {
             } else if !content.ends_with('\n') {
                 text.push_str("no line break at the end of the file\n");
             }
+            for folder in &look.folders {
+                writeln!(text, "new folder {folder:?}").unwrap();
+            }
             format!("write_file {path:?} · create file")
         }
         Action::DeleteFile { path } => {
@@ -85,13 +91,13 @@ fn proposal(action: &Action) -> Result<String> {
 }
 
 impl Approval for Prompt {
-    fn confirm(&self, action: &Action) -> Result<bool> {
+    fn confirm(&self, action: &Action, look: &Look) -> Result<bool> {
         if self.stop.load(Ordering::Acquire) {
             return Err("cancelled".into());
         }
         let (reply, wait) = mpsc::channel();
         let update = Update::Approval {
-            text: proposal(action)?,
+            text: proposal(action, look)?,
             reply,
         };
         self.tx
@@ -142,22 +148,37 @@ mod tests {
 
     #[test]
     fn edit_preview_quotes_controls_and_shows_both_sides() {
-        let text = proposal(&Action::EditFile {
+        let edit = Action::EditFile {
             path: "a\u{202e}.txt".into(),
             before: "a\n".into(),
             after: "b\t \u{1b}".into(),
-        })
-        .unwrap();
+        };
+        let text = proposal(&edit, &Look::default()).unwrap();
         assert!(!text.contains(['\u{202e}', '\u{1b}']));
         let change = "- \"a\"\n+ \"b\\t \\u{1b}\"\nremoves the line break at the end\n";
         assert!(text.starts_with(change), "{text}");
     }
 
     #[test]
+    fn a_proposal_names_each_folder_that_a_new_file_brings() {
+        let write = Action::WriteFile {
+            path: "a/b\u{202e}/new.txt".into(),
+            content: "one\n".into(),
+        };
+        let look = Look {
+            folders: vec!["a".into(), "a/b\u{202e}".into()],
+        };
+        assert_eq!(
+            proposal(&write, &look).unwrap(),
+            "+ \"one\"\nnew folder \"a\"\nnew folder \"a/b\\u{202e}\"\nwrite_file \"a/b\\u{202e}/new.txt\" · create file"
+        );
+    }
+
+    #[test]
     fn a_proposal_names_the_line_break_at_the_end_in_words() {
         let write = |content: &str| {
             let (path, content) = ("a.txt".into(), content.into());
-            proposal(&Action::WriteFile { path, content }).unwrap()
+            proposal(&Action::WriteFile { path, content }, &Look::default()).unwrap()
         };
         let label = "write_file \"a.txt\" · create file";
         for (content, change) in [
@@ -171,12 +192,12 @@ mod tests {
         }
         let edit = |before: &str, after: &str| {
             let (path, before, after) = ("a.txt".into(), before.into(), after.into());
-            proposal(&Action::EditFile {
+            let edit = Action::EditFile {
                 path,
                 before,
                 after,
-            })
-            .unwrap()
+            };
+            proposal(&edit, &Look::default()).unwrap()
         };
         let label = "edit_file \"a.txt\" · replace one match";
         for (before, after, change) in [
