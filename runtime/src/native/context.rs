@@ -7,6 +7,7 @@ use super::{
     protocol::{Action, Exchange, Observation, ToolRound, answer, held, structure},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -79,20 +80,28 @@ pub struct Fit {
     pub shown: Vec<Shown>,
 }
 
-/// The call without the texts of a change. The rule needs only its file.
-fn target(action: &Action) -> Action {
+/// The file that a call changes.
+fn change(action: &Action) -> Option<&str> {
     match action {
-        Action::EditFile { path, .. } => Action::EditFile {
-            path: path.clone(),
-            before: String::new(),
-            after: String::new(),
-        },
-        Action::WriteFile { path, .. } => Action::WriteFile {
-            path: path.clone(),
-            content: String::new(),
-        },
-        _ => action.clone(),
+        Action::EditFile { path, .. }
+        | Action::WriteFile { path, .. }
+        | Action::DeleteFile { path } => Some(path),
+        _ => None,
     }
+}
+
+/// The parts of a path. It can start with `.`.
+fn parts(path: &str) -> Vec<&str> {
+    path.split('/').filter(|part| *part != ".").collect()
+}
+
+/// Every folder above a file that a call creates or deletes.
+fn above(action: &Action) -> Vec<Vec<&str>> {
+    let (Action::WriteFile { path, .. } | Action::DeleteFile { path }) = action else {
+        return Vec::new();
+    };
+    let parts = parts(path);
+    (0..parts.len()).map(|n| parts[..n].to_vec()).collect()
 }
 
 /// The bytes that a value adds to a JSON array.
@@ -120,32 +129,52 @@ impl Room {
         result: impl Fn(&Observation) -> Result<usize>,
     ) -> Result<Fit> {
         let size = |n: usize| V2_Int(n as i64);
-        let piece = |entry: &Exchange| -> Result<Val> {
-            let mut line = 0;
-            for shown in [Shown::Newer, Shown::Changed, Shown::Room, Shown::Large] {
-                line = line.max(result(&shown.result(entry))?);
+        // From the newest result to the oldest, so that one pass finds what
+        // came after each.
+        let (mut calls_after, mut changed_after) = (HashSet::new(), HashSet::new());
+        let mut moved_after = HashSet::new();
+        let mut age = 0;
+        let mut rounds = Vec::with_capacity(history.len());
+        for round in history.iter().rev() {
+            let mut all = calls(round)?;
+            let mut results = Vec::with_capacity(round.entries().len());
+            for entry in round.entries().iter().rev() {
+                let (action, ok) = (&entry.call.action, entry.result.ok);
+                let whole = result(&entry.result)?;
+                let mut line = 0;
+                for shown in [Shown::Newer, Shown::Changed, Shown::Room, Shown::Large] {
+                    line = line.max(result(&shown.result(entry))?);
+                }
+                let changed = match action {
+                    Action::ListFiles { path } => moved_after.contains(&parts(path)),
+                    _ => changed_after.contains(action.target()),
+                };
+                results.push(record(
+                    "live::Piece",
+                    &[
+                        ("tool", action.tool().value()),
+                        ("ok", ValBool(ok)),
+                        ("saves", V2_Int(whole as i64 - line as i64)),
+                        ("age", size(age)),
+                        ("again", ValBool(calls_after.contains(action))),
+                        ("changed", ValBool(changed)),
+                    ],
+                ));
+                if ok {
+                    calls_after.insert(action);
+                    changed_after.extend(change(action));
+                    moved_after.extend(above(action));
+                }
+                all += whole;
+                age += 1;
             }
-            Ok(record(
-                "live::Piece",
-                &[
-                    ("action", target(&entry.call.action).value()),
-                    ("ok", ValBool(entry.result.ok)),
-                    ("whole", size(result(&entry.result)?)),
-                    ("line", size(line)),
-                ],
-            ))
-        };
-        let round = |round: &ToolRound| -> Result<Val> {
-            let results = round.entries().iter().map(piece).collect::<Result<_>>()?;
-            Ok(record(
+            results.reverse();
+            rounds.push(record(
                 "live::Weight",
-                &[
-                    ("calls", size(calls(round)?)),
-                    ("results", V2_ListOf(&results)),
-                ],
-            ))
-        };
-        let rounds = history.iter().map(round).collect::<Result<_>>()?;
+                &[("size", size(all)), ("results", V2_ListOf(&results))],
+            ));
+        }
+        rounds.reverse();
         let earlier = self.earlier.iter().map(|n| size(*n)).collect();
         let fields = answer(
             "fit",

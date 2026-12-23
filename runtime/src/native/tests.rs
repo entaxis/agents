@@ -1,4 +1,4 @@
-use super::{protocol::*, *};
+use super::{context::Shown, protocol::*, *};
 use std::sync::atomic::AtomicBool;
 
 fn quote() -> Quote {
@@ -561,6 +561,14 @@ fn a_chat_larger_than_one_frame_gives_up_its_oldest_results() {
     let again = less.framed(4500).unwrap();
     assert!(size(&again) <= 4500);
     assert_eq!(outputs(&again)[0], line);
+    let reasons = [Shown::Newer, Shown::Changed, Shown::Room, Shown::Large];
+    for client in reasons {
+        let mut entry = request.history[0].entries()[0].clone();
+        entry.result = client.result(&entry);
+        for gateway in reasons {
+            assert_eq!(gateway.result(&entry).output, entry.result.output);
+        }
+    }
     // Without room for the calls the frame is refused as it is.
     let full = request.clone().framed(500).unwrap();
     assert_eq!(size(&full), size(&request));
@@ -568,7 +576,6 @@ fn a_chat_larger_than_one_frame_gives_up_its_oldest_results() {
 
 #[test]
 fn a_removed_outline_or_listing_says_what_it_held() {
-    use super::context::Shown;
     let line = |shown: Shown, action, output: &str| {
         let result = Observation {
             ok: true,
@@ -592,4 +599,119 @@ fn a_removed_outline_or_listing_says_what_it_held() {
         line(Shown::Changed, list, text),
         "[Removed to save room: list_files src, 1 entry. A later call created or deleted a file below it. Call it again if you need the new list.]"
     );
+}
+
+/// How a history of calls is shown when `less` bytes of it have no room.
+fn fitted(calls: &[(Action, bool)], less: usize) -> Vec<Shown> {
+    let entry = |(action, ok): &(Action, bool)| {
+        ToolRound::Single(Exchange {
+            call: Call {
+                id: "call".into(),
+                action: action.clone(),
+            },
+            result: Observation {
+                ok: *ok,
+                output: "text\n".repeat(200),
+            },
+        })
+    };
+    let history: Vec<_> = calls.iter().map(entry).collect();
+    let all = history
+        .iter()
+        .map(|round| context::cost(round).unwrap())
+        .sum::<usize>();
+    let room = context::Room {
+        budget: all - less,
+        base: 0,
+        note: 0,
+        earlier: vec![],
+    };
+    let calls = |round: &ToolRound| {
+        let own = context::cost(&round.entries()[0].result)?;
+        Ok(context::cost(round)? - own)
+    };
+    room.fit(&history, calls, context::cost).unwrap().shown
+}
+
+/// The program tells the rule what came after each result. `told` in
+/// `cases/context.spec` says what the two facts mean.
+#[test]
+fn a_later_read_replaces_the_same_call_and_a_change_the_reads_of_its_file() {
+    let read = |path: &str, offset| Action::ReadFile {
+        path: path.into(),
+        offset,
+        limit: 9,
+    };
+    let edit = |path: &str| Action::EditFile {
+        path: path.into(),
+        before: "x".into(),
+        after: "y".into(),
+    };
+    let calls = [
+        (read("a", 0), true),
+        (read("b", 0), true),
+        (read("c", 0), true),
+        (read("d", 0), true),
+        (edit("a"), true),
+        (edit("b"), false),
+        (read("c", 9), true),
+        (read("c", 0), true),
+        (read("d", 0), false),
+        (read("a", 9), true),
+    ];
+    let shown = |less| fitted(&calls, less);
+    let mut expected = [Shown::Whole; 10];
+    // The other range of `c` and the failed read of `d` replace nothing.
+    expected[2] = Shown::Newer;
+    assert_eq!(shown(1), expected);
+    // The refused change of `b` changed nothing. The oldest read is that of
+    // `a`, and the reason names the change.
+    expected[0] = Shown::Changed;
+    assert_eq!(shown(1500), expected);
+    expected[1] = Shown::Room;
+    assert_eq!(shown(2400), expected);
+}
+
+#[test]
+fn a_change_makes_an_outline_old_and_a_moved_file_the_listings_above_it() {
+    use Shown::{Changed, Whole};
+    let list = |path: &str| (Action::ListFiles { path: path.into() }, true);
+    let outline = |path: &str| (Action::Outline { path: path.into() }, true);
+    let edit = |path: &str| Action::EditFile {
+        path: path.into(),
+        before: "x".into(),
+        after: "y".into(),
+    };
+    let write = |path: &str| Action::WriteFile {
+        path: path.into(),
+        content: "x".into(),
+    };
+    let delete = |path: &str| Action::DeleteFile { path: path.into() };
+    // Each history has one byte too many.
+    for (calls, expected) in [
+        (vec![outline("a"), (edit("a"), true)], vec![Changed, Whole]),
+        (
+            vec![list("src"), (write("src/deep/new"), true)],
+            vec![Changed, Whole],
+        ),
+        (
+            vec![list("."), (delete("src/old"), true)],
+            vec![Changed, Whole],
+        ),
+        (
+            vec![list("./src"), (delete("src/old"), true)],
+            vec![Changed, Whole],
+        ),
+    ] {
+        assert_eq!(fitted(&calls, 1), expected, "{calls:?}");
+    }
+    // Another folder, an edit and a refused call leave the listing: the
+    // room decides, and the reason does not speak of a change.
+    for calls in [
+        vec![list("src"), (write("srcs/new"), true)],
+        vec![list("src"), (edit("src/a"), true)],
+        vec![list("src"), (write("src/new"), false)],
+    ] {
+        assert_eq!(fitted(&calls, 1), [Shown::Room, Whole], "{calls:?}");
+    }
 }
