@@ -58,6 +58,8 @@ From a checkout, the workspace defaults to that checkout. A prebuilt
 copy outside a checkout opens without workspace tools. Set
 `WORKSPACE=/path/to/git-worktree` to choose a project. To build explicitly
 from checked out contracts use `task native:build SYSTEMS_REPO=/path/to/systems WORK_REPO=/path/to/work`.
+It generates the bindings in three parts: `task native:generate:client` reads only this repository,
+`native:generate:routing` needs `SYSTEMS_REPO`, and `native:generate:work` needs `WORK_REPO`.
 Use `task tui -- --print` to inspect the initial screen without sending
 a prompt. `task tui:vendors` tests installed Codex and Claude Code clients
 against a temporary loopback server without a provider account.
