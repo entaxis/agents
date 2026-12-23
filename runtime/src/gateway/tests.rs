@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read},
     net::TcpListener,
+    os::unix::fs::PermissionsExt,
+    path::Path,
 };
 
 fn example() -> Config {
@@ -1274,7 +1276,7 @@ fn a_credential_cut_across_two_events_stays_private() {
 
     let upstream = &mut cfg.upstreams[1];
     upstream.wire = Wire::ChatCompletions;
-    let mut read = |deltas: &[Value], finish| {
+    let read = |deltas: &[Value], finish| {
         let data = chat_chunks(deltas, finish);
         stream::chat(&cfg.routes[0], upstream, data.as_bytes(), false, hidden)
     };
@@ -1297,4 +1299,99 @@ fn a_credential_cut_across_two_events_stays_private() {
     );
     let response = read(&cut(&key).map(|part| json!({"content":part})), "stop");
     assert!(matches!(response, Response::Uncertain(s) if s=="private-provider-reply"));
+}
+
+#[test]
+fn the_credential_travels_only_in_its_own_header() {
+    let key = credential();
+    let written = json!(key).to_string();
+    for wire in WIRES {
+        let (_, head, body) = ask(wire, &key, &said(wire, "Hello"));
+        let holders: Vec<_> = head.lines().filter(|line| line.contains(&key)).collect();
+        let header = match wire {
+            Wire::Messages => format!("x-api-key: {key}"),
+            _ => format!("authorization: Bearer {key}"),
+        };
+        assert_eq!(holders, [header]);
+        assert!(body.contains("Greet"));
+        assert!(!body.contains(&key) && !body.contains(written.trim_matches('"')));
+    }
+}
+
+#[test]
+fn the_private_socket_names_neither_the_credential_nor_its_file() {
+    let key = credential();
+    let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let [table, file] = ["synthetic-table", "synthetic-reference"].map(|s| dir.path().join(s));
+    let write = |path: &Path, text: &str, mode| {
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let open = || {
+        let mut cfg = Config::load(&table)?;
+        cfg.unlock().map(|_| cfg)
+    };
+    let refused = |reason: &str| assert_eq!(open().err().unwrap(), reason);
+
+    refused("config-not-found");
+    write(&table, &json!({"version":key}).to_string(), 0o600);
+    refused("bad-config");
+    let config = json!({"version":1,"routes":[{"alias":"a","model":"thing","upstreams":["x"],"limit":65536,
+            "context":4096,"output":1024,"prompt_micros_per_million":0,"completion_micros_per_million":0}],
+        "upstreams":[{"name":"x","base_url":"https://provider.invalid/v1","wire":"chat-completions",
+            "credential":{"kind":"file","path":file}}]})
+    .to_string();
+    write(&table, &config, 0o622);
+    refused("unsafe-config");
+    write(&table, &config, 0o600);
+    refused("credential-unavailable");
+    write(&file, &key, 0o644);
+    refused("private-credential-file-required");
+    write(&file, &format!("{key} two"), 0o600);
+    refused("invalid-credential");
+    write(&file, &key, 0o600);
+
+    let http = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut cfg = open().unwrap();
+    assert_eq!(cfg.upstreams[0].secret.as_ref().unwrap().as_str(), key);
+    cfg.upstreams[0].base_url = format!("http://{}/v1", http.local_addr().unwrap());
+    let commands = [
+        Command::Quote { alias: "a".into() },
+        Command::Routes {},
+        Command::Infer(plain(cfg.quote("a").unwrap())),
+        Command::Stream(plain(cfg.quote("a").unwrap())),
+        Command::Infer(plain(cfg.quote("a").unwrap())),
+    ];
+    let gateway = Gateway::new(cfg);
+    let error = json!({"error":{"message":format!("No auth for {key} from {}", file.display())}});
+    let frames = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for (status, reply) in [
+                ("401 Unauthorized", error.to_string()),
+                ("500 Internal Server Error", error.to_string()),
+                ("200 OK", said(Wire::ChatCompletions, &key)),
+            ] {
+                provide(&http, status, &reply);
+            }
+        });
+        commands.map(|command| {
+            let (mut client, server) = UnixStream::pair().unwrap();
+            write_frame(&mut client, &command).unwrap();
+            gateway.serve(server).unwrap();
+            let mut frame = Vec::new();
+            client.read_to_end(&mut frame).unwrap();
+            String::from_utf8_lossy(&frame).into_owned()
+        })
+    });
+    for (frame, reason) in frames[2..].iter().zip([
+        "provider-http-401",
+        "provider-http-500",
+        "private-provider-reply",
+    ]) {
+        assert!(frame.contains(reason), "{frame}");
+    }
+    let written = json!(key).to_string();
+    for private in [&key, written.trim_matches('"'), "synthetic-reference"] {
+        assert!(frames.iter().all(|f| !f.contains(private)), "{frames:?}");
+    }
 }
