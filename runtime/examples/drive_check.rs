@@ -71,6 +71,8 @@ enum Deed {
     Presses { key: String },
     Clicks { part: String },
     Focuses { part: String },
+    Raises { part: String },
+    Lowers { part: String },
     Scrolls { notches: i64 },
     Sees { sign: Sign },
     Finds { file: String, text: String },
@@ -460,6 +462,12 @@ impl World {
         }
     }
 
+    /// Step the value of a setting, as a person does with the arrow keys.
+    fn turn(&self, part: String, key: &str) -> Result<()> {
+        self.ask(Ask::Focus { part })?;
+        self.ask(Ask::Press { key: key.into() })
+    }
+
     fn carry(&self, deed: Deed) -> Result<()> {
         match deed {
             Deed::Answers { script } => self.scripts.send(script).map_err(|e| e.to_string()),
@@ -468,6 +476,8 @@ impl World {
             Deed::Presses { key } => self.ask(Ask::Press { key }),
             Deed::Clicks { part } => self.ask(Ask::Click { part }),
             Deed::Focuses { part } => self.ask(Ask::Focus { part }),
+            Deed::Raises { part } => self.turn(part, "Right"),
+            Deed::Lowers { part } => self.turn(part, "Left"),
             Deed::Scrolls { notches } => self.ask(Ask::Scroll { notches }),
             Deed::Sees { sign } => self.ask(Ask::Wait {
                 sign,

@@ -178,7 +178,7 @@ enum Script {
 }
 
 fn keyName(name: String) -> Bool {
-    matches_regex(name, "^(((Ctrl|Shift)\\+)?(Enter|Esc|Tab|Up|Down|Left|Right|Home|End|PageUp|PageDown|Backspace|Delete)|F[2-4]|Ctrl\\+[A-Z])$")
+    matches_regex(name, "^(((Ctrl|Shift)\\+)?(Enter|Esc|Tab|Up|Down|Left|Right|Home|End|PageUp|PageDown|Backspace|Delete)|F[2-5]|Ctrl\\+[A-Z])$")
 }
 
 /// A person in front of a client. `task drive:check` runs every scenario of
@@ -215,6 +215,17 @@ system Person {
 
     operation clicks(part: String) {
         require params.trial || part != "Allow once" && part != "Deny" else approval-needs-a-person;
+        update {};
+    }
+
+    /// Step a row of the settings page up or down. A program cannot give an
+    /// agent more calls or more money than the person did.
+    operation raises(part: String) {
+        require params.trial || part != "Model calls per prompt" && part != "Budget of a chat" else raising-needs-a-person;
+        update {};
+    }
+
+    operation lowers(part: String) {
         update {};
     }
 
@@ -268,6 +279,57 @@ system Person {
         step sees(Sign.theme("terminal"));
         step sees(Sign.focus(PageFocus.editor));
         step sees(Sign.draft(""));
+    }
+
+    /// A running turn goes on behind the page. A change stays for the next
+    /// prompt, and the page shows it again.
+    scenario settings-page {
+        step answers(Script.held(Held {start: "The first part", rest: " and the end."}));
+        step types("Explain the project");
+        step presses("Enter");
+        step sees(Sign.streams("The first part"));
+        step presses("F5");
+        step sees(Sign.page(LivePage.settings));
+        step sees(Sign.focus(PageFocus.settings));
+        step sees(Sign.text("Model calls per prompt  64"));
+        step raises("Model calls per prompt");
+        step sees(Sign.text("Model calls per prompt  96"));
+        step lowers("Budget of a chat");
+        step sees(Sign.text("Budget of a chat  USD 0.10"));
+        step clicks("Effects");
+        step sees(Sign.text("Effects  Off"));
+        step sees(Sign.text("Model route  scenario  Set at start"));
+        step sees(Sign.text("Network of a tool  none"));
+        step sees(Sign.text("Who approves a change  you, each one by itself"));
+        step sees(Sign.text("Limit of the route  none"));
+        step sees(Sign.text("Remote control  on as"));
+        step resumes();
+        step presses("Esc");
+        step sees(Sign.page(LivePage.chat));
+        step sees(Sign.answered);
+        step sees(Sign.text("The first part and the end."));
+        step types("/settings");
+        step presses("Enter");
+        step sees(Sign.text("Model calls per prompt  96"));
+        step sees(Sign.text("Effects  Off"));
+        step clicks("Reset all");
+        step sees(Sign.text("Model calls per prompt  64"));
+        step sees(Sign.text("Effects  On"));
+        step presses("Esc");
+        step sees(Sign.focus(PageFocus.editor));
+    }
+
+    /// The person decides what an agent may use. A program can still give it
+    /// less.
+    scenario raising-stays-with-the-person {
+        given { params: {trial: false} }
+        step presses("F5");
+        step sees(Sign.page(LivePage.settings));
+        step raises("Model calls per prompt") refused(raising-needs-a-person);
+        step raises("Budget of a chat") refused(raising-needs-a-person);
+        step sees(Sign.text("Model calls per prompt  64"));
+        step lowers("Model calls per prompt");
+        step sees(Sign.text("Model calls per prompt  48"));
     }
 
     scenario two-chats {
