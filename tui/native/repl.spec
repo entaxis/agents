@@ -3,13 +3,29 @@ systems 2
 package live;
 
 /// Prompts are inert until Enter. No slash command may reach a model.
-enum Intent { idle, submit, help, usage, clear, quit, unknown }
+enum Intent { idle, submit, help, usage, clear, quit, agent, model, unknown }
 enum Key { left, right, home, end, backspace, delete, clear, older, newer }
+enum Engine { native, codex, claude }
+
+/// Public aliases and the vendor wires that the gateway can serve.
+struct RouteInfo {
+    alias: String;
+    codex: Bool;
+    claude: Bool;
+}
+
+struct Scratch {
+    draft: String;
+    cursor: Int;
+}
 
 struct Screen {
     draft: String;
     cursor: Int;
     intent: Intent;
+    argument: String;
+    agent: Engine;
+    alias: String;
     pending: String?;
     previous: List<Round>;
     spent: Int;
@@ -21,6 +37,8 @@ fn interpret(text: String) -> Intent {
     else if text == "/usage" { Intent.usage }
     else if text == "/reset" { Intent.clear }
     else if text == "/quit" || text == "/exit" { Intent.quit }
+    else if text == "/agent" || startswith(text, "/agent ") { Intent.agent }
+    else if text == "/model" || startswith(text, "/model ") { Intent.model }
     else if startswith(text, "/") { Intent.unknown }
     else { Intent.submit }
 }
@@ -32,7 +50,11 @@ system Repl {
         draft: String = "";
         cursor: Int = 0;
         recalled: Int = 0;
+        saved: Scratch? = null;
         intent: Intent = Intent.idle;
+        argument: String = "";
+        agent: Engine = Engine.native;
+        alias: String = "code";
         pending: String? = null;
         previous: List<Round> = [];
         spent: Int = 0;
@@ -40,14 +62,43 @@ system Repl {
 
     let view = Screen {
         draft: state.draft, cursor: state.cursor, intent: state.intent,
+        argument: state.argument, agent: state.agent, alias: state.alias,
         pending: state.pending, previous: state.previous, spent: state.spent,
     };
 
     invariant state.cursor >= 0 && state.cursor <= len(state.draft);
     invariant len(state.previous) <= 32;
     invariant state.recalled >= 0 && state.recalled <= len(state.previous);
+    invariant (state.saved != null) == (state.recalled > 0);
     invariant (state.intent == Intent.submit) == (state.pending != null);
     invariant state.spent >= 0;
+
+    query menu() -> List<String> {
+        let commands: List<String> = ["/agent", "/model", "/usage", "/reset", "/help", "/quit", "/exit"];
+        if startswith(state.draft, "/") { filter(commands, |command| startswith(command, state.draft)) } else { [] }
+    }
+
+    /// Validate the requested pair as a unit. A different pair starts a
+    /// new conversation without transferring the old context or budget.
+    operation select(agent: String, alias: String, routes: List<RouteInfo>) {
+        require state.pending == null else busy;
+        require agent == "native" || agent == "codex" || agent == "claude" else unknown-agent;
+        require matches_regex(alias, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$") else invalid-model;
+        require len(set(map(routes, |r| r.alias))) == len(routes) else invalid-catalog;
+        let choices = filter(routes, |r| r.alias == alias);
+        require len(choices) == 1 else model-unknown;
+        let selected = if agent == "native" { Engine.native } else if agent == "codex" { Engine.codex } else { Engine.claude };
+        require selected == Engine.native || selected == Engine.codex && choices[0].codex
+            || selected == Engine.claude && choices[0].claude else incompatible-model;
+        let changed = selected != state.agent || alias != state.alias;
+        update {
+            agent: selected, alias: alias, intent: Intent.idle, argument: "",
+            previous: if changed { [] } else { state.previous },
+            draft: if state.saved != null { state.saved.draft } else { state.draft },
+            cursor: if state.saved != null { state.saved.cursor } else { state.cursor },
+            saved: null, recalled: 0,
+        };
+    }
 
     operation insert(text: String) {
         require state.pending == null else busy;
@@ -55,7 +106,7 @@ system Repl {
         let pos = state.cursor;
         update {
             draft: slice(state.draft, 0, pos) + text + slice(state.draft, pos, len(state.draft)),
-            cursor: pos + len(text), intent: Intent.idle, recalled: 0,
+            cursor: pos + len(text), intent: Intent.idle, argument: "", recalled: 0, saved: null,
         };
     }
 
@@ -68,14 +119,19 @@ system Repl {
         let recall = key == Key.older || key == Key.newer;
         let index: Int = if key == Key.older { min(len(state.previous), state.recalled + 1) }
             else { max(0, state.recalled - 1) };
-        let recalled = if index > 0 { state.previous[len(state.previous) - index].prompt } else { "" };
+        let original = if state.saved == null { Scratch {draft: state.draft, cursor: at} } else { state.saved };
+        let recalled = if index > 0 { state.previous[len(state.previous) - index].prompt } else { original.draft };
+        let editing = key == Key.clear || key == Key.backspace || key == Key.delete;
         let draft = if recall { recalled } else if key == Key.clear { "" }
             else if key == Key.backspace { slice(state.draft, 0, prev) + slice(state.draft, at, end) }
             else if key == Key.delete { slice(state.draft, 0, at) + slice(state.draft, next, end) }
             else { state.draft };
         update {
-            draft: draft, intent: Intent.idle, recalled: if recall { index } else { 0 },
+            draft: draft, intent: Intent.idle, argument: "",
+            recalled: if recall { index } else if editing { 0 } else { state.recalled },
+            saved: if editing || recall && index == 0 { null } else if recall { original } else { state.saved },
             cursor: if key == Key.home || key == Key.clear { 0 }
+                else if recall && index == 0 { original.cursor }
                 else if recall || key == Key.end { len(draft) }
                 else if key == Key.left || key == Key.backspace { prev }
                 else if key == Key.right { next } else { at },
@@ -87,7 +143,8 @@ system Repl {
         let text = trim(state.draft);
         let command = interpret(text);
         update {
-            draft: "", cursor: 0, recalled: 0, intent: command,
+            draft: "", cursor: 0, recalled: 0, saved: null, intent: command,
+            argument: if command == Intent.agent || command == Intent.model { trim(slice(text, 6, len(text))) } else { "" },
             pending: if command == Intent.submit { text } else { null },
             previous: if command == Intent.clear { [] } else { state.previous },
         };
@@ -142,5 +199,53 @@ system Repl {
         step enter();
         step finish(null, 3);
         expect { state.spent == 3; len(state.previous) == 0; }
+    }
+
+    scenario commands {
+        step menu() expect { result == []; };
+        step insert("/");
+        step menu() expect { contains(result, "/agent"); contains(result, "/model"); };
+        step insert("mo");
+        step menu() expect { result == ["/model"]; };
+        step insert("del  runpod-code");
+        step menu() expect { result == []; };
+        step enter() expect { view.intent == Intent.model; view.argument == "runpod-code"; view.pending == null; };
+        step insert("/agent");
+        step enter() expect { view.intent == Intent.agent; view.argument == ""; };
+        step insert("/agent codex");
+        step enter() expect { view.intent == Intent.agent; view.argument == "codex"; };
+        step insert("/modelish");
+        step enter() expect { view.intent == Intent.unknown; view.pending == null; };
+    }
+
+    scenario routing {
+        step insert("Explain.");
+        step enter();
+        step select("native", "code", []) refused(busy);
+        step finish("Yes", 32);
+        step select("native", "code", [{alias: "code", codex: false, claude: false}]) expect { len(view.previous) == 1; };
+        step select("other", "code", []) refused(unknown-agent);
+        step select("codex", "bad name", []) refused(invalid-model);
+        step select("codex", "code", []) refused(model-unknown);
+        step select("codex", "code", [{alias: "code", codex: false, claude: true}]) refused(incompatible-model);
+        step select("claude", "code", [{alias: "code", codex: true, claude: false}]) refused(incompatible-model);
+        step expect { view.agent == Engine.native; len(view.previous) == 1; };
+        step select("codex", "code", [{alias: "code", codex: true, claude: false}]);
+        step expect { view.agent == Engine.codex; view.spent == 32; view.previous == []; };
+        step select("claude", "review", [{alias: "review", codex: false, claude: true}]);
+        expect { view.agent == Engine.claude; view.alias == "review"; view.spent == 32; }
+    }
+
+    scenario history-draft {
+        step insert("first\nquestion");
+        step enter() expect { state.pending == "first\nquestion"; };
+        step finish("Answer", 2);
+        step insert("Café\n中x");
+        step edit(Key.left);
+        step edit(Key.older) expect { state.draft == "first\nquestion"; };
+        step edit(Key.left);
+        step edit(Key.newer) expect { state.draft == "Café\n中x"; state.cursor == 6; };
+        step edit(Key.delete);
+        step edit(Key.newer) expect { state.draft == "Café\n中"; state.cursor == 6; };
     }
 }

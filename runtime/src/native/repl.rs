@@ -1,5 +1,5 @@
 //! Terminal lifecycle and dialogue live in the generated Repl.
-use super::{Result, live::*, protocol::Round};
+use super::{Result, RouteInfo, live::*, protocol::Round};
 use serde::Deserialize;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -9,6 +9,8 @@ pub enum Intent {
     Submit,
     Help,
     Usage,
+    Agent,
+    Model,
     Clear,
     Quit,
     Unknown,
@@ -19,6 +21,9 @@ pub struct Screen {
     pub draft: String,
     pub cursor: usize,
     pub intent: Intent,
+    pub argument: String,
+    pub agent: String,
+    pub alias: String,
     pub pending: Option<String>,
     pub previous: Vec<Round>,
     pub spent: i64,
@@ -50,6 +55,52 @@ impl Repl {
             &self.handle,
         ))
     }
+    pub fn menu(&self) -> Result<Vec<String>> {
+        let response = live_Repl_Call(
+            &self.state,
+            &key("menu"),
+            &Map_::default(),
+            Map_::default(),
+            &Map_::default(),
+            &Val::default(),
+            &self.world,
+            &self.handle,
+        );
+        if &*response.outcome != b"answered" {
+            return Err(reason(&response.refusal));
+        }
+        decode(
+            response
+                .after
+                .get(b"returns".as_slice())
+                .ok_or("missing-menu")?,
+        )
+    }
+
+    pub fn select(&mut self, agent: &str, alias: &str, routes: &[RouteInfo]) -> Result<()> {
+        let routes = routes
+            .iter()
+            .map(|route| {
+                record(
+                    "live::RouteInfo",
+                    &[
+                        ("alias", text(&route.alias)),
+                        ("codex", ValBool(route.codex)),
+                        ("claude", ValBool(route.claude)),
+                    ],
+                )
+            })
+            .collect();
+        self.fire(
+            "select",
+            &[
+                ("agent", text(agent)),
+                ("alias", text(alias)),
+                ("routes", V2_ListOf(&routes)),
+            ],
+        )
+    }
+
     fn fire(&mut self, op: &str, fields: &[(&str, Val)]) -> Result<()> {
         let (op, values, facts) = (key(op), args(fields), Map_::default());
         let call = live_Repl_Call(
@@ -99,5 +150,42 @@ impl Repl {
                 ("units", V2_Int(units)),
             ],
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_different_agent_gets_new_context_and_the_remaining_budget() {
+        let mut ui = Repl::default();
+        let initial = ui.screen().unwrap();
+        assert_eq!(initial.agent, "native");
+        assert_eq!(initial.alias, "code");
+        ui.insert("One\ntwo").unwrap();
+        assert_eq!(ui.enter().unwrap().pending.as_deref(), Some("One\ntwo"));
+        ui.finish(Some("Reply"), 5).unwrap();
+        ui.insert("/ag").unwrap();
+        assert_eq!(ui.menu().unwrap(), ["/agent"]);
+        ui.insert("ent codex").unwrap();
+        let command = ui.enter().unwrap();
+        assert_eq!(command.intent, Intent::Agent);
+        assert_eq!(command.argument, "codex");
+        let routes = [RouteInfo {
+            alias: "code".into(),
+            codex: true,
+            claude: false,
+        }];
+        assert_eq!(
+            ui.select("claude", "code", &routes).unwrap_err(),
+            "incompatible-model"
+        );
+        assert_eq!(ui.screen().unwrap().previous.len(), 1);
+        ui.select("codex", "code", &routes).unwrap();
+        let selected = ui.screen().unwrap();
+        assert_eq!(selected.agent, "codex");
+        assert_eq!(selected.spent, 5);
+        assert!(selected.previous.is_empty());
     }
 }
