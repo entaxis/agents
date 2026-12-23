@@ -91,16 +91,16 @@ impl Preview {
         mut send: impl FnMut(String) -> Result<()>,
     ) -> Result<()> {
         self.pending.push_str(text);
-        let mut end = self.pending.len();
-        if let Some(key) = &upstream.secret {
-            if self.pending.contains(key.as_str()) {
-                return Err("private-provider-reply".into());
-            }
-            end -= (1..=key.len().min(end))
+        if upstream.private_in(&self.pending) {
+            return Err("private-provider-reply".into());
+        }
+        let size = self.pending.len();
+        let held = upstream.spellings().filter_map(|key| {
+            (1..=key.len().min(size))
                 .rev()
                 .find(|&n| self.pending.ends_with(&key[..n]))
-                .unwrap_or(0);
-        }
+        });
+        let end = size - held.max().unwrap_or(0);
         if end > 0 {
             send(self.pending.drain(..end).collect())?;
         }
@@ -252,12 +252,8 @@ pub(super) fn chat(
         }
         (true, Some("tool_calls"))
             if answer.calls.keys().copied().eq(0..answer.calls.len())
-                && !upstream.secret.as_ref().is_some_and(|s| {
-                    answer.calls.values().any(|(id, name, args)| {
-                        id.contains(s.as_str())
-                            || name.contains(s.as_str())
-                            || args.contains(s.as_str())
-                    })
+                && !answer.calls.values().any(|(id, name, args)| {
+                    [id, name, args].iter().any(|s| upstream.private_in(s))
                 }) =>
         {
             let content = wire::functions(
@@ -266,11 +262,7 @@ pub(super) fn chat(
                 !answer.text.is_empty(),
             )
             .filter(|content| {
-                !upstream.secret.as_ref().is_some_and(|s| {
-                    serde_json::to_string(content)
-                        .unwrap_or_default()
-                        .contains(s.as_str())
-                })
+                !upstream.private_in(&serde_json::to_string(content).unwrap_or_default())
             })
             .unwrap_or(Content::Invalid);
             if !matches!(content, Content::Invalid) {

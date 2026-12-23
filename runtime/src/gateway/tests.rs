@@ -1,6 +1,10 @@
 use super::*;
 use agents_runtime::native::work::{Field, Kind};
 use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, Read},
+    net::TcpListener,
+};
 
 fn example() -> Config {
     serde_json::from_str(include_str!("../../gateway.openrouter.json")).unwrap()
@@ -1062,10 +1066,6 @@ fn chat_deltas_never_release_keys_or_execute_fragments() {
 
 #[test]
 fn gateway_delivers_preview_before_terminal_receipt() {
-    use std::{
-        io::{BufRead, BufReader, Read},
-        net::TcpListener,
-    };
     let http = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut cfg = routes();
     cfg.upstreams[1].wire = Wire::ChatCompletions;
@@ -1116,4 +1116,185 @@ fn gateway_delivers_preview_before_terminal_receipt() {
         task.join().unwrap().unwrap();
     });
     assert_eq!(gateway.tokens.lock().unwrap()["a"], 15);
+}
+
+/// A synthetic credential. JSON writes its quote and its backslash differently.
+fn credential() -> String {
+    let mut id = [0; 8];
+    getrandom::getrandom(&mut id).unwrap();
+    format!("synthetic\"{:x}\\key", u64::from_be_bytes(id))
+}
+
+fn plain(quote: Quote) -> Request {
+    Request {
+        version: 1,
+        quote,
+        previous: vec![],
+        fields: vec![],
+        instructions: "Answer".into(),
+        prompt: "Greet".into(),
+        tools: vec![],
+        history: vec![],
+    }
+}
+
+/// Answer one loopback request and return its head and its body.
+fn provide(http: &TcpListener, status: &str, reply: &str) -> (String, String) {
+    let (mut upstream, _) = http.accept().unwrap();
+    let mut reader = BufReader::new(&upstream);
+    let mut head = String::new();
+    while !head.ends_with("\r\n\r\n") {
+        assert!(reader.read_line(&mut head).unwrap() > 0);
+    }
+    let size = head
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .map(|(_, n)| n.trim().parse().unwrap())
+        .unwrap();
+    let mut body = String::new();
+    reader.take(size).read_to_string(&mut body).unwrap();
+    write!(
+        upstream,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}",
+        reply.len()
+    )
+    .unwrap();
+    (head, body)
+}
+
+/// Send one request to a provider that holds this credential.
+fn ask(wire: Wire, key: &str, reply: &str) -> (Response, String, String) {
+    let http = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut cfg = routes();
+    let upstream = &mut cfg.upstreams[1];
+    upstream.wire = wire;
+    upstream.base_url = format!("http://{}/v1", http.local_addr().unwrap());
+    upstream.secret = Some(Zeroizing::new(key.into()));
+    let request = plain(cfg.quote("a").unwrap());
+    let gateway = Gateway::new(cfg);
+    std::thread::scope(|scope| {
+        let provider = scope.spawn(|| provide(&http, "200 OK", reply));
+        let response = gateway.exchange(Inquiry::Native(request), None).unwrap();
+        let (head, body) = provider.join().unwrap();
+        (response, head, body)
+    })
+}
+
+fn whole(mut reply: Value) -> String {
+    reply["model"] = json!("thing");
+    reply["usage"] =
+        json!({"prompt_tokens":12,"completion_tokens":3,"input_tokens":12,"output_tokens":3});
+    reply.to_string()
+}
+
+fn said(wire: Wire, text: &str) -> String {
+    whole(match wire {
+        Wire::ChatCompletions => {
+            json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":text}}]})
+        }
+        Wire::Responses => json!({"status":"completed","output":[
+            {"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}]}),
+        Wire::Messages => {
+            json!({"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":text}]})
+        }
+    })
+}
+
+fn called(wire: Wire, id: &str, path: &str) -> String {
+    let args = json!({"path":path});
+    whole(match wire {
+        Wire::ChatCompletions => {
+            json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[
+            {"id":id,"type":"function","function":{"name":"list_files","arguments":args.to_string()}}]}}]})
+        }
+        Wire::Responses => json!({"status":"completed","output":[
+            {"type":"function_call","call_id":id,"name":"list_files","arguments":args.to_string()}]}),
+        Wire::Messages => json!({"role":"assistant","stop_reason":"tool_use","content":[
+            {"type":"tool_use","id":id,"name":"list_files","input":args}]}),
+    })
+}
+
+#[test]
+fn a_whole_reply_never_carries_the_credential() {
+    let key = credential();
+    for wire in WIRES {
+        assert!(matches!(ask(wire, &key, &said(wire, "Hello")).0,
+            Response::Billed{content:Content::Answer(s),..} if s=="Hello"));
+        assert!(matches!(ask(wire, &key, &called(wire, "c", "file")).0,
+            Response::Billed{content:Content::Call(call),..} if call.id=="c"));
+        for reply in [
+            said(wire, &format!("It is {key}.")),
+            called(wire, &key, "file"),
+            called(wire, "c", &key),
+        ] {
+            let response = ask(wire, &key, &reply).0;
+            assert!(
+                matches!(&response, Response::Uncertain(s) if s=="private-provider-reply"),
+                "{wire:?} released {response:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_credential_cut_across_two_events_stays_private() {
+    let key = credential();
+    let mut cfg = routes();
+    for upstream in &mut cfg.upstreams {
+        upstream.secret = Some(Zeroizing::new(key.clone()));
+    }
+    let cut = |text: &str| {
+        let (first, rest) = text.split_at(text.rfind('\\').unwrap());
+        [first.to_owned(), rest.to_owned()]
+    };
+    let hidden = |_: String| -> Result<()> { panic!("credential reached preview") };
+
+    let [first, rest] = cut(&json!({"path":key}).to_string());
+    let messages = events(&[
+        json!({"type":"message_start","message":{"model":"thing","usage":{"input_tokens":12}}}),
+        json!({"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":first}}),
+        json!({"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":rest}}),
+        json!({"type":"message_delta","usage":{"output_tokens":3}}),
+        json!({"type":"message_stop"}),
+    ]);
+    let responses = events(&[
+        json!({"type":"response.function_call_arguments.delta","delta":first}),
+        json!({"type":"response.function_call_arguments.delta","delta":rest}),
+        json!({"type":"response.completed","response":{"model":"thing","usage":{"input_tokens":12,"output_tokens":3}}}),
+    ]);
+    for (upstream, data) in cfg.upstreams.iter().zip([messages, responses]) {
+        let response = relay::decode(&cfg.routes[0], upstream, data.as_bytes(), true, hidden);
+        assert!(
+            matches!(&response, Err(s) if s=="private-provider-reply"),
+            "{:?} released {response:?}",
+            upstream.wire
+        );
+    }
+
+    let upstream = &mut cfg.upstreams[1];
+    upstream.wire = Wire::ChatCompletions;
+    let mut read = |deltas: &[Value], finish| {
+        let data = chat_chunks(deltas, finish);
+        stream::chat(&cfg.routes[0], upstream, data.as_bytes(), false, hidden)
+    };
+    let response = read(
+        &[
+            json!({"tool_calls":[{"id":"c","index":0,"type":"function","function":{"name":"list_files","arguments":first}}]}),
+            json!({"tool_calls":[{"index":0,"function":{"arguments":rest}}]}),
+        ],
+        "tool_calls",
+    );
+    assert!(
+        matches!(
+            &response,
+            Response::Billed {
+                content: Content::Invalid,
+                ..
+            }
+        ),
+        "released {response:?}"
+    );
+    let response = read(&cut(&key).map(|part| json!({"content":part})), "stop");
+    assert!(matches!(response, Response::Uncertain(s) if s=="private-provider-reply"));
 }

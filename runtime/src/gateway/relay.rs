@@ -237,11 +237,10 @@ pub(super) fn decode(
         collect_strings(&item, &mut decoded);
         body = item.to_string();
     }
-    if upstream.secret.as_ref().is_some_and(|s| {
-        [&parts, &decoded, &body]
-            .iter()
-            .any(|v| v.contains(s.as_str()))
-    }) {
+    if [&parts, &decoded, &body]
+        .iter()
+        .any(|v| upstream.private_in(v))
+    {
         return Err("private-provider-reply".into());
     }
     let usage = serde_json::from_value(usage).map_err(|_| "missing-usage")?;

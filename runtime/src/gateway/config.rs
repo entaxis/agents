@@ -163,6 +163,24 @@ impl Upstream {
         self.base_url == "https://openrouter.ai/api/v1"
     }
 
+    /// The credential as it is, and as JSON writes it inside a string.
+    pub fn spellings(&self) -> impl Iterator<Item = Zeroizing<String>> {
+        self.secret.iter().flat_map(|key| {
+            let mut quoted = Zeroizing::new(String::with_capacity(2 * key.len()));
+            for c in key.chars() {
+                if matches!(c, '"' | '\\') {
+                    quoted.push('\\');
+                }
+                quoted.push(c);
+            }
+            [key.clone(), quoted]
+        })
+    }
+
+    pub fn private_in(&self, text: &str) -> bool {
+        self.spellings().any(|key| text.contains(key.as_str()))
+    }
+
     fn validate(&self) -> Result<()> {
         let url = url::Url::parse(&self.base_url).map_err(|_| "invalid-upstream-url")?;
         if !label(&self.name)

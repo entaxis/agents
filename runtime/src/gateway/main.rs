@@ -216,17 +216,13 @@ impl Gateway {
             return Attempt::Done(Response::Uncertain("invalid-provider-body".into()));
         };
         let bytes = Zeroizing::new(bytes);
-        if upstream
-            .secret
-            .as_ref()
-            .is_some_and(|s| bytes.windows(s.len()).any(|v| v == s.as_bytes()))
-        {
+        if upstream.private_in(&String::from_utf8_lossy(&bytes)) {
             return Attempt::Done(Response::Uncertain("private-provider-reply".into()));
         }
         let response = wire::decode(route, upstream, &bytes, parallel);
-        if let (Some(s), Response::Billed { content, .. }) = (&upstream.secret, &response) {
+        if let Response::Billed { content, .. } = &response {
             let encoded = Zeroizing::new(serde_json::to_string(content).unwrap_or_default());
-            if encoded.contains(s.as_str()) {
+            if upstream.private_in(&encoded) {
                 return Attempt::Done(Response::Uncertain("private-provider-reply".into()));
             }
         }
