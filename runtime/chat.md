@@ -55,14 +55,38 @@ outside any workspace the agents can read.
 3. Type a question. Enter sends it. Ctrl+J adds a line. Esc requests
    cancellation while the agent is busy.
 
-Use the arrow keys to navigate a menu and Enter to select. Esc closes
-the menu. Page Up and Page Down scroll the conversation. Up and Down
-recall previous prompts. Paste inserts text into the draft without
-sending it.
+Type `/` to see commands. Up and Down highlight a match. Tab fills
+the composer without running the command. For example, type `/mo` and
+press Tab to see model aliases compatible with the current agent.
+Type the start of an alias and press Tab again to finish the name.
+Enter applies the selection. Esc closes the menu. Outside menus, Up
+and Down recall prompts. Paste inserts text without sending it.
 
 `/usage` shows spending. `/reset` clears the conversation and keeps
 spending. `/quit` leaves the terminal. The chat history lasts for this
 process. For the persistent recorded run see [Local coding run](README.md).
+
+## Read earlier messages
+
+Use the mouse wheel or drag the scrollbar beside the transcript.
+Page Up and Page Down move by the visible height of the transcript.
+Ctrl+Home jumps to the first message. Ctrl+End returns to the latest
+message and follows the reply as it arrives. Home and End still move
+the cursor in the draft. The editor stays in place while you scroll.
+In terminals that capture the mouse, hold Shift to select text with
+the terminal's own controls.
+
+## Change the theme
+
+Press F4 or enter `/theme`. Move through the choices to preview the
+colors. Esc restores the previous theme. Enter saves the selection
+for all chats, the agent overview and activity panels.
+
+Use `/theme terminal` for the terminal's own background, `/theme dark`
+or `/theme warm` for a dark surface, `/theme light` for a light surface
+and `/theme mono` to turn colors off. The saved choice lives in
+`$XDG_STATE_HOME/entaxis/agents/theme`, normally
+`~/.local/state/entaxis/agents/theme`.
 
 ## Work with several agents
 
@@ -91,6 +115,19 @@ responses. Timings use the local clock and include gateway latency.
 
 Use `/agents`, `/new` and `/stats` for the same controls while idle.
 F3 opens the overview and F2 toggles activity.
+
+## Read several files at once
+
+On a compatible Chat Completions route, ask Native to read several
+files in parallel. For example, try “Read README.md and AGENTS.md
+in parallel and compare the build instructions.” The model decides
+whether to group the calls.
+
+A group can contain two to eight independent `list_files`, `read_file`
+or `search` calls. Native checks the entire group before starting any
+tool. Each tool runs in its own sandbox. The next model request includes
+all the results in the order requested, with the original call IDs.
+Activity counts each tool separately. The group uses one model turn.
 
 ## Model routes
 

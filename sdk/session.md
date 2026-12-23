@@ -25,6 +25,14 @@ The [catalog](../spec/tools.spec) defines these operations and their payloads.
 | `proposePatch` | `requestPatch(change: Patch)` | `reportPatch(patch: PatchRef)` |
 | `retryMatrix` | `requestChecks(patch: PatchRef, rule: RetryRule)` | `reportChecks(receipt: CheckReceipt)` |
 | `issueStatus` | `requestIssue(issue: IssueNumber)` | `reportIssue(status: IssueStatus)` |
+| Workspace reads | `requestReads(calls: List<WorkspaceCall>)` | `reportReads(observations: List<WorkspaceObservation>)` |
+
+A group of two to eight workspace reads uses one exchange. Validate
+the entire list before running any tool. Each observation carries
+the original call and its result. Return the complete list in request
+order. The session counts every read in `measurements()` and rejects
+reused IDs across groups and individual calls. See the
+[workspace scenarios](../cases/workspace.spec) for examples.
 
 The session stores a tagged `Call` and `ToolReply` for each exchange.
 It rejects mismatched replies, nonpositive IDs and duplicate tool grants.

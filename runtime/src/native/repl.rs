@@ -14,6 +14,7 @@ pub enum Intent {
     Agents,
     Agent,
     Model,
+    Theme,
     Clear,
     Quit,
     Unknown,
@@ -59,12 +60,12 @@ impl Repl {
             &self.handle,
         ))
     }
-    pub fn menu(&self) -> Result<Vec<String>> {
+    pub fn menu(&self, models: &[String], themes: &[String]) -> Result<Vec<String>> {
         let response = live_Repl_Call(
             &self.state,
             &key("menu"),
             &Map_::default(),
-            Map_::default(),
+            args(&[("models", strings(models)), ("themes", strings(themes))]),
             &Map_::default(),
             &Val::default(),
             &self.world,
@@ -78,6 +79,17 @@ impl Repl {
                 .after
                 .get(b"returns".as_slice())
                 .ok_or("missing-menu")?,
+        )
+    }
+
+    pub fn complete(&mut self, index: usize, models: &[String], themes: &[String]) -> Result<()> {
+        self.fire(
+            "complete",
+            &[
+                ("index", V2_Int(index as i64)),
+                ("models", strings(models)),
+                ("themes", strings(themes)),
+            ],
         )
     }
 
@@ -266,7 +278,7 @@ mod tests {
         assert_eq!(ui.enter().unwrap().pending.as_deref(), Some("One\ntwo"));
         ui.finish(Some("Reply"), 5).unwrap();
         ui.insert("/ag").unwrap();
-        assert_eq!(ui.menu().unwrap(), ["/agent", "/agents"]);
+        assert_eq!(ui.menu(&[], &[]).unwrap(), ["/agent", "/agents"]);
         ui.insert("ent codex").unwrap();
         let command = ui.enter().unwrap();
         assert_eq!(command.intent, Intent::Agent);
@@ -286,5 +298,34 @@ mod tests {
         assert_eq!(selected.agent, "codex");
         assert_eq!(selected.spent, 5);
         assert!(selected.previous.is_empty());
+    }
+
+    #[test]
+    fn completing_a_command_or_value_only_edits_the_draft() {
+        let mut ui = Repl::default();
+        let models = ["coding".into(), "code".into()];
+        let themes = ["terminal".into(), "warm".into()];
+        ui.insert("/mo").unwrap();
+        ui.complete(0, &models, &themes).unwrap();
+        assert_eq!(ui.screen().unwrap().draft, "/model ");
+        ui.insert("co").unwrap();
+        assert_eq!(
+            ui.menu(&models, &themes).unwrap(),
+            ["/model coding", "/model code"]
+        );
+        ui.complete(1, &models, &themes).unwrap();
+        let screen = ui.screen().unwrap();
+        assert_eq!(screen.draft, "/model code");
+        assert_eq!(screen.cursor, screen.draft.len());
+        assert_eq!(screen.intent, Intent::Idle);
+        assert!(screen.pending.is_none());
+        ui.key("clear").unwrap();
+        ui.insert("/theme w").unwrap();
+        assert_eq!(ui.complete(1, &models, &themes).unwrap_err(), "no-match");
+        ui.complete(0, &models, &themes).unwrap();
+        let screen = ui.enter().unwrap();
+        assert_eq!(screen.intent, Intent::Theme);
+        assert_eq!(screen.argument, "warm");
+        assert!(screen.pending.is_none());
     }
 }

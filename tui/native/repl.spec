@@ -3,7 +3,7 @@ systems 2
 package live;
 
 /// Prompts are inert until Enter. No slash command may reach a model.
-enum Intent { idle, submit, help, usage, clear, quit, agent, model, agents, create, stats, unknown }
+enum Intent { idle, submit, help, usage, clear, quit, agent, model, agents, create, stats, theme, unknown }
 enum Key { left, right, home, end, backspace, delete, clear, older, newer }
 enum Engine { native, codex, claude }
 
@@ -47,8 +47,21 @@ fn interpret(text: String) -> Intent {
     else if text == "/quit" || text == "/exit" { Intent.quit }
     else if text == "/agent" || startswith(text, "/agent ") { Intent.agent }
     else if text == "/model" || startswith(text, "/model ") { Intent.model }
+    else if text == "/theme" || startswith(text, "/theme ") { Intent.theme }
     else if startswith(text, "/") { Intent.unknown }
     else { Intent.submit }
+}
+
+/// Public names only. A complete alias wins over a longer prefix match.
+fn completions(draft: String, models: List<String>, themes: List<String>) -> List<String> {
+    let options: List<String> = if startswith(draft, "/model ") { map(models, |name| "/model " + name) }
+        else if startswith(draft, "/theme ") { map(themes, |name| "/theme " + name) }
+        else if startswith(draft, "/agent ") { ["/agent native", "/agent codex", "/agent claude"] }
+        else { ["/agent", "/model", "/agents", "/new", "/stats", "/theme", "/usage", "/reset", "/help", "/quit"] };
+    let matches = filter(options, |item| startswith(item, draft));
+    if !startswith(draft, "/") { [] }
+    else if contains(matches, draft) { [draft] + filter(matches, |item| item != draft) }
+    else { matches }
 }
 
 /// The conversation is local to one terminal. Reset clears context, never
@@ -83,9 +96,22 @@ system Repl {
     invariant (state.intent == Intent.submit) == (state.pending != null);
     invariant state.spent >= 0;
 
-    query menu() -> List<String> {
-        let commands: List<String> = ["/agent", "/model", "/agents", "/new", "/stats", "/usage", "/reset", "/help", "/quit"];
-        if startswith(state.draft, "/") { filter(commands, |command| startswith(command, state.draft)) } else { [] }
+    query menu(models: List<String>, themes: List<String>) -> List<String> {
+        completions(state.draft, models, themes)
+    }
+
+    operation complete(index: Int, models: List<String>, themes: List<String>) {
+        require state.pending == null else busy;
+        let choices = completions(state.draft, models, themes);
+        require index >= 0, index < len(choices) else no-match;
+        let selection = choices[index];
+        let takesValue = selection == "/agent" || selection == "/model" || selection == "/theme";
+        let draft = if takesValue { selection + " " } else { selection };
+        require len(draft) <= 16384 else too-long;
+        update {
+            draft: draft, cursor: len(draft), intent: Intent.idle,
+            argument: "", saved: null, recalled: 0,
+        };
     }
 
     query aliases(agent: String, routes: List<RouteInfo>) -> List<String> {
@@ -161,7 +187,7 @@ system Repl {
         let command = interpret(text);
         update {
             draft: "", cursor: 0, recalled: 0, saved: null, intent: command,
-            argument: if command == Intent.agent || command == Intent.model { trim(slice(text, 6, len(text))) } else { "" },
+            argument: if command == Intent.agent || command == Intent.model || command == Intent.theme { trim(slice(text, 6, len(text))) } else { "" },
             details: if command == Intent.stats { !state.details } else { state.details },
             pending: if command == Intent.submit { text } else { null },
             previous: if command == Intent.clear { [] } else { state.previous },
@@ -232,14 +258,36 @@ system Repl {
         step enter() expect { !view.details; view.spent == 7; len(view.previous) == 1; };
     }
 
+    scenario tab-completion {
+        step insert("/ag");
+        step menu([], []) expect { result == ["/agent", "/agents"]; };
+        step complete(2, [], []) refused(no-match);
+        step complete(0, [], []) expect { view.draft == "/agent "; view.pending == null; };
+        step insert("c");
+        step complete(1, [], []) expect { view.draft == "/agent claude"; view.cursor == 13; };
+        step enter() expect { view.argument == "claude"; };
+        step insert("/model co");
+        step menu(["coding", "co", "local"], []) expect { result == ["/model co", "/model coding"]; };
+        step complete(1, ["coding", "co", "local"], []) expect { view.draft == "/model coding"; };
+        step enter();
+        step insert("/th");
+        step complete(0, [], []);
+        step complete(0, [], ["paper"]) expect { view.draft == "/theme paper"; };
+        step enter() expect { view.intent == Intent.theme; view.argument == "paper"; view.pending == null; };
+        step insert("hello");
+        step complete(0, [], []) refused(no-match);
+        step enter();
+        step complete(0, [], []) refused(busy);
+    }
+
     scenario commands {
-        step menu() expect { result == []; };
+        step menu([], []) expect { result == []; };
         step insert("/");
-        step menu() expect { contains(result, "/agent"); contains(result, "/model"); };
+        step menu([], []) expect { contains(result, "/agent"); contains(result, "/model"); };
         step insert("mo");
-        step menu() expect { result == ["/model"]; };
+        step menu([], []) expect { result == ["/model"]; };
         step insert("del  runpod-code");
-        step menu() expect { result == []; };
+        step menu([], []) expect { result == []; };
         step enter() expect { view.intent == Intent.model; view.argument == "runpod-code"; view.pending == null; };
         step insert("/agent");
         step enter() expect { view.intent == Intent.agent; view.argument == ""; };

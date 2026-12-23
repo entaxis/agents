@@ -80,6 +80,16 @@ keys, extra fields, tagged status objects and synthetic secret echoes.
 Both the decoder and the test fixture omit provider credentials. Only the
 trusted provider can test end-to-end redaction against its real transport.
 
+For a workspace session, use `receiveReads` when a settled attempt
+returns two to eight independent file listings, reads or searches.
+The controller checks each ID, action and tool grant. Persist the
+prepared group and call `sendReads` once with the same attempt and
+ordered calls. Run them concurrently and use `observeReads` for the
+complete list in request order. Use `missingReads` if delivery is
+uncertain. Only matching observations can complete that group.
+The [workspace cases](../cases/workspace.spec) cover mixed effects,
+partial replies, foreign attempts and repeated results.
+
 Give untrusted callers no direct access to child operations, internal
 state, provider observations or the grant revision source. The controller
 trusts the host's admissions, time, projection decisions and readbacks.
