@@ -846,6 +846,7 @@ fn main() {
     fs::write(&config, routes.to_string()).unwrap();
     let (held, arrived) = mpsc::channel();
     let (resume, release) = mpsc::channel();
+    let (denied, requests) = mpsc::channel();
     let fixture = thread::spawn(move || {
         let mut busy = 0;
         for stream in listener.incoming() {
@@ -865,6 +866,9 @@ fn main() {
                 busy += 1;
                 send(&mut stream, "429 Too Many Requests", json!({}));
                 continue;
+            }
+            if model == "deny" {
+                denied.send(()).unwrap();
             }
             let called = || body["messages"].as_array().unwrap().last().unwrap()["role"] == "tool";
             if model == "hold" && (body["stream"] == true || called()) {
@@ -1046,10 +1050,22 @@ fn main() {
         fs::read_to_string(f.workspace.join("created.txt")).unwrap(),
         "new"
     );
-    assert_eq!(f.outcome("deny", false)["reason"], "tool-denied");
+    // A task ends at its first refused reply. The model would repeat the call.
+    let result = f.outcome("deny", false);
     assert_eq!(
-        f.activity("deny")[3],
-        json!({"tool_denied":{"turn":1,"call":1,"tool":"write_file","target":{"path":"forbidden.txt"},"reason":"tool-denied"}})
+        requests.try_iter().count(),
+        1,
+        "requests of the denied task"
+    );
+    assert_eq!(result["reason"], "tool-denied");
+    assert_eq!(
+        f.activity("deny")[1..],
+        [
+            json!({"turn_begun":{"turn":1}}),
+            json!({"turn_ended":{"turn":1,"input":91,"output":9,"cents":0.0011}}),
+            json!({"tool_denied":{"turn":1,"call":1,"tool":"write_file","target":{"path":"forbidden.txt"},"reason":"tool-denied"}}),
+            json!({"run_ended":{"reason":"tool-denied"}}),
+        ]
     );
     assert!(!f.workspace.join("forbidden.txt").exists());
     assert_eq!(f.outcome("invalid", false)["reason"], "bad-answer");
