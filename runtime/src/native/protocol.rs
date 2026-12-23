@@ -61,9 +61,19 @@ pub enum Tool {
     EditFile,
     WriteFile,
     RunCheck,
+    DeleteFile,
 }
 
 impl Tool {
+    pub const ALL: [Self; 7] = [
+        Self::ListFiles,
+        Self::ReadFile,
+        Self::Search,
+        Self::EditFile,
+        Self::WriteFile,
+        Self::RunCheck,
+        Self::DeleteFile,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Self::ListFiles => "list_files",
@@ -72,6 +82,7 @@ impl Tool {
             Self::EditFile => "edit_file",
             Self::WriteFile => "write_file",
             Self::RunCheck => "run_check",
+            Self::DeleteFile => "delete_file",
         }
     }
     pub(crate) fn value(self) -> Val {
@@ -132,6 +143,9 @@ pub enum Action {
         #[serde(deserialize_with = "task_name")]
         task: Task,
     },
+    DeleteFile {
+        path: String,
+    },
 }
 
 impl Action {
@@ -143,6 +157,7 @@ impl Action {
             Self::EditFile { .. } => Tool::EditFile,
             Self::WriteFile { .. } => Tool::WriteFile,
             Self::RunCheck { .. } => Tool::RunCheck,
+            Self::DeleteFile { .. } => Tool::DeleteFile,
         }
     }
 
@@ -152,7 +167,8 @@ impl Action {
             | Self::ReadFile { path, .. }
             | Self::Search { path, .. }
             | Self::EditFile { path, .. }
-            | Self::WriteFile { path, .. } => path,
+            | Self::WriteFile { path, .. }
+            | Self::DeleteFile { path } => path,
             Self::RunCheck { task } => task.name(),
         }
     }
@@ -172,6 +188,7 @@ impl Action {
             | Self::Search { path, .. }
             | Self::EditFile { path, .. }
             | Self::WriteFile { path, .. }
+            | Self::DeleteFile { path }
                 if outside(path) =>
             {
                 "the path must be relative to the project, without `..`, `.git` or a slash at its start or end"
@@ -225,6 +242,7 @@ impl Action {
                 "agents::RunCheck",
                 &[("task", member("agents::CheckTask", task.name()))],
             ),
+            Self::DeleteFile { path } => record("agents::DeleteFile", &[("path", text(path))]),
         };
         V2_Ctor(
             &key("agents::WorkspaceAction"),
@@ -326,10 +344,14 @@ pub struct Request {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
-    Quote { alias: String },
+    Quote {
+        alias: String,
+    },
     Infer(Request),
     Stream(Request),
     Routes {},
+    /// Which tools the gateway can describe. An older gateway refuses this.
+    Tools {},
     Relay(RelayRequest),
 }
 
@@ -401,6 +423,8 @@ impl Content {
 pub enum Response {
     Quote(Quote),
     Routes(Vec<RouteInfo>),
+    /// Names, so that a client can skip a tool it does not know.
+    Tools(Vec<String>),
     Delta(String),
     Relayed {
         bill: Bill,

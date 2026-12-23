@@ -32,12 +32,12 @@ fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
             json!({"path":path,"content":string}),
         ),
         Tool::RunCheck => (
-            if request.fields.is_empty() {
-                "Run Task check or test, validate with spec check, or run Task build in a disposable source copy. Build outputs are discarded."
-            } else {
-                "Run the project's check or test Task in its sandbox."
-            },
+            "Runs nothing. Returns the command of a check, for a person to run.",
             json!({"task":{"type":"string","enum":request.programs()}}),
+        ),
+        Tool::DeleteFile => (
+            "Delete one file that you created in this chat with write_file. Refused for every other file, and when someone else changed the file since your last change.",
+            json!({"path":path}),
         ),
     };
     let required = properties.as_object().unwrap().keys().collect::<Vec<_>>();

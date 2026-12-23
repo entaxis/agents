@@ -1,22 +1,20 @@
-//! A workspace tool gets the task tree and, for checks, a slot gate.
-//! The parent keeps the model socket, service environment and budget.
+//! A workspace tool gets the task tree and nothing else. The parent keeps
+//! the model socket, service environment and budget. No tool runs a check.
 use super::{
     Result,
     protocol::{Action, Observation, Task},
     work,
 };
+use rules::OwnFiles;
 use std::{
     env, fs,
-    io::{BufRead, BufReader, Read, Write},
-    os::{
-        fd::OwnedFd,
-        unix::{fs::FileTypeExt, net::UnixStream},
-    },
+    io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::Arc,
-    time::Duration,
+    process::{Command, Stdio},
+    sync::{Arc, Mutex},
 };
+
+pub mod rules;
 
 /// The result of every check. The agent hands the command to the person.
 fn command_for(task: Task) -> String {
@@ -39,59 +37,21 @@ pub struct Workspace {
     program: PathBuf,
     pub(crate) writes: bool,
     approval: Option<Arc<dyn Approval>>,
+    own: Arc<Mutex<OwnFiles>>,
+}
+
+/// Nothing ran, or nothing came of it. The words go to the agent.
+fn refused(output: impl Into<String>) -> Observation {
+    Observation {
+        ok: false,
+        output: output.into(),
+    }
 }
 
 fn path(p: &Path) -> Result<&str> {
     p.to_str()
         .filter(|s| !s.chars().any(char::is_control))
         .ok_or_else(|| "invalid-path".into())
-}
-
-struct Gate {
-    child: Child,
-    diagnostics: UnixStream,
-}
-
-impl Gate {
-    fn open(slot: &Path, dir: &Path) -> Result<Self> {
-        let (reader, writer) = UnixStream::pair().map_err(|_| "slot-gate-pipe")?;
-        reader
-            .set_read_timeout(Some(Duration::from_secs(8)))
-            .map_err(|_| "slot-gate-pipe")?;
-        let child = Command::new(slot)
-            .args(["gate", "--dir"])
-            .arg(dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(OwnedFd::from(writer))
-            .spawn()
-            .map_err(|_| "slot-gate-unavailable")?;
-        let gate = Self {
-            child,
-            diagnostics: reader,
-        };
-        // The server announces readiness only after opening the request FIFO.
-        // Starting bwrap immediately after spawn races that first open.
-        let mut line = Vec::new();
-        BufReader::new((&gate.diagnostics).take(8192))
-            .read_until(b'\n', &mut line)
-            .map_err(|_| "slot-gate-timeout")?;
-        if !line.starts_with(b"slot gate: serving ")
-            || !["requests.fifo", "jobserver.fifo"].iter().all(|file| {
-                fs::symlink_metadata(dir.join(file)).is_ok_and(|m| m.file_type().is_fifo())
-            })
-        {
-            return Err("slot-gate-not-ready".into());
-        }
-        Ok(gate)
-    }
-}
-
-impl Drop for Gate {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
 }
 
 impl Workspace {
@@ -118,6 +78,7 @@ impl Workspace {
             program,
             writes,
             approval: None,
+            own: Arc::default(),
         };
         if writes && !workspace.can_write() {
             return Err("use-tools-outside-the-workspace".into());
@@ -134,6 +95,7 @@ impl Workspace {
             program: PathBuf::new(),
             writes: true,
             approval: None,
+            own: Arc::default(),
         }
     }
 
@@ -154,17 +116,38 @@ impl Workspace {
         })
     }
 
+    /// A person approves each change in this workspace.
+    pub fn asks(&self) -> bool {
+        self.approval.is_some()
+    }
+
+    /// The same workspace for a conversation that has created no file yet.
+    pub fn fresh(self) -> Self {
+        Self {
+            own: Arc::default(),
+            ..self
+        }
+    }
+
+    /// The version that a file must still have before it goes. Without a
+    /// person to ask, or without a file from this chat, there is none.
+    fn version(&self, path: &str) -> Result<Option<String>> {
+        if !self.asks() {
+            return Ok(None);
+        }
+        let own = self.own.lock().map_err(|_| "lost-own-files")?;
+        Ok(own.written(path)?.map(|content| rules::version(&content)))
+    }
+
     pub fn root(&self) -> &Path {
         &self.directory
     }
 
     pub fn execute(&self, action: &Action) -> Result<Observation> {
         if let Action::RunCheck { task } = action {
-            return Ok(Observation {
-                ok: false,
-                output: command_for(*task),
-            });
+            return Ok(refused(command_for(*task)));
         }
+        let mut version = None;
         if !matches!(
             action,
             Action::ListFiles { .. } | Action::ReadFile { .. } | Action::Search { .. }
@@ -172,13 +155,19 @@ impl Workspace {
             if !self.writes {
                 return Err("read-only".into());
             }
+            // Say what cannot work before a person has to decide about it.
+            if let Action::DeleteFile { path } = action {
+                version = self.version(path)?;
+                if version.is_none() {
+                    return Ok(refused(
+                        "Not deleted: you can delete only a file that you created in this chat and that nobody else changed. Ask the user to delete it.",
+                    ));
+                }
+            }
             if let Some(approval) = &self.approval
                 && !approval.confirm(action)?
             {
-                return Ok(Observation {
-                    ok: false,
-                    output: "User denied this action. Do not retry it.".into(),
-                });
+                return Ok(refused("User denied this action. Do not retry it."));
             }
         }
         let home = PathBuf::from(env::var_os("HOME").ok_or("no-home")?);
@@ -193,32 +182,19 @@ impl Workspace {
             fs::write(&empty, [])
         }
         .map_err(|_| "no-cover")?;
-        let gate = ways.path().join("gate");
-        fs::create_dir(&gate).map_err(|_| "no-gate")?;
         let tool = path(&self.program)?.to_owned();
         let mut command = vec![tool.clone()];
-        let _gate = if matches!(action, Action::RunCheck { .. }) {
-            let slot = home.join(".local/bin/slot");
-            let server = Gate::open(&slot, &gate)?;
-            // Admit the trusted runner itself so it can check its job before
-            // launching any project code. Work starts it in an empty environment.
-            command = vec![
-                "/usr/bin/timeout".into(),
-                "--kill-after=5".into(),
-                "300".into(),
-                path(&slot)?.to_owned(),
-                tool.clone(),
-            ];
-            Some(server)
-        } else {
-            None
-        };
+        command.extend(version);
         let words = work::sandbox(
             path(&home)?,
             path(&self.directory)?,
             path(&self.directory.join(".git"))?,
             path(ways.path())?,
-            self.writes && matches!(action, Action::EditFile { .. } | Action::WriteFile { .. }),
+            self.writes
+                && matches!(
+                    action,
+                    Action::EditFile { .. } | Action::WriteFile { .. } | Action::DeleteFile { .. }
+                ),
             std::slice::from_ref(&tool),
             &command,
         )?;
@@ -259,7 +235,13 @@ impl Workspace {
         if !status.success() {
             return Err("sandbox-failed".into());
         }
-        serde_json::from_slice(&output).map_err(|_| "invalid-tool-output".into())
+        let result: Observation =
+            serde_json::from_slice(&output).map_err(|_| "invalid-tool-output")?;
+        if result.ok && self.asks() {
+            let mut own = self.own.lock().map_err(|_| "lost-own-files")?;
+            own.record(action)?;
+        }
+        Ok(result)
     }
 }
 
@@ -267,18 +249,56 @@ impl Workspace {
 mod tests {
     use super::*;
 
+    #[derive(Debug)]
+    struct Unasked;
+    impl Approval for Unasked {
+        fn confirm(&self, action: &Action) -> Result<bool> {
+            panic!("the user was asked about {action:?}")
+        }
+    }
+
+    fn workspace(root: &Path) -> Workspace {
+        Workspace::without_tools(root)
+            .with_approval(Unasked)
+            .unwrap()
+    }
+
+    #[test]
+    fn nobody_is_asked_to_delete_a_file_from_elsewhere() {
+        let dir = tempfile::tempdir_in(env::current_dir().unwrap()).unwrap();
+        fs::write(dir.path().join("README.md"), "text").unwrap();
+        let workspace = workspace(dir.path());
+        let delete = |path: &str| {
+            let action = Action::DeleteFile { path: path.into() };
+            workspace.execute(&action).unwrap()
+        };
+        let created = Action::WriteFile {
+            path: "new.toml".into(),
+            content: String::new(),
+        };
+        workspace.own.lock().unwrap().record(&created).unwrap();
+        for path in ["README.md", "missing", "new.toml/x"] {
+            let result = delete(path);
+            assert!(!result.ok && result.output.starts_with("Not deleted"));
+        }
+        assert!(dir.path().join("README.md").exists());
+
+        // The file stays an own file for the next prompt of the same chat.
+        let next = workspace.with_approval(Unasked).unwrap();
+        assert!(next.version("new.toml").unwrap().is_some());
+        assert!(next.fresh().version("new.toml").unwrap().is_none());
+        let unattended = Workspace {
+            approval: None,
+            ..workspace.clone()
+        };
+        assert!(unattended.version("new.toml").unwrap().is_none());
+    }
+
     #[test]
     fn a_check_gives_its_command_and_asks_nobody() {
-        #[derive(Debug)]
-        struct Unasked;
-        impl Approval for Unasked {
-            fn confirm(&self, action: &Action) -> Result<bool> {
-                panic!("the user was asked about {action:?}")
-            }
-        }
         // Without its tool and its folder this workspace could start nothing.
         let worker = Workspace::without_tools(Path::new("/nowhere"));
-        let chat = worker.with_approval(Unasked).unwrap();
+        let chat = workspace(Path::new("/nowhere"));
         for workspace in [worker, chat] {
             for (task, command) in [
                 (Task::Check, "task check"),

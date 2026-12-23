@@ -180,6 +180,80 @@ fn a_refused_reply_is_asked_again_with_the_reason() {
     assert_eq!((spent, refused.len()), (120, 4));
 }
 
+/// The running gateway can be older than the client. It refuses the question
+/// for its tools, and a request that named delete_file would be refused too.
+/// No chat offers run_check, because the app runs no checks.
+#[test]
+fn delete_is_offered_only_through_a_gateway_that_knows_it() {
+    #[derive(Debug)]
+    struct Person;
+    impl sandbox::Approval for Person {
+        fn confirm(&self, _: &Action) -> Result<bool> {
+            panic!("nothing to approve")
+        }
+    }
+    let offered = |answer: Response| {
+        let dir = tempfile::Builder::new()
+            .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .tempdir_in(std::env::current_dir().unwrap())
+            .unwrap();
+        let socket = dir.path().join("model.sock");
+        let listener = listen(&socket).unwrap();
+        let service = std::thread::spawn(move || {
+            for reply in [Response::Quote(quote()), answer] {
+                let (mut client, _) = listener.listener.accept().unwrap();
+                read_frame::<Command>(&mut client).unwrap();
+                write_frame(&mut client, &reply).unwrap();
+            }
+            let (mut client, _) = listener.listener.accept().unwrap();
+            let Command::Infer(body) = read_frame(&mut client).unwrap() else {
+                panic!("no request")
+            };
+            body.admit(&quote()).unwrap();
+            let bill = Bill {
+                input: 20,
+                output: 4,
+                units: 30,
+            };
+            let content = Content::Answer("Done".into());
+            write_frame(&mut client, &Response::Billed { bill, content }).unwrap();
+            body.tools
+        });
+        let workspace = sandbox::Workspace::without_tools(dir.path())
+            .with_approval(Person)
+            .unwrap();
+        let run = Run {
+            gateway: socket,
+            model: "code".into(),
+            instructions: "Edit files.".into(),
+            workspace: Some(workspace),
+            #[cfg(feature = "worker")]
+            task: None,
+            allowed: None,
+            reviewer: false,
+            max_turns: 4,
+            budget: 50000,
+            timeout: std::time::Duration::from_secs(30),
+        };
+        let answer = run.perform("Undo it", &[], &AtomicBool::new(false), |_| Ok(()));
+        assert_eq!(answer.unwrap(), "Done");
+        service.join().unwrap()
+    };
+    let mut newer: Vec<_> = Tool::ALL.map(|tool| tool.name().to_owned()).into();
+    newer.push("from_a_later_version".into());
+    let mut tools = vec![
+        Tool::ListFiles,
+        Tool::ReadFile,
+        Tool::Search,
+        Tool::EditFile,
+        Tool::WriteFile,
+    ];
+    let older = offered(Response::Refused("invalid-request".into()));
+    assert_eq!(older, tools);
+    tools.push(Tool::DeleteFile);
+    assert_eq!(offered(Response::Tools(newer)), tools);
+}
+
 #[test]
 fn charge_and_repl() {
     assert_eq!(price(100, 8, 400000, 1600000).unwrap(), 53);

@@ -290,7 +290,7 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                             "search",
                             "edit_file",
                             "write_file",
-                            "run_check"
+                            "delete_file"
                         ]
                     );
                 } else {
@@ -300,12 +300,18 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
             }
         }
         "approval" => {
+            // A delete needs a person to ask, and no chat offers a check.
+            let alone = last["content"] == "alone";
             assert!(
                 names.contains(&"write_file")
                     && names.contains(&"edit_file")
-                    && names.contains(&"run_check")
+                    && names.contains(&"delete_file") != alone
+                    && !names.contains(&"run_check")
             );
-            if let Some(result) = result {
+            if alone {
+                text = "nobody to ask";
+                None
+            } else if let Some(result) = result {
                 let report: Value = serde_json::from_str(result).unwrap();
                 text = match last["tool_call_id"].as_str().unwrap() {
                     "create" => {
@@ -317,18 +323,19 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                         assert!(result.contains("User denied"));
                         "edit was denied"
                     }
-                    "task" => {
-                        assert_eq!(report, handed_over("task check"));
-                        "please run the check"
+                    "foreign" => {
+                        assert_eq!(report["ok"], false);
+                        assert!(result.contains("only a file that you created"), "{report}");
+                        "foreign file kept"
                     }
-                    "validate" => {
-                        assert_eq!(report, handed_over("spec check"));
-                        "spec is yours to read"
+                    "remove" if report["ok"] == false => {
+                        assert!(
+                            result.contains("changed after you last wrote it"),
+                            "{report}"
+                        );
+                        "changed file kept"
                     }
-                    "build" => {
-                        assert_eq!(report, handed_over("task build"));
-                        "nothing was built"
-                    }
+                    "remove" => "own file taken back",
                     _ => panic!("cancelled task was dispatched"),
                 };
                 None
@@ -349,9 +356,8 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                         "edit_file",
                         json!({"path":"approval.txt","before":"first","after":"third"}),
                     ),
-                    "check" => tool("task", "run_check", json!({"task":"check"})),
-                    "validate" => tool("validate", "run_check", json!({"task":"validate"})),
-                    "build" => tool("build", "run_check", json!({"task":"build"})),
+                    "foreign" => tool("foreign", "delete_file", json!({"path":"sample.txt"})),
+                    "remove" => tool("remove", "delete_file", json!({"path":"approval.txt"})),
                     _ => panic!("unexpected approval prompt"),
                 })
             }
@@ -582,33 +588,7 @@ impl Fixture {
 mod terminal;
 
 fn approvals(f: &Fixture) {
-    // Work clears the inherited environment before invoking slot. If the
-    // gate cannot admit a job, the same runner must refuse project code.
-    let mut unadmitted = f
-        .program("agents-tool", "approval")
-        .env_clear()
-        .current_dir(&f.workspace)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    unadmitted
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(br#"{"run_check":{"task":"check"}}"#)
-        .unwrap();
-    let denied = unadmitted.wait_with_output().unwrap();
-    assert_eq!(
-        serde_json::from_slice::<Value>(&denied.stdout).unwrap(),
-        json!({"ok":false, "output":"slot-admission-required"})
-    );
     let path = f.workspace.join("approval.txt");
-    fs::write(
-        f.workspace.join(".spec"),
-        "systems 2\nversion = 2;\nProject project { name: \"sample\"; sources: [\"spec/file.spec\"]; }\n",
-    )
-    .unwrap();
     terminal::drive(
         f.program("entaxis-chat", "approval")
             .args(["--native", "--workspace"])
@@ -636,13 +616,22 @@ fn approvals(f: &Fixture) {
             writer.write_all(b"\x1b").unwrap();
             frame("Cancelled");
             assert_eq!(fs::read_to_string(&path).unwrap(), "first");
-            // The answer comes without a decision, and the turn goes on.
-            writer.write_all(b"check\r").unwrap();
-            frame("please run the check");
-            writer.write_all(b"validate\r").unwrap();
-            frame("spec is yours to read");
-            writer.write_all(b"build\r").unwrap();
-            frame("nothing was built");
+            // Nobody is asked about a file that was there before the chat.
+            writer.write_all(b"foreign\r").unwrap();
+            frame("foreign file kept");
+            assert!(f.workspace.join("sample.txt").exists());
+            fs::write(&path, "changed by the user").unwrap();
+            writer.write_all(b"remove\r").unwrap();
+            frame("Ctrl+Y allow once");
+            writer.write_all(b"\x19").unwrap();
+            frame("changed file kept");
+            assert!(path.exists());
+            fs::write(&path, "first").unwrap();
+            writer.write_all(b"remove\r").unwrap();
+            frame("Ctrl+Y allow once");
+            writer.write_all(b"\x19").unwrap();
+            frame("own file taken back");
+            assert!(!path.exists());
             writer.write_all(b"\x04").unwrap();
         },
     );
@@ -657,18 +646,17 @@ fn approvals(f: &Fixture) {
             writer.write_all(b"\x04").unwrap();
         },
     );
-    let check = f
+    let alone = f
         .program("coding-agent", "approval")
         .args(["--native", "--write", "--workspace"])
         .arg(&f.workspace)
-        .args(["-p", "check"])
+        .args(["-p", "alone"])
         .output()
         .unwrap();
-    // The client finds the command in the result and reports no failed tool.
-    let log = String::from_utf8_lossy(&check.stderr);
-    assert!(log.contains("\nRun this yourself: task check\n"), "{log}");
+    let answer = String::from_utf8_lossy(&alone.stdout);
+    assert!(answer.contains("nobody to ask"), "{alone:?}");
     println!(
-        "terminal one-shot approval, denied edit, cancelled edit, checks handed over and read-only grants"
+        "terminal one-shot approval, denied edit, cancelled edit, own files taken back and read-only grants"
     );
 }
 
@@ -836,11 +824,7 @@ fn main() {
     fs::create_dir(&workspace).unwrap();
     fs::write(workspace.join(".git"), "unavailable metadata").unwrap();
     fs::write(workspace.join("sample.txt"), format!("{SAMPLE}\n")).unwrap();
-    fs::write(
-        workspace.join("Taskfile.yml"),
-        "version: '3'\ntasks:\n  check:\n    cmds: ['test ! -s .git', 'echo check-passed']\n  build:\n    cmds: ['cp approval.txt artifact', 'test -s artifact', 'echo build-passed']\n",
-    )
-    .unwrap();
+    fs::write(workspace.join("Taskfile.yml"), "version: '3'\n").unwrap();
     symlink("../fixture.json", workspace.join("outside")).unwrap();
     let socket = base.join("gateway.sock");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

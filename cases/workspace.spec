@@ -109,8 +109,11 @@ extend system NativeSession {
     /// Interim case exercising the controller, the agent part and the public
     /// request projection. The host supplies one typed reply per action.
     scenario workspace-rounds {
-        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.write, maxTurns: 7} }
-        step start("r", "Make and test the change.", 1);
+        given { params: {
+            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.ask, maxTurns: 7,
+            served: workspaceTools(WorkspaceAccess.ask, Role.coder),
+        } }
+        step start("r", "Make the change and take the new file back.", 1);
         step reserve("r", 1, workspaceOffers(Role.coder), 6);
         step sendModel(attempt(1, 1), 7, 7);
         step settle(charge(attempt(1, 1), Route.primary, 1));
@@ -144,16 +147,16 @@ extend system NativeSession {
         step reserve("r", 6, workspaceOffers(Role.coder), 36);
         step sendModel(attempt(6, 6), 7, 37);
         step settle(charge(attempt(6, 6), Route.primary, 1));
-        step receiveWorkspace(workspaceReply(6, "c6", agents::WorkspaceAction.run_check(agents::RunCheck {task: agents::CheckTask.test})), 7, 38);
+        step receiveWorkspace(workspaceReply(6, "c6", agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "file"})), 7, 38);
         step sendWorkspace(attempt(6, 6), "c6", 7, 39);
-        step observeWorkspace(attempt(6, 6), "c6", agents::Tool.run_check, resultOf("ok"), 7, 40);
+        step observeWorkspace(attempt(6, 6), "c6", agents::Tool.delete_file, resultOf("ok"), 7, 40);
         step reserve("r", 7, workspaceOffers(Role.coder), 42);
         step sendModel(attempt(7, 7), 7, 43);
         step expect {
             modelRequest.tools == [];
             modelRequest.turn == 7;
             agents::workspaceIds(modelRequest.history) == ["c1", "c2", "c3", "c4", "c5", "c6"];
-            modelRequest.history[5].reply == agents::ToolReply.workspace(agents::WorkspaceReport {tool: agents::Tool.run_check, result: resultOf("ok")});
+            modelRequest.history[5].reply == agents::ToolReply.workspace(agents::WorkspaceReport {tool: agents::Tool.delete_file, result: resultOf("ok")});
         };
         step settle(charge(attempt(7, 7), Route.primary, 1));
         step receiveWorkspace(workspaceReply(7, "c7", listRoot()), 7, 44) refused(tool-denied);
@@ -297,6 +300,88 @@ extend system NativeSession {
         expect { state.stage == ModelStage.settled; state.discarded == 0; }
     }
 
+    /// A person who approves each change can also approve taking a file back.
+    scenario delete-asks {
+        given { params: {
+            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.ask, maxTurns: 3,
+            served: workspaceTools(WorkspaceAccess.ask, Role.coder),
+        } }
+        step start("r", "Undo the new file.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step expect { contains(modelRequest.tools, agents::Tool.delete_file); len(modelRequest.tools) == 6; };
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "../new.toml"})), 7, 4) refused(invalid-call);
+        step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "new.toml"})), 7, 4);
+        step sendWorkspace(attempt(1, 1), "c1", 7, 5);
+        step observeWorkspace(attempt(1, 1), "c1", agents::Tool.delete_file, resultOf("deleted"), 7, 6);
+        step workspaceCounts() expect { result[6].tool == agents::Tool.delete_file; result[6].dispatched == 1; result[6].failed == 0; };
+        expect { phase == agents::Phase.waitingModel; agents::workspaceIds(parts.agent.history) == ["c1"]; }
+    }
+
+    /// The app runs no checks, so it offers the model no tool for one.
+    scenario checks-not-offered {
+        given { params: {
+            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.ask, maxTurns: 3,
+            served: workspaceTools(WorkspaceAccess.ask, Role.coder),
+        } }
+        step start("r", "Test the change.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step expect { !contains(modelRequest.tools, agents::Tool.run_check); };
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.run_check(agents::RunCheck {task: agents::CheckTask.test})), 7, 4) refused(tool-denied);
+        expect { state.workspacePending == null; }
+    }
+
+    /// A caller that names run_check still gets it. The result is the command
+    /// for a person, and the turn goes on.
+    scenario check-hands-over {
+        given { params: {
+            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.write, maxTurns: 3,
+            allowedWorkspace: [agents::Tool.read_file, agents::Tool.run_check],
+        } }
+        step start("r", "Test the change.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step expect { modelRequest.tools == [agents::Tool.read_file, agents::Tool.run_check]; };
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.run_check(agents::RunCheck {task: agents::CheckTask.test})), 7, 4);
+        step sendWorkspace(attempt(1, 1), "c1", 7, 5);
+        step observeWorkspace(attempt(1, 1), "c1", agents::Tool.run_check, agents::WorkspaceResult {
+            ok: false, output: "The app runs no checks. Run this yourself: task test",
+        }, 7, 6);
+        step workspaceCounts() expect { result[5].tool == agents::Tool.run_check; result[5].failed == 1; };
+        expect { phase == agents::Phase.waitingModel; agents::workspaceIds(parts.agent.history) == ["c1"]; }
+    }
+
+    /// Without a person to ask, no agent deletes a file.
+    scenario delete-needs-a-person {
+        given { params: {
+            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.write, maxTurns: 3,
+            served: workspaceTools(WorkspaceAccess.ask, Role.coder),
+        } }
+        step start("r", "Undo the new file.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step expect { !contains(modelRequest.tools, agents::Tool.delete_file); };
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "new.toml"})), 7, 4) refused(tool-denied);
+        expect { state.workspacePending == null; }
+    }
+
+    /// A gateway from before delete_file refuses a request that names it.
+    scenario older-gateway {
+        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.ask, maxTurns: 3} }
+        step start("r", "Undo the new file.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step expect { modelRequest.tools == agents::readTools() + [agents::Tool.edit_file, agents::Tool.write_file]; };
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "new.toml"})), 7, 4) refused(tool-denied);
+        expect { state.workspacePending == null; }
+    }
+
     scenario workspace-stop {
         given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.write, maxTurns: 2} }
         step start("r", "Write a file.", 1);
@@ -318,7 +403,7 @@ extend system NativeSession {
         step settle(charge(attempt(1, 1), Route.primary, 3));
         step receiveWorkspace(workspaceReply(1, "c1", listRoot()), 7, 4);
         step workspaceCounts() expect {
-            len(result) == 6; result[0].tool == agents::Tool.list_files;
+            len(result) == 7; result[0].tool == agents::Tool.list_files;
             result[0].dispatched == 0; result[0].failed == 0;
         };
         step sendWorkspace(attempt(1, 1), "c1", 7, 5);

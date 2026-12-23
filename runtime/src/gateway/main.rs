@@ -288,6 +288,9 @@ impl Gateway {
         let reply = match read_frame::<Command>(&mut stream) {
             Ok(Command::Quote { alias }) => self.config.quote(&alias).map(Response::Quote),
             Ok(Command::Routes {}) => Ok(Response::Routes(relay::routes(&self.config))),
+            Ok(Command::Tools {}) => Ok(Response::Tools(
+                Tool::ALL.map(|tool| tool.name().to_owned()).into(),
+            )),
             Ok(Command::Infer(request)) => self.exchange(Inquiry::Native(request), None),
             Ok(Command::Stream(request)) => {
                 self.exchange(Inquiry::Native(request), Some(&mut stream))

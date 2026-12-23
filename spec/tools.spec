@@ -3,7 +3,7 @@ systems 2
 package agents;
 
 /// The closed set of operations in this SDK build. A deployment can bind or omit each one.
-enum Tool { lookup, proposePatch, retryMatrix, issueStatus, list_files, read_file, search, edit_file, write_file, run_check }
+enum Tool { lookup, proposePatch, retryMatrix, issueStatus, list_files, read_file, search, edit_file, write_file, run_check, delete_file }
 
 type OrderNumber = Int;
 type IssueNumber = Int;
@@ -57,8 +57,14 @@ struct RunCheck {
     task: CheckTask;
 }
 
+/// Only a file from this chat can go. `OwnFiles` holds that rule.
+struct DeleteFile {
+    path: String;
+}
+
 enum WorkspaceAction {
-    list_files(ListFiles), read_file(ReadFile), search(Search), edit_file(EditFile), write_file(WriteFile), run_check(RunCheck)
+    list_files(ListFiles), read_file(ReadFile), search(Search), edit_file(EditFile), write_file(WriteFile), run_check(RunCheck),
+    delete_file(DeleteFile)
 }
 
 struct WorkspaceCall {
@@ -105,6 +111,7 @@ fn workspaceTool(action: WorkspaceAction) -> Tool {
         WorkspaceAction.edit_file(details) => Tool.edit_file,
         WorkspaceAction.write_file(details) => Tool.write_file,
         WorkspaceAction.run_check(details) => Tool.run_check,
+        WorkspaceAction.delete_file(details) => Tool.delete_file,
     }
 }
 
@@ -126,6 +133,7 @@ fn validWorkspaceCall(call: WorkspaceCall) -> Bool {
             WorkspaceAction.write_file(details) => type_problems(details, WriteFile) == [] && workspacePath(details.path),
             WorkspaceAction.run_check(details) => type_problems(details, RunCheck) == []
                 && contains([CheckTask.check, CheckTask.test, CheckTask.build, CheckTask.validate], details.task),
+            WorkspaceAction.delete_file(details) => type_problems(details, DeleteFile) == [] && workspacePath(details.path),
         }
 }
 
@@ -279,6 +287,18 @@ extend system AgentSession {
         update { phase: Phase.waitingTool, pending: Call.workspace(call) };
     }
 
+    operation requestDeleteFile(run: RunId, turn: Turn, id: String, details: DeleteFile) {
+        require state.phase == Phase.waitingModel else not-waiting-model;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        require contains(params.tools, Tool.delete_file) else tool-denied;
+        require turn < params.maxTurns else turn-limit;
+        let call = WorkspaceCall {id: id, action: WorkspaceAction.delete_file(details)};
+        require validWorkspaceCall(call) else invalid-call;
+        require !contains(workspaceIds(state.history), id) else reused-id;
+        update { phase: Phase.waitingTool, pending: Call.workspace(call) };
+    }
+
     operation reportWorkspace(run: RunId, turn: Turn, id: String, report: WorkspaceReport) {
         require state.phase == Phase.waitingTool else not-waiting-tool;
         require run == state.run else wrong-run;
@@ -311,6 +331,27 @@ extend system AgentSession {
         step start("r", "Review the project.");
         step requestRunCheck("r", 1, "v", RunCheck {task: CheckTask.validate}) refused(tool-denied);
         step requestRunCheck("r", 1, "b", RunCheck {task: CheckTask.build}) refused(tool-denied);
+        expect { state.phase == Phase.waitingModel; }
+    }
+
+    scenario delete-inputs {
+        given { params: {tools: [Tool.write_file, Tool.delete_file], maxTurns: 3} }
+        step start("r", "Undo the new file.");
+        step requestDeleteFile("r", 1, "d", DeleteFile {path: "/etc/hosts"}) refused(invalid-call);
+        step requestDeleteFile("r", 1, "d", DeleteFile {path: "../other"}) refused(invalid-call);
+        step requestDeleteFile("r", 1, "d", DeleteFile {path: ".git/config"}) refused(invalid-call);
+        step requestDeleteFile("r", 1, "d", DeleteFile {path: "new.toml"});
+        step reportWorkspace("r", 1, "d", WorkspaceReport {tool: Tool.write_file, result: WorkspaceResult {ok: true, output: "deleted"}}) refused(wrong-tool);
+        step reportWorkspace("r", 1, "d", WorkspaceReport {tool: Tool.delete_file, result: WorkspaceResult {ok: true, output: "deleted"}});
+        step requestDeleteFile("r", 2, "d", DeleteFile {path: "new.toml"}) refused(reused-id);
+        step finish("r", 2, "The file is gone.");
+        expect { workspaceIds(state.history) == ["d"]; }
+    }
+
+    scenario delete-needs-grant {
+        given { params: {tools: [Tool.write_file, Tool.edit_file], maxTurns: 3} }
+        step start("r", "Undo the new file.");
+        step requestDeleteFile("r", 1, "d", DeleteFile {path: "new.toml"}) refused(tool-denied);
         expect { state.phase == Phase.waitingModel; }
     }
 
@@ -489,5 +530,92 @@ extend system AgentSession {
         step cancel("r");
         step reportChecks(runChecks(retryInvocation("r", 1, PatchRef {id: "p"}, RetryRule.first503))) refused(not-waiting-tool);
         expect { len(state.checks) == 0; state.phase == Phase.cancelled; }
+    }
+}
+
+/// A file that the agent created in this chat, with the text it last wrote.
+struct OwnFile {
+    path: String;
+    content: String;
+}
+
+/// `./a` and `a` name the same file.
+fn place(path: String) -> List<String> {
+    filter(split(path, "/"), |part| part != ".")
+}
+
+/// The known text after an edit. Nothing when the text cannot give this edit.
+fn afterEdit(file: OwnFile, before: String, after: String) -> List<OwnFile> {
+    let parts = split(file.content, before);
+    if len(parts) == 2 { [OwnFile {path: file.path, content: parts[0] + after + parts[1]}] } else { [] }
+}
+
+/// What the agent of one chat may take back. An agent can delete a file only
+/// when it created the file in the same chat and nobody changed it since. The
+/// host reports each change that succeeded, asks the user before it deletes,
+/// and compares the file with the text from `written`.
+system OwnFiles {
+    state { files: List<OwnFile> = []; }
+
+    invariant len(set(map(state.files, |f| place(f.path)))) == len(state.files);
+
+    operation wrote(path: String, content: String) {
+        require workspacePath(path) else invalid-path;
+        update { files: append(filter(state.files, |f| place(f.path) != place(path)), OwnFile {path: path, content: content}) };
+    }
+
+    /// An edit keeps an own file and changes nothing for any other file. When
+    /// the known text cannot give the same edit, someone else changed the file.
+    operation edited(path: String, before: String, after: String) {
+        require before != "" else invalid-edit;
+        update {
+            files: flatten(map(state.files, |f| if place(f.path) == place(path) { afterEdit(f, before, after) } else { [f] })),
+        };
+    }
+
+    operation deleted(path: String) {
+        require any(state.files, |f| place(f.path) == place(path)) else not-created;
+        update { files: filter(state.files, |f| place(f.path) != place(path)) };
+    }
+
+    query written(path: String) -> String {
+        let own = filter(state.files, |f| place(f.path) == place(path));
+        require len(own) == 1 else not-created;
+        own[0].content
+    }
+
+    scenario only-own-files {
+        step written("README.md") refused(not-created);
+        step wrote("rust-toolchain.toml", "[toolchain]");
+        step written("./rust-toolchain.toml") expect { result == "[toolchain]"; };
+        step written("README.md") refused(not-created);
+        step edited("README.md", "a", "b");
+        step written("README.md") refused(not-created);
+        step deleted("README.md") refused(not-created);
+        step deleted("./rust-toolchain.toml");
+        step written("rust-toolchain.toml") refused(not-created);
+        step wrote(".git/config", "") refused(invalid-path);
+        expect { state.files == []; }
+    }
+
+    /// The version to compare follows the agent's own edits, down to an empty file.
+    scenario own-edits {
+        step wrote("a/new.txt", "one two");
+        step edited("a/new.txt", "two", "three");
+        step written("a/new.txt") expect { result == "one three"; };
+        step edited("a/new.txt", "one three", "");
+        step written("a/new.txt") expect { result == ""; };
+        step edited("a/new.txt", "", "x") refused(invalid-edit);
+        expect { len(state.files) == 1; }
+    }
+
+    /// The edit worked on the disk but cannot work on the known text.
+    scenario changed-by-others {
+        step wrote("new.txt", "one");
+        step edited("new.txt", "added by the user", "x");
+        step written("new.txt") refused(not-created);
+        step wrote("new.txt", "a b a");
+        step edited("new.txt", "a", "c");
+        expect { state.files == []; }
     }
 }

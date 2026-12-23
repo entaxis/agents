@@ -7,14 +7,18 @@ use agents;
 enum Read { issue(agents::IssueNumber), order(agents::OrderNumber) }
 enum Destination { issues, orders }
 enum Result { issue(agents::IssueStatus), order(agents::OrderStatus) }
-enum WorkspaceAccess { disabled, read, write }
+/// `ask` is `write` where a person approves each change before it happens.
+enum WorkspaceAccess { disabled, read, write, ask }
 
 /// One workspace chosen by the trusted caller for the lifetime of a run.
 /// The model sees only the allowed tool names and paths inside that root.
 fn workspaceTools(access: WorkspaceAccess, role: Role) -> agents::ToolGrants {
     let reads = agents::readTools();
-    if access == WorkspaceAccess.write && role == Role.coder {
-        reads + [agents::Tool.edit_file, agents::Tool.write_file, agents::Tool.run_check]
+    let changes = [agents::Tool.edit_file, agents::Tool.write_file, agents::Tool.run_check];
+    if access == WorkspaceAccess.ask && role == Role.coder {
+        reads + changes + [agents::Tool.delete_file]
+    } else if access == WorkspaceAccess.write && role == Role.coder {
+        reads + changes
     } else if access == WorkspaceAccess.read && contains([Role.coder, Role.reviewer], role) {
         reads
     } else {
@@ -23,10 +27,18 @@ fn workspaceTools(access: WorkspaceAccess, role: Role) -> agents::ToolGrants {
 }
 
 /// A caller can narrow a workspace to individual tools. Null selects the
-/// whole profile. An explicit empty list grants no workspace operations.
+/// whole profile without run_check. The host runs no checks: the result of
+/// that tool is only the command, so a model gets it from a caller that names
+/// it. An explicit empty list grants no workspace operations.
 fn selectedTools(access: WorkspaceAccess, role: Role, allowed: agents::ToolGrants?) -> agents::ToolGrants {
     let tools = workspaceTools(access, role);
-    if allowed == null { tools } else { filter(tools, |t| contains(allowed, t)) }
+    filter(tools, |t| if allowed == null { t != agents::Tool.run_check } else { contains(allowed, t) })
+}
+
+/// The tools that the gateway can describe to a model. A gateway that cannot
+/// name its tools is older than delete_file and serves all the others.
+fn servedTools(tools: agents::ToolGrants, served: agents::ToolGrants?) -> agents::ToolGrants {
+    filter(tools, |t| if served == null { t != agents::Tool.delete_file } else { contains(served, t) })
 }
 
 struct Grant {

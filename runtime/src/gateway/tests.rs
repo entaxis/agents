@@ -256,6 +256,45 @@ fn named_programs_match_the_grant_and_reject_arbitrary_arguments() {
 }
 
 #[test]
+fn a_chat_reads_the_limits_of_its_tools_before_the_first_call() {
+    let cfg = example();
+    let request = Request {
+        version: 1,
+        quote: cfg.quote("code").unwrap(),
+        previous: vec![],
+        instructions: "Change files".into(),
+        prompt: "Undo it".into(),
+        fields: vec![],
+        tools: Tool::ALL.into(),
+        history: vec![],
+    };
+    let data = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &request, false).unwrap();
+    let sent: Value = serde_json::from_slice(&data).unwrap();
+    let tool = |name: &str| {
+        let tools = sent["tools"].as_array().unwrap();
+        let found = tools.iter().find(|t| t["function"]["name"] == name);
+        found.unwrap()["function"].clone()
+    };
+    let check = tool("run_check")["description"].to_string();
+    assert!(check.contains("Runs nothing") && check.contains("for a person to run"));
+    let delete = tool("delete_file");
+    assert!(
+        delete["description"]
+            .to_string()
+            .contains("you created in this chat")
+    );
+    assert_eq!(delete["parameters"]["required"], json!(["path"]));
+
+    let decode = |args: &str| wire::function("c1".into(), "delete_file".into(), args);
+    let Some(Content::Call(call)) = decode(r#"{"path":"new.toml"}"#) else {
+        panic!("no call")
+    };
+    assert_eq!(call.action.target(), "new.toml");
+    // The model cannot name the version that the host compares.
+    assert!(decode(r#"{"path":"new.toml","version":"0"}"#).is_none());
+}
+
+#[test]
 fn final_worker_turn_only_offers_finish() {
     let cfg = example();
     let route = &cfg.routes[0];

@@ -24,6 +24,8 @@ const PRE_KEPT_CALL: &str = "11643788345bc17ff4c95ed3a31e88305fbc1963106ae99f1c9
 // The header and checkpoint must still replay to the original bytes under the named digest.
 const BEFORE_WORKSPACE: &str = "0fa642aea2e8385f928666560ba8cd23f0e5e7d3a4a8e2b3c00a858c438aaa23";
 const WORKSPACE: &str = "83307522a881c81689aeb7ad1d741e66e9e5301d829605f1f0256282242a6385";
+// The model before delete_file. The new tool changes no event and no state of an earlier run.
+const BEFORE_DELETE: &str = "2b022842d0ad7c14edd66c3736a409c258781f5bbde3c3f94ffddefa79b92196";
 
 static MODEL: LazyLock<String> = LazyLock::new(|| {
     format!(
@@ -93,7 +95,7 @@ impl Run {
         let log: Journal = serde_json::from_str(header).map_err(|_| Error::Incompatible)?;
         let predecessor = matches!(
             log.model.as_str(),
-            BEFORE_WORKSPACE | WORKSPACE | PRE_KEPT_CALL
+            BEFORE_WORKSPACE | WORKSPACE | BEFORE_DELETE | PRE_KEPT_CALL
         ) || log.model == PRE_INTERRUPT
             && !log
                 .inputs
@@ -380,7 +382,7 @@ mod tests {
                 }
                 assert!(!run.engine.runnable().unwrap());
             }
-            for model in [BEFORE_WORKSPACE, WORKSPACE] {
+            for model in [BEFORE_WORKSPACE, WORKSPACE, BEFORE_DELETE] {
                 run.log.model = model.into();
                 let mut record = Record {
                     text: run.encode().unwrap(),
@@ -402,6 +404,50 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_update_opens_continues_and_closes_a_run_from_before_delete_file() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/test-update");
+        if path.exists() {
+            std::fs::remove_dir_all(&path).unwrap();
+        }
+        // SAFETY: geteuid has no preconditions.
+        let owner = unsafe { libc::geteuid() };
+        let mut old = Run::new("old", owner).unwrap();
+        old.log.model = BEFORE_DELETE.into();
+        let mut store = Store::open(&path).unwrap();
+        old.transact(
+            &mut store,
+            Input::Client(Command::Start {
+                request: "start".into(),
+                expected: 0,
+                prompt: "Retry a 503 once. Never retry a 404.".into(),
+                paused: false,
+            }),
+        )
+        .unwrap();
+        for _ in 0..4 {
+            old.transact(&mut store, Input::Advance).unwrap();
+        }
+        drop(store);
+
+        let mut host = Host::open(&path).unwrap();
+        while host.drive().unwrap() {}
+        let request = |command| Request {
+            run: "old".into(),
+            command,
+        };
+        let state = host.request(request(Command::Inspect {})).unwrap();
+        assert!(state.contains("\"phase\":\"completed\""), "{state}");
+        drop(host);
+
+        // The closed run carries the new header, and the next start reads it.
+        let record = Store::open(&path).unwrap().load("old").unwrap().unwrap();
+        assert!(record.text.contains(MODEL.as_str()) && !record.text.contains(BEFORE_DELETE));
+        let mut host = Host::open(&path).unwrap();
+        assert!(!host.has_work());
+        assert_eq!(host.request(request(Command::Inspect {})).unwrap(), state);
     }
 
     #[test]

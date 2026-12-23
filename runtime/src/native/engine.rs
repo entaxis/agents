@@ -118,7 +118,7 @@ struct Engine {
 }
 
 impl Engine {
-    fn new(options: &Run, quote: &Quote) -> Result<Self> {
+    fn new(options: &Run, quote: &Quote, served: Option<Vec<Tool>>) -> Result<Self> {
         let role = member(
             "native::Role",
             if options.reviewer {
@@ -131,6 +131,7 @@ impl Engine {
             "native::WorkspaceAccess",
             match &options.workspace {
                 None => "disabled",
+                Some(w) if w.asks() => "ask",
                 Some(w) if w.writes => "write",
                 Some(_) => "read",
             },
@@ -154,18 +155,18 @@ impl Engine {
             ],
         )?;
         let mut world = V2_World();
-
+        let grants = |tools: Option<&Vec<Tool>>| {
+            tools.map_or_else(none, |tools| {
+                V2_ListOf(&tools.iter().map(|t| t.value()).collect())
+            })
+        };
         let params = args(&[
             (
                 "needs",
                 profile.remove(b"needs".as_slice()).ok_or("no-policy")?,
             ),
-            (
-                "allowedWorkspace",
-                options.allowed.as_ref().map_or_else(none, |tools| {
-                    V2_ListOf(&tools.iter().map(|t| t.value()).collect())
-                }),
-            ),
+            ("allowedWorkspace", grants(options.allowed.as_ref())),
+            ("served", grants(served.as_ref())),
             ("workspace", workspace),
             ("instructions", text(&options.instructions)),
             ("maxTurns", V2_Int(options.max_turns)),
@@ -554,6 +555,25 @@ impl Run {
         REPAIRS
     }
 
+    /// The tools that the gateway knows. Only a session that can offer
+    /// delete_file has to ask. A gateway from before that tool refuses the
+    /// question, and the Spec then leaves the tool out.
+    fn served(&self) -> Result<Option<Vec<Tool>>> {
+        if !self.workspace.as_ref().is_some_and(Workspace::asks) {
+            return Ok(None);
+        }
+        match request(&self.gateway, Command::Tools {})? {
+            Response::Tools(names) => Ok(Some(
+                Tool::ALL
+                    .into_iter()
+                    .filter(|tool| names.iter().any(|name| name == tool.name()))
+                    .collect(),
+            )),
+            Response::Refused(_) => Ok(None),
+            _ => Err("invalid-tools".into()),
+        }
+    }
+
     pub fn perform(
         &self,
         prompt: &str,
@@ -595,7 +615,7 @@ impl Run {
             Response::Refused(reason) => return Err(reason),
             _ => return Err("invalid-quote".into()),
         };
-        let mut engine = Engine::new(self, &quote)?;
+        let mut engine = Engine::new(self, &quote, self.served()?)?;
         engine.step(
             "start",
             &[

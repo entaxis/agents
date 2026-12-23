@@ -59,6 +59,8 @@ system NativeSession {
         grants: List<Grant> = [];
         workspace: WorkspaceAccess = WorkspaceAccess.disabled;
         allowedWorkspace: agents::ToolGrants? = null;
+        /// What the gateway serves. Null when it cannot say.
+        served: agents::ToolGrants? = null;
         /// How often one run may ask again after a reply it cannot use.
         repairs: Int = 0;
     }
@@ -66,7 +68,8 @@ system NativeSession {
     part agent: agents::AgentSession {
         model: params.needs.alias,
         instructions: params.instructions,
-        tools: offered(params.grants) + selectedTools(params.workspace, params.needs.actor.role, params.allowedWorkspace),
+        tools: offered(params.grants)
+            + servedTools(selectedTools(params.workspace, params.needs.actor.role, params.allowedWorkspace), params.served),
         maxTurns: params.maxTurns,
     };
 
@@ -94,7 +97,7 @@ system NativeSession {
     let phase: agents::Phase = parts.agent.phase;
     let active: Bool = phase == agents::Phase.waitingModel || phase == agents::Phase.waitingTool;
     let turn: agents::Turn = len(parts.agent.history) + 1;
-    let selected: agents::ToolGrants = selectedTools(params.workspace, params.needs.actor.role, params.allowedWorkspace);
+    let selected: agents::ToolGrants = servedTools(selectedTools(params.workspace, params.needs.actor.role, params.allowedWorkspace), params.served);
     let workspaceEnabled: Bool = params.workspace != WorkspaceAccess.disabled;
     let offering: Bool = turn < params.maxTurns && (len(params.grants) > 0 || len(selected) > 0);
     let modelRequest: agents::ModelRequest? = if state.stage == ModelStage.sent {
@@ -159,6 +162,7 @@ system NativeSession {
     event EditFileRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::EditFile; }
     event WriteFileRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::WriteFile; }
     event RunCheckRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::RunCheck; }
+    event DeleteFileRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::DeleteFile; }
     event WorkspaceReported { run: agents::RunId; turn: agents::Turn; id: FunctionId; report: agents::WorkspaceReport; }
     event ReadsRequested { run: agents::RunId; turn: agents::Turn; calls: List<agents::WorkspaceCall>; }
     event ReadsReported { run: agents::RunId; turn: agents::Turn; observations: List<agents::WorkspaceObservation>; }
@@ -177,6 +181,7 @@ system NativeSession {
         EditFileRequested: [agent.requestEditFile];
         WriteFileRequested: [agent.requestWriteFile];
         RunCheckRequested: [agent.requestRunCheck];
+        DeleteFileRequested: [agent.requestDeleteFile];
         WorkspaceReported: [agent.reportWorkspace];
         ReadsRequested: [agent.requestReads];
         ReadsReported: [agent.reportReads];
@@ -317,12 +322,14 @@ system NativeSession {
         let edit_file = match call.action { agents::WorkspaceAction.edit_file(details) => details, _ => null };
         let write_file = match call.action { agents::WorkspaceAction.write_file(details) => details, _ => null };
         let run_check = match call.action { agents::WorkspaceAction.run_check(details) => details, _ => null };
+        let delete_file = match call.action { agents::WorkspaceAction.delete_file(details) => details, _ => null };
         emit ListFilesRequested {run: reply.id.run, turn: turn, id: call.id, details: list_files} when list_files != null;
         emit ReadFileRequested {run: reply.id.run, turn: turn, id: call.id, details: read_file} when read_file != null;
         emit SearchRequested {run: reply.id.run, turn: turn, id: call.id, details: search} when search != null;
         emit EditFileRequested {run: reply.id.run, turn: turn, id: call.id, details: edit_file} when edit_file != null;
         emit WriteFileRequested {run: reply.id.run, turn: turn, id: call.id, details: write_file} when write_file != null;
         emit RunCheckRequested {run: reply.id.run, turn: turn, id: call.id, details: run_check} when run_check != null;
+        emit DeleteFileRequested {run: reply.id.run, turn: turn, id: call.id, details: delete_file} when delete_file != null;
         update {
             stage: ModelStage.idle, reservation: null, clock: at,
             workspacePending: WorkspaceIntent {id: reply.id, call: call, stage: ToolStage.prepared},
@@ -485,7 +492,7 @@ system NativeSession {
 
     query workspaceCounts() -> List<WorkspaceToolCount> {
         map([agents::Tool.list_files, agents::Tool.read_file, agents::Tool.search,
-             agents::Tool.edit_file, agents::Tool.write_file, agents::Tool.run_check], |tool| WorkspaceToolCount {
+             agents::Tool.edit_file, agents::Tool.write_file, agents::Tool.run_check, agents::Tool.delete_file], |tool| WorkspaceToolCount {
             tool: tool,
             dispatched: len(filter(flatten(map(parts.agent.history, |e| workspaceOutcomes(e))), |o| o.tool == tool))
                 + countedDispatch(state.workspacePending, tool)

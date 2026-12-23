@@ -1,13 +1,15 @@
 //! One typed workspace operation on stdin. The trusted parent starts this
 //! binary inside work's networkless namespace with Git metadata hidden.
-use agents_runtime::native::protocol::{Action, Observation, Task};
+use agents_runtime::native::{
+    protocol::{Action, Observation},
+    sandbox::rules,
+};
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, ResolveFlags};
 use std::{
     fs::File,
     io::{Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
-    process::{Command, Stdio},
 };
 type Result<T> = std::result::Result<T, &'static str>;
 const MAX_FILE: usize = 1024 * 1024;
@@ -46,7 +48,7 @@ fn allowed(path: &Path) -> bool {
         })
 }
 
-fn confined(path: &Path, dir: bool) -> Result<File> {
+fn open(path: &Path, dir: bool) -> Result<File> {
     if !allowed(path) {
         return Err("path-denied");
     }
@@ -62,11 +64,7 @@ fn confined(path: &Path, dir: bool) -> Result<File> {
         ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
     )
     .map_err(|_| "not-accessible")?;
-    Ok(File::from(fd))
-}
-
-fn open(path: &Path, dir: bool) -> Result<File> {
-    let file = confined(path, dir)?;
+    let file = File::from(fd);
     if !dir {
         let meta = file.metadata().map_err(|_| "not-accessible")?;
         if !meta.is_file() || meta.nlink() != 1 || meta.len() > MAX_FILE as u64 {
@@ -140,18 +138,30 @@ fn save(path: &Path, content: &str, replace: Option<u32>) -> Result<String> {
     result
 }
 
-fn entries(path: &Path) -> Result<Vec<(PathBuf, bool)>> {
-    scan(path, None)
+const CHANGED: &str =
+    "Not deleted: the file changed after you last wrote it. Ask the user to delete it.";
+
+/// Delete a file that still has the version that the trusted parent named.
+fn delete(path: &Path, version: &str) -> Result<String> {
+    let (content, _) = read(path)?;
+    if rules::version(&content) != version {
+        return Err(CHANGED);
+    }
+    let name = path.file_name().ok_or("missing-file-name")?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let dir = open(parent, true)?;
+    fs::unlinkat(&dir, name, AtFlags::empty()).map_err(|_| "cannot-delete")?;
+    dir.sync_all().map_err(|_| "directory-sync-failed")?;
+    Ok("deleted".into())
 }
 
-fn scan(path: &Path, mut budget: Option<&mut usize>) -> Result<Vec<(PathBuf, bool)>> {
+fn entries(path: &Path) -> Result<Vec<(PathBuf, bool)>> {
     let dir = Dir::new(open(path, true)?).map_err(|_| "cannot-list")?;
     let mut items = Vec::new();
     for entry in dir.take(MAX_ENTRIES + 1) {
-        // A build must never silently use a truncated directory listing.
-        if let Some(left) = budget.as_deref_mut() {
-            *left = left.checked_sub(1).ok_or("too-many-build-entries")?;
-        }
         let entry = entry.map_err(|_| "cannot-list")?;
         let Ok(name) = entry.file_name().to_str() else {
             continue;
@@ -220,126 +230,7 @@ fn search(root: &Path, query: &str) -> Result<String> {
     Ok(output)
 }
 
-fn capture(mut input: impl Read) -> Vec<u8> {
-    let mut output = Vec::new();
-    let _ = input
-        .by_ref()
-        .take(MAX_OUTPUT as u64)
-        .read_to_end(&mut output);
-    let _ = std::io::copy(&mut input, &mut std::io::sink());
-    output
-}
-
-// The original workspace remains mounted read-only. Work gives each invocation a
-// fresh tmpfs home, so no build artifact or generated file survives the sandbox.
-fn copy_inputs(source: &Path, destination: &Path) -> Result<()> {
-    let mut pending = vec![(source.to_owned(), destination.to_owned())];
-    let mut entries = MAX_ENTRIES;
-    let mut bytes = (32 * MAX_FILE) as u64;
-    while let Some((dir, out)) = pending.pop() {
-        for (path, directory) in scan(&dir, Some(&mut entries))? {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .ok_or("bad-input")?;
-            if matches!(name, ".hg" | ".svn" | ".bzr" | ".jj")
-                || directory
-                    && matches!(
-                        name,
-                        "target"
-                            | "build"
-                            | "dist"
-                            | "node_modules"
-                            | ".cache"
-                            | ".task"
-                            | ".venv"
-                            | "__pycache__"
-                    )
-            {
-                continue;
-            }
-            let target = out.join(name);
-            if directory {
-                std::fs::create_dir(&target).map_err(|_| "cannot-stage-build")?;
-                pending.push((path, target));
-                continue;
-            }
-            let file = confined(&path, false)?;
-            let meta = file.metadata().map_err(|_| "file-metadata")?;
-            if !meta.is_file() || meta.nlink() != 1 {
-                continue;
-            }
-            let limit = bytes.min(MAX_FILE as u64);
-            if meta.len() > limit {
-                return Err("build-input-too-large");
-            }
-            let mut output = File::options()
-                .write(true)
-                .create_new(true)
-                .mode(0o600 | (meta.mode() & 0o100))
-                .open(target)
-                .map_err(|_| "cannot-stage-build")?;
-            let copied = std::io::copy(&mut file.take(limit + 1), &mut output)
-                .map_err(|_| "cannot-stage-build")?;
-            if copied > limit {
-                return Err("build-input-too-large");
-            }
-            bytes -= copied;
-        }
-    }
-    Ok(())
-}
-
-fn program(task: Task) -> [&'static str; 2] {
-    match task {
-        Task::Check => ["task", "check"],
-        Task::Test => ["task", "test"],
-        Task::Build => ["task", "build"],
-        Task::Validate => ["spec", "check"],
-    }
-}
-
-fn check(task: Task) -> Result<Observation> {
-    // Work clears the inherited environment. A missing job here means slot
-    // could not admit the runner through its gate. Never run the task then.
-    let job = std::env::var("SLOT_JOB")
-        .ok()
-        .and_then(|id| id.parse::<u64>().ok());
-    if job.is_none() {
-        return Err("slot-admission-required");
-    }
-    let [binary, arg] = program(task);
-    let mut command = Command::new(binary);
-    let scratch;
-    if task == Task::Build {
-        let home = std::env::var_os("HOME").ok_or("no-home")?;
-        scratch = tempfile::tempdir_in(home).map_err(|_| "no-build-directory")?;
-        copy_inputs(Path::new("."), scratch.path())?;
-        command.current_dir(scratch.path());
-    }
-    let mut child = command
-        .arg(arg)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| "check-unavailable")?;
-    let stderr = child.stderr.take().ok_or("no-stderr")?;
-    let errors = std::thread::spawn(move || capture(stderr));
-    let stdout = capture(child.stdout.take().ok_or("no-stdout")?);
-    let status = child.wait().map_err(|_| "check-exit-unknown")?;
-    let errors = errors.join().map_err(|_| "missing-check-output")?;
-    Ok(Observation {
-        ok: status.success(),
-        output: bounded(format!(
-            "{status}\n{}\n{}",
-            String::from_utf8_lossy(&errors),
-            String::from_utf8_lossy(&stdout)
-        )),
-    })
-}
-
-fn execute(action: Action) -> Result<Observation> {
+fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
     let output = match action {
         Action::ListFiles { path } => entries(Path::new(&path))?
             .into_iter()
@@ -376,7 +267,9 @@ fn execute(action: Action) -> Result<Observation> {
             save(path, &original.replacen(&before, &after, 1), Some(mode))?
         }
         Action::WriteFile { path, content } => save(Path::new(&path), &content, None)?,
-        Action::RunCheck { task } => return check(task),
+        // The parent answers a check itself and starts no tool for it.
+        Action::RunCheck { .. } => return Err("no-checks"),
+        Action::DeleteFile { path } => delete(Path::new(&path), version.ok_or(CHANGED)?)?,
     };
     Ok(Observation {
         ok: true,
@@ -385,9 +278,11 @@ fn execute(action: Action) -> Result<Observation> {
 }
 
 fn main() {
+    // The version of a file to delete comes from the parent, never from a model.
+    let version = std::env::args().nth(1);
     let result = serde_json::from_reader(std::io::stdin().lock().take(2 * 1024 * 1024))
         .map_err(|_| "invalid-action")
-        .and_then(execute)
+        .and_then(|action| execute(action, version.as_deref()))
         .unwrap_or_else(|e| Observation {
             ok: false,
             output: e.into(),
@@ -403,63 +298,25 @@ mod tests {
     use std::{fs, os::unix::fs::symlink};
 
     #[test]
-    fn fixed_slot_programs() {
-        assert_eq!(program(Task::Check), ["task", "check"]);
-        assert_eq!(program(Task::Test), ["task", "test"]);
-        assert_eq!(program(Task::Build), ["task", "build"]);
-        assert_eq!(program(Task::Validate), ["spec", "check"]);
-    }
-
-    #[test]
-    fn build_inputs_are_bounded_and_disposable() {
+    fn a_file_goes_only_in_the_version_that_the_agent_wrote() {
         let base = std::env::current_dir().unwrap();
         let workspace = tempfile::tempdir_in(&base).unwrap();
         let root = workspace.path().strip_prefix(&base).unwrap();
-        let scratch = tempfile::tempdir_in(&base).unwrap();
-        let out = scratch.path();
-        for dir in ["src", ".git", ".hg", "build", "target", "node_modules"] {
-            fs::create_dir(root.join(dir)).unwrap();
+        let file = root.join("new.toml");
+        fs::write(&file, "from the agent").unwrap();
+        let known = rules::version("from the agent");
+        symlink("new.toml", root.join("alias")).unwrap();
+        fs::create_dir(root.join(".git")).unwrap();
+        fs::write(root.join(".git/config"), "from the agent").unwrap();
+        for other in ["alias", ".git/config", ".git", "missing"] {
+            assert!(delete(&root.join(other), &known).is_err(), "{other}");
         }
-        for name in [".spec", ".env", "src/input", "src/key.pem", "linked"] {
-            fs::write(root.join(name), "original").unwrap();
-        }
-        symlink("src/input", root.join("alias")).unwrap();
-        fs::hard_link(root.join("linked"), root.join("second")).unwrap();
-        copy_inputs(root, out).unwrap();
-        assert_eq!(fs::read_to_string(out.join(".spec")).unwrap(), "original");
-        assert_eq!(
-            fs::read_to_string(out.join("src/input")).unwrap(),
-            "original"
-        );
-        for skipped in [
-            ".git",
-            ".hg",
-            "build",
-            "target",
-            "node_modules",
-            ".env",
-            "src/key.pem",
-            "alias",
-            "linked",
-            "second",
-        ] {
-            assert!(!out.join(skipped).exists(), "{skipped}");
-        }
-        fs::write(out.join("src/input"), "generated").unwrap();
-        fs::write(out.join("result"), "artifact").unwrap();
-        assert!(!root.join("result").exists());
-        assert_eq!(
-            fs::read_to_string(root.join("src/input")).unwrap(),
-            "original"
-        );
-
-        assert_eq!(scan(root, Some(&mut 1)), Err("too-many-build-entries"));
-        let large = tempfile::tempdir_in(&base).unwrap();
-        let input = large.path().strip_prefix(&base).unwrap();
-        File::create(input.join("large"))
-            .unwrap()
-            .set_len(MAX_FILE as u64 + 1)
-            .unwrap();
-        assert_eq!(copy_inputs(input, out), Err("build-input-too-large"));
+        assert!(delete(Path::new("/etc/hosts"), &known).is_err());
+        fs::write(&file, "from the user").unwrap();
+        assert_eq!(delete(&file, &known), Err(CHANGED));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "from the user");
+        fs::write(&file, "from the agent").unwrap();
+        delete(&file, &known).unwrap();
+        assert!(!file.exists() && root.join(".git/config").exists());
     }
 }
