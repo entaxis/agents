@@ -428,14 +428,43 @@ impl Page<'_> {
         ));
     }
 
-    fn button(&self, rect: Rect, item: &Button) -> bool {
-        let c = self.colors;
-        let primary = self.layout.lead.as_ref() == Some(&item.label);
+    /// What the pointer does to a button: its answer, how far it is lit and
+    /// where it stands, a little smaller while the pointer holds it.
+    fn press(&self, rect: Rect, item: &Button) -> (Response, f32, Rect) {
         let response = self.hit(("button", &item.label), rect);
         self.canvas.part(&item.label, rect);
         let hover = self.ease(("button-hover", &item.label), response.hovered());
         let down = response.is_pointer_button_down_on();
         let rect = if down { rect.shrink(1.) } else { rect };
+        (response, hover, rect)
+    }
+
+    /// A button beside an action that waits for the user. All of them look
+    /// the same, since `Enter` presses none, and each one names its key.
+    fn choice(&self, rect: Rect, item: &Button) -> bool {
+        let c = self.colors;
+        let (response, hover, rect) = self.press(rect, item);
+        shell(
+            &self.p,
+            rect,
+            10,
+            c.text.gamma_multiply(0.04 + 0.06 * hover),
+            mix(c.edge, c.muted, 0.3 + 0.7 * hover),
+        );
+        for (text, y, size, tint) in [
+            (&item.label, -7., 14.5, c.text),
+            (&item.shortcut, 9.5, 12., c.muted),
+        ] {
+            let at = rect.center() + vec2(0., y);
+            label(&self.p, at, Align2::CENTER_CENTER, text, size, tint);
+        }
+        response.clicked()
+    }
+
+    fn button(&self, rect: Rect, item: &Button) -> bool {
+        let c = self.colors;
+        let primary = self.layout.lead.as_ref() == Some(&item.label);
+        let (response, hover, rect) = self.press(rect, item);
         let tint = if item.action == ScreenAction::Cancel {
             c.warning
         } else {

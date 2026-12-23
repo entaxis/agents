@@ -102,7 +102,7 @@ extend system Repl {
                 else { Button {action: ScreenAction.attend, label: str(needs) + (if needs == 1 { " needs you" } else { " need you" }), shortcut: "Ctrl+G"} },
             decisions: if focus == PageFocus.review { [allow, deny] } else { [] },
             primary: primary,
-            lead: if focus == PageFocus.review { allow.label } else { primary.label },
+            lead: if focus == PageFocus.review { null } else { primary.label },
             width: width, sidebar: sidebar, stats: stats,
             inset: inset,
             pane: pane,
@@ -195,6 +195,7 @@ extend system Repl {
             result.focus == PageFocus.review;
             result.decisions[0].action == ScreenAction.approve;
             result.decisions[1].action == ScreenAction.deny;
+            result.lead == null;
             result.primary.action == ScreenAction.cancel;
         };
         step layout(80, 24, 0, false, true, true, false, true, false, 0, false) expect { result.decisions == []; };

@@ -307,15 +307,21 @@ impl Page<'_> {
         }
         emoji::paint(&clip, origin, draft, c.text);
         let sent = area(rect.right() - 98., rect.top() + 12., 85., 40.);
-        if !palette && self.button(sent, &self.layout.primary) {
-            self.canvas.action(self.layout.primary.action);
+        let primary = &self.layout.primary;
+        let pressed = if review {
+            self.choice(sent, primary)
+        } else {
+            !palette && self.button(sent, primary)
+        };
+        if pressed {
+            self.canvas.action(primary.action);
         }
         let mut x = sent.left();
         for choice in self.layout.decisions.iter().rev() {
             let allow = choice.action == ScreenAction::Approve;
             let w = if allow { 108. } else { 68. };
             x -= w + 4.;
-            if self.button(area(x, sent.top(), w, sent.height()), choice) {
+            if self.choice(area(x, sent.top(), w, sent.height()), choice) {
                 self.canvas.action(choice.action);
             }
         }

@@ -138,7 +138,10 @@ fn decisions_only_appear_during_review_and_share_the_terminal_keys() {
         (ScreenAction::Approve, 'y', "Allow once"),
         (ScreenAction::Deny, 'x', "Deny"),
     ] {
-        assert!(active.lines().any(|line| line == label));
+        let shortcut = format!("Ctrl+{}", key.to_ascii_uppercase());
+        for text in [label, &shortcut] {
+            assert!(active.lines().any(|line| line == text), "{active}");
+        }
         canvas.action(action);
         assert_eq!(
             canvas.events.pop_front(),

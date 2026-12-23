@@ -650,6 +650,24 @@ system Person {
         step sees(Sign.page(LivePage.agents));
     }
 
+    /// An approval has no default answer.
+    scenario neutral-approval {
+        step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));
+        step answers(Script.text("The note stays."));
+        step types("Change the note");
+        step presses("Enter");
+        step sees(Sign.review);
+        step sees(Sign.neutral);
+        step sees(Sign.text("Ctrl+Y"));
+        step sees(Sign.text("Ctrl+X"));
+        step presses("Enter");
+        step sees(Sign.review);
+        step finds("notes.txt", "first\n");
+        step clicks("Deny");
+        step sees(Sign.answered);
+        step finds("notes.txt", "first\n");
+    }
+
     scenario approval-stays-with-the-person {
         given { params: {trial: false} }
         step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));

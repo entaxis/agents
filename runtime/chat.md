@@ -141,6 +141,7 @@ Vendor agents stay read-only.
 You can write the next prompt while an answer runs or an approval waits. The
 draft stays in the prompt line, and the status says so. Enter sends it when
 the turn has ended. Only the keys and the buttons of an approval answer it.
+Enter does not, so none of the buttons looks like the default.
 
 Type `/` to see commands. Up and Down highlight a match. Tab fills
 the composer without running the command. For example, type `/mo` and
