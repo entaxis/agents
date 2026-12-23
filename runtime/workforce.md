@@ -266,10 +266,11 @@ twenty kills of a whole unit. Each of twelve stops was answered and left nothing
 running, also when a start came in the same moment. A process manager that was
 killed left the mark at its next start.
 
-Not tried: a reboot of the machine, the limit of 20 starts, a folder that cannot be
-written, how `done/ended` is written, and the real worker in a place. The
-[scenarios and the search](../cases/workforcePlaces.spec) put a kill of the program
-between any two steps.
+Not tried with real units: a reboot of the machine, the limit of 20 starts, a folder
+that cannot be written, how `done/ended` is written, that the worker's unit waits for
+`ended`, that a restart of `open` stops the worker first, and the real worker in a
+place. The [scenarios and the search](../cases/workforcePlaces.spec) take these rules
+as given and put a kill of the program between any two steps.
 
 ## Supervised workers
 
