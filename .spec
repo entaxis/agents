@@ -37,7 +37,7 @@ amend agents {
 
 #[context(build, interactive)]
 amend agents {
-    sources: ["spec", "sdk/gateway.spec", "sdk/grants.spec", "sdk/native.spec", "runtime/native", "tui/native"];
+    sources: ["spec", "sdk/gateway.spec", "sdk/grants.spec", "sdk/native.spec", "sdk/delegation.spec", "runtime/native", "tui/native"];
     languages: [Language.Rust];
     out: "build/native";
 }

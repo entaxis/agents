@@ -461,7 +461,7 @@ extend system NativeSession {
         step settle(charge(attempt(1, 1), Route.primary, 3));
         step receiveWorkspace(workspaceReply(1, "c1", listRoot()), 7, 4);
         step workspaceCounts() expect {
-            len(result) == 8; result[0].tool == agents::Tool.list_files;
+            len(result) == 9; result[0].tool == agents::Tool.list_files;
             result[0].dispatched == 0; result[0].failed == 0;
         };
         step sendWorkspace(attempt(1, 1), "c1", 7, 5);

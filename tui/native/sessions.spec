@@ -57,7 +57,8 @@ system Sessions {
         };
     }
 
-    /// `settings` tells that the settings page covers the chat.
+    /// `settings` tells that the settings page covers the chat, or the page of
+    /// a sub-agent.
     query attention(needs: List<Need>, settings: Bool) -> Int {
         require len(needs) == state.count else count-mismatch;
         len(waiting(state.active, state.count, state.browsing || settings, needs))

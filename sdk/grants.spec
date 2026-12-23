@@ -35,10 +35,18 @@ fn selectedTools(access: WorkspaceAccess, role: Role, allowed: agents::ToolGrant
     filter(tools, |t| if allowed == null { t != agents::Tool.run_check } else { contains(allowed, t) })
 }
 
+/// Only the chat of a person hands work to sub-agents, and only with its whole
+/// profile. The run of a sub-agent does not delegate, so there is one level.
+/// Neither does a task or a vendor agent.
+fn chatTools(access: WorkspaceAccess, role: Role, allowed: agents::ToolGrants?, delegates: Bool) -> agents::ToolGrants {
+    let tools = selectedTools(access, role, allowed);
+    if delegates && allowed == null && len(tools) > 0 { append(tools, agents::Tool.delegate) } else { tools }
+}
+
 /// The tools that the gateway can describe to a model. A gateway that cannot
-/// name its tools is older than delete_file and outline and serves the others.
+/// name its tools is older than the later ones and serves the others.
 fn servedTools(tools: agents::ToolGrants, served: agents::ToolGrants?) -> agents::ToolGrants {
-    let later = [agents::Tool.delete_file, agents::Tool.outline];
+    let later = [agents::Tool.delete_file, agents::Tool.outline, agents::Tool.delegate];
     filter(tools, |t| if served == null { !contains(later, t) } else { contains(served, t) })
 }
 

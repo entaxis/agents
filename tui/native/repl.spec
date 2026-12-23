@@ -36,6 +36,9 @@ struct Screen {
     spent: Int;
     /// The open tool output, counted over the tool calls that have one.
     opened: Int?;
+    /// The sub-agent on the page, counted over all of the chat. The page shows
+    /// its messages in place of the chat.
+    visited: Int?;
     /// The draft stays until the running turn has ended.
     waits: Bool;
 }
@@ -135,6 +138,7 @@ system Repl {
         previous: List<Round> = [];
         spent: Int = 0;
         opened: Int? = null;
+        visited: Int? = null;
     }
 
     let view = Screen {
@@ -142,7 +146,7 @@ system Repl {
         draft: state.draft, cursor: state.cursor, intent: state.intent,
         argument: state.argument, agent: state.agent, alias: state.alias,
         pending: state.pending, previous: state.previous, spent: state.spent,
-        opened: state.opened,
+        opened: state.opened, visited: state.visited,
         waits: state.pending != null && trim(state.draft) != "",
     };
 
@@ -153,6 +157,7 @@ system Repl {
     invariant (state.intent == Intent.submit) == (state.pending != null);
     invariant state.spent >= 0;
     invariant state.opened == null || state.opened >= 0;
+    invariant state.visited == null || state.visited >= 0;
 
     query menu(models: List<String>, themes: List<String>) -> List<String> {
         completions(state.draft, models, themes)
@@ -195,6 +200,7 @@ system Repl {
             cursor: if state.saved != null { state.saved.cursor } else { state.cursor },
             saved: null, recalled: 0,
             opened: if changed { null } else { state.opened },
+            visited: if changed { null } else { state.visited },
         };
     }
 
@@ -253,6 +259,25 @@ system Repl {
         update { opened: opened };
     }
 
+    /// The page of one sub-agent. A given row opens, or closes when it is open.
+    /// Without a row the first one of the newest call opens, then the one after
+    /// it, and after the last one the chat comes back. Another page has other
+    /// tool outputs, so none of them stays open.
+    operation visit(row: Int?, newest: Int, rows: Int) {
+        require rows > 0, newest >= 0, newest < rows else no-subagent;
+        require row == null || row >= 0 && row < rows else no-subagent;
+        let visited: Int? = if row != null { if state.visited == row { null } else { row } }
+            else if state.visited == null { newest }
+            else if state.visited + 1 < rows { state.visited + 1 }
+            else { null };
+        update { visited: visited, opened: null };
+    }
+
+    operation leave() {
+        require state.visited != null else not-visiting;
+        update { visited: null, opened: null };
+    }
+
     operation enter() {
         require state.pending == null else busy;
         let text = trim(state.draft);
@@ -264,6 +289,7 @@ system Repl {
             pending: if command == Intent.submit { text } else { null },
             previous: if command == Intent.clear { [] } else { state.previous },
             opened: if command == Intent.clear || command == Intent.submit { null } else { state.opened },
+            visited: if command == Intent.clear || command == Intent.submit { null } else { state.visited },
         };
     }
 
@@ -424,6 +450,29 @@ system Repl {
         step finish("Done", 1);
         step insert("/reset");
         step enter() expect { view.opened == null; };
+    }
+
+    /// The turn goes on behind the page of a sub-agent.
+    scenario a-look-at-a-subagent {
+        step visit(null, 0, 0) refused(no-subagent);
+        step leave() refused(not-visiting);
+        step insert("Write the docs");
+        step enter();
+        step reveal(1, 3) expect { view.opened == 1; };
+        step visit(null, 2, 4) expect { view.visited == 2; view.opened == null; view.pending == "Write the docs"; };
+        step visit(null, 2, 4) expect { view.visited == 3; };
+        step visit(null, 2, 4) expect { view.visited == null; };
+        step visit(4, 2, 4) refused(no-subagent);
+        step visit(0, 2, 4) expect { view.visited == 0; };
+        step reveal(0, 1) expect { view.opened == 0; };
+        step visit(1, 2, 4) expect { view.visited == 1; view.opened == null; };
+        step finish("Written", 1) expect { view.visited == 1; };
+        step leave() expect { view.visited == null; };
+        step visit(3, 2, 4);
+        step visit(3, 2, 4) expect { view.visited == null; };
+        step visit(3, 2, 4);
+        step insert("Next");
+        step enter() expect { view.visited == null; view.pending == "Next"; };
     }
 
     scenario tab-completion {

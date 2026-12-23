@@ -97,7 +97,7 @@ fn observations(entry: agents::Exchange) -> List<agents::WorkspaceObservation> {
 
 fn admissible(body: Request) -> Bool {
     let ids = map(flatten(body.history), |e| e.call.id);
-    let allowed = native::workspaceTools(native::WorkspaceAccess.ask, native::Role.coder);
+    let allowed = append(native::workspaceTools(native::WorkspaceAccess.ask, native::Role.coder), agents::Tool.delegate);
     (body.version == 1 || body.version == 2 && len(body.fields) == 0) && validQuote(body.quote)
         && len(body.fields) <= 64 && len(set(map(body.fields, |f| f.name))) == len(body.fields)
         && all(body.fields, |f| trim(f.name) != "")

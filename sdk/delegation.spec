@@ -1,0 +1,323 @@
+systems 2
+
+package native;
+
+use agents;
+
+/// The agent of a chat hands parts of its work to sub-agents. Each one is a
+/// run of its own with an empty history, so what it reads never enters the
+/// chat. The chat gets one text back.
+
+/// How many work at the same time. A gateway serves 8 connections, and the
+/// other chats need theirs.
+fn atOnce() -> Int { 3 }
+
+/// The characters of all answers of one call together. They stay whole in the
+/// history of the chat, and a larger room would fill its context again. At
+/// about four characters a token this is 6,000 tokens, less than one long file.
+fn answerRoom() -> Int { 24000 }
+
+enum DelegateLimit { calls, budget, time }
+
+enum SubagentState { waiting, working, done, failed(String), stopped(DelegateLimit), cancelled }
+
+/// What one does now. A change waits here until the person decides.
+struct Doing {
+    tool: agents::Tool;
+    target: String;
+}
+
+/// `open` is the most that the running call can cost. A run that ended without
+/// a bill keeps it.
+struct SubagentMeter {
+    calls: Int;
+    units: Units;
+    open: Units?;
+}
+
+struct Subagent {
+    task: agents::DelegatedTask;
+    state: SubagentState;
+    doing: Doing?;
+    meter: SubagentMeter;
+    changed: List<String>;
+    answer: agents::Answer;
+}
+
+/// Both clients draw one row from this. `state` and `note` are words for the
+/// person, and `asks` marks the one whose question is open.
+struct SubagentRow {
+    title: String;
+    state: String;
+    note: String;
+    doing: Doing?;
+    asks: Bool;
+    calls: Int;
+    units: Units;
+    changed: List<String>;
+}
+
+/// `spent` counts bills, and `held` what open or unbilled calls can still cost.
+struct DelegateView {
+    rows: List<SubagentRow>;
+    spent: Units;
+    held: Units;
+    ended: Bool;
+}
+
+/// The room that is left for `many` answers after the shorter ones.
+struct Level {
+    room: Int;
+    many: Int;
+}
+
+/// Every answer has an equal part of the room, and what a short one leaves
+/// free goes to the longer ones.
+fn answerParts(lengths: List<Int>, room: Int) -> List<Int> {
+    let sizes: List<Int> = sorted(lengths);
+    let rest: Level = fold(sizes, Level {room: room, many: len(sizes)}, |l, size| if size * l.many <= l.room {
+        Level {room: l.room - size, many: l.many - 1}
+    } else { l });
+    let most: Int = if rest.many == 0 { room } else { floor(rest.room / rest.many) };
+    map(lengths, |size| min(size, most))
+}
+
+fn cutAnswer(answer: String, part: Int) -> String {
+    if len(answer) <= part { answer }
+    else { slice(answer, 0, part) + "\n[shortened: " + str(len(answer) - part) + " more characters]" }
+}
+
+fn working(one: Subagent) -> Bool { one.state == SubagentState.working }
+fn unfinished(one: Subagent) -> Bool { one.state == SubagentState.waiting || one.state == SubagentState.working }
+
+fn stateWord(value: SubagentState) -> String {
+    match value {
+        SubagentState.waiting => "waiting",
+        SubagentState.working => "working",
+        SubagentState.done => "done",
+        SubagentState.failed(reason) => "failed",
+        SubagentState.stopped(limit) => "stopped",
+        SubagentState.cancelled => "cancelled",
+    }
+}
+
+fn stateNote(value: SubagentState) -> String {
+    match value {
+        SubagentState.failed(reason) => reason,
+        SubagentState.stopped(limit) => match limit {
+            DelegateLimit.calls => "it used all its model calls",
+            DelegateLimit.budget => "the budget of the chat covers no other call; raise it in /settings",
+            DelegateLimit.time => "the time of the prompt was over",
+        },
+        _ => "",
+    }
+}
+
+/// A run ends with a reason. Three of them are limits, and a run that was
+/// stopped from outside ends for the reason of the whole call.
+fn endOf(reason: String, halted: SubagentState?) -> SubagentState {
+    if halted != null && contains(["cancelled", "approval-timeout"], reason) { halted }
+    else if reason == "turn-limit" { SubagentState.stopped(DelegateLimit.calls) }
+    else if reason == "over-budget" { SubagentState.stopped(DelegateLimit.budget) }
+    else if contains(["expired", "approval-timeout"], reason) { SubagentState.stopped(DelegateLimit.time) }
+    else { SubagentState.failed(reason) }
+}
+
+/// A list of files for a person and for the model, never longer than this.
+fn someFiles(files: List<String>) -> String {
+    let shown = 20;
+    join_with(slice(files, 0, min(shown, len(files))), ", ")
+        + if len(files) > shown { " and " + str(len(files) - shown) + " more" } else { "" }
+}
+
+fn reported(one: Subagent, number: Int, part: Int) -> String {
+    let note = stateNote(one.state);
+    "[" + str(number) + "] " + one.task.title + ": " + stateWord(one.state) + (if note == "" { "" } else { ", " + note })
+        + (if len(one.changed) == 0 { "" } else { "\nChanged files, which stay as they are: " + someFiles(one.changed) })
+        + (if one.answer == "" { "" } else { "\n" + cutAnswer(one.answer, part) })
+}
+
+fn fresh(task: agents::DelegatedTask) -> Subagent {
+    Subagent {
+        task: task, state: SubagentState.waiting, doing: null, meter: SubagentMeter {calls: 0, units: 0, open: null},
+        changed: [], answer: "",
+    }
+}
+
+fn entered(one: Subagent, state: SubagentState, answer: agents::Answer) -> Subagent {
+    Subagent {task: one.task, state: state, doing: null, meter: one.meter, changed: one.changed, answer: answer}
+}
+
+fn metered(one: Subagent, meter: SubagentMeter) -> Subagent {
+    Subagent {task: one.task, state: one.state, doing: one.doing, meter: meter, changed: one.changed, answer: one.answer}
+}
+
+fn acting(one: Subagent, doing: Doing?, changed: List<String>) -> Subagent {
+    Subagent {task: one.task, state: one.state, doing: doing, meter: one.meter, changed: changed, answer: one.answer}
+}
+
+fn swapped(members: List<Subagent>, who: Int, one: Subagent) -> List<Subagent> {
+    map(range(len(members)), |i| if i == who { one } else { members[i] })
+}
+
+/// The sub-agents of one `delegate` call. The host runs each one and reports
+/// what it does before it does it: a call of the model waits for `reserve`, and
+/// a change waits until its sub-agent is the first in `asking`.
+system Delegation {
+    state {
+        members: List<Subagent> = [];
+        /// The rest of the budget of the chat, without one call that the chat
+        /// needs to use the answers.
+        budget: Units = 0;
+        /// Those that want to change a file, in the order of their wish. The
+        /// first one holds the only question until its change has run.
+        asking: List<Int> = [];
+        /// How all that did not end yet will end.
+        halted: SubagentState? = null;
+    }
+
+    let spent: Units = sum(map(state.members, |m| m.meter.units));
+    let held: Units = sum(map(state.members, |m| default(m.meter.open, 0)));
+    /// Held for good: the run ended and no bill came.
+    let lost: Units = sum(map(filter(state.members, |m| !unfinished(m)), |m| default(m.meter.open, 0)));
+    let busy: Int = len(filter(state.members, |m| working(m)));
+    let ended: Bool = len(state.members) > 0 && !any(state.members, |m| unfinished(m));
+    /// The one that starts next. Null while all places are taken.
+    let next: Int? = if state.halted != null || busy >= atOnce() { null }
+        else { let free = filter(range(len(state.members)), |i| state.members[i].state == SubagentState.waiting);
+            if len(free) == 0 { null } else { free[0] } };
+    let holder: Int? = if len(state.asking) == 0 { null } else { state.asking[0] };
+
+    invariant spent + held <= state.budget;
+    invariant busy <= atOnce();
+    invariant len(state.members) <= agents::mostTasks();
+    invariant len(set(state.asking)) == len(state.asking);
+    invariant all(state.asking, |i| working(state.members[i]));
+    invariant all(state.members, |m| m.meter.units >= 0 && default(m.meter.open, 0) >= 0);
+    invariant all(state.members, |m| m.state != SubagentState.waiting || m.meter.calls == 0);
+    invariant state.halted == null || !any(state.members, |m| m.state == SubagentState.waiting);
+
+    operation begin(tasks: List<agents::DelegatedTask>, budget: Units) {
+        require len(state.members) == 0 else already-started;
+        require agents::validTasks(tasks) else invalid-tasks;
+        require budget >= 0 else invalid-budget;
+        update { members: map(tasks, |t| fresh(t)), budget: budget };
+    }
+
+    operation start(who: Int) {
+        require next != null, who == next else no-place;
+        update { members: swapped(state.members, who, entered(state.members[who], SubagentState.working, "")) };
+    }
+
+    /// Hold the most that a call can cost before it leaves. `no-room-yet` waits
+    /// for the bill of another one. Nothing that is still to come can cover a
+    /// call that is `over-budget`.
+    operation reserve(who: Int, ceiling: Units) {
+        require who >= 0, who < len(state.members), working(state.members[who]) else not-working;
+        require state.halted == null else cancelled;
+        let meter = state.members[who].meter;
+        require meter.open == null else outstanding;
+        require ceiling >= 0 else invalid-ceiling;
+        require spent + lost + ceiling <= state.budget else over-budget;
+        require spent + held + ceiling <= state.budget else no-room-yet;
+        update { members: swapped(state.members, who, metered(state.members[who],
+            SubagentMeter {calls: meter.calls + 1, units: meter.units, open: ceiling})) };
+    }
+
+    operation settle(who: Int, units: Units) {
+        require who >= 0, who < len(state.members), working(state.members[who]) else not-working;
+        let meter = state.members[who].meter;
+        require meter.open != null else not-reserved;
+        require units >= 0, units <= meter.open else invalid-charge;
+        update { members: swapped(state.members, who, metered(state.members[who],
+            SubagentMeter {calls: meter.calls, units: meter.units + units, open: null})) };
+    }
+
+    /// Every tool that is not a read changes something, also one that comes
+    /// later. A read goes on while another one waits for the person.
+    operation act(who: Int, tool: agents::Tool, target: String) {
+        require who >= 0, who < len(state.members), working(state.members[who]) else not-working;
+        require !contains(state.asking, who) else outstanding;
+        require tool != agents::Tool.delegate else tool-denied;
+        update {
+            members: swapped(state.members, who, acting(state.members[who], Doing {tool: tool, target: target}, state.members[who].changed)),
+            asking: if contains(agents::readTools(), tool) { state.asking } else { append(state.asking, who) },
+        };
+    }
+
+    /// The tool has run. Only the holder can have made a change.
+    operation acted(who: Int, ok: Bool) {
+        require who >= 0, who < len(state.members), working(state.members[who]) else not-working;
+        require !contains(state.asking, who) || holder == who else not-asked;
+        let one = state.members[who];
+        let file = if holder == who && ok && one.doing != null { one.doing.target } else { null };
+        update {
+            members: swapped(state.members, who, acting(one, null,
+                if file == null || contains(one.changed, file) { one.changed } else { append(one.changed, file) })),
+            asking: filter(state.asking, |i| i != who),
+        };
+    }
+
+    operation finish(who: Int, text: agents::Answer) {
+        require who >= 0, who < len(state.members), working(state.members[who]) else not-working;
+        require state.members[who].meter.open == null, !contains(state.asking, who) else outstanding;
+        require trim(text) != "" else invalid-answer;
+        update { members: swapped(state.members, who, entered(state.members[who], SubagentState.done, text)) };
+    }
+
+    operation fail(who: Int, reason: String) {
+        require who >= 0, who < len(state.members), working(state.members[who]) else not-working;
+        require trim(reason) != "" else invalid-reason;
+        update {
+            members: swapped(state.members, who, entered(state.members[who], endOf(reason, state.halted), "")),
+            asking: filter(state.asking, |i| i != who),
+        };
+    }
+
+    /// The person cancelled the prompt, or its time is over. Nobody starts any
+    /// more, and each run that works ends before its next call.
+    operation cancel() {
+        require len(state.members) > 0, !ended else ended;
+        require state.halted == null else halted;
+        update {
+            halted: SubagentState.cancelled,
+            members: map(state.members, |m| if m.state == SubagentState.waiting { entered(m, SubagentState.cancelled, "") } else { m }),
+        };
+    }
+
+    operation expire() {
+        require len(state.members) > 0, !ended else ended;
+        require state.halted == null else halted;
+        update {
+            halted: SubagentState.stopped(DelegateLimit.time),
+            members: map(state.members, |m| if m.state == SubagentState.waiting {
+                entered(m, SubagentState.stopped(DelegateLimit.time), "")
+            } else { m }),
+        };
+    }
+
+    query view() -> DelegateView {
+        DelegateView {
+            rows: map(range(len(state.members)), |i| SubagentRow {
+                title: state.members[i].task.title,
+                state: if contains(state.asking, i) { if holder == i { "asks you" } else { "waits to ask you" } }
+                    else { stateWord(state.members[i].state) },
+                note: stateNote(state.members[i].state),
+                doing: state.members[i].doing, asks: holder == i, calls: state.members[i].meter.calls,
+                units: state.members[i].meter.units + default(state.members[i].meter.open, 0),
+                changed: state.members[i].changed,
+            }),
+            spent: spent, held: held, ended: ended,
+        }
+    }
+
+    /// What the agent of the chat reads. It went well when one answer came.
+    query report() -> agents::WorkspaceResult {
+        require ended else not-ended;
+        let parts = answerParts(map(state.members, |m| len(m.answer)), answerRoom());
+        agents::WorkspaceResult {
+            ok: any(state.members, |m| m.state == SubagentState.done),
+            output: join_with(map(range(len(state.members)), |i| reported(state.members[i], i + 1, parts[i])), "\n\n"),
+        }
+    }
+}

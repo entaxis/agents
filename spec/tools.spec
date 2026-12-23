@@ -3,7 +3,7 @@ systems 2
 package agents;
 
 /// The closed set of operations in this SDK build. A deployment can bind or omit each one.
-enum Tool { lookup, proposePatch, retryMatrix, issueStatus, list_files, read_file, search, edit_file, write_file, run_check, delete_file, outline }
+enum Tool { lookup, proposePatch, retryMatrix, issueStatus, list_files, read_file, search, edit_file, write_file, run_check, delete_file, outline, delegate }
 
 type OrderNumber = Int;
 type IssueNumber = Int;
@@ -68,9 +68,20 @@ struct DeleteFile {
     path: String;
 }
 
+/// One part of the work, for a sub-agent that sees nothing of the chat. The
+/// title names it for the person, and the instruction holds all that it needs.
+struct DelegatedTask {
+    title: String;
+    instruction: String;
+}
+
+struct Delegate {
+    tasks: List<DelegatedTask>;
+}
+
 enum WorkspaceAction {
     list_files(ListFiles), read_file(ReadFile), search(Search), edit_file(EditFile), write_file(WriteFile), run_check(RunCheck),
-    delete_file(DeleteFile), outline(Outline)
+    delete_file(DeleteFile), outline(Outline), delegate(Delegate)
 }
 
 struct WorkspaceCall {
@@ -119,12 +130,25 @@ fn workspaceTool(action: WorkspaceAction) -> Tool {
         WorkspaceAction.run_check(details) => Tool.run_check,
         WorkspaceAction.delete_file(details) => Tool.delete_file,
         WorkspaceAction.outline(details) => Tool.outline,
+        WorkspaceAction.delegate(details) => Tool.delegate,
     }
 }
 
 fn workspacePath(path: String) -> Bool {
     let segments = split(path, "/");
     trim(path) != "" && !contains(segments, "") && !contains(segments, "..") && !contains(segments, ".git")
+}
+
+/// The parts of one `delegate` call. A person can follow this many rows, and
+/// each answer still has room for a page of text.
+fn mostTasks() -> Int { 6 }
+
+/// The title stands in a row, in an approval and in the report.
+fn validTasks(tasks: List<DelegatedTask>) -> Bool {
+    len(tasks) >= 1 && len(tasks) <= mostTasks()
+        && all(tasks, |t| trim(t.instruction) != "" && trim(t.title) == t.title
+            && matches_regex(t.title, "^[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]{1,80}$"))
+        && len(set(map(tasks, |t| t.title))) == len(tasks)
 }
 
 fn validWorkspaceCall(call: WorkspaceCall) -> Bool {
@@ -142,6 +166,7 @@ fn validWorkspaceCall(call: WorkspaceCall) -> Bool {
                 && contains([CheckTask.check, CheckTask.test, CheckTask.build, CheckTask.validate], details.task),
             WorkspaceAction.delete_file(details) => type_problems(details, DeleteFile) == [] && workspacePath(details.path),
             WorkspaceAction.outline(details) => type_problems(details, Outline) == [] && workspacePath(details.path),
+            WorkspaceAction.delegate(details) => type_problems(details, Delegate) == [] && validTasks(details.tasks),
         }
 }
 
@@ -319,6 +344,18 @@ extend system AgentSession {
         update { phase: Phase.waitingTool, pending: Call.workspace(call) };
     }
 
+    operation requestDelegate(run: RunId, turn: Turn, id: String, details: Delegate) {
+        require state.phase == Phase.waitingModel else not-waiting-model;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        require contains(params.tools, Tool.delegate) else tool-denied;
+        require turn < params.maxTurns else turn-limit;
+        let call = WorkspaceCall {id: id, action: WorkspaceAction.delegate(details)};
+        require validWorkspaceCall(call) else invalid-call;
+        require !contains(workspaceIds(state.history), id) else reused-id;
+        update { phase: Phase.waitingTool, pending: Call.workspace(call) };
+    }
+
     operation reportWorkspace(run: RunId, turn: Turn, id: String, report: WorkspaceReport) {
         require state.phase == Phase.waitingTool else not-waiting-tool;
         require run == state.run else wrong-run;
@@ -393,6 +430,34 @@ extend system AgentSession {
         given { params: {tools: [Tool.list_files, Tool.read_file], maxTurns: 3} }
         step start("r", "What is in the file?");
         step requestOutline("r", 1, "o", Outline {path: "src/main.rs"}) refused(tool-denied);
+        expect { state.phase == Phase.waitingModel; }
+    }
+
+    scenario delegate-inputs {
+        given { params: {tools: append(readTools(), Tool.delegate), maxTurns: 3} }
+        step start("r", "Write the documentation.");
+        step requestDelegate("r", 1, "d", Delegate {tasks: []}) refused(invalid-call);
+        step requestDelegate("r", 1, "d", Delegate {tasks: [DelegatedTask {title: "Start", instruction: " "}]}) refused(invalid-call);
+        step requestDelegate("r", 1, "d", Delegate {tasks: [DelegatedTask {title: "", instruction: "Read."}]}) refused(invalid-call);
+        step requestDelegate("r", 1, "d", Delegate {tasks: [DelegatedTask {title: "Two\nlines", instruction: "Read."}]}) refused(invalid-call);
+        step requestDelegate("r", 1, "d", Delegate {tasks: [
+            DelegatedTask {title: "Start", instruction: "Read."}, DelegatedTask {title: "Start", instruction: "Write."},
+        ]}) refused(invalid-call);
+        step requestDelegate("r", 1, "d", Delegate {
+            tasks: map(range(mostTasks() + 1), |i| DelegatedTask {title: "Part " + str(i), instruction: "Read."}),
+        }) refused(invalid-call);
+        step requestDelegate("r", 1, "d", Delegate {
+            tasks: map(range(mostTasks()), |i| DelegatedTask {title: "Part " + str(i), instruction: "Read."}),
+        });
+        step reportWorkspace("r", 1, "d", WorkspaceReport {tool: Tool.delegate, result: WorkspaceResult {ok: true, output: "Six answers."}});
+        step finish("r", 2, "Written.");
+        expect { workspaceIds(state.history) == ["d"]; }
+    }
+
+    scenario delegate-needs-grant {
+        given { params: {tools: readTools(), maxTurns: 3} }
+        step start("r", "Write the documentation.");
+        step requestDelegate("r", 1, "d", Delegate {tasks: [DelegatedTask {title: "Start", instruction: "Read."}]}) refused(tool-denied);
         expect { state.phase == Phase.waitingModel; }
     }
 

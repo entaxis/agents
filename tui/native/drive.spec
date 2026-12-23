@@ -177,6 +177,22 @@ struct Held {
     rest: String;
 }
 
+/// A reply for a sub-agent. `costly` is a text whose bill takes the whole
+/// context.
+enum PartReply {
+    text(String),
+    held(Held),
+    call(agents::WorkspaceAction),
+    costly(String),
+}
+
+/// Sub-agents ask at the same time, so a script for one names its title. One
+/// that asks without a script for its title gets an error of the service.
+struct Titled {
+    title: String;
+    reply: PartReply;
+}
+
 /// `always` repeats its call for each request until there is a next script.
 enum Script {
     text(String),
@@ -184,25 +200,35 @@ enum Script {
     held(Held),
     call(agents::WorkspaceAction),
     always(agents::WorkspaceAction),
+    titled(Titled),
+}
+
+fn heldBack(script: Script) -> Bool {
+    match script {
+        Script.held(answer) => true,
+        Script.titled(answer) => match answer.reply { PartReply.held(part) => true, _ => false },
+        _ => false,
+    }
 }
 
 fn keyName(name: String) -> Bool {
-    matches_regex(name, "^(((Ctrl|Shift)\\+)?(Enter|Esc|Tab|Up|Down|Left|Right|Home|End|PageUp|PageDown|Backspace|Delete)|F[2-5]|Ctrl\\+[A-Z])$")
+    matches_regex(name, "^(((Ctrl|Shift)\\+)?(Enter|Esc|Tab|Up|Down|Left|Right|Home|End|PageUp|PageDown|Backspace|Delete)|F[2-6]|Ctrl\\+[A-Z])$")
 }
 
 /// A person in front of a client. `task drive:check` runs every scenario of
 /// this system against the final terminal and window programs, with a
 /// synthetic model service, a real gateway and a new project each time.
 /// `trial` tells whether the client was started for a test project, and
-/// `turns` how many replies of the model one prompt may take.
+/// `turns` how many replies of the model one prompt may take, and `cents` what
+/// a chat may cost.
 system Person {
-    params { trial: Bool = true; turns: Int = 64; }
+    params { trial: Bool = true; turns: Int = 64; cents: Int = 25; }
 
     state { held: Bool = false; }
 
     /// The model service gets its next reply.
     operation answers(script: Script) {
-        update { held: match script { Script.held(answer) => true, _ => state.held } };
+        update { held: heldBack(script) || state.held };
     }
 
     /// The model service sends the rest of a held answer.
@@ -748,6 +774,185 @@ system Person {
         step clicks("Deny");
         step sees(Sign.answered);
         step finds("notes.txt", "first\n");
+    }
+
+    /// Two parts of the work are read apart from the chat. The chat gets their
+    /// answers, and each row opens to what its sub-agent did.
+    scenario two-subagents {
+        step answers(Script.call(agents::WorkspaceAction.delegate(agents::Delegate {tasks: [
+            agents::DelegatedTask {title: "Start", instruction: "Read the notes and report."},
+            agents::DelegatedTask {title: "Limits", instruction: "Look for limits and report."},
+        ]})));
+        step answers(Script.titled(Titled {title: "Start", reply: PartReply.call(agents::WorkspaceAction.read_file(agents::ReadFile {path: "notes.txt", offset: 0, limit: 10}))}));
+        step answers(Script.titled(Titled {title: "Start", reply: PartReply.text("The notes hold one word.")}));
+        step answers(Script.titled(Titled {title: "Limits", reply: PartReply.text("There are no limits.")}));
+        step answers(Script.text("Both parts are read."));
+        step types("Explain the project");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("Both parts are read."));
+        step sees(Sign.text("delegate  2 sub-agents  ✓"));
+        step sees(Sign.text("Start  done  2 calls"));
+        step sees(Sign.text("Limits  done  1 call"));
+        step sees(Sign.lacks("The notes hold one word."));
+        step sees(Sign.unasked);
+        step clicks("Sub-agent 1");
+        step sees(Sign.text("Do this part: Start"));
+        step sees(Sign.text("Read the notes and report."));
+        step sees(Sign.text("The notes hold one word."));
+        step sees(Sign.lacks("Both parts are read."));
+        step sees(Sign.lacks("\nfirst"));
+        step presses("Ctrl+E");
+        step sees(Sign.text("\nfirst"));
+        step presses("Esc");
+        step sees(Sign.lacks("\nfirst"));
+        step sees(Sign.text("The notes hold one word."));
+        step sees(Sign.text("Esc back to the chat"));
+        step presses("Esc");
+        step sees(Sign.text("Both parts are read."));
+        step sees(Sign.lacks("The notes hold one word."));
+        step sees(Sign.text("F6 sub-agents"));
+        step presses("F6");
+        step presses("F6");
+        step sees(Sign.text("There are no limits."));
+        step sees(Sign.lacks("Both parts are read."));
+        step presses("F6");
+        step sees(Sign.text("Both parts are read."));
+        step clicks("Output 1");
+        step sees(Sign.text("[1] Start: done\nThe notes hold one word."));
+    }
+
+    /// The question names the one that asks. The other one goes on meanwhile,
+    /// and its page does not hide the question.
+    scenario subagent-writes-a-file {
+        step answers(Script.call(agents::WorkspaceAction.delegate(agents::Delegate {tasks: [
+            agents::DelegatedTask {title: "Guide", instruction: "Write guide.md."},
+            agents::DelegatedTask {title: "Limits", instruction: "Look for limits and report."},
+        ]})));
+        step answers(Script.titled(Titled {title: "Guide", reply: PartReply.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "guide.md", content: "# Guide\n"}))}));
+        step answers(Script.titled(Titled {title: "Guide", reply: PartReply.text("The guide is there.")}));
+        step answers(Script.titled(Titled {title: "Limits", reply: PartReply.call(agents::WorkspaceAction.read_file(agents::ReadFile {path: "notes.txt", offset: 0, limit: 10}))}));
+        step answers(Script.titled(Titled {title: "Limits", reply: PartReply.text("There are no limits.")}));
+        step answers(Script.text("The guide is written."));
+        step types("Write the documentation");
+        step presses("Enter");
+        step sees(Sign.review);
+        step sees(Sign.text("write_file \"guide.md\""));
+        step sees(Sign.text("asked by sub-agent 1, Guide"));
+        step sees(Sign.text("Guide  asks you"));
+        step sees(Sign.text("Limits  done  2 calls"));
+        step misses("guide.md");
+        step clicks("Sub-agent 2");
+        step sees(Sign.text("There are no limits."));
+        step sees(Sign.part("1 needs you"));
+        step presses("Ctrl+Y");
+        step misses("guide.md");
+        step clicks("1 needs you");
+        step sees(Sign.review);
+        step clicks("Allow once");
+        step sees(Sign.answered);
+        step sees(Sign.text("The guide is written."));
+        step sees(Sign.text("Guide  done  2 calls"));
+        step sees(Sign.text("changed guide.md"));
+        step finds("guide.md", "# Guide\n");
+    }
+
+    /// Both want the same edit. The second one is compared with the file as it
+    /// is then, so the first edit stands alone.
+    scenario subagents-edit-one-file {
+        step answers(Script.call(agents::WorkspaceAction.delegate(agents::Delegate {tasks: [
+            agents::DelegatedTask {title: "One", instruction: "Change the note."},
+            agents::DelegatedTask {title: "Two", instruction: "Change the note."},
+        ]})));
+        step answers(Script.titled(Titled {title: "One", reply: PartReply.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"}))}));
+        step answers(Script.titled(Titled {title: "One", reply: PartReply.text("One is ready.")}));
+        step answers(Script.titled(Titled {title: "Two", reply: PartReply.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"}))}));
+        step answers(Script.titled(Titled {title: "Two", reply: PartReply.text("Two is ready.")}));
+        step answers(Script.text("The note is changed."));
+        step types("Change the note");
+        step presses("Enter");
+        step sees(Sign.review);
+        step sees(Sign.text("asks you"));
+        step sees(Sign.text("waits to ask you"));
+        step clicks("Allow once");
+        step sees(Sign.text("Approved once"));
+        step sees(Sign.review);
+        step finds("notes.txt", "second\n");
+        step clicks("Allow once");
+        step sees(Sign.answered);
+        step sees(Sign.text("One  done  2 calls"));
+        step sees(Sign.text("Two  done  2 calls"));
+        step finds("notes.txt", "second\n");
+    }
+
+    /// The service has no reply for one of them. The other one still answers.
+    scenario one-subagent-fails {
+        step answers(Script.call(agents::WorkspaceAction.delegate(agents::Delegate {tasks: [
+            agents::DelegatedTask {title: "Start", instruction: "Read the notes and report."},
+            agents::DelegatedTask {title: "Limits", instruction: "Look for limits and report."},
+        ]})));
+        step answers(Script.titled(Titled {title: "Limits", reply: PartReply.text("There are no limits.")}));
+        step answers(Script.text("One part is missing."));
+        step types("Explain the project");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("Start  failed"));
+        step sees(Sign.text("Limits  done  1 call"));
+        step sees(Sign.text("One part is missing."));
+    }
+
+    /// A file that a sub-agent wrote stays, and its row names it.
+    scenario cancelled-subagents {
+        step answers(Script.call(agents::WorkspaceAction.delegate(agents::Delegate {tasks: [
+            agents::DelegatedTask {title: "Guide", instruction: "Write guide.md."},
+            agents::DelegatedTask {title: "Limits", instruction: "Look for limits and report."},
+        ]})));
+        step answers(Script.titled(Titled {title: "Guide", reply: PartReply.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "guide.md", content: "# Guide\n"}))}));
+        step answers(Script.titled(Titled {title: "Guide", reply: PartReply.held(Held {start: "The guide", rest: " is there."})}));
+        step answers(Script.titled(Titled {title: "Limits", reply: PartReply.text("There are no limits.")}));
+        step types("Write the documentation");
+        step presses("Enter");
+        step sees(Sign.review);
+        step clicks("Allow once");
+        step sees(Sign.text("Guide  working"));
+        step sees(Sign.text("Limits  done  1 call"));
+        step clicks("Cancel");
+        step sees(Sign.text("Cancelling"));
+        step resumes();
+        step sees(Sign.idle);
+        step sees(Sign.text("Cancelled"));
+        step sees(Sign.text("Guide  cancelled"));
+        step sees(Sign.text("changed guide.md"));
+        step sees(Sign.text("Limits  done  1 call"));
+        step finds("guide.md", "# Guide\n");
+        step clicks("Sub-agent 2");
+        step sees(Sign.text("There are no limits."));
+        step answers(Script.text("Ready for more."));
+        step presses("Esc");
+        step types("Next question");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("Ready for more."));
+    }
+
+    /// One reply takes most of the budget. The other sub-agent stops before its
+    /// call, and the chat can still use what is there.
+    scenario budget-ends-for-subagents {
+        given { params: {cents: 1} }
+        step answers(Script.call(agents::WorkspaceAction.delegate(agents::Delegate {tasks: [
+            agents::DelegatedTask {title: "One", instruction: "Read a lot."},
+            agents::DelegatedTask {title: "Two", instruction: "Read a lot."},
+        ]})));
+        step answers(Script.titled(Titled {title: "One", reply: PartReply.costly("One is read.")}));
+        step answers(Script.titled(Titled {title: "Two", reply: PartReply.costly("Two is read.")}));
+        step answers(Script.text("Half of it is read."));
+        step types("Read it all");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("Half of it is read."));
+        step sees(Sign.text("  done  1 call"));
+        step sees(Sign.text("  stopped  0 calls"));
+        step sees(Sign.text("raise it in /settings"));
     }
 
     /// The counts name what they count, and the panel names its chat.
