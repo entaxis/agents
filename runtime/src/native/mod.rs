@@ -7,6 +7,7 @@ pub mod sandbox;
 mod stream;
 #[cfg(test)]
 mod tests;
+pub mod vendor;
 pub mod work;
 
 pub use engine::{Progress, Run, Usage};
