@@ -295,8 +295,9 @@ person reads on it, such as `1 needs you`. The others have a number:
 
 A part that is out of view has no name yet. Scroll to it first.
 
-A request prints the page after its input took effect. `--json` prints all of
-it as data, and `wait --within SECONDS` sets the limit. A refusal or a sign
+A request prints the page after its input took effect. A picture right after
+an input can show the page while it still moves. Take another one then.
+`--json` prints all of it as data, and `wait --within SECONDS` sets the limit. A refusal or a sign
 that does not come ends with 1.
 
 Remote control is off without the option. The client then listens on a

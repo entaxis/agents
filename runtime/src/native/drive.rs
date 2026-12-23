@@ -578,11 +578,11 @@ fn converse(mut stream: UnixStream, orders: &mpsc::Sender<Order>, wake: impl Fn(
 
 /// Send one request to a running client and wait for its answer.
 pub fn ask(socket: &Path, ask: &Ask) -> Result<Answer> {
-    let mut stream = connect(socket).map_err(|e| {
-        format!(
-            "No client with remote control at {} · {e}",
-            socket.display()
-        )
+    let mut stream = connect(socket).map_err(|e| match e.as_str() {
+        "gateway-not-running" => {
+            format!("No client with remote control at {}", socket.display())
+        }
+        _ => format!("Remote control at {} · {e}", socket.display()),
     })?;
     stream
         .set_read_timeout(Some(ask.limit() + 3 * ACT))

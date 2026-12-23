@@ -5,7 +5,13 @@ use agents_runtime::native::{
 };
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
-use std::{ffi::OsString, fs, path::PathBuf, process::ExitCode};
+use std::{
+    ffi::OsString,
+    fs,
+    io::{self, Write},
+    path::PathBuf,
+    process::ExitCode,
+};
 
 #[derive(Parser)]
 #[command(
@@ -69,6 +75,15 @@ fn sign(name: &str, value: Option<String>) -> Result<Sign> {
         .map_err(|_| format!("Unknown sign {name:?}, or its value is missing · see wait --help"))
 }
 
+/// A reader such as `head` can close the pipe early. That is no failure.
+fn print(text: &str) -> Result<()> {
+    let mut out = io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
 fn line(sight: &Sight) -> String {
     let text = sight.to_string();
     let end = text.find("\n\n").unwrap_or(text.len());
@@ -106,13 +121,12 @@ fn send(hand: Hand) -> Result<bool> {
     let show = |sight: &Sight, whole: bool| -> Result<()> {
         if hand.json {
             let value: Value = serde_json::to_value(sight).map_err(|_| "invalid-page")?;
-            println!("{value:#}");
+            print(&format!("{value:#}\n"))
         } else if whole {
-            print!("{sight}");
+            print(&sight.to_string())
         } else {
-            println!("{}", line(sight));
+            print(&format!("{}\n", line(sight)))
         }
-        Ok(())
     };
     match answer.reply {
         Reply::Sight(sight) => show(&sight, whole)?,
@@ -123,17 +137,17 @@ fn send(hand: Hand) -> Result<bool> {
         }
         Reply::Refused(why) => return Err(why),
         Reply::Closed {} => {
-            println!("The client closed");
+            print("The client closed\n")?;
             return Ok(acts);
         }
         Reply::Cells(cells) => match file {
             Some(path) => fs::write(path, cells).map_err(|e| e.to_string())?,
-            None => println!("{cells}"),
+            None => print(&format!("{cells}\n"))?,
         },
         Reply::Image { .. } => {
             let path = file.ok_or("The window needs a file: picture FILE.png")?;
             fs::write(&path, answer.image).map_err(|e| e.to_string())?;
-            println!("{}", path.display());
+            print(&format!("{}\n", path.display()))?;
         }
     }
     Ok(true)
