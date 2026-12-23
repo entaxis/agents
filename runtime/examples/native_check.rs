@@ -37,6 +37,11 @@ const MODELS: &[&str] = &[
     "preview",
 ];
 
+/// What a model reads in place of the result of a check.
+fn handed_over(command: &str) -> Value {
+    json!({"ok":false, "output":format!("The app runs no checks. Run this yourself: {command}")})
+}
+
 struct Service(Child);
 impl Drop for Service {
     fn drop(&mut self) {
@@ -309,15 +314,17 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                         assert!(result.contains("User denied"));
                         "edit was denied"
                     }
+                    "task" => {
+                        assert_eq!(report, handed_over("task check"));
+                        "please run the check"
+                    }
                     "validate" => {
-                        assert_eq!(report["ok"], true, "{report}");
-                        assert!(result.contains("0 errors"), "{report}");
-                        "spec validated"
+                        assert_eq!(report, handed_over("spec check"));
+                        "spec is yours to read"
                     }
                     "build" => {
-                        assert_eq!(report["ok"], true, "{report}");
-                        assert!(result.contains("build-passed"), "{report}");
-                        "build succeeded"
+                        assert_eq!(report, handed_over("task build"));
+                        "nothing was built"
                     }
                     _ => panic!("cancelled task was dispatched"),
                 };
@@ -333,6 +340,11 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                         "change",
                         "edit_file",
                         json!({"path":"approval.txt","before":"first","after":"second"}),
+                    ),
+                    "cancel" => tool(
+                        "cancelled",
+                        "edit_file",
+                        json!({"path":"approval.txt","before":"first","after":"third"}),
                     ),
                     "check" => tool("task", "run_check", json!({"task":"check"})),
                     "validate" => tool("validate", "run_check", json!({"task":"validate"})),
@@ -364,9 +376,10 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
             );
             if let Some(result) = result {
                 let observation: Value = serde_json::from_str(result).unwrap();
-                assert_eq!(observation["ok"], true, "{observation}");
                 if model == "check" {
-                    assert!(result.contains("check-passed"), "{result}");
+                    assert_eq!(observation, handed_over("task check"));
+                } else {
+                    assert_eq!(observation["ok"], true, "{observation}");
                 }
                 Some(finish(json!({"summary":"done","closing_test":"fixture"})))
             } else if model == "check" {
@@ -572,19 +585,18 @@ fn approvals(f: &Fixture) {
             writer.write_all(b"\x18").unwrap();
             frame("edit was denied");
             assert_eq!(fs::read_to_string(&path).unwrap(), "first");
-            writer.write_all(b"check\r").unwrap();
-            frame("run_check check");
+            writer.write_all(b"cancel\r").unwrap();
+            frame("Ctrl+Y allow once");
             writer.write_all(b"\x1b").unwrap();
             frame("Cancelled");
+            assert_eq!(fs::read_to_string(&path).unwrap(), "first");
+            // The answer comes without a decision, and the turn goes on.
+            writer.write_all(b"check\r").unwrap();
+            frame("please run the check");
             writer.write_all(b"validate\r").unwrap();
-            frame("spec check");
-            writer.write_all(b"\x19").unwrap();
-            frame("spec validated");
+            frame("spec is yours to read");
             writer.write_all(b"build\r").unwrap();
-            frame("disposable copy");
-            writer.write_all(b"\x19").unwrap();
-            frame("build succeeded");
-            assert!(!f.workspace.join("artifact").exists());
+            frame("nothing was built");
             writer.write_all(b"\x04").unwrap();
         },
     );
@@ -600,7 +612,7 @@ fn approvals(f: &Fixture) {
         },
     );
     println!(
-        "terminal one-shot approval, denied edit, cancelled task, validation, disposable build and read-only grants"
+        "terminal one-shot approval, denied edit, cancelled edit, checks handed over and read-only grants"
     );
 }
 

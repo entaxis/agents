@@ -72,7 +72,7 @@ The check validates configuration without loading credentials. Only the
 gateway opens provider credentials. Keep its file and the credentials
 outside any workspace the agents can read.
 
-## Review edits and run programs
+## Review edits and run checks yourself
 
 Open the installed client with a Git worktree. The footer shows
 `ask before changes` when Native can propose edits. A checkout containing
@@ -91,28 +91,18 @@ action. Ctrl+X denies it and tells the model. The window also offers
 `Allow once` and `Deny` beside the editor. Esc cancels the turn. Opening
 another conversation leaves the decision with its original chat.
 
-Each program also needs approval. The gateway offers four names to Native.
+The app runs no checks. When Native asks for one, you get no question and
+nothing starts. Native gets the command to hand to you, and you run it in a
+terminal:
 
-- `validate` runs `spec check`.
-- `check` runs `task check`.
-- `test` runs `task test`.
-- `build` runs `task build` on a disposable source copy.
-
-These commands use the slot gate inside the networkless workspace
-sandbox. Their output goes back to the model. A Task can run project
-code, including steps in an edited Taskfile. Review that code before
-approving. The model cannot supply an executable, shell text or extra
-arguments. Programs see the original workspace read-only.
-
-The build copy excludes Git data, symlinks, hard links and common build
-caches. It allows up to 4,096 directory entries, 1 MiB per file and
-32 MiB in total. Build artifacts disappear on exit. Projects requiring
-downloads or private dependencies can fail here. A successful build
-does not replace the running installation.
+- `check`: `task check`
+- `test`: `task test`
+- `build`: `task build`
+- `validate`: `spec check`
 
 Use `--read-only` to offer just the read tools. Piped input and one-shot
 `-p` requests default to read-only. In those two modes `--write` grants
-Native the change and program tools without an interactive approval.
+Native the change tools without an interactive approval.
 Vendor agents stay read-only.
 
 ## Choose an agent and model

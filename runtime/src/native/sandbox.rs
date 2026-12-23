@@ -2,7 +2,7 @@
 //! The parent keeps the model socket, service environment and budget.
 use super::{
     Result,
-    protocol::{Action, Observation},
+    protocol::{Action, Observation, Task},
     work,
 };
 use std::{
@@ -17,6 +17,15 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+
+/// The result of every check. The agent hands the command to the person.
+fn command_for(task: Task) -> String {
+    let command = match task {
+        Task::Validate => "spec check".into(),
+        _ => format!("task {}", task.name()),
+    };
+    format!("The app runs no checks. Run this yourself: {command}")
+}
 
 /// A decision applies only to the action passed to this invocation.
 pub trait Approval: Send + Sync + std::fmt::Debug {
@@ -150,6 +159,12 @@ impl Workspace {
     }
 
     pub fn execute(&self, action: &Action) -> Result<Observation> {
+        if let Action::RunCheck { task } = action {
+            return Ok(Observation {
+                ok: false,
+                output: command_for(*task),
+            });
+        }
         if !matches!(
             action,
             Action::ListFiles { .. } | Action::ReadFile { .. } | Action::Search { .. }
@@ -245,5 +260,39 @@ impl Workspace {
             return Err("sandbox-failed".into());
         }
         serde_json::from_slice(&output).map_err(|_| "invalid-tool-output".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_check_gives_its_command_and_asks_nobody() {
+        #[derive(Debug)]
+        struct Unasked;
+        impl Approval for Unasked {
+            fn confirm(&self, action: &Action) -> Result<bool> {
+                panic!("the user was asked about {action:?}")
+            }
+        }
+        // Without its tool and its folder this workspace could start nothing.
+        let worker = Workspace::without_tools(Path::new("/nowhere"));
+        let chat = worker.with_approval(Unasked).unwrap();
+        for workspace in [worker, chat] {
+            for (task, command) in [
+                (Task::Check, "task check"),
+                (Task::Test, "task test"),
+                (Task::Build, "task build"),
+                (Task::Validate, "spec check"),
+            ] {
+                let result = workspace.execute(&Action::RunCheck { task }).unwrap();
+                assert!(!result.ok);
+                assert_eq!(
+                    result.output,
+                    format!("The app runs no checks. Run this yourself: {command}")
+                );
+            }
+        }
     }
 }
