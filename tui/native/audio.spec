@@ -5,9 +5,10 @@ package live;
 /// The recorder of both clients. A client has one, and all conversations
 /// share it. Rust reports what a device did, and this system decides. Only a
 /// key press or a click of the user leads to `record`: no model reply, tool
-/// or pasted text can open the microphone.
+/// or pasted text can open the microphone. The keys and clicks of a program look
+/// like those of a person, so a client that a program can use never records.
 enum AudioPhase { idle, recording, recorded, playing, failed }
-enum AudioProblem { tools, service, denied, absent, missing, gone, silent, hidden }
+enum AudioProblem { tools, service, denied, absent, missing, gone, silent, hidden, driven }
 enum AudioAction { play, tone, delete, input, output }
 
 struct AudioDevice {
@@ -63,6 +64,7 @@ fn failure(problem: AudioProblem?, speaking: Bool) -> String {
     else if problem == AudioProblem.missing { "The chosen " + device + " is not connected · /audio to choose another" }
     else if problem == AudioProblem.gone { "The " + device + " went away" }
     else if problem == AudioProblem.silent { "The " + device + " does not start · /audio to choose another" }
+    else if problem == AudioProblem.driven { "Only a person can record · start a client without --drive" }
     else { "Recording stopped · the window was not visible" }
 }
 
@@ -138,9 +140,9 @@ system Recorder {
     }
 
     /// A new recording replaces the last one.
-    operation record(inputs: List<AudioDevice>) {
+    operation record(driven: Bool, inputs: List<AudioDevice>) {
         require !open else still-open;
-        let found = resolved(state.input, inputs);
+        let found = if driven { [] } else { resolved(state.input, inputs) };
         let ready = len(found) > 0;
         update {
             phase: if ready { AudioPhase.recording } else { AudioPhase.failed },
@@ -148,7 +150,7 @@ system Recorder {
             label: if ready { found[0].label } else { "" },
             length: if ready { 0 } else { state.length },
             peak: if ready { 0 } else { state.peak },
-            problem: if ready { null } else if state.input == null { AudioProblem.absent } else { AudioProblem.missing },
+            problem: if ready { null } else if driven { AudioProblem.driven } else if state.input == null { AudioProblem.absent } else { AudioProblem.missing },
             speaking: false, tone: false, level: 0,
         };
     }
@@ -217,7 +219,7 @@ system Recorder {
         step page(false) expect { result.phase == AudioPhase.idle; result.line == ""; result.control.label == "Record"; };
         step finish() refused(not-open);
         step play(false, []) refused(nothing-recorded);
-        step record([{name: "usb", label: "Desk", preferred: false}, {name: "pci", label: "Built-in", preferred: true}]);
+        step record(false, [{name: "usb", label: "Desk", preferred: false}, {name: "pci", label: "Built-in", preferred: true}]);
         step page(false) expect {
             result.target == "pci"; result.control.label == "Stop";
             result.line == "Recording 0:00 of 2:00 · Ctrl+R stops · Built-in";
@@ -236,8 +238,8 @@ system Recorder {
     }
 
     scenario one-stream-at-a-time {
-        step record([{name: "mic", label: "Desk", preferred: true}]);
-        step record([{name: "mic", label: "Desk", preferred: true}]) refused(still-open);
+        step record(false, [{name: "mic", label: "Desk", preferred: true}]);
+        step record(false, [{name: "mic", label: "Desk", preferred: true}]) refused(still-open);
         step play(true, [{name: "out", label: "Desk", preferred: true}]) refused(still-open);
         step choose(false, "other") refused(still-open);
         step choices([], []) refused(still-open);
@@ -245,12 +247,12 @@ system Recorder {
         step dismiss() refused(still-open);
         step finish() expect { state.phase == AudioPhase.idle; };
         step play(true, [{name: "out", label: "Desk", preferred: true}]);
-        step record([{name: "mic", label: "Desk", preferred: true}]) refused(still-open);
+        step record(false, [{name: "mic", label: "Desk", preferred: true}]) refused(still-open);
         step heard(10, 1) refused(not-recording);
     }
 
     scenario closes-at-the-limit {
-        step record([{name: "mic", label: "Desk", preferred: true}]);
+        step record(false, [{name: "mic", label: "Desk", preferred: true}]);
         step heard(119999, 9) expect { state.phase == AudioPhase.recording; };
         step heard(120040, 9) expect { state.phase == AudioPhase.recorded; state.target == ""; state.length == 120000; };
         step heard(120080, 9) refused(not-recording);
@@ -258,7 +260,7 @@ system Recorder {
     }
 
     scenario a-silent-microphone-is-named-while-it-records {
-        step record([{name: "mic", label: "Desk", preferred: true}]);
+        step record(false, [{name: "mic", label: "Desk", preferred: true}]);
         step heard(2900, 12);
         step page(false) expect { result.line == "Recording 0:02 of 2:00 · Ctrl+R stops · Desk"; };
         step heard(3000, 12);
@@ -269,14 +271,14 @@ system Recorder {
     }
 
     scenario a-lost-device-keeps-what-was-heard {
-        step record([{name: "mic", label: "Desk", preferred: true}]);
+        step record(false, [{name: "mic", label: "Desk", preferred: true}]);
         step heard(7000, 60);
         step fail(AudioProblem.gone);
         step page(false) expect { result.phase == AudioPhase.failed; result.target == ""; result.line == "The microphone went away · kept 0:07"; };
         step dismiss() expect { state.phase == AudioPhase.recorded; };
         step play(false, []);
         step page(false) expect { result.line == "No output found · connect one or choose one with /audio · kept 0:07"; };
-        step record([]);
+        step record(false, []);
         step page(false) expect { result.line == "No microphone found · connect one or choose one with /audio · kept 0:07"; };
     }
 
@@ -287,15 +289,21 @@ system Recorder {
             map(result, |c| c.label) == ["Play a test tone", "Microphone · System default", "Microphone · Desk  · current",
                 "Output · System default", "Output · Screen  · current"];
         };
-        step record([{name: "pci", label: "Built-in", preferred: true}]) expect { state.phase == AudioPhase.failed; state.target == ""; };
+        step record(false, [{name: "pci", label: "Built-in", preferred: true}]) expect { state.phase == AudioPhase.failed; state.target == ""; };
         step page(false) expect { result.line == "The chosen microphone is not connected · /audio to choose another"; };
         step choose(false, null) expect { state.phase == AudioPhase.idle; };
-        step record([{name: "pci", label: "Built-in", preferred: true}]) expect { state.target == "pci"; };
+        step record(false, [{name: "pci", label: "Built-in", preferred: true}]) expect { state.target == "pci"; };
+    }
+
+    scenario a-client-open-to-a-program-does-not-record {
+        step record(true, [{name: "mic", label: "Desk", preferred: true}]) expect { state.phase == AudioPhase.failed; state.target == ""; };
+        step page(false) expect { result.line == "Only a person can record · start a client without --drive"; };
+        step heard(10, 1) refused(not-recording);
     }
 
     scenario a-review-leaves-room-for-stop-only {
         step page(true) expect { result.control == null; };
-        step record([{name: "mic", label: "Desk", preferred: true}]);
+        step record(false, [{name: "mic", label: "Desk", preferred: true}]);
         step page(true) expect { result.control.label == "Stop"; };
     }
 }
