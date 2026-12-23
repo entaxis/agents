@@ -171,6 +171,8 @@ without opening a window. It needs a GPU.
 
 Start with `task agents` or press Ctrl+O in a chat. The overview lists
 each session's first prompt, agent, model, latest activity and cost.
+With few chats each card also shows text: the end of a reply that still
+runs, the start of a finished one, or the action that waits for you.
 Arrow keys move the selection. Enter opens it. Esc returns to the
 previous chat. Press `n` to create a conversation from the selected
 agent and model, or `x` to cancel its current turn.

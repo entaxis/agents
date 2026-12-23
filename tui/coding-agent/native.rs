@@ -595,29 +595,19 @@ impl Chat {
 
     fn row(&self, active: bool) -> Result<screen::SessionRow<'_>> {
         let state = self.ui.screen()?;
-        let last = if self.approval.is_some() {
+        let status = if self.approval.is_some() {
             format!("Open this chat to review · {}", self.status)
         } else if !state.draft.is_empty() {
             format!("Draft · {}", state.draft.lines().next().unwrap_or_default())
-        } else if !self.status.is_empty() {
-            self.status.clone()
         } else {
-            self.log
-                .iter()
-                .rev()
-                .find_map(|m| match m {
-                    Message::Agent(s) | Message::Error(s) | Message::Note(s) => {
-                        s.lines().next().map(str::to_owned)
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| "Enter to open this conversation".into())
+            self.status.clone()
         };
         Ok(screen::SessionRow {
             activity: &self.activity,
             agent: agent_name(&self.agent),
             model: &self.run.model,
-            last,
+            state: status,
+            log: &self.log,
             spent: state.spent + self.turn.units,
             active,
             need: self.need(),

@@ -1,13 +1,17 @@
 //! Local session summaries. Nothing drawn here enters a model prompt.
 use super::super::{activity::duration, dollars};
-use super::{Activity, Frame, Ink::*, Layout, Line, View, attention, line};
-use agents_runtime::native::repl::Need;
+use super::{
+    Activity, Frame, Ink::*, Layout, Line, Message, View, ask, attention, line, transcript,
+};
+use agents_runtime::native::{live::*, repl::Need};
 
 pub(in crate::native) struct SessionRow<'a> {
     pub agent: &'a str,
     pub model: &'a str,
     pub activity: &'a Activity,
-    pub last: String,
+    /// What the chat does or waits for. Empty while its reply says it all.
+    pub state: String,
+    pub log: &'a [Message],
     pub spent: i64,
     pub need: Need,
     pub active: bool,
@@ -61,6 +65,75 @@ impl SessionRow<'_> {
             &self.activity.title
         }
     }
+
+    /// The text of a card: the state on one row, and the turn below it. A
+    /// running turn shows its end, so that a card can be read along. A
+    /// finished one shows the start of its reply. The text fades where it goes
+    /// on, so each row has a strength.
+    pub(super) fn text(&self, width: usize, most: usize) -> Vec<(Line, f32)> {
+        let prompt = self.log.iter().rposition(|m| matches!(m, Message::User(_)));
+        let turn = &self.log[prompt.map_or(0, |n| n + 1)..];
+        let live = self.activity.running() && self.need != Need::Approval;
+        let head;
+        let part = if live {
+            turn
+        } else {
+            let last = turn
+                .iter()
+                .rfind(|m| !matches!(m, Message::Tool(_) | Message::Summary(_)));
+            match last {
+                Some(Message::Agent(text)) => {
+                    let start = text.split_inclusive('\n').take(2 * most).collect();
+                    head = [Message::Agent(start)];
+                    &head[..]
+                }
+                Some(other) => std::slice::from_ref(other),
+                None => &[],
+            }
+        };
+        let (mut lines, _) = transcript(part, width, None);
+        lines.retain(|row| row.0.iter().any(|(c, _)| *c != ' '));
+        let mut rows = Vec::new();
+        if !self.state.is_empty() {
+            rows.push((line(&self.state, Quiet), 1.));
+        }
+        let room = most.saturating_sub(rows.len());
+        let cut = lines.len() > room && room > 2;
+        let skip = if live {
+            lines.len().saturating_sub(room)
+        } else {
+            0
+        };
+        for (n, row) in lines.into_iter().skip(skip).take(room).enumerate() {
+            let edge = if live { n } else { room - 1 - n };
+            let strength = match edge {
+                0 if cut => 0.4,
+                1 if cut => 0.7,
+                _ => 1.,
+            };
+            rows.push((row, strength));
+        }
+        if rows.is_empty() {
+            rows.push((line("Enter to open this conversation", Quiet), 1.));
+        }
+        rows
+    }
+}
+
+/// How many rows of text each card gets. A page without an answer shows one.
+pub(super) fn cards(rows: usize, fixed: usize, chats: usize) -> usize {
+    let answer = ask(
+        "cards",
+        &[
+            ("rows", V2_Int(rows as i64)),
+            ("fixed", V2_Int(fixed as i64)),
+            ("chats", V2_Int(chats as i64)),
+        ],
+    );
+    answer
+        .ok()
+        .and_then(|fields| decode(fields.get(b"returns".as_slice())?).ok())
+        .unwrap_or(1)
 }
 
 pub(super) fn counts(sessions: &[SessionRow<'_>]) -> String {
@@ -239,11 +312,16 @@ pub(super) fn board(
     let spent = sessions.iter().map(|s| s.spent).sum();
     lines[1] = summary.right(line(&dollars(spent), Quiet), width);
     let top = if compact { 2 } else { 3 };
-    let size = if compact { 2 } else { 4 };
+    let most = if compact {
+        0
+    } else {
+        cards(rows - top - 2, 3, sessions.len())
+    };
+    let size = if compact { 2 } else { 3 + most };
     let visible = ((rows - top - 2) / size).max(1);
     let first = (selected + 1).saturating_sub(visible);
+    let mut y = top;
     for (index, session) in sessions.iter().enumerate().skip(first).take(visible) {
-        let y = top + (index - first) * size;
         let a = session.activity;
         let chosen = index == selected;
         let mut name = line(if chosen { "› " } else { "  " }, Accent);
@@ -274,9 +352,15 @@ pub(super) fn board(
             detail = format!("{}  ·  {}  ·  {detail}", tokens(a), dollars(session.spent));
         }
         lines[y + 1] = route.right(line(&detail, Quiet), width);
+        y += 2;
         if !compact {
-            let last = super::markdown::brief(&session.last);
-            lines[y + 2] = line(&format!("   {last}"), Quiet).clipped(width);
+            for (row, _) in session.text(width - 3, most) {
+                let mut text = line("   ", Body);
+                text.0.extend(row.0);
+                lines[y] = text.clipped(width);
+                y += 1;
+            }
+            y += 1;
         }
     }
     lines[rows - 2] = if !notice.is_empty() {

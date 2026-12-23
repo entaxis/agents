@@ -1,5 +1,8 @@
 use super::*;
 
+/// The height of one row of text in a card.
+const ROW: f32 = 19.;
+
 impl Page<'_> {
     pub(super) fn sessions(&mut self, body: Rect) {
         let c = self.colors;
@@ -29,9 +32,19 @@ impl Page<'_> {
             14.5,
             c.muted,
         );
-        let h = if body.height() >= 410. { 121. } else { 92. };
-        let visible = ((body.height() - 35.) / h).floor().max(1.) as usize;
-        let first = (selected + 1).saturating_sub(visible);
+        let room = body.height() - 35.;
+        let most = overview::cards((room / ROW) as usize, 6, sessions.len());
+        let tall = most > 1 || body.height() >= 410.;
+        let h = if tall { 102. + ROW } else { 92. };
+        // Cards with more than one row of text share the page and all fit.
+        let first = if most > 1 {
+            0
+        } else {
+            (selected + 1).saturating_sub((room / h).floor().max(1.) as usize)
+        };
+        let mono = FontId::monospace(13.5);
+        let glyph = self.ui.fonts(|f| f.glyph_width(&mono, 'n'));
+        let cols = ((body.width() - 88.) / glyph) as usize;
         if !palette {
             let wheel = self.ui.input(|i| i.raw_scroll_delta.y);
             if wheel > 0. && selected > 0 {
@@ -42,14 +55,19 @@ impl Page<'_> {
             }
         }
         let slide = self.glide("board-top", first as f32, 0.12);
+        let mut top = body.top() + 35. - slide * h;
         for (i, s) in sessions.iter().enumerate() {
-            let rect = area(
-                body.left(),
-                body.top() + 35. + (i as f32 - slide) * h,
-                body.width(),
-                h - 12.,
-            );
-            if rect.bottom() < body.top() + 30. || rect.bottom() > body.bottom() + 4. {
+            let text = if tall { s.text(cols, most) } else { Vec::new() };
+            let size = if tall {
+                90. + text.len() as f32 * ROW
+            } else {
+                80.
+            };
+            let size = self.glide(("card-size", i), size, 0.18);
+            let rect = area(body.left(), top, body.width(), size);
+            top += size + 12.;
+            let inside = rect.bottom() >= body.top() + 30. && rect.bottom() <= body.bottom() + 4.;
+            if most == 1 && !inside {
                 continue;
             }
             let order = i.saturating_sub(first) as f32;
@@ -120,14 +138,26 @@ impl Page<'_> {
                 FontId::proportional(14.5),
                 c.blue,
             );
-            if h > 95. {
-                fit(
-                    &p,
-                    area(at.x, at.y + 53., rect.width() - 88., 23.),
-                    &markdown::brief(&s.last),
-                    FontId::proportional(15.),
-                    c.muted,
-                );
+            if tall {
+                // While a card grows, its text stays inside.
+                let clip = rect.with_max_y(rect.bottom() - 16.);
+                let page = p.with_clip_rect(p.clip_rect().intersect(clip));
+                for (n, (row, strength)) in text.iter().enumerate() {
+                    let mut job = LayoutJob::default();
+                    for run in row.0.chunk_by(|a, b| a.1 == b.1) {
+                        let part: String = run.iter().map(|(ch, _)| ch).collect();
+                        let format = TextFormat {
+                            font_id: mono.clone(),
+                            color: c.ink(run[0].1),
+                            ..Default::default()
+                        };
+                        emoji::append(&p, &mut job, &part, 0., format);
+                    }
+                    let mut page = page.clone();
+                    page.multiply_opacity(0.85 * strength);
+                    let place = pos2(at.x, at.y + 55. + n as f32 * ROW);
+                    emoji::paint(&page, place, page.layout_job(job), c.text);
+                }
                 let track = area(at.x, rect.bottom() - 13., rect.right() - at.x - 20., 4.);
                 self.lane(&p, track, s.activity);
             }

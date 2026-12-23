@@ -136,6 +136,22 @@ extend system Repl {
         step layout(15, 20, 1, false, false, false, false, false, false, 0) refused(too-small);
     }
 
+    /// The text rows of each card in the overview, next to its fixed rows.
+    /// Few chats leave room to read along. Many keep one row each and scroll.
+    query cards(rows: Int, fixed: Int, chats: Int) -> Int {
+        require rows >= 0, fixed >= 0, chats > 0 else bad-count;
+        let share: Int = floor(rows / chats);
+        max(1, min(12, share - fixed))
+    }
+
+    scenario cards-share-the-page {
+        step cards(35, 3, 1) expect { result == 12; };
+        step cards(35, 3, 4) expect { result == 5; };
+        step cards(35, 3, 12) expect { result == 1; };
+        step cards(0, 3, 1) expect { result == 1; };
+        step cards(35, 3, 0) refused(bad-count);
+    }
+
     scenario chats-that-need-the-user {
         step layout(80, 24, 0, false, false, false, false, false, false, 0) expect { result.attention == null; };
         step layout(80, 24, 0, false, false, true, false, true, false, 1) expect { result.attention.label == "1 needs you"; };

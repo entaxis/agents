@@ -213,14 +213,30 @@ struct Layout {
     hints: String,
 }
 
-fn layout(view: &View<'_>, cols: usize, rows: usize) -> io::Result<Option<Layout>> {
+/// The answer of a rule that needs no state.
+fn ask(rule: &str, fields: &[(&str, Val)]) -> Result<Map_<Val>, String> {
     let (world, handle) = (V2_World(), V2_None());
     let repl = live_Repl_New(&Map_::default(), &Map_::default(), &world, &handle);
     let response = live_Repl_Call(
         &repl,
-        &key("layout"),
+        &key(rule),
         &Map_::default(),
-        args(&[
+        args(fields),
+        &Map_::default(),
+        &Val::default(),
+        &world,
+        &handle,
+    );
+    if &*response.outcome == b"refused" {
+        return Err(reason(&response.refusal));
+    }
+    Ok(response.after)
+}
+
+fn layout(view: &View<'_>, cols: usize, rows: usize) -> io::Result<Option<Layout>> {
+    let answer = ask(
+        "layout",
+        &[
             ("cols", V2_Int(cols as i64)),
             ("rows", V2_Int(rows as i64)),
             ("menu", V2_Int(view.menu.len() as i64)),
@@ -231,16 +247,13 @@ fn layout(view: &View<'_>, cols: usize, rows: usize) -> io::Result<Option<Layout
             ("approval", ValBool(view.approval)),
             ("outputs", ValBool(outputs(view.messages).next().is_some())),
             ("needs", V2_Int(view.needs as i64)),
-        ]),
-        &Map_::default(),
-        &Val::default(),
-        &world,
-        &handle,
+        ],
     );
-    if &*response.outcome == b"refused" && &*response.refusal == b"too-small" {
+    if answer.as_ref().is_err_and(|reason| reason == "too-small") {
         return Ok(None);
     }
-    decode_record("live::ChatLayout", response.after)
+    answer
+        .and_then(|fields| decode_record("live::ChatLayout", fields))
         .map(Some)
         .map_err(|_| io::Error::other("invalid terminal layout"))
 }

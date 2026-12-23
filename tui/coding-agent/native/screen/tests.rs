@@ -41,7 +41,8 @@ fn activity_and_agent_list_fit_at_every_supported_size() {
         agent: "Native",
         model: "deepseek-v4-1-flash-1214",
         activity: &activity,
-        last: "An answer".into(),
+        state: "An answer".into(),
+        log: &[],
         spent: 42,
         active: true,
         need: Need::Reply,
@@ -80,7 +81,8 @@ fn chats_that_need_the_user_are_counted_on_every_page() {
         agent: "Native",
         model: "code",
         activity: &activity,
-        last: String::new(),
+        state: String::new(),
+        log: &[],
         spent: 0,
         active: false,
         need,
@@ -97,6 +99,46 @@ fn chats_that_need_the_user_are_counted_on_every_page() {
             assert!(!plain(&view(0), width, height).contains("need you"));
         }
     }
+}
+
+#[test]
+fn a_card_follows_a_running_turn_and_shows_the_start_of_a_finished_one() {
+    let text = (1..=40).map(|n| format!("line {n}\n")).collect();
+    let log = [Message::User("Count".into()), Message::Agent(text)];
+    let page = |activity: &Activity, count| {
+        let rows: Vec<_> = (0..count)
+            .map(|_| SessionRow {
+                agent: "Native",
+                model: "code",
+                activity,
+                state: String::new(),
+                log: &log,
+                spent: 0,
+                active: false,
+                need: Need::None,
+            })
+            .collect();
+        let view = View {
+            sessions: Some(&rows),
+            ..sample()
+        };
+        plain(&view, 80, 40)
+    };
+    let mut activity = Activity::default();
+    activity.start("Count");
+    let live = page(&activity, 1);
+    assert!(live.contains("line 40"), "{live}");
+    assert!(!live.contains("line 1\n"), "{live}");
+    activity.end(&Ok("ok".into()));
+    let done = page(&activity, 1);
+    assert!(done.contains("line 1\n"), "{done}");
+    assert!(!done.contains("line 40"), "{done}");
+    // Many chats get one row of text each.
+    let full = page(&activity, 12);
+    assert_eq!(
+        full.matches("line 1\n").count(),
+        full.matches("Native").count()
+    );
 }
 
 #[test]
@@ -179,7 +221,8 @@ fn preview_covers_all_chats_without_consuming_the_draft() {
         agent: "Native",
         model: "code",
         activity: &activity,
-        last: String::new(),
+        state: String::new(),
+        log: &[],
         spent: 0,
         active: true,
         need: Need::None,

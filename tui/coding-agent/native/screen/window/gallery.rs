@@ -324,6 +324,25 @@ fn work(done: bool, log: &mut Vec<Message>) -> Activity {
     activity
 }
 
+fn card<'a>(
+    agent: &'a str,
+    activity: &'a Activity,
+    state: &str,
+    log: &'a [Message],
+    need: Need,
+) -> SessionRow<'a> {
+    SessionRow {
+        agent,
+        model: "code",
+        activity,
+        state: state.into(),
+        log,
+        spent: 8400,
+        active: false,
+        need,
+    }
+}
+
 #[test]
 #[ignore = "needs a GPU and ENTAXIS_GALLERY"]
 fn pages_as_pictures() {
@@ -537,46 +556,60 @@ fn pages_as_pictures() {
     );
 
     let idle = Activity::default();
-    let row = |agent, activity, last: &str, active, need| SessionRow {
-        agent,
-        model: "code",
-        activity,
-        last: last.into(),
-        spent: 8400,
-        active,
-        need,
-    };
+    let part: String = ANSWER.split_inclusive('\n').take(9).collect();
+    let live = [Message::Agent(part)];
+    let reply = [Message::Agent(ANSWER.into())];
+    let short = [Message::Agent("Both tests pass.".into())];
+    let failed = [Message::Error("The gateway did not answer.".into())];
     let rows = [
-        row(
+        SessionRow {
+            active: true,
+            ..card("Native", &done, "", &reply, Need::None)
+        },
+        card("Claude Code", &busy, "Responding…", &live, Need::None),
+        card(
             "Native",
-            &done,
-            "The table above has the full list.",
-            true,
-            Need::None,
-        ),
-        row(
-            "Claude Code",
             &busy,
-            "Searching for fn delay",
-            false,
-            Need::None,
+            "Open this chat to review · Edit",
+            &log,
+            Need::Approval,
         ),
-        row("Codex", &done, "Both tests pass.", false, Need::Reply),
-        row("Native", &idle, "", false, Need::None),
+        card("Codex", &done, "", &short, Need::Reply),
     ];
-    studio.take(
-        Shot {
-            pointer: Some(Pos2::new(570., 420.)),
-            ..shot("agents")
-        },
-        &View {
-            sessions: Some(&rows),
-            activity: Some(&done),
-            details: true,
-            spent: 8400,
-            ..sample()
-        },
-    );
+    let board = |rows| View {
+        sessions: Some(rows),
+        needs: 2,
+        activity: Some(&done),
+        details: true,
+        spent: 8400,
+        ..sample()
+    };
+    for (name, theme, size) in [
+        ("agents", Theme::Terminal, Vec2::new(1140., 780.)),
+        ("agents-light", Theme::Light, Vec2::new(1140., 780.)),
+        ("agents-dark", Theme::Dark, Vec2::new(1440., 1000.)),
+        ("agents-small", Theme::Terminal, Vec2::new(520., 640.)),
+    ] {
+        studio.take(
+            Shot {
+                theme,
+                size,
+                pointer: Some(Pos2::new(size.x * 0.4, size.y * 0.5)),
+                ..shot(name)
+            },
+            &board(&rows),
+        );
+    }
+    studio.take(shot("agents-two"), &board(&rows[..2]));
+    let many: Vec<_> = (0..12)
+        .map(|n| match n % 4 {
+            0 => card("Native", &done, "", &reply, Need::None),
+            1 => card("Codex", &busy, "Responding…", &live, Need::None),
+            2 => card("Claude Code", &done, "", &failed, Need::Failure),
+            _ => card("Native", &idle, "", &[], Need::None),
+        })
+        .collect();
+    studio.take(shot("agents-many"), &board(&many));
     let menu = ["terminal", "dark", "light", "warm", "mono"].map(String::from);
     studio.take(
         shot("themes"),
