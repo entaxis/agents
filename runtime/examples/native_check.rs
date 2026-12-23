@@ -28,6 +28,7 @@ const MODELS: &[&str] = &[
     "check",
     "history",
     "listing",
+    "large",
     "parallel",
     "hold",
     "again",
@@ -84,14 +85,59 @@ fn tool(id: &str, name: &str, args: Value) -> Value {
     json!({"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}})
 }
 
-// One bill for the three reads, then one follow-up carrying all results.
+// The two large observations alone exceed this route's input allowance.
+// All four calls must survive together on the next model turn.
+fn large_reads(messages: &[Value]) -> (&'static str, Value, &'static str) {
+    let calls = [
+        tool("design", "list_files", json!({"path":"design"})),
+        tool("find", "search", json!({"path":".","query":"sample-line"})),
+        tool(
+            "read",
+            "read_file",
+            json!({"path":"design/README.md","offset":0,"limit":800}),
+        ),
+        tool("spec", "list_files", json!({"path":"spec"})),
+    ];
+    if messages.last().unwrap()["role"] == "user" {
+        return ("tools", json!({"tool_calls": calls}), "tool_calls");
+    }
+    let history = &messages[messages.len() - 5..];
+    assert_eq!(history[0]["tool_calls"], json!(calls));
+    for (i, expected) in [
+        "design/README.md",
+        "README.md:1:",
+        "sample-line",
+        "spec/file.spec",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(history[i + 1]["tool_call_id"], calls[i]["id"]);
+        let result: Value =
+            serde_json::from_str(history[i + 1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(result["ok"], true);
+        let output = result["output"].as_str().unwrap();
+        assert!(output.contains(expected));
+        assert_eq!(
+            output.contains("truncated to fit context"),
+            i == 1 || i == 2
+        );
+    }
+    ("reply", json!({"content":"Four results received"}), "stop")
+}
+
+// One bill for the reads, then one follow-up carrying all results.
 // OpenRouter repeats the finish choice on its final usage chunk.
 fn listing(stream: &mut TcpStream, body: &Value) {
-    let streaming = body["model"] == "listing";
+    let model = body["model"].as_str().unwrap();
+    let streaming = model != "parallel";
     assert_eq!(body["stream"], streaming);
     let messages = body["messages"].as_array().unwrap();
     let last = messages.last().unwrap();
-    let (id, mut delta, reason) = if last["role"] == "tool" {
+    let (id, mut delta, reason) = if model == "large" {
+        assert!(body.to_string().len() <= 32768 - 1024 - 1024);
+        large_reads(messages)
+    } else if last["role"] == "tool" {
         let history = &messages[messages.len() - 4..];
         assert_eq!(history[0]["role"], "assistant");
         let calls = history[0]["tool_calls"].as_array().unwrap();
@@ -150,14 +196,14 @@ fn listing(stream: &mut TcpStream, body: &Value) {
             tails.push(json!({"index":i, "function":{"arguments":&args[2..]}}));
         }
     }
-    let part = json!({"model":"listing","id":id,"choices":[{"index":0,"delta":delta}]});
-    let end = json!({"model":"listing","id":id,"choices":[{"index":0,
+    let part = json!({"model":model,"id":id,"choices":[{"index":0,"delta":delta}]});
+    let end = json!({"model":model,"id":id,"choices":[{"index":0,
         "delta":{"content":"","role":"assistant"},"finish_reason":reason}]});
     let mut usage = end.clone();
     usage["usage"] = json!({"prompt_tokens":91,"completion_tokens":9,"total_tokens":100});
     let mut data = format!("data: {part}\n\n");
     for fragment in tails.into_iter().rev() {
-        let part = json!({"model":"listing","id":id,"choices":[{"index":0,"delta":{"tool_calls":[fragment]}}]});
+        let part = json!({"model":model,"id":id,"choices":[{"index":0,"delta":{"tool_calls":[fragment]}}]});
         data.push_str(&format!("data: {part}\n\n"));
     }
     data.push_str(&format!("data: {end}\n\ndata: {usage}\n\ndata: [DONE]\n\n"));
@@ -569,7 +615,7 @@ fn main() {
             }
             let (path, body) = request(&stream);
             let model = body["model"].as_str().unwrap();
-            if matches!(model, "listing" | "parallel") {
+            if matches!(model, "listing" | "parallel" | "large") {
                 assert_eq!(path, "/v1/chat/completions");
                 listing(&mut stream, &body);
                 continue;
@@ -705,6 +751,30 @@ fn main() {
         },
     );
     println!("terminal parallel reads + answer, repeated finish with usage settled once per turn");
+    fs::create_dir(f.workspace.join("design")).unwrap();
+    fs::create_dir(f.workspace.join("spec")).unwrap();
+    fs::write(f.workspace.join("spec/file.spec"), "systems 2\n").unwrap();
+    fs::write(
+        f.workspace.join("design/README.md"),
+        "sample-line \"café\" \\ 文档\n".repeat(800),
+    )
+    .unwrap();
+    terminal::drive(
+        f.program("entaxis-chat", "large")
+            .args(["--native", "--max-turns", "2", "--workspace"])
+            .arg(&f.workspace),
+        |writer, frame| {
+            frame("Enter sends");
+            writer.write_all(b"inspect design and spec\r").unwrap();
+            frame("182 in  18 out");
+            writer.write_all(b"\x14").unwrap();
+            frame("4 parallel reads");
+            writer.write_all(b"/usage\r").unwrap();
+            frame("0.000022 spent");
+            writer.write_all(b"\x04").unwrap();
+        },
+    );
+    println!("terminal four oversized parallel results, two settled model calls");
     controls(&f);
     terminal(&f, &arrived, &resume);
     let result = f

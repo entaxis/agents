@@ -89,6 +89,115 @@ fn keychain_is_never_sent_to_another_origin() {
 }
 
 #[test]
+fn context_fits_the_encoded_packet_without_changing_the_request() {
+    let mut cfg = example();
+    cfg.routes[0].context = 65536;
+    cfg.routes[0].output = 8192;
+    let route = &cfg.routes[0];
+    let request = Request {
+        version: 2,
+        quote: cfg.quote("code").unwrap(),
+        previous: vec![
+            Round {
+                prompt: "old".into(),
+                answer: "old answer".repeat(6000),
+            },
+            Round {
+                prompt: "new".into(),
+                answer: "keep me".into(),
+            },
+        ],
+        instructions: "Follow the task.".into(),
+        prompt: "Read all eight files.".into(),
+        fields: vec![],
+        tools: vec![Tool::ReadFile],
+        history: vec![ToolRound::Batch(
+            (0..8)
+                .map(|i| Exchange {
+                    call: Call {
+                        id: format!("read{i}"),
+                        action: Action::ReadFile {
+                            path: format!("{i}.txt"),
+                            offset: 0,
+                            limit: 500,
+                        },
+                    },
+                    result: Observation {
+                        ok: i != 0,
+                        output: match i {
+                            0 => "unavailable".into(),
+                            1 => "short".into(),
+                            _ => format!("file-{i} {}", "🦀\"\\\n".repeat(2000)),
+                        },
+                    },
+                })
+                .collect(),
+        )],
+    };
+    let original = serde_json::to_vec(&request).unwrap();
+    for streaming in [false, true] {
+        let data = wire::encode(route, &cfg.upstreams[0], &request, streaming).unwrap();
+        assert!(data.len() <= 65536 - 8192 - 1024);
+        let body: Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(body["stream"], streaming);
+        assert_eq!(body["provider"]["allow_fallbacks"], false);
+        assert_eq!(body["max_tokens"], 8192);
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 13);
+        assert_eq!(messages[0]["content"], request.instructions);
+        assert_eq!(messages[1]["content"], "new");
+        assert_eq!(messages[2]["content"], "keep me");
+        assert_eq!(messages[3]["content"], request.prompt);
+        for i in 0..8 {
+            let call = &messages[4]["tool_calls"][i];
+            assert_eq!(call["id"], format!("read{i}"));
+            let result = &messages[5 + i];
+            assert_eq!(result["tool_call_id"], call["id"]);
+            let reply: Observation =
+                serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
+            assert_eq!(reply.ok, i != 0);
+            match i {
+                0 => assert_eq!(reply.output, "unavailable"),
+                1 => assert_eq!(reply.output, "short"),
+                _ => {
+                    let prefix = reply
+                        .output
+                        .strip_suffix("\n[output truncated to fit context]")
+                        .unwrap();
+                    assert!(prefix.starts_with(&format!("file-{i} 🦀")));
+                    assert!(
+                        request.history[0].entries()[i]
+                            .result
+                            .output
+                            .starts_with(prefix)
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(serde_json::to_vec(&request).unwrap(), original);
+}
+
+#[test]
+fn an_oversized_prompt_never_reaches_the_provider_or_holds_tokens() {
+    let cfg = routes();
+    let request = Request {
+        version: 1,
+        quote: cfg.quote("a").unwrap(),
+        previous: vec![],
+        fields: vec![],
+        instructions: "Answer".into(),
+        prompt: "large prompt".repeat(500),
+        tools: vec![],
+        history: vec![],
+    };
+    let gateway = Gateway::new(cfg);
+    let response = gateway.exchange(Inquiry::Native(request), None).unwrap();
+    assert!(matches!(response, Response::Refused(s) if s == "context-full"));
+    assert_eq!(gateway.tokens.lock().unwrap()["a"], 0);
+}
+
+#[test]
 fn final_worker_turn_only_offers_finish() {
     let cfg = example();
     let route = &cfg.routes[0];

@@ -129,6 +129,19 @@ tool. Each tool runs in its own sandbox. The next model request includes
 all the results in the order requested, with the original call IDs.
 Activity counts each tool separately. The group uses one model turn.
 
+If the next request exceeds the route's input allowance, the gateway
+keeps the current prompt and every call with its matching result. It
+shortens large read outputs at UTF-8 boundaries and marks each excerpt
+with `[output truncated to fit context]`. Small results stay intact.
+If necessary it leaves out the oldest complete prompt and answer pairs
+for this request. Your scrollback is unchanged. For details beyond an
+excerpt, ask for a smaller line range or a narrower search.
+
+The gateway checks the serialized request size, including JSON escaping,
+after reserving room for the reply. The activity panel totals tokens
+across all model calls for your prompt. A request that still cannot
+fit is refused locally before that call incurs a charge.
+
 ## Model routes
 
 Native can use Chat Completions, Responses and Messages. A Codex route

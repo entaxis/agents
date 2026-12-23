@@ -416,6 +416,18 @@ fn ingress(op: &str, values: &[(&str, Val)]) -> Result<Val> {
         .ok_or("missing-gateway-result".into())
 }
 
+pub fn prior_start(budget: usize, preview: usize, pairs: &[usize]) -> Result<usize> {
+    let pairs = V2_ListOf(&pairs.iter().map(|n| V2_Int(*n as i64)).collect());
+    decode(&ingress(
+        "priorStart",
+        &[
+            ("budget", V2_Int(budget as i64)),
+            ("preview", V2_Int(preview as i64)),
+            ("pairs", pairs),
+        ],
+    )?)
+}
+
 pub fn price(input: i64, output: i64, prompt_rate: i64, completion_rate: i64) -> Result<i64> {
     decode(&ingress(
         "price",

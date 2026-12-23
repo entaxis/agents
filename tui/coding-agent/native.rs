@@ -618,6 +618,9 @@ fn problem(error: &str) -> String {
             "Gateway unavailable · /model to retry".into()
         }
         "model-unknown" | "incompatible-model" => "Select a compatible route with /model".into(),
+        "context-full" => {
+            "Context full · shorten the prompt or choose a larger route with /model".into()
+        }
         "vendor-needs-read-only" => "Reopen without --write for this agent".into(),
         _ => visible(error),
     }

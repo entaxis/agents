@@ -247,18 +247,23 @@ impl Gateway {
             Inquiry::Supervised(s) => relay::incompatible(&self.config, &s.path)?,
         };
         loop {
-            let (route, upstream, body) = {
+            let (route, upstream) = {
                 let mut window = self.tokens.lock().map_err(|_| "accounting-unavailable")?;
                 let used = window.entry(alias.clone()).or_default();
                 let (route, upstream) = self.config.select(alias, &down, *used, quote.context)?;
-                let body = match &request {
-                    Inquiry::Native(n) => wire::encode(route, upstream, n, stream.is_some())?,
-                    Inquiry::Supervised(s) => relay::encode(route, upstream, s, &quote)?,
-                };
                 *used = used.checked_add(quote.context).ok_or("over-limit")?;
-                (route, upstream, body)
+                (route, upstream)
             };
-            let attempt = self.forward(route, upstream, &body, &request, stream.as_deref_mut());
+            // Fitting large tool results must not block other conversations.
+            // An encoding refusal uses no tokens and follows the release below.
+            let body = match &request {
+                Inquiry::Native(n) => wire::encode(route, upstream, n, stream.is_some()),
+                Inquiry::Supervised(s) => relay::encode(route, upstream, s, &quote),
+            };
+            let attempt = match body {
+                Ok(bytes) => self.forward(route, upstream, &bytes, &request, stream.as_deref_mut()),
+                Err(reason) => Attempt::Done(Response::Refused(reason)),
+            };
             let actual = match &attempt {
                 Attempt::Unavailable | Attempt::Done(Response::Refused(_)) => 0,
                 Attempt::Done(Response::Billed { bill, .. } | Response::Relayed { bill, .. }) => {
