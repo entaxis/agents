@@ -1,6 +1,6 @@
 use super::*;
 
-fn sample() -> View<'static> {
+pub(super) fn sample() -> View<'static> {
     View {
         activity: None,
         details: false,

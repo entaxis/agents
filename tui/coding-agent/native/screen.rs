@@ -6,6 +6,8 @@ mod scroll;
 #[cfg(test)]
 mod tests;
 mod theme;
+#[cfg(feature = "gpu")]
+pub(super) mod window;
 
 use super::activity::Activity;
 use agents_runtime::native::live::*;
