@@ -103,7 +103,14 @@ impl Page<'_> {
             *scroll = scroll.saturating_add_signed(wheel).min(max);
         }
         if max > 0 && !modal {
-            direct |= self.scrollbar(&p, body, scroll, max);
+            let mut top = 0.;
+            let mut places = Vec::new();
+            for (message, (_, height, _)) in log.iter().zip(&sizes) {
+                let place = Landmark::of(message);
+                places.extend(place.map(|kind| (top as usize, kind, message)));
+                top += height;
+            }
+            direct |= self.scrollbar(&p, body, scroll, max, &places);
         }
         let above = |n: usize| sizes[..n].iter().map(|(_, height, _)| height).sum::<f32>();
         if let Some((n, y)) = self.canvas.held.take().filter(|(n, _)| *n < sizes.len()) {
@@ -162,9 +169,34 @@ impl Page<'_> {
         }
     }
 
-    /// Returns true while the pointer moves the page.
-    fn scrollbar(&mut self, p: &Painter, body: Rect, scroll: &mut usize, max: usize) -> bool {
+    /// The scrollbar is also a map: it marks prompts, actions and failures. A
+    /// click on a mark leads there. Returns true while the pointer moves the
+    /// page.
+    fn scrollbar(
+        &mut self,
+        p: &Painter,
+        body: Rect,
+        scroll: &mut usize,
+        max: usize,
+        places: &[(usize, Landmark, &Message)],
+    ) -> bool {
+        const CELL: f32 = 4.;
         let c = self.colors;
+        let marks = chart(
+            places
+                .iter()
+                .enumerate()
+                .map(|(n, (row, kind, _))| (*row, *kind, n)),
+            body.height() as usize + max,
+            (body.height() / CELL) as usize,
+        );
+        let near = |at: Pos2| {
+            let cell = ((at.y - body.top()) / CELL).max(0.) as usize;
+            [cell, cell + 1, cell.saturating_sub(1)]
+                .into_iter()
+                .find_map(|cell| marks.get(cell).copied().flatten())
+                .map(|(_, n)| places[n])
+        };
         let track = area(body.right() - 12., body.top(), 12., body.height());
         let h = (body.height() * body.height() / (body.height() + max as f32))
             .clamp(28_f32.min(body.height()), body.height());
@@ -181,8 +213,17 @@ impl Page<'_> {
         } else if response.clicked()
             && let Some(at) = response.interact_pointer_pos()
         {
-            *scroll =
-                (((body.bottom() - at.y - h / 2.) / travel).clamp(0., 1.) * max as f32) as usize;
+            *scroll = match near(at) {
+                Some((row, _, _)) => max - row.min(max),
+                None => {
+                    let part = (body.bottom() - at.y - h / 2.) / travel;
+                    (part.clamp(0., 1.) * max as f32) as usize
+                }
+            };
+        }
+        if let Some((_, _, message)) = response.hover_pos().and_then(near) {
+            let text: String = clean(message.headline()).chars().take(90).collect();
+            response.clone().on_hover_text_at_pointer(text);
         }
         let lit = self.ease("scrollbar-hover", response.hovered() || response.dragged());
         let y = body.top() + travel * (max - *scroll) as f32 / max as f32;
@@ -197,6 +238,14 @@ impl Page<'_> {
             4,
             mix(c.muted.gamma_multiply(0.6), c.accent, lit),
         );
+        let w = lerp(8.0..=11.0, lit);
+        for (n, mark) in marks.iter().enumerate() {
+            if let Some((kind, _)) = mark {
+                let y = body.top() + n as f32 * CELL;
+                let rect = area(track.center().x - w / 2., y, w, CELL - 1.);
+                p.rect_filled(rect, 1, c.ink(kind.ink()));
+            }
+        }
         response.dragged()
     }
 

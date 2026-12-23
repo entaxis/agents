@@ -135,6 +135,10 @@ the cursor in the draft. The editor stays in place while you scroll.
 In terminals that capture the mouse, hold Shift to select text with
 the terminal's own controls.
 
+The scrollbar marks your prompts, the actions that needed your decision
+and the errors. Click a mark to go there. In the window, point at a mark
+to see what it is.
+
 Click a tool row to read the output that came back. Click it again to
 close it. Ctrl+E opens the newest output and steps to older ones. A long
 output is cut and says how much it shows. In the window, `Copy` on the

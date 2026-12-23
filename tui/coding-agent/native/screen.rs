@@ -37,6 +37,12 @@ impl From<String> for Call {
     }
 }
 
+impl Call {
+    fn failed(&self) -> bool {
+        self.text.contains("  failed  ")
+    }
+}
+
 /// The part of an output that a page shows. A failure explains itself at its
 /// end.
 fn excerpt<'a>(call: &'a Call, output: &'a str, most: usize) -> (String, &'a str) {
@@ -45,7 +51,7 @@ fn excerpt<'a>(call: &'a Call, output: &'a str, most: usize) -> (String, &'a str
         let plural = if total == 1 { "" } else { "s" };
         return (format!("{total} line{plural}"), output);
     }
-    let failed = call.text.contains("  failed  ");
+    let failed = call.failed();
     let skip = if failed { total - most } else { most };
     let at = output
         .match_indices('\n')
@@ -73,6 +79,23 @@ pub(super) enum Message {
     Note(String),
     Error(String),
     Summary(String),
+}
+
+impl Message {
+    /// One line that names this message. A proposal ends with its action.
+    #[cfg(feature = "gpu")]
+    fn headline(&self) -> &str {
+        match self {
+            Self::Proposal(text) => text.lines().last(),
+            Self::Tool(call) => call.text.lines().next(),
+            Self::User(text)
+            | Self::Agent(text)
+            | Self::Note(text)
+            | Self::Error(text)
+            | Self::Summary(text) => text.lines().next(),
+        }
+        .unwrap_or_default()
+    }
 }
 
 pub(super) struct View<'a> {
@@ -381,18 +404,67 @@ impl Line {
     }
 }
 
-/// The wrapped messages, and the line and output of each call that has one.
-fn transcript(
-    messages: &[Message],
-    width: usize,
-    opened: Option<usize>,
-) -> (Vec<Line>, Vec<(usize, usize)>) {
+/// A place that a reader looks for. Where two meet, the later kind wins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Landmark {
+    Prompt,
+    Action,
+    Failure,
+}
+
+impl Landmark {
+    fn of(message: &Message) -> Option<Self> {
+        match message {
+            Message::User(_) => Some(Self::Prompt),
+            Message::Proposal(_) => Some(Self::Action),
+            Message::Error(_) => Some(Self::Failure),
+            Message::Tool(call) if call.failed() => Some(Self::Failure),
+            _ => None,
+        }
+    }
+
+    fn ink(self) -> Ink {
+        match self {
+            Self::Prompt => Muted,
+            Self::Action => Warning,
+            Self::Failure => Error,
+        }
+    }
+}
+
+/// The marks on a track of `cells` for a log of `total` rows. Each place has
+/// its row, its kind and what a click on the mark has to know.
+fn chart(
+    places: impl Iterator<Item = (usize, Landmark, usize)>,
+    total: usize,
+    cells: usize,
+) -> Vec<Option<(Landmark, usize)>> {
+    let mut marks = vec![None; cells];
+    for (row, kind, target) in places {
+        if let Some(mark) = marks.get_mut(row * cells / total.max(1)) {
+            *mark = (*mark).max(Some((kind, target)));
+        }
+    }
+    marks
+}
+
+struct Log {
+    lines: Vec<Line>,
+    /// The line and the number of each call that has an output.
+    calls: Vec<(usize, usize)>,
+    places: Vec<(usize, Landmark)>,
+}
+
+/// The wrapped messages.
+fn transcript(messages: &[Message], width: usize, opened: Option<usize>) -> Log {
     let mut lines = Vec::new();
     let mut calls = Vec::new();
+    let mut places = Vec::new();
     for (n, message) in messages.iter().enumerate() {
         if !lines.is_empty() && matches!(message, Message::User(_) | Message::Agent(_)) {
             lines.push(Line::default());
         }
+        places.extend(Landmark::of(message).map(|kind| (lines.len(), kind)));
         match message {
             Message::User(text) => {
                 for (i, part) in text.split('\n').enumerate() {
@@ -462,7 +534,11 @@ fn transcript(
             }
         }
     }
-    (lines, calls)
+    Log {
+        lines,
+        calls,
+        places,
+    }
 }
 
 fn proposal_ink(part: &str) -> Ink {
@@ -672,7 +748,13 @@ fn compose(
     let top = (y + 1).saturating_sub(layout.draft_limit);
     let draft = &draft[top..draft.len().min(top + layout.draft_limit)];
     let height = layout.pane - draft.len();
-    let (log, calls) = transcript(view.transcript(), width, view.opened());
+    let Log {
+        lines: log,
+        calls,
+        places,
+    } = transcript(view.transcript(), width, view.opened());
+    let places = places.into_iter().map(|(row, kind)| (row, kind, row));
+    let marks = chart(places, log.len(), height);
     let overflow = log.len().saturating_sub(height);
     let mut start = anchor(scroll, prior, overflow);
     if view.reveal
@@ -743,6 +825,7 @@ fn compose(
             height,
             overflow,
             start,
+            marks,
         ),
         calls,
         theme: Theme::default(),

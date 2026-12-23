@@ -1,5 +1,5 @@
 //! Map terminal cells back to positions in the wrapped transcript.
-use super::{Ink, Painter};
+use super::{Ink, Landmark, Painter};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 #[derive(Default)]
@@ -9,6 +9,8 @@ pub(super) struct Scrollbar {
     height: usize,
     thumb: usize,
     travel: usize,
+    /// The kind and the line of the place that each cell marks.
+    marks: Vec<Option<(Landmark, usize)>>,
 }
 
 impl Scrollbar {
@@ -18,6 +20,7 @@ impl Scrollbar {
         height: usize,
         overflow: usize,
         start: usize,
+        marks: Vec<Option<(Landmark, usize)>>,
     ) -> Self {
         // A nonempty track always has at least one row of thumb and one of travel.
         let travel = if overflow == 0 {
@@ -34,7 +37,12 @@ impl Scrollbar {
             height,
             thumb,
             travel,
+            marks,
         }
+    }
+
+    fn mark(&self, y: usize) -> Option<(Landmark, usize)> {
+        self.marks.get(y).copied().flatten()
     }
 
     pub(super) fn cell(&self, row: usize) -> Option<(usize, char, Ink)> {
@@ -42,10 +50,12 @@ impl Scrollbar {
         if self.travel == 0 || y >= self.height {
             return None;
         }
-        let (mark, ink) = if (self.thumb..self.thumb + self.height - self.travel).contains(&y) {
-            ('█', Ink::Accent)
-        } else {
-            ('│', Ink::Quiet)
+        let thumb = (self.thumb..self.thumb + self.height - self.travel).contains(&y);
+        let place = self.mark(y).map(|(kind, _)| kind.ink());
+        let (mark, ink) = match place {
+            _ if thumb => ('█', place.unwrap_or(Ink::Accent)),
+            Some(ink) => ('━', ink),
+            None => ('│', Ink::Quiet),
         };
         Some((self.column, mark, ink))
     }
@@ -84,6 +94,10 @@ impl Painter {
             ScrollDown => *scroll = scroll.saturating_sub(3),
             Down(MouseButton::Left) if bar.travel > 0 && x == bar.column => match bar.cell(y) {
                 Some((_, '█', _)) => self.grab = Some(y - bar.top - bar.thumb),
+                Some((_, '━', _)) => {
+                    let line = bar.mark(y - bar.top).map_or(0, |(_, line)| line);
+                    *scroll = max - line.saturating_sub(1).min(max);
+                }
                 Some(_) if y < bar.top + bar.thumb => {
                     *scroll = scroll.saturating_add(bar.height).min(max)
                 }

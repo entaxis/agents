@@ -130,7 +130,7 @@ impl SessionRow<'_> {
                 None => &[],
             }
         };
-        let (mut lines, _) = transcript(part, width, None);
+        let mut lines = transcript(part, width, None).lines;
         lines.retain(|row| row.0.iter().any(|(c, _)| *c != ' '));
         let mut rows = Vec::new();
         if !self.state.is_empty() {

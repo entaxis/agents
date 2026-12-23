@@ -310,6 +310,48 @@ fn page_keys_wheel_and_drag_use_the_transcript_viewport() {
 }
 
 #[test]
+fn the_scrollbar_marks_prompts_actions_and_failures_and_leads_to_them() {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    let filler = || Message::Agent("word\n\n".repeat(45));
+    let messages = [
+        Message::User("first".into()),
+        filler(),
+        Message::Tool("read_file  gone.rs  failed  1ms".to_owned().into()),
+        filler(),
+        Message::Proposal("+ \"new\"\nwrite_file \"b.rs\"".into()),
+        filler(),
+    ];
+    let view = View {
+        messages: &messages,
+        ..sample()
+    };
+    let frame = compose(&view, 80, 24, &mut 0, 0).unwrap();
+    let marks: Vec<_> = (0..24)
+        .filter_map(|row| Some((row, frame.bar.cell(row)?)))
+        .filter(|(_, (_, mark, _))| *mark == '━')
+        .collect();
+    let inks: Vec<_> = marks.iter().map(|(_, (_, _, ink))| *ink).collect();
+    assert_eq!(inks, [Muted, Error, Warning]);
+
+    let mut painter = Painter {
+        frame,
+        ..Painter::default()
+    };
+    let (row, (column, _, _)) = marks[1];
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: column as u16,
+        row: row as u16,
+        modifiers: KeyModifiers::NONE,
+    };
+    let (mut scroll, overflow) = (0, painter.frame.overflow);
+    assert!(painter.mouse(click, &mut scroll));
+    let frame = compose(&view, 80, 24, &mut scroll, overflow).unwrap();
+    let text: String = frame.lines[3].0.iter().map(|&(c, _)| c).collect();
+    assert!(text.contains("gone.rs"), "{text}");
+}
+
+#[test]
 fn wide_characters_combining_marks_and_newlines_keep_the_cursor_in_view() {
     let draft = "a\nb\nc\nd\n界e\u{301}";
     let view = View {

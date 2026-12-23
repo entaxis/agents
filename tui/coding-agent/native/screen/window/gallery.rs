@@ -568,6 +568,34 @@ fn pages_as_pictures() {
             ..sample()
         },
     );
+    let mut mapped: Vec<Message> = long.into_iter().take(12).collect();
+    mapped.insert(
+        5,
+        Message::Tool("read_file  docs/missing.md  failed  2ms".to_owned().into()),
+    );
+    mapped.insert(
+        8,
+        Message::Proposal("+ \"new\"\nwrite_file \"src/backoff.rs\" · create file".into()),
+    );
+    mapped.push(Message::Error("The gateway did not answer.".into()));
+    for (name, theme, size) in [
+        ("map", Theme::Terminal, Vec2::new(1140., 780.)),
+        ("map-light", Theme::Light, Vec2::new(1140., 780.)),
+        ("map-small", Theme::Dark, Vec2::new(520., 640.)),
+    ] {
+        studio.take(
+            Shot {
+                theme,
+                size,
+                scroll: 2400,
+                ..shot(name)
+            },
+            &View {
+                messages: &mapped,
+                ..sample()
+            },
+        );
+    }
 
     let mut log = vec![Message::User("Rename the delay function.".into())];
     let busy = work(Stage::Reading, &mut log);

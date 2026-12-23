@@ -604,7 +604,7 @@ impl Page<'_> {
         let (size, text) = excerpt(call, output, 120);
         let mut words = call.text.split("  ");
         let language = match (words.next(), words.next()) {
-            (Some("read_file"), Some(path)) if !call.text.contains("  failed  ") => {
+            (Some("read_file"), Some(path)) if !call.failed() => {
                 path.rsplit_once('.').map_or("", |(_, end)| end)
             }
             _ => "",

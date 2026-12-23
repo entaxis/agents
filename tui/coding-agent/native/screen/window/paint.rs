@@ -9,8 +9,8 @@ use super::super::super::{
     describe, dollars,
 };
 use super::super::{
-    Activity, Button, Call, Ink, Layout, LivePage, Message, PageFocus, ScreenAction, Theme, View,
-    anchor, excerpt, highlight, layout, markdown, overview, printable,
+    Activity, Button, Call, Ink, Landmark, Layout, LivePage, Message, PageFocus, ScreenAction,
+    Theme, View, anchor, chart, excerpt, highlight, layout, markdown, overview, printable,
 };
 use super::effects::{self, Light, Shapes};
 use super::{Canvas, emoji, fonts};
