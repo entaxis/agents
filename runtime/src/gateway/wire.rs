@@ -48,6 +48,10 @@ fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
             "Show the structure of one file without its text: the headings, functions, types or keys, each with its lines and with the offset and limit that read them. Use it before you read a large file. It knows Markdown, Spec, Rust, Go, TypeScript, JavaScript, Python, YAML, JSON and TOML.",
             json!({"path":path}),
         ),
+        Tool::CreateFolder => (
+            "Create a folder and the missing folders above it. Not needed before write_file, which creates them itself. The user approves each call.",
+            json!({"path":path}),
+        ),
     };
     let required = properties
         .as_object()

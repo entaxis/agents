@@ -462,6 +462,39 @@ system Person {
         step finds("notes.txt", "first\n");
     }
 
+    /// A new folder comes with the folders above it, after one question. One
+    /// that is there already needs no question.
+    scenario reviewed-folder {
+        step answers(Script.call(agents::WorkspaceAction.create_folder(agents::CreateFolder {path: "docs/guide"})));
+        step answers(Script.text("The folder stays away."));
+        step types("Make a folder for the guide");
+        step presses("Enter");
+        step sees(Sign.review);
+        step sees(Sign.text("new folder \"docs\"\nnew folder \"docs/guide\"\ncreate_folder \"docs/guide\""));
+        step clicks("Deny");
+        step sees(Sign.answered);
+        step sees(Sign.text("The folder stays away."));
+        step misses("docs");
+        step answers(Script.call(agents::WorkspaceAction.create_folder(agents::CreateFolder {path: "docs/guide"})));
+        step answers(Script.call(agents::WorkspaceAction.create_folder(agents::CreateFolder {path: "docs"})));
+        step answers(Script.text("The folder is there."));
+        step types("Make it now");
+        step presses("Enter");
+        step sees(Sign.review);
+        step clicks("Allow once");
+        step sees(Sign.answered);
+        step sees(Sign.text("The folder is there."));
+        step sees(Sign.text("create_folder  docs  ✓"));
+        step answers(Script.call(agents::WorkspaceAction.create_folder(agents::CreateFolder {path: "notes.txt"})));
+        step answers(Script.text("A file has that name."));
+        step types("Make a folder of the note");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("A file has that name."));
+        step sees(Sign.unasked);
+        step finds("notes.txt", "first\n");
+    }
+
     /// The agent can take back a file that it created in this chat, and no
     /// other file. A person decides about each delete.
     scenario reviewed-delete {

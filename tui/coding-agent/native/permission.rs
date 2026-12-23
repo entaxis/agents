@@ -53,6 +53,12 @@ fn lines(text: &mut String, sign: char, value: &str) {
     }
 }
 
+fn folders(text: &mut String, look: &Look) {
+    for folder in &look.folders {
+        writeln!(text, "new folder {folder:?}").unwrap();
+    }
+}
+
 fn proposal(action: &Action, look: &Look) -> Result<String> {
     let mut text = String::new();
     let label = match action {
@@ -77,10 +83,12 @@ fn proposal(action: &Action, look: &Look) -> Result<String> {
             } else if !content.ends_with('\n') {
                 text.push_str("no line break at the end of the file\n");
             }
-            for folder in &look.folders {
-                writeln!(text, "new folder {folder:?}").unwrap();
-            }
+            folders(&mut text, look);
             format!("write_file {path:?} · create file")
+        }
+        Action::CreateFolder { path } => {
+            folders(&mut text, look);
+            format!("create_folder {path:?} · create folder")
         }
         Action::DeleteFile { path } => {
             format!("delete_file {path:?} · delete the file created in this chat")
@@ -171,6 +179,18 @@ mod tests {
         assert_eq!(
             proposal(&write, &look).unwrap(),
             "+ \"one\"\nnew folder \"a\"\nnew folder \"a/b\\u{202e}\"\nwrite_file \"a/b\\u{202e}/new.txt\" · create file"
+        );
+    }
+
+    #[test]
+    fn a_proposal_for_a_folder_names_it_and_those_above() {
+        let create = Action::CreateFolder { path: "a/b".into() };
+        let look = Look {
+            folders: vec!["a".into(), "a/b".into()],
+        };
+        assert_eq!(
+            proposal(&create, &look).unwrap(),
+            "new folder \"a\"\nnew folder \"a/b\"\ncreate_folder \"a/b\" · create folder"
         );
     }
 

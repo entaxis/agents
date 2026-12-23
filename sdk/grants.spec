@@ -10,13 +10,19 @@ enum Result { issue(agents::IssueStatus), order(agents::OrderStatus) }
 /// `ask` is `write` where a person approves each change before it happens.
 enum WorkspaceAccess { disabled, read, write, ask }
 
+/// A person decides about each call of these tools, so a chat without a person
+/// to ask does not have them.
+fn askedTools() -> agents::ToolGrants {
+    [agents::Tool.delete_file, agents::Tool.create_folder]
+}
+
 /// One workspace chosen by the trusted caller for the lifetime of a run.
 /// The model sees only the allowed tool names and paths inside that root.
 fn workspaceTools(access: WorkspaceAccess, role: Role) -> agents::ToolGrants {
     let reads = agents::readTools();
     let changes = [agents::Tool.edit_file, agents::Tool.write_file, agents::Tool.run_check];
     if access == WorkspaceAccess.ask && role == Role.coder {
-        reads + changes + [agents::Tool.delete_file]
+        reads + changes + askedTools()
     } else if access == WorkspaceAccess.write && role == Role.coder {
         reads + changes
     } else if access == WorkspaceAccess.read && contains([Role.coder, Role.reviewer], role) {
@@ -36,9 +42,9 @@ fn selectedTools(access: WorkspaceAccess, role: Role, allowed: agents::ToolGrant
 }
 
 /// The tools that the gateway can describe to a model. A gateway that cannot
-/// name its tools is older than delete_file and outline and serves the others.
+/// name its tools is older than delete_file and serves only the tools before it.
 fn servedTools(tools: agents::ToolGrants, served: agents::ToolGrants?) -> agents::ToolGrants {
-    let later = [agents::Tool.delete_file, agents::Tool.outline];
+    let later = askedTools() + [agents::Tool.outline];
     filter(tools, |t| if served == null { !contains(later, t) } else { contains(served, t) })
 }
 

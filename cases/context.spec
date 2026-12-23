@@ -47,6 +47,10 @@ fn deleteOf(path: String) -> Past {
     weighed(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: path}), 10)
 }
 
+fn folderOf(path: String) -> Past {
+    weighed(agents::WorkspaceAction.create_folder(agents::CreateFolder {path: path}), 10)
+}
+
 fn failedCall(round: Past) -> Past {
     let entry = round.results[0];
     Past {calls: round.calls, results: [Done {action: entry.action, ok: false, size: entry.size}]}
@@ -74,11 +78,12 @@ fn isBelow(path: String, folder: String) -> Bool {
     len(file) > len(place) && slice(file, 0, len(place)) == place
 }
 
-/// Whether the file of `move` came or went below `folder`.
+/// Whether something came or went below `folder` through this call.
 fn moves(move: agents::WorkspaceAction, folder: String) -> Bool {
     match move {
         agents::WorkspaceAction.write_file(details) => isBelow(details.path, folder),
         agents::WorkspaceAction.delete_file(details) => isBelow(details.path, folder),
+        agents::WorkspaceAction.create_folder(details) => isBelow(details.path, folder),
         _ => false,
     }
 }
@@ -179,6 +184,8 @@ extend system ModelIngress {
         step fit(165, 10, 5, [], told([readOf("b", 50), listOf(".", 50), deleteOf("src/old"), readOf("c", 50)]))
             expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
         step fit(165, 10, 5, [], told([readOf("b", 50), listOf("./src", 50), deleteOf("src/old"), readOf("c", 50)]))
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], told([readOf("b", 50), listOf("src", 50), folderOf("src/deep/new"), readOf("c", 50)]))
             expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
         // Another folder, an edit, a refused call and an earlier one leave it.
         step fit(165, 10, 5, [], told([readOf("b", 50), listOf("src", 50), createOf("srcs/new"), readOf("c", 50)]))

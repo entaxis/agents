@@ -208,7 +208,10 @@ impl Workspace {
         let rest: Vec<_> = rest.into_iter().collect();
         let changes = matches!(
             action,
-            Action::EditFile { .. } | Action::WriteFile { .. } | Action::DeleteFile { .. }
+            Action::EditFile { .. }
+                | Action::WriteFile { .. }
+                | Action::DeleteFile { .. }
+                | Action::CreateFolder { .. }
         ) && rest.first().is_none_or(|word| word != LOOK);
         Command::new("/usr/bin/bwrap")
             .args(self.words(&home()?, ways, changes, rest)?)
@@ -235,6 +238,11 @@ impl Workspace {
             if !self.writes {
                 return Err("read-only".into());
             }
+            if action.tool().needs_person() && !self.asks() {
+                return Ok(refused(
+                    "Not done: a person has to approve this, and nobody is there to ask.",
+                ));
+            }
             // Say what cannot work before a person has to decide about it.
             if let Action::DeleteFile { path } = action {
                 version = self.version(path)?;
@@ -247,7 +255,7 @@ impl Workspace {
             if let Some(approval) = &self.approval {
                 let look = match self.look(action)? {
                     Ok(look) => look,
-                    Err(refusal) => return Ok(refusal),
+                    Err(answer) => return Ok(answer),
                 };
                 if !approval.confirm(action, &look)? {
                     return Ok(refused("User denied this action. Do not retry it."));
@@ -262,17 +270,25 @@ impl Workspace {
         Ok(result)
     }
 
-    /// What the change would meet, or the answer when it cannot work. A path
-    /// without a folder meets nothing that a person has to know.
+    /// What the change would meet, or the answer when a person has nothing to
+    /// decide. A new file without a folder in its path meets nothing.
     fn look(&self, action: &Action) -> Result<std::result::Result<Look, Observation>> {
-        if !matches!(action, Action::WriteFile { path, .. } if path.contains('/')) {
-            return Ok(Ok(Look::default()));
+        match action {
+            Action::WriteFile { path, .. } if path.contains('/') => {}
+            Action::CreateFolder { .. } => {}
+            _ => return Ok(Ok(Look::default())),
         }
         let seen = self.run(action, Some(LOOK.into()))?;
         if !seen.ok {
             return Ok(Err(seen));
         }
-        let look = serde_json::from_str(&seen.output).map_err(|_| "invalid-tool-output")?;
+        let look: Look = serde_json::from_str(&seen.output).map_err(|_| "invalid-tool-output")?;
+        if matches!(action, Action::CreateFolder { .. }) && look.folders.is_empty() {
+            return Ok(Err(Observation {
+                ok: true,
+                output: "The folder exists already. Nothing changed".into(),
+            }));
+        }
         Ok(Ok(look))
     }
 
@@ -371,6 +387,22 @@ mod tests {
             ..workspace.clone()
         };
         assert!(unattended.version("new.toml").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_new_folder_needs_a_person() {
+        let action = Action::CreateFolder {
+            path: "docs".into(),
+        };
+        // Without its tool this workspace could start nothing.
+        let alone = Workspace::without_tools(Path::new("/nowhere"));
+        let result = alone.execute(&action).unwrap();
+        assert!(!result.ok && result.output.starts_with("Not done: a person"));
+        let reading = Workspace {
+            writes: false,
+            ..alone
+        };
+        assert_eq!(reading.execute(&action).unwrap_err(), "read-only");
     }
 
     /// The page takes its facts from the words that start a tool, so a wider

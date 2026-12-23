@@ -65,10 +65,17 @@ pub enum Tool {
     RunCheck,
     DeleteFile,
     Outline,
+    CreateFolder,
 }
 
 impl Tool {
-    pub const ALL: [Self; 8] = [
+    /// A person decides about each call of these tools. No run without a
+    /// person has them. The rule for a chat is `askedTools` in the Spec.
+    pub fn needs_person(self) -> bool {
+        matches!(self, Self::DeleteFile | Self::CreateFolder)
+    }
+
+    pub const ALL: [Self; 9] = [
         Self::ListFiles,
         Self::ReadFile,
         Self::Search,
@@ -77,6 +84,7 @@ impl Tool {
         Self::RunCheck,
         Self::DeleteFile,
         Self::Outline,
+        Self::CreateFolder,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -88,6 +96,7 @@ impl Tool {
             Self::RunCheck => "run_check",
             Self::DeleteFile => "delete_file",
             Self::Outline => "outline",
+            Self::CreateFolder => "create_folder",
         }
     }
     pub(crate) fn value(self) -> Val {
@@ -175,6 +184,9 @@ pub enum Action {
     Outline {
         path: String,
     },
+    CreateFolder {
+        path: String,
+    },
 }
 
 impl Action {
@@ -188,6 +200,7 @@ impl Action {
             Self::RunCheck { .. } => Tool::RunCheck,
             Self::DeleteFile { .. } => Tool::DeleteFile,
             Self::Outline { .. } => Tool::Outline,
+            Self::CreateFolder { .. } => Tool::CreateFolder,
         }
     }
 
@@ -200,6 +213,7 @@ impl Action {
             | Self::WriteFile { path, .. }
             | Self::DeleteFile { path }
             | Self::Outline { path } => path,
+            Self::CreateFolder { path } => path,
             Self::RunCheck { task } => task.name(),
         }
     }
@@ -214,15 +228,7 @@ impl Action {
                     .any(|part| matches!(part, "" | ".." | ".git"))
         };
         match self {
-            Self::ListFiles { path }
-            | Self::ReadFile { path, .. }
-            | Self::Search { path, .. }
-            | Self::EditFile { path, .. }
-            | Self::WriteFile { path, .. }
-            | Self::DeleteFile { path }
-            | Self::Outline { path }
-                if outside(path) =>
-            {
+            _ if !matches!(self, Self::RunCheck { .. }) && outside(self.target()) => {
                 "the path must be relative to the project, without `..`, `.git` or a slash at its start or end"
             }
             Self::ReadFile { .. } => "a read takes 1 to 1000 lines from line 0 on",
@@ -230,6 +236,9 @@ impl Action {
             Self::EditFile { before, .. } if before.is_empty() => "the text to replace is empty",
             Self::EditFile { before, after, .. } if before == after => {
                 "the old and the new text are the same"
+            }
+            Self::CreateFolder { path } if path.split('/').all(|part| part == ".") => {
+                "the path names the project folder itself"
             }
             _ => "its arguments are not valid",
         }
@@ -276,6 +285,7 @@ impl Action {
             ),
             Self::DeleteFile { path } => record("agents::DeleteFile", &[("path", text(path))]),
             Self::Outline { path } => record("agents::Outline", &[("path", text(path))]),
+            Self::CreateFolder { path } => record("agents::CreateFolder", &[("path", text(path))]),
         };
         V2_Ctor(
             &key("agents::WorkspaceAction"),

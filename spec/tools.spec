@@ -3,7 +3,7 @@ systems 2
 package agents;
 
 /// The closed set of operations in this SDK build. A deployment can bind or omit each one.
-enum Tool { lookup, proposePatch, retryMatrix, issueStatus, list_files, read_file, search, edit_file, write_file, run_check, delete_file, outline }
+enum Tool { lookup, proposePatch, retryMatrix, issueStatus, list_files, read_file, search, edit_file, write_file, run_check, delete_file, outline, create_folder }
 
 type OrderNumber = Int;
 type IssueNumber = Int;
@@ -68,9 +68,14 @@ struct DeleteFile {
     path: String;
 }
 
+/// Makes a folder and the missing folders above it.
+struct CreateFolder {
+    path: String;
+}
+
 enum WorkspaceAction {
     list_files(ListFiles), read_file(ReadFile), search(Search), edit_file(EditFile), write_file(WriteFile), run_check(RunCheck),
-    delete_file(DeleteFile), outline(Outline)
+    delete_file(DeleteFile), outline(Outline), create_folder(CreateFolder)
 }
 
 struct WorkspaceCall {
@@ -119,12 +124,18 @@ fn workspaceTool(action: WorkspaceAction) -> Tool {
         WorkspaceAction.run_check(details) => Tool.run_check,
         WorkspaceAction.delete_file(details) => Tool.delete_file,
         WorkspaceAction.outline(details) => Tool.outline,
+        WorkspaceAction.create_folder(details) => Tool.create_folder,
     }
 }
 
 fn workspacePath(path: String) -> Bool {
     let segments = split(path, "/");
     trim(path) != "" && !contains(segments, "") && !contains(segments, "..") && !contains(segments, ".git")
+}
+
+/// A path below the project folder. That folder itself can neither go nor move.
+fn innerPath(path: String) -> Bool {
+    workspacePath(path) && any(split(path, "/"), |part| part != ".")
 }
 
 fn validWorkspaceCall(call: WorkspaceCall) -> Bool {
@@ -142,6 +153,7 @@ fn validWorkspaceCall(call: WorkspaceCall) -> Bool {
                 && contains([CheckTask.check, CheckTask.test, CheckTask.build, CheckTask.validate], details.task),
             WorkspaceAction.delete_file(details) => type_problems(details, DeleteFile) == [] && workspacePath(details.path),
             WorkspaceAction.outline(details) => type_problems(details, Outline) == [] && workspacePath(details.path),
+            WorkspaceAction.create_folder(details) => type_problems(details, CreateFolder) == [] && innerPath(details.path),
         }
 }
 
@@ -319,6 +331,18 @@ extend system AgentSession {
         update { phase: Phase.waitingTool, pending: Call.workspace(call) };
     }
 
+    operation requestCreateFolder(run: RunId, turn: Turn, id: String, details: CreateFolder) {
+        require state.phase == Phase.waitingModel else not-waiting-model;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        require contains(params.tools, Tool.create_folder) else tool-denied;
+        require turn < params.maxTurns else turn-limit;
+        let call = WorkspaceCall {id: id, action: WorkspaceAction.create_folder(details)};
+        require validWorkspaceCall(call) else invalid-call;
+        require !contains(workspaceIds(state.history), id) else reused-id;
+        update { phase: Phase.waitingTool, pending: Call.workspace(call) };
+    }
+
     operation reportWorkspace(run: RunId, turn: Turn, id: String, report: WorkspaceReport) {
         require state.phase == Phase.waitingTool else not-waiting-tool;
         require run == state.run else wrong-run;
@@ -373,6 +397,22 @@ extend system AgentSession {
         step start("r", "Undo the new file.");
         step requestDeleteFile("r", 1, "d", DeleteFile {path: "new.toml"}) refused(tool-denied);
         expect { state.phase == Phase.waitingModel; }
+    }
+
+    scenario folder-inputs {
+        given { params: {tools: [Tool.write_file, Tool.create_folder], maxTurns: 3} }
+        step start("r", "Start the guide.");
+        step requestCreateFolder("r", 1, "f", CreateFolder {path: "."}) refused(invalid-call);
+        step requestCreateFolder("r", 1, "f", CreateFolder {path: "./."}) refused(invalid-call);
+        step requestCreateFolder("r", 1, "f", CreateFolder {path: "/srv/docs"}) refused(invalid-call);
+        step requestCreateFolder("r", 1, "f", CreateFolder {path: "docs/../../other"}) refused(invalid-call);
+        step requestCreateFolder("r", 1, "f", CreateFolder {path: ".git/hooks"}) refused(invalid-call);
+        step requestCreateFolder("r", 1, "f", CreateFolder {path: "docs/guide"});
+        step reportWorkspace("r", 1, "f", WorkspaceReport {tool: Tool.write_file, result: WorkspaceResult {ok: true, output: "Created"}}) refused(wrong-tool);
+        step reportWorkspace("r", 1, "f", WorkspaceReport {tool: Tool.create_folder, result: WorkspaceResult {ok: true, output: "Created"}});
+        step requestCreateFolder("r", 2, "f", CreateFolder {path: "docs/guide"}) refused(reused-id);
+        step finish("r", 2, "The folder is there.");
+        expect { workspaceIds(state.history) == ["f"]; }
     }
 
     scenario outline-inputs {

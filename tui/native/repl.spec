@@ -86,7 +86,7 @@ struct Deed {
 
 fn deed(d: Deed) -> String { d.tool + " " + d.target + " (" + d.end + ")" }
 
-fn changes(d: Deed) -> Bool { contains(["edit_file", "write_file", "delete_file"], d.tool) }
+fn changes(d: Deed) -> Bool { contains(["edit_file", "write_file", "delete_file", "create_folder"], d.tool) }
 
 /// Each text once, where it came last, and of these the newest that fit.
 fn newest(texts: List<String>, room: Int) -> List<String> {

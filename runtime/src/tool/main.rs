@@ -382,6 +382,14 @@ fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
             save(path, &original.replacen(&before, &after, 1), Some(mode))?
         }
         Action::WriteFile { path, content } => create(Path::new(&path), &content)?,
+        Action::CreateFolder { path } => {
+            let made = make(Path::new(&path))?;
+            if made.is_empty() {
+                "The folder exists already. Nothing changed".into()
+            } else {
+                format!("Created. New folders: {}", names(&made).join(", "))
+            }
+        }
         // The parent answers a check itself and starts no tool for it.
         Action::RunCheck { .. } => return Err("no-checks"),
         Action::DeleteFile { path } => return delete(Path::new(&path), version.ok_or(CHANGED)?),
@@ -391,11 +399,13 @@ fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
 
 /// What a change would meet. A person reads it before the change starts.
 fn look(action: Action) -> Result<Observation> {
-    let look = match action {
-        Action::WriteFile { path, .. } => Look {
-            folders: names(&missing(above(Path::new(&path)))?),
-        },
-        _ => return Err("nothing-to-look-at"),
+    let folders = match action {
+        Action::WriteFile { path, .. } => missing(above(Path::new(&path))),
+        Action::CreateFolder { path } => missing(Path::new(&path)),
+        _ => Err("nothing-to-look-at"),
+    }?;
+    let look = Look {
+        folders: names(&folders),
     };
     let output = serde_json::to_string(&look).map_err(|_| "invalid-look")?;
     Ok(Observation { ok: true, output })
@@ -569,6 +579,36 @@ mod tests {
         fs::write(root.join("c/kept"), "").unwrap();
         unmake(&made);
         assert_eq!(files(&root.join("c")), ["kept"]);
+    }
+
+    #[test]
+    fn a_new_folder_brings_those_above_it() {
+        let base = std::env::current_dir().unwrap();
+        let workspace = tempfile::tempdir_in(&base).unwrap();
+        let root = workspace.path().strip_prefix(&base).unwrap();
+        let under = |path: &str| root.join(path).to_str().unwrap().to_owned();
+        let create = |path: &str| Action::CreateFolder { path: under(path) };
+        let seen = |path: &str| -> Result<Vec<String>> {
+            let output = look(create(path))?.output;
+            Ok(serde_json::from_str::<Look>(&output).unwrap().folders)
+        };
+        let both = [under("a"), under("a/b")];
+        assert_eq!(seen("a/b").unwrap(), both);
+        assert!(files(root).is_empty());
+        let result = execute(create("a/b"), None).unwrap();
+        let text = format!("Created. New folders: {}, {}", both[0], both[1]);
+        assert!(result.ok && result.output == text);
+        // A folder that is there is fine, and nobody has to decide about it.
+        assert!(seen("a/b").unwrap().is_empty());
+        let result = execute(create("a/b"), None).unwrap();
+        assert!(result.ok && result.output == "The folder exists already. Nothing changed");
+        fs::write(root.join("file"), "").unwrap();
+        symlink("a", root.join("link")).unwrap();
+        for path in ["file", "file/c", "link", "link/c", ".git", ".git/c", "../c"] {
+            assert!(seen(path).is_err(), "{path}");
+            assert!(execute(create(path), None).is_err(), "{path}");
+        }
+        assert_eq!(files(root), ["a", "file", "link"]);
     }
 
     fn files(root: &Path) -> Vec<String> {

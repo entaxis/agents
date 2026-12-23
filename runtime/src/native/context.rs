@@ -59,7 +59,7 @@ impl Shown {
         };
         let why = match (self, action) {
             (Self::Changed, Action::ListFiles { .. }) => {
-                "A later call created or deleted a file below it. Call it again if you need the new list"
+                "A later call created or deleted something below it. Call it again if you need the new list"
             }
             _ => self.reason(),
         };
@@ -95,9 +95,12 @@ fn parts(path: &str) -> Vec<&str> {
     path.split('/').filter(|part| *part != ".").collect()
 }
 
-/// Every folder above a file that a call creates or deletes.
+/// Every folder above a path that a call creates or deletes.
 fn above(action: &Action) -> Vec<Vec<&str>> {
-    let (Action::WriteFile { path, .. } | Action::DeleteFile { path }) = action else {
+    let (Action::WriteFile { path, .. }
+    | Action::DeleteFile { path }
+    | Action::CreateFolder { path }) = action
+    else {
         return Vec::new();
     };
     let parts = parts(path);
