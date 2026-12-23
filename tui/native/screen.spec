@@ -6,7 +6,7 @@ package live;
 /// A pointer activates the same action as its keyboard shortcut.
 enum LivePage { chat, agents, settings }
 enum PageFocus { editor, choices, sessions, palette, waiting, review, settings }
-enum ScreenAction { agents, stats, settings, theme, back, create, cancel, send, select, save, approve, deny, attend, reset }
+enum ScreenAction { agents, stats, settings, theme, back, create, cancel, send, select, save, approve, deny, attend, reset, record }
 
 struct Button {
     action: ScreenAction;
