@@ -1,5 +1,8 @@
 //! WORK_FORCE for the native loop. The caller owns the task, role,
 //! initialized directory and continuation. Only finish can supply fields.
+mod activity;
+
+use activity::Activity;
 use agents_runtime::native::{
     Progress, Result, Run, connect, default_socket, private_dir,
     protocol::{Command as Request, Response},
@@ -21,6 +24,9 @@ use std::{
     sync::atomic::AtomicBool,
     time::Duration,
 };
+
+/// The model calls one task may make.
+const TURNS: i64 = 64;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -122,6 +128,10 @@ impl Place {
 
     fn file(&self, name: &str) -> PathBuf {
         self.directory.join(format!("{name}.json"))
+    }
+
+    fn record(&self) -> PathBuf {
+        self.directory.join("activity.jsonl")
     }
 
     fn active(&self) -> Result<bool> {
@@ -316,6 +326,7 @@ fn supervise(place: &Place) -> Result<()> {
         task, role, socket, ..
     } = place.load()?;
     save(&place.file("attempt"), &task.key, false)?;
+    let mut activity = Activity::create(&place.record(), &role.model, TURNS, &task)?;
     let mut meter = place.meter()?;
     let mut fields = None;
     let result = (|| -> Result<()> {
@@ -327,11 +338,12 @@ fn supervise(place: &Place) -> Result<()> {
             allowed: Some(role.workspace_tools()?),
             task: Some(task.clone()),
             reviewer: task.reviewer()?,
-            max_turns: 64,
+            max_turns: TURNS,
             budget: task.budget(0)?,
             timeout: Duration::from_secs(task.deadline.try_into().map_err(|_| "over-deadline")?),
         };
         run.perform(&task.goal, &[], &AtomicBool::new(false), |event| {
+            let noted = activity.note(&event);
             match event {
                 Progress::Reserved { turn, .. } => {
                     meter.turns = turn;
@@ -342,11 +354,12 @@ fn supervise(place: &Place) -> Result<()> {
                 }
                 Progress::Completed(answer) => {
                     fields = Some(answer);
-                    return Ok(());
+                    return noted;
                 }
-                _ => return Ok(()),
+                _ => return noted,
             }
-            save(&place.file("spent"), &meter, true)
+            save(&place.file("spent"), &meter, true)?;
+            noted
         })?;
         Ok(())
     })();
@@ -367,7 +380,8 @@ fn supervise(place: &Place) -> Result<()> {
             }
         }
     };
-    save(&place.file("end"), &end, false)
+    save(&place.file("end"), &end, false)?;
+    activity.leave()
 }
 
 fn finalize(place: &Place) -> Result<()> {
@@ -397,6 +411,12 @@ fn finalize(place: &Place) -> Result<()> {
             meter: place.meter()?,
         },
     };
+    let reason = match &result {
+        Outcome::Failed { reason, .. } => reason.as_str(),
+        _ => "completed",
+    };
+    // Who reads the outcome finds the end of the record too.
+    let noted = activity::finish(&place.record(), reason);
     save(&place.file("result"), &result, false)?;
     // The continuation comes only from work's launch environment.
     // Hand its argv directly to a new unit, never to the model.
@@ -415,7 +435,7 @@ fn finalize(place: &Place) -> Result<()> {
             return Err("continuation-failed".into());
         }
     }
-    Ok(())
+    noted
 }
 
 fn execute(args: &[String]) -> Result<()> {
@@ -452,13 +472,16 @@ fn execute(args: &[String]) -> Result<()> {
             let place = Place::known(&root, key)?;
             match cmd.as_str() {
                 "outcome" => print(&place.outcome()?),
+                "activity" => std::io::stdout()
+                    .write_all(&activity::read(&place.record())?)
+                    .map_err(|_| "output-error".into()),
                 "stop" => place.stop(),
                 "supervise" if env::var_os("INVOCATION_ID").is_some() => supervise(&place),
                 "finalize" if env::var_os("INVOCATION_ID").is_some() => finalize(&place),
                 _ => Err("unknown-command".into()),
             }
         }
-        _ => Err("start, run, running, stop or outcome".into()),
+        _ => Err("start, run, running, stop, outcome or activity".into()),
     }
 }
 
@@ -466,7 +489,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     if args == ["--help"] {
         println!(
-            "agents-worker probe | start|run <task.json> | running | stop|outcome <key>\nSet WORKER_STATE, WORKER_ROLES and AGENTS_GATEWAY. AGENTS_MODEL overrides the role's alias."
+            "agents-worker probe | start|run <task.json> | running | stop|outcome|activity <key>\nSet WORKER_STATE, WORKER_ROLES and AGENTS_GATEWAY. AGENTS_MODEL overrides the role's alias."
         );
         return ExitCode::SUCCESS;
     }
