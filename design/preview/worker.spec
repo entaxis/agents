@@ -16,7 +16,7 @@ type Seconds = Int;
 /// Whole millionths of a dollar. A cost that was measured in fractions is rounded up.
 type Cost = Int;
 /// SHA-256 in hex.
-type Digest = String;
+type HexDigest = String;
 
 enum FieldType { text, number, flag, texts }
 enum Answer { text(String), number(Int), flag(Bool), texts(List<String>) }
@@ -63,7 +63,7 @@ enum Ending { completed, failed(Failure), stopped, limited(Name), lost }
 
 struct Status {
     key: Key;
-    goal: Digest;
+    goal: HexDigest;
     model: Name?;
     used: Cost;
     measured: Bool;
