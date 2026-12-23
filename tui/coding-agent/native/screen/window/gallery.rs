@@ -272,35 +272,57 @@ impl Studio {
     }
 }
 
-/// A prompt with two model calls and tools between them.
-fn work(done: bool, log: &mut Vec<Message>) -> Activity {
+enum Beat {
+    Event(Progress),
+    Text,
+    Ask,
+    Decide,
+    Time,
+    End,
+}
+
+enum Stage {
+    Reading,
+    Asking,
+    Checked,
+    Done,
+}
+
+/// A prompt with two or three model calls and tools between them.
+fn work(stage: Stage, log: &mut Vec<Message>) -> Activity {
     let mut activity = Activity::default();
     let start = Instant::now();
     activity.start("Explain the retry policy of the client");
-    let mut step = |ms: u64, event: Option<Progress>| {
+    let mut step = |ms: u64, beat: Beat| {
         activity.stamp(start + Duration::from_millis(ms));
-        match event {
-            Some(event) => activity.observe(&event, true, log),
-            None => activity.text(),
+        match beat {
+            Beat::Event(event) => activity.observe(&event, true, log),
+            Beat::Text => activity.text(),
+            Beat::Ask => activity.ask(),
+            Beat::Decide => {
+                activity.resume();
+            }
+            Beat::Time => {}
+            Beat::End => activity.end(&Ok("ok".into())),
         }
     };
     let tool = |tool, target: &str| {
-        Some(Progress::Tool {
+        Beat::Event(Progress::Tool {
             tool,
             target: target.into(),
         })
     };
     let usage = |turns| {
-        Some(Progress::Charged(Usage {
+        Beat::Event(Progress::Charged(Usage {
             units: 4200 * turns,
             input: 5120 * turns,
             output: 640 * turns,
             turns,
         }))
     };
-    let call = |turn| Some(Progress::Reserved { turn, ceiling: 100 });
+    let call = |turn| Beat::Event(Progress::Reserved { turn, ceiling: 100 });
     let result = |ok, output: &str| {
-        Some(Progress::Observed {
+        Beat::Event(Progress::Observed {
             ok,
             output: output.into(),
         })
@@ -314,12 +336,33 @@ fn work(done: bool, log: &mut Vec<Message>) -> Activity {
     step(3400, result(true, FOUND));
     step(3500, result(false, "No file at docs/missing.md"));
     step(3600, call(2));
-    step(5200, None);
-    if done {
-        step(8100, usage(2));
-        activity.end(&Ok("ok".into()));
-    } else {
-        step(6900, tool(Tool::Search, "fn delay"));
+    step(5200, Beat::Text);
+    match stage {
+        Stage::Reading => {
+            step(6900, tool(Tool::Search, "fn delay"));
+            step(8200, Beat::Time);
+        }
+        Stage::Asking => {
+            step(6100, usage(2));
+            step(6150, tool(Tool::EditFile, "src/client/retry.rs"));
+            step(6160, Beat::Ask);
+            step(9400, Beat::Time);
+        }
+        Stage::Checked => {
+            step(6100, usage(2));
+            step(6150, tool(Tool::RunCheck, "test"));
+            step(6160, Beat::Ask);
+            step(12_300, Beat::Decide);
+            step(13_100, result(false, "1 test failed"));
+            step(13_150, call(3));
+            step(14_000, Beat::Text);
+            step(16_500, usage(3));
+            step(16_500, Beat::End);
+        }
+        Stage::Done => {
+            step(8100, usage(2));
+            step(8100, Beat::End);
+        }
     }
     activity
 }
@@ -396,7 +439,7 @@ fn pages_as_pictures() {
     let mut log = vec![Message::User(
         "Explain the retry policy of the client, and list what changed 🙏".into(),
     )];
-    let done = work(true, &mut log);
+    let done = work(Stage::Done, &mut log);
     log.push(Message::Agent(ANSWER.into()));
     log.push(Message::Summary(done.summary()));
     let chat = View {
@@ -527,7 +570,7 @@ fn pages_as_pictures() {
     );
 
     let mut log = vec![Message::User("Rename the delay function.".into())];
-    let busy = work(false, &mut log);
+    let busy = work(Stage::Reading, &mut log);
     let view = View {
         activity: Some(&busy),
         details: true,
@@ -542,10 +585,12 @@ fn pages_as_pictures() {
     log.push(Message::Proposal(
         "src/client/retry.rs\n- pub fn delay(attempt: u32) -> Duration {\n+ pub fn backoff(attempt: u32) -> Duration {".into(),
     ));
+    let asking = work(Stage::Asking, &mut Vec::new());
     studio.take(
         shot("review"),
         &View {
-            activity: Some(&busy),
+            activity: Some(&asking),
+            details: true,
             busy: true,
             approval: true,
             read_only: false,
@@ -554,6 +599,33 @@ fn pages_as_pictures() {
             ..sample()
         },
     );
+
+    let mut checks = vec![Message::User("Run the tests.".into())];
+    let checked = work(Stage::Checked, &mut checks);
+    checks.push(Message::Agent(
+        "One test fails: `keeps_the_deadline`.".into(),
+    ));
+    checks.push(Message::Summary(checked.summary()));
+    for (name, theme, size) in [
+        ("steps", Theme::Terminal, Vec2::new(1440., 1000.)),
+        ("steps-light", Theme::Light, Vec2::new(1440., 1000.)),
+        ("steps-small", Theme::Dark, Vec2::new(520., 640.)),
+    ] {
+        studio.take(
+            Shot {
+                theme,
+                size,
+                ..shot(name)
+            },
+            &View {
+                activity: Some(&checked),
+                details: true,
+                spent: 12600,
+                messages: &checks,
+                ..sample()
+            },
+        );
+    }
 
     let idle = Activity::default();
     let part: String = ANSWER.split_inclusive('\n').take(9).collect();

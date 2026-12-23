@@ -4,7 +4,10 @@ mod document;
 mod sessions;
 mod transcript;
 
-use super::super::super::{activity::duration, describe, dollars};
+use super::super::super::{
+    activity::{Kind, Step, duration},
+    describe, dollars,
+};
 use super::super::{
     Activity, Button, Call, Ink, Layout, LivePage, Message, PageFocus, ScreenAction, Theme, View,
     anchor, excerpt, highlight, layout, markdown, overview, printable,

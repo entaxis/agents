@@ -185,54 +185,37 @@ impl Page<'_> {
         }
     }
 
-    /// The prompt over time. Each span runs from one recorded event to the
-    /// next one, so a gap in the record is a longer span.
+    /// One step on the time of the turn. Its text has a color of its own.
+    fn span(&self, p: &Painter, track: Rect, step: &Step, now: Duration) {
+        let c = self.colors;
+        let place = |at: Duration| {
+            let part = at.as_secs_f32() / now.as_secs_f32().max(0.001);
+            track.left() + track.width() * part.min(1.)
+        };
+        let bar = |from: Duration, to: Duration, tint: Color| {
+            let from = place(from).min(track.right() - 2.);
+            let to = place(to).max(from + 2.);
+            let rect = Rect::from_x_y_ranges(from..=to, track.y_range());
+            p.rect_filled(rect, (track.height() / 2.) as u8, tint);
+        };
+        let end = step.end.unwrap_or(now);
+        bar(
+            step.start,
+            step.text.unwrap_or(end),
+            c.ink(overview::tone(step)),
+        );
+        if let Some(text) = step.text {
+            bar(text, end, c.accent);
+        }
+    }
+
+    /// All steps of the turn on one track.
     fn lane(&self, p: &Painter, track: Rect, a: &Activity) {
         let c = self.colors;
         let radius = (track.height() / 2.) as u8;
         p.rect_filled(track, radius, c.edge.gamma_multiply(0.55));
-        let Some((start, _)) = a.events.first() else {
-            return;
-        };
-        let last = a.events.last().map_or(*start, |(time, _)| *time);
-        let end = a.elapsed().max(last);
-        let total = end.saturating_sub(*start).as_secs_f32();
-        if total <= 0. {
-            return;
-        }
-        let mut open = 0_usize;
-        let mut spans: Vec<(Duration, Duration, Color)> = Vec::new();
-        for (n, (time, name)) in a.events.iter().enumerate() {
-            let until = a.events.get(n + 1).map_or(end, |(next, _)| *next);
-            let kind = event(name, c);
-            match name.as_str() {
-                "Tool completed" | "Tool failed" => open = open.saturating_sub(1),
-                "Prompt sent" | "Usage received" | "First text" => {}
-                _ if kind == Some(c.warning) => open += 1,
-                _ => open = 0,
-            }
-            let Some(tint) = kind.or((open > 0).then_some(c.warning)) else {
-                continue;
-            };
-            match spans.last_mut() {
-                Some((_, to, last)) if *last == tint && *to == *time => *to = until,
-                _ => spans.push((*time, until, tint)),
-            }
-        }
-        for (from, to, tint) in spans {
-            let place = |t: Duration| {
-                track.left() + track.width() * t.saturating_sub(*start).as_secs_f32() / total
-            };
-            let (from, to) = (place(from), place(to));
-            p.rect_filled(
-                Rect::from_x_y_ranges(from..=to.max(from + 1.).min(track.right()), track.y_range()),
-                if to - from > track.height() {
-                    radius
-                } else {
-                    0
-                },
-                tint,
-            );
+        for step in &a.steps {
+            self.span(p, track, step, a.now());
         }
         if a.running() {
             glow(
@@ -350,7 +333,14 @@ impl Page<'_> {
         self.lane(&p, area(x, y, width, 8.), a);
         y += 23.;
         let mut key = x;
-        for (name, tint) in [("Model", c.blue), ("Text", c.accent), ("Tools", c.warning)] {
+        let waits = a.steps.iter().any(|step| step.kind == Kind::Wait);
+        let legend = [
+            ("Model", c.blue),
+            ("Text", c.accent),
+            ("Tools", c.warning),
+            ("You", c.muted),
+        ];
+        for (name, tint) in legend.into_iter().take(if waits { 4 } else { 3 }) {
             p.circle_filled(pos2(key + 4., y), 3.5, tint);
             let text = write(
                 &p,
@@ -418,9 +408,10 @@ impl Page<'_> {
         if inner.bottom() - y < 30. {
             return;
         }
-        title(y, "Latest events");
-        let available = ((inner.bottom() - y - 8.) / 25.) as usize;
-        if a.events.is_empty() {
+        title(y, "Steps");
+        let size = 33.;
+        let available = ((inner.bottom() - y - 12.) / size) as usize;
+        if a.steps.is_empty() {
             label(
                 &p,
                 pos2(x, y + 30.),
@@ -430,56 +421,44 @@ impl Page<'_> {
                 c.muted,
             );
         }
-        let skip = a.events.len().saturating_sub(available);
-        for (n, (time, name)) in a.events.iter().enumerate().skip(skip) {
-            y += 25.;
-            let shown = self.appear(("event", time, name), 0.);
+        let skip = a.steps.len().saturating_sub(available);
+        y += 24.;
+        for (n, step) in a.steps.iter().enumerate().skip(skip) {
+            let shown = self.appear(("step", step.start, n), 0.);
             let mut p = p.clone();
             p.multiply_opacity(shown);
-            let dot = pos2(x + 5., y);
-            if n > skip {
-                p.vline(dot.x, y - 20.0..=y - 5., (1.5, c.edge));
-            }
-            let tint = if name == "Tool completed" || name == "Done" {
-                c.accent
-            } else {
-                event(name, c).unwrap_or(c.muted)
-            };
-            if n + 1 == a.events.len() && a.running() {
-                glow(&p, dot, 12., tint.gamma_multiply(0.5 * self.pulse));
-            }
-            p.circle_filled(dot, 3.2, tint);
-            fit(
-                &p,
-                area(x + 20., y - 10., width - 88., 20.),
-                name,
-                FontId::proportional(14.5),
-                if name.contains("ailed") {
-                    c.error
-                } else {
-                    c.text
-                },
-            );
-            write(
+            let time = write(
                 &p,
                 pos2(end, y),
                 Align2::RIGHT_CENTER,
-                &duration(*time),
+                &duration(step.time(a.now())),
                 FontId::monospace(12.5),
-                c.muted,
+                if step.end.is_none() { c.text } else { c.muted },
             );
+            let mut edge = time.left();
+            if step.cost > 0 {
+                let cost = write(
+                    &p,
+                    pos2(edge - 10., y),
+                    Align2::RIGHT_CENTER,
+                    &dollars(step.cost),
+                    FontId::proportional(12.5),
+                    c.muted,
+                );
+                edge = cost.left();
+            }
+            fit(
+                &p,
+                area(x, y - 10., edge - 10. - x, 20.),
+                &step.name,
+                FontId::proportional(14.5),
+                if step.failed { c.error } else { c.text },
+            );
+            let track = area(x, y + 12., width, 4.);
+            p.rect_filled(track, 2, c.edge.gamma_multiply(0.45));
+            self.span(&p, track, step, a.now());
+            y += size;
         }
-    }
-}
-
-/// What the time after an event was spent on. The client's own work has none.
-fn event(name: &str, c: Palette) -> Option<Color> {
-    match name {
-        "Prompt sent" | "Usage received" | "Tool completed" | "Done" | "Cancelled" => None,
-        "First text" => Some(c.accent),
-        "Tool failed" | "Failed" => Some(c.error),
-        _ if name.starts_with("Model call") => Some(c.blue),
-        _ => Some(c.warning),
     }
 }
 

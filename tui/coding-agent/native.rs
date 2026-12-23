@@ -541,7 +541,7 @@ impl Chat {
                 }
                 self.scroll = 0;
                 self.log.push(Message::Proposal(text));
-                self.activity.phase = permission::PHASE;
+                self.activity.ask();
                 self.approval = Some(reply);
             }
             Update::Step(Progress::Delta(text)) => {
@@ -624,9 +624,14 @@ impl Chat {
         };
         if reply.send(decision).is_ok() {
             self.scroll = 0;
-            self.activity.phase = "Tool";
+            self.activity.stamp(Instant::now());
+            let mut note = label.to_owned();
+            if let Some(wait) = self.activity.resume().filter(|wait| wait.as_secs() > 0) {
+                let wait = activity::duration(wait);
+                note.push_str(&format!("  ·  waited {wait} for you"));
+            }
             self.status = label.into();
-            self.log.push(Message::Summary(label.into()));
+            self.log.push(Message::Summary(note));
         }
     }
 

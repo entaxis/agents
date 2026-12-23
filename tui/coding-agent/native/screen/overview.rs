@@ -1,9 +1,15 @@
 //! Local session summaries. Nothing drawn here enters a model prompt.
-use super::super::{activity::duration, dollars};
+use super::super::{
+    activity::{Kind, Step, duration},
+    dollars,
+};
 use super::{
-    Activity, Frame, Ink::*, Layout, Line, Message, View, ask, attention, line, transcript,
+    Activity, Frame,
+    Ink::{self, *},
+    Layout, Line, Message, View, ask, attention, line, transcript,
 };
 use agents_runtime::native::{live::*, repl::Need};
+use std::time::Duration;
 
 pub(in crate::native) struct SessionRow<'a> {
     pub agent: &'a str,
@@ -53,8 +59,41 @@ pub(super) fn metrics(a: &Activity) -> Vec<(&'static str, String)> {
     if a.peak_reads > 1 {
         values.push(("Peak parallel reads", a.peak_reads.to_string()));
     }
+    if a.waited.as_secs() > 0 {
+        values.push(("Waited for you", duration(a.waited)));
+    }
     values.push(("Tokens", tokens(a)));
     values
+}
+
+pub(super) fn tone(step: &Step) -> Ink {
+    match step.kind {
+        _ if step.failed => Error,
+        Kind::Model => Muted,
+        Kind::Tool => Warning,
+        Kind::Wait => Quiet,
+    }
+}
+
+/// A step as its name, its place on the time of the turn and its duration.
+fn bar(step: &Step, now: Duration, width: usize) -> Line {
+    const CELLS: usize = 9;
+    let time = line(&format!("{:>8}", duration(step.time(now))), Quiet);
+    let room = width.saturating_sub(CELLS + time.width());
+    let ink = if step.failed { Error } else { Body };
+    let mut row = line(&step.name, ink).clipped(room.saturating_sub(1));
+    row.add(&" ".repeat(room.saturating_sub(row.width())), Body);
+    let cell = |at: Duration| {
+        let part = at.as_secs_f32() / now.as_secs_f32().max(0.001);
+        (part * CELLS as f32) as usize
+    };
+    let from = cell(step.start).min(CELLS - 1);
+    let to = cell(step.end.unwrap_or(now)).clamp(from + 1, CELLS);
+    row.add(&"·".repeat(from), Quiet);
+    row.add(&"━".repeat(to - from), tone(step));
+    row.add(&"·".repeat(CELLS - to), Quiet);
+    row.0.extend(time.0);
+    row
 }
 
 impl SessionRow<'_> {
@@ -238,23 +277,13 @@ pub(super) fn sidebar(view: &View<'_>, lines: &mut [Line], width: usize, side: u
         panel.push(line(&a.history(), Accent));
     }
     panel.push(Line::default());
-    panel.push(line("Latest events", Strong));
+    panel.push(line("Steps", Strong));
     let room = lines.len().saturating_sub(panel.len());
-    if a.events.is_empty() {
+    if a.steps.is_empty() {
         panel.push(line("Send a prompt to begin", Quiet));
     }
-    for (time, name) in a.events.iter().skip(a.events.len().saturating_sub(room)) {
-        let mut row = line(&format!("{:>8}  ", duration(*time)), Quiet);
-        row.add(
-            name,
-            if name.contains("fail") || name == "Failed" {
-                Error
-            } else {
-                Body
-            },
-        );
-        panel.push(row);
-    }
+    let skip = a.steps.len().saturating_sub(room);
+    panel.extend(a.steps.iter().skip(skip).map(|s| bar(s, a.now(), n)));
     panel.resize(lines.len(), Line::default());
     for (row, info) in lines.iter_mut().zip(panel) {
         row.add(&" ".repeat(width.saturating_sub(row.width())), Body);

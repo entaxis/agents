@@ -193,10 +193,12 @@ work elsewhere.
 ## Inspect a turn
 
 Ctrl+T shows or hides activity, including during a reply. Wide terminals
-show events, the first visible text time, model calls, tools, usage
-and the budget reservation beside the chat. Narrow terminals show
-a shorter summary above the input. The bars compare the duration of
-the last 20 prompts in this chat. The gateway reports token counts
+show one bar for each model call and tool on the time of the turn, the
+first visible text time, usage and the budget reservation beside the
+chat. The window adds the cost of each call. Narrow terminals show
+a shorter summary above the input. The time a turn waits for your
+decision is a step of its own and no part of the tool. Turn times compare
+the last 20 prompts in this chat without that wait. The gateway reports token counts
 when usage arrives. Time to first text is available for streamed
 responses. Timings use the local clock and include gateway latency.
 

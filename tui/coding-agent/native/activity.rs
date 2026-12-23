@@ -1,6 +1,6 @@
 //! Timings are local monotonic observations. Tokens come only from the
 //! gateway's cumulative charge for this prompt, never from counting text.
-use super::{Duration, Instant, Message, Progress, Result, dollars, visible};
+use super::{Duration, Instant, Message, Progress, Result, dollars, permission, visible};
 use agents_runtime::native::{Usage, protocol::Tool};
 use std::collections::VecDeque;
 
@@ -54,13 +54,44 @@ pub(super) fn duration(t: Duration) -> String {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    Model,
+    Tool,
+    Wait,
+}
+
+/// One thing that the turn did, on the clock of the turn.
+#[derive(Debug)]
+pub(super) struct Step {
+    pub kind: Kind,
+    pub name: String,
+    pub start: Duration,
+    /// When a model call began to answer with text.
+    pub text: Option<Duration>,
+    pub end: Option<Duration>,
+    pub failed: bool,
+    pub cost: i64,
+}
+
+impl Step {
+    pub fn time(&self, now: Duration) -> Duration {
+        self.end.unwrap_or(now).saturating_sub(self.start)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Activity {
     pub title: String,
     started: Option<Instant>,
     ended: Option<Duration>,
     observed: Duration,
-    pending: VecDeque<(usize, Duration)>,
+    /// The row in the log and the step of each tool that has no result yet.
+    pending: VecDeque<(usize, usize)>,
+    /// The tool that starts when the user allows it.
+    held: Option<Step>,
+    /// How long the turn waited for the user.
+    pub waited: Duration,
     pub peak_reads: usize,
     pub first: Option<Duration>,
     pub usage: Usage,
@@ -68,7 +99,8 @@ pub(super) struct Activity {
     pub tools: usize,
     pub failed: usize,
     pub phase: &'static str,
-    pub events: Vec<(Duration, String)>,
+    pub steps: Vec<Step>,
+    /// How long each prompt took, without the time it waited for the user.
     pub times: Vec<Duration>,
 }
 
@@ -83,6 +115,10 @@ impl Activity {
         self.ended
             .or_else(|| self.started.map(|s| s.elapsed()))
             .unwrap_or_default()
+    }
+    /// The end of the time axis of the steps.
+    pub fn now(&self) -> Duration {
+        self.elapsed().max(self.observed)
     }
     pub fn running(&self) -> bool {
         self.started.is_some() && self.ended.is_none()
@@ -117,34 +153,81 @@ impl Activity {
             started: Some(Instant::now()),
             title,
             times: std::mem::take(&mut self.times),
+            phase: "Starting",
             ..Self::default()
         };
-        self.record("Starting", "Prompt sent".into());
     }
-    fn record(&mut self, phase: &'static str, text: String) {
-        self.phase = phase;
-        if self.events.len() == 32 {
-            self.events.remove(0);
+    fn open(&mut self, kind: Kind, name: String) {
+        self.steps.push(Step {
+            kind,
+            name,
+            start: self.observed,
+            text: None,
+            end: None,
+            failed: false,
+            cost: 0,
+        });
+    }
+    /// End what still runs. A vendor does not report the end of each tool.
+    fn settle(&mut self, failed: bool) {
+        for step in self.steps.iter_mut().filter(|step| step.end.is_none()) {
+            step.end = Some(self.observed);
+            step.failed = failed;
         }
-        self.events.push((self.observed, text));
+    }
+    fn call(&mut self) -> Option<&mut Step> {
+        self.steps.iter_mut().rfind(|step| step.kind == Kind::Model)
     }
     pub fn text(&mut self) {
-        if self.first.is_none() {
-            self.first = Some(self.observed);
-            self.record("Streaming", "First text".into());
-        } else {
-            self.phase = "Streaming";
+        self.phase = "Streaming";
+        let at = self.observed;
+        self.first.get_or_insert(at);
+        if let Some(call) = self.call().filter(|call| call.end.is_none()) {
+            call.text.get_or_insert(at);
         }
+    }
+    /// The turn stops for a decision of the user. Its tool has not started.
+    pub fn ask(&mut self) {
+        self.phase = permission::PHASE;
+        if let Some((_, step)) = self.pending.back_mut() {
+            self.held = self.steps.pop();
+            *step += 1;
+        }
+        self.open(Kind::Wait, "Waiting for you".into());
+    }
+    /// The user decided, or the time to decide ran out. Returns the wait.
+    pub fn resume(&mut self) -> Option<Duration> {
+        let at = self.observed;
+        let step = self.steps.last_mut()?;
+        if step.kind != Kind::Wait || step.end.is_some() {
+            return None;
+        }
+        step.end = Some(at);
+        let wait = step.time(at);
+        self.waited += wait;
+        if let Some(tool) = self.held.take() {
+            self.steps.push(Step { start: at, ..tool });
+        }
+        self.phase = "Tool";
+        Some(wait)
     }
     pub fn observe(&mut self, event: &Progress, native: bool, log: &mut Vec<Message>) {
         match event {
             Progress::Reserved { turn, .. } => {
                 self.calls = *turn;
-                self.record("Waiting", format!("Model call {turn}"));
+                self.phase = "Waiting";
+                self.settle(false);
+                self.open(Kind::Model, format!("Model call {turn}"));
             }
             Progress::Charged(usage) => {
+                self.phase = "Processing";
+                let at = self.observed;
+                let cost = usage.units - self.usage.units;
                 self.usage = *usage;
-                self.record("Processing", "Usage received".into());
+                if let Some(call) = self.call() {
+                    call.end.get_or_insert(at);
+                    call.cost += cost;
+                }
             }
             Progress::Tool { tool, target } => {
                 self.tools += 1;
@@ -152,28 +235,33 @@ impl Activity {
                 // A vendor can report a start without a matching result.
                 if !native {
                     self.pending.clear();
+                    self.settle(false);
                 }
-                self.pending.push_back((log.len(), self.observed));
+                self.pending.push_back((log.len(), self.steps.len()));
                 if native && matches!(tool, Tool::ListFiles | Tool::ReadFile | Tool::Search) {
                     self.peak_reads = self.peak_reads.max(self.pending.len());
                 }
-                log.push(Message::Tool(tool_label(*tool, target).into()));
-                self.record("Tool", tool.name().into());
+                let label = tool_label(*tool, target);
+                self.phase = "Tool";
+                self.open(Kind::Tool, label.replacen("  ", " ", 1));
+                log.push(Message::Tool(label.into()));
             }
             Progress::Observed { ok, output } => {
-                if let Some((index, start)) = self.pending.pop_front()
+                // Without a decision the wait ends here, and nothing ran.
+                self.resume();
+                self.phase = "Processing";
+                self.failed += usize::from(!ok);
+                if let Some((index, step)) = self.pending.pop_front()
                     && let Some(Message::Tool(call)) = log.get_mut(index)
+                    && let Some(step) = self.steps.get_mut(step)
                 {
+                    step.end = Some(self.observed);
+                    step.failed = !ok;
                     let mark = if *ok { "✓" } else { "failed" };
-                    let elapsed = duration(self.observed.saturating_sub(start));
+                    let elapsed = duration(step.time(self.observed));
                     call.text.push_str(&format!("  {mark}  {elapsed}"));
                     call.output = printed(output);
                 }
-                self.failed += usize::from(!ok);
-                self.record(
-                    "Processing",
-                    if *ok { "Tool completed" } else { "Tool failed" }.into(),
-                );
             }
             Progress::Refused { call, why } => {
                 let label = match call {
@@ -184,14 +272,17 @@ impl Activity {
                     }
                     None => "reply  no valid call".into(),
                 };
+                self.phase = "Processing";
+                self.open(Kind::Tool, label.replacen("  ", " ", 1));
+                self.settle(true);
                 log.push(Message::Tool(format!("{label}  failed  not run").into()));
                 log.push(Message::Note(format!("Refused: {why}")));
-                self.record("Processing", "Reply refused".into());
             }
             Progress::Delta(_) | Progress::Completed(_) => {}
         }
     }
     pub fn end(&mut self, result: &Result<String>) {
+        self.resume();
         self.pending.clear();
         let elapsed = self.observed;
         if result.is_ok() && self.first.is_none() {
@@ -201,16 +292,19 @@ impl Activity {
         if self.times.len() == 20 {
             self.times.remove(0);
         }
-        self.times.push(elapsed);
-        let phase = match result {
+        self.times.push(elapsed.saturating_sub(self.waited));
+        self.phase = match result {
             Ok(_) => "Done",
             Err(reason) if reason.starts_with("cancelled") => "Cancelled",
             Err(_) => "Failed",
         };
-        self.record(phase, phase.into());
+        self.settle(self.phase == "Failed");
     }
     pub fn summary(&self) -> String {
         let mut text = duration(self.elapsed());
+        if self.waited.as_secs() > 0 {
+            text.push_str(&format!("  ·  {} waiting for you", duration(self.waited)));
+        }
         if self.peak_reads > 1 {
             text.push_str(&format!("  ·  {} parallel reads", self.peak_reads));
         }
@@ -280,6 +374,82 @@ fn timing_and_usage_follow_worker_events_across_turns() {
     assert_eq!(activity.label(), "Cancelled");
     assert_eq!(activity.history(), "█▁");
     assert_eq!(activity.summary(), "1ms");
+}
+
+#[test]
+fn the_wait_for_a_decision_is_no_time_of_the_tool() {
+    let mut activity = Activity::default();
+    let mut log = Vec::new();
+    activity.start("Run the tests");
+    let start = activity.started.unwrap();
+    let at = |ms| start + Duration::from_millis(ms);
+    activity.stamp(at(10));
+    let call = Progress::Reserved {
+        turn: 1,
+        ceiling: 100,
+    };
+    activity.observe(&call, true, &mut log);
+    activity.stamp(at(900));
+    let usage = Usage {
+        units: 7,
+        input: 30,
+        output: 4,
+        turns: 1,
+    };
+    activity.observe(&Progress::Charged(usage), true, &mut log);
+    let tool = || Progress::Tool {
+        tool: Tool::RunCheck,
+        target: "test".into(),
+    };
+    let result = |ok| Progress::Observed {
+        ok,
+        output: String::new(),
+    };
+    activity.stamp(at(1000));
+    activity.observe(&tool(), true, &mut log);
+    activity.ask();
+    assert_eq!(activity.label(), "Awaiting approval");
+    activity.stamp(at(48_200));
+    assert_eq!(activity.resume(), Some(Duration::from_millis(47_200)));
+    assert_eq!(activity.resume(), None);
+    activity.stamp(at(48_900));
+    activity.observe(&result(false), true, &mut log);
+    // Nobody decides on the next one.
+    activity.observe(&tool(), true, &mut log);
+    activity.ask();
+    activity.stamp(at(50_900));
+    activity.observe(&result(false), true, &mut log);
+    activity.end(&Ok("ok".into()));
+
+    let rows = log.iter().map(|message| match message {
+        Message::Tool(call) => call.text.as_str(),
+        _ => panic!("not a tool"),
+    });
+    let rows: Vec<_> = rows.collect();
+    assert_eq!(
+        rows,
+        [
+            "run_check  test  failed  700ms",
+            "run_check  test  failed  0ms"
+        ]
+    );
+    let now = activity.now();
+    let steps = activity.steps.iter();
+    let steps: Vec<_> = steps
+        .map(|step| (step.name.as_str(), step.time(now).as_millis(), step.cost))
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            ("Model call 1", 890, 7),
+            ("Waiting for you", 47_200, 0),
+            ("run_check test", 700, 0),
+            ("Waiting for you", 2000, 0),
+            ("run_check test", 0, 0),
+        ]
+    );
+    assert_eq!(activity.times, [Duration::from_millis(1700)]);
+    assert!(activity.summary().starts_with("50.9s  ·  49.2s waiting"));
 }
 
 #[test]
