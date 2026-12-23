@@ -16,6 +16,8 @@ pub(super) fn sample() -> View<'static> {
         usage: "3.2k tokens",
         status: "",
         messages: &[],
+        opened: None,
+        reveal: false,
         draft: "",
         cursor: 0,
         busy: false,
@@ -73,7 +75,7 @@ fn activity_and_agent_list_fit_at_every_supported_size() {
 fn welcome_and_complete_turn_fit_all_sizes() {
     let chat = [
         Message::User("What changed?".into()),
-        Message::Tool("Read  retry.spec".into()),
+        Message::Tool("Read  retry.spec".to_owned().into()),
         Message::Agent("**Retry** only on `503`.\n```rust\nlet retry = code == 503;\n```".into()),
     ];
     for (width, height) in [(40, 12), (80, 24), (120, 40)] {
@@ -254,10 +256,76 @@ fn wide_characters_combining_marks_and_newlines_keep_the_cursor_in_view() {
 }
 
 #[test]
+fn an_open_tool_output_comes_into_view_and_a_click_names_its_row() {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    let call = |name: &str, state: &str, lines: usize| {
+        Message::Tool(Call {
+            text: format!("run_check  {name}  {state}  10ms"),
+            output: Some((1..=lines).map(|n| format!("{name} {n}\n")).collect()),
+        })
+    };
+    let messages = [
+        call("early", "✓", 3),
+        Message::Tool("read_file  a.rs".to_owned().into()),
+        call("late", "failed", 90),
+        Message::Agent("word\n\n".repeat(60)),
+    ];
+    let view = |opened| View {
+        messages: &messages,
+        opened,
+        reveal: opened.is_some(),
+        ..sample()
+    };
+    let show = |opened, scroll: &mut usize, prior| {
+        let frame = compose(&view(opened), 80, 24, scroll, prior).unwrap();
+        let text = |row: &Line| row.0.iter().map(|&(c, _)| c).collect::<String>();
+        let rows: Vec<_> = frame.lines.iter().map(text).collect();
+        (rows, frame)
+    };
+    let mut scroll = 0;
+    let (rows, closed) = show(None, &mut scroll, 0);
+    assert!(closed.calls.is_empty());
+    assert!(!rows.concat().contains("run_check"));
+    assert!(rows.last().unwrap().contains("^E output"));
+
+    // A failure shows its last lines, and the rows before them say so.
+    let (rows, late) = show(Some(1), &mut scroll, closed.overflow);
+    let text = rows.join("\n");
+    assert!(text.contains("  ▾ run_check  late  failed  10ms"), "{text}");
+    assert!(text.contains("last 40 of 90 lines"), "{text}");
+    assert!(text.contains("│ late 51"), "{text}");
+    assert!(!text.contains("late 50"));
+    assert!(scroll > 0);
+
+    let (rows, early) = show(Some(0), &mut scroll, late.overflow);
+    let text = rows.join("\n");
+    assert!(text.contains("3 lines") && text.contains("│ early 3"));
+    assert!(text.contains("  ↳ read_file"));
+    assert_eq!(early.calls.len(), 2);
+    let row = early.calls[1].0;
+    assert!(rows[row].contains("▸ run_check  late"));
+    let mut painter = Painter {
+        frame: early,
+        ..Painter::default()
+    };
+    let mut click = |row: usize| {
+        let event = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 9,
+            row: row as u16,
+            modifiers: KeyModifiers::NONE,
+        };
+        (painter.mouse(event, &mut scroll), painter.chosen.take())
+    };
+    assert_eq!(click(row), (true, Some(1)));
+    assert_eq!(click(row + 1), (false, None));
+}
+
+#[test]
 fn input_cannot_move_the_terminal_or_spoof_direction() {
     let chat = [
         Message::User("\x1b[2J".into()),
-        Message::Tool("read\x07 🔍".into()),
+        Message::Tool("read\x07 🔍".to_owned().into()),
         Message::Agent("```\n\u{202e}code\x1b]52".into()),
         Message::Note("\u{9b}".into()),
         Message::Error("\r".into()),
@@ -305,7 +373,7 @@ fn streaming_keeps_scrollback_and_repaints_only_changed_rows() {
         a.overflow,
     )
     .unwrap();
-    messages.push(Message::Tool("read".into()));
+    messages.push(Message::Tool("read".to_owned().into()));
     let c = compose(
         &View {
             messages: &messages,

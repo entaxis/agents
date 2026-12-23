@@ -32,6 +32,8 @@ pub struct Screen {
     pub pending: Option<String>,
     pub previous: Vec<Round>,
     pub spent: i64,
+    /// Which tool output is open, counted over the rows that have one.
+    pub opened: Option<usize>,
 }
 
 pub struct Repl {
@@ -177,6 +179,10 @@ impl Repl {
     }
     pub fn inspect(&mut self) -> Result<()> {
         self.fire("inspect", &[])
+    }
+    pub fn reveal(&mut self, row: Option<usize>, rows: usize) -> Result<()> {
+        let row = row.map_or_else(none, |n| V2_Int(n as i64));
+        self.fire("reveal", &[("row", row), ("rows", V2_Int(rows as i64))])
     }
     pub fn enter(&mut self) -> Result<Screen> {
         self.fire("enter", &[])?;

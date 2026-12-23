@@ -1,5 +1,6 @@
 //! Colors for code in a reply. This reads tokens, not grammar: an unknown
-//! language keeps its text and gets strings, numbers and comments.
+//! language keeps its text and gets strings, numbers and comments. A block
+//! without a language is often prose or program output and stays plain.
 use super::Ink::{self, *};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -296,6 +297,12 @@ pub(super) fn lines<'a>(code: &'a str, language: &str) -> Vec<Vec<(&'a str, Ink)
             .map(|row| vec![(row, change(row))])
             .collect();
     }
+    if matches!(
+        language,
+        "" | "text" | "txt" | "plain" | "plaintext" | "output" | "log" | "md" | "markdown"
+    ) {
+        return code.split('\n').map(|row| vec![(row, Body)]).collect();
+    }
     let family = family(language);
     let mut open = None;
     code.split('\n')
@@ -437,5 +444,6 @@ mod tests {
         assert!(ink("{\"name\": \"x\"}", "json", "name") == Muted);
         assert!(ink("select a from b", "sql", "select") == Keyword);
         assert!(ink("cargo build --release", "sh", "--release") == Number);
+        assert!(ink("Don't use this for the README", "", "for") == Body);
     }
 }

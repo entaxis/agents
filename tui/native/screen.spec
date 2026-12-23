@@ -44,7 +44,7 @@ struct ChatLayout {
 }
 
 extend system Repl {
-    query layout(cols: Int, rows: Int, menu: Int, details: Bool, browsing: Bool, busy: Bool, palette: Bool, approval: Bool) -> ChatLayout {
+    query layout(cols: Int, rows: Int, menu: Int, details: Bool, browsing: Bool, busy: Bool, palette: Bool, approval: Bool, outputs: Bool) -> ChatLayout {
         require cols >= 16, rows >= 8, menu >= 0 else too-small;
         require !approval || busy else no-pending-action;
         let compact = cols < 60 || rows < 16;
@@ -70,6 +70,7 @@ extend system Repl {
         let inspect = Button {action: ScreenAction.stats, label: "Activity", shortcut: "Ctrl+T"};
         let allow = Button {action: ScreenAction.approve, label: "Allow once", shortcut: "Ctrl+Y"};
         let deny = Button {action: ScreenAction.deny, label: "Deny", shortcut: "Ctrl+X"};
+        let last = if outputs { "^E output" } else { "F4 theme" };
         ChatLayout {
             page: if browsing { LivePage.agents } else { LivePage.chat },
             focus: focus,
@@ -99,16 +100,17 @@ extend system Repl {
                 else if browsing && compact { "↑↓  Enter open  n new  x stop  Esc" }
                 else if browsing { "↑↓ choose   Enter open   n new chat   x cancel turn   Esc back" }
                 else if approval { allow.shortcut + " allow once   " + deny.shortcut + " deny   Esc cancel turn" }
+                else if busy && outputs && !compact { "Esc cancels   ^O agents   ^T stats   " + last }
                 else if busy { "Esc cancels   ^O agents   ^T stats" }
                 else if menu > 0 && compact { "↑↓  Tab fill  Enter select  Esc close" }
                 else if menu > 0 { "↑↓ choose   Tab complete   Enter select   Esc close" }
                 else if compact { "Enter sends   / menu" }
-                else { "Enter sends   / menu   ^O agents   ^T stats   F4 theme" },
+                else { "Enter sends   / menu   ^O agents   ^T stats   " + last },
         }
     }
 
     scenario screen-layout {
-        step layout(40, 12, 0, false, false, false, false, false) expect {
+        step layout(40, 12, 0, false, false, false, false, false, false) expect {
             result.page == LivePage.chat;
             result.focus == PageFocus.editor;
             result.primary.action == ScreenAction.send;
@@ -118,26 +120,26 @@ extend system Repl {
             result.draftLimit == 3;
             result.compact;
         };
-        step layout(40, 12, 9, true, false, false, false, false) expect { result.menuRows == 4; result.draftLimit == 1; result.stats == 0; result.focus == PageFocus.choices; };
-        step layout(40, 12, 0, true, false, false, false, false) expect { result.stats == 3; result.pane == 4; };
-        step layout(80, 24, 0, false, false, false, false, false) expect { result.width == 74; result.pane == 18; !result.compact; };
-        step layout(80, 24, 0, true, false, true, false, false) expect { result.stats == 5; result.pane == 13; result.focus == PageFocus.waiting; result.primary.action == ScreenAction.cancel; };
-        step layout(120, 40, 18, false, false, false, false, false) expect { result.width == 108; result.inset == 6; result.menuRows == 7; };
-        step layout(120, 40, 0, true, false, false, false, false) expect { result.width == 81; result.sidebar == 33; };
-        step layout(120, 40, 0, false, true, true, false, false) expect { result.page == LivePage.agents; result.focus == PageFocus.sessions; result.toolbar[1].action == ScreenAction.create; };
-        step layout(120, 40, 5, false, true, true, true, false) expect { result.focus == PageFocus.palette; result.primary.action == ScreenAction.save; };
-        step layout(15, 20, 1, false, false, false, false, false) refused(too-small);
+        step layout(40, 12, 9, true, false, false, false, false, false) expect { result.menuRows == 4; result.draftLimit == 1; result.stats == 0; result.focus == PageFocus.choices; };
+        step layout(40, 12, 0, true, false, false, false, false, false) expect { result.stats == 3; result.pane == 4; };
+        step layout(80, 24, 0, false, false, false, false, false, false) expect { result.width == 74; result.pane == 18; !result.compact; };
+        step layout(80, 24, 0, true, false, true, false, false, false) expect { result.stats == 5; result.pane == 13; result.focus == PageFocus.waiting; result.primary.action == ScreenAction.cancel; };
+        step layout(120, 40, 18, false, false, false, false, false, false) expect { result.width == 108; result.inset == 6; result.menuRows == 7; };
+        step layout(120, 40, 0, true, false, false, false, false, false) expect { result.width == 81; result.sidebar == 33; };
+        step layout(120, 40, 0, false, true, true, false, false, false) expect { result.page == LivePage.agents; result.focus == PageFocus.sessions; result.toolbar[1].action == ScreenAction.create; };
+        step layout(120, 40, 5, false, true, true, true, false, false) expect { result.focus == PageFocus.palette; result.primary.action == ScreenAction.save; };
+        step layout(15, 20, 1, false, false, false, false, false, false) refused(too-small);
     }
 
     scenario review-actions {
-        step layout(80, 24, 0, false, false, true, false, true) expect {
+        step layout(80, 24, 0, false, false, true, false, true, false) expect {
             result.focus == PageFocus.review;
             result.decisions[0].action == ScreenAction.approve;
             result.decisions[1].action == ScreenAction.deny;
             result.primary.action == ScreenAction.cancel;
         };
-        step layout(80, 24, 0, false, true, true, false, true) expect { result.decisions == []; };
-        step layout(80, 24, 5, false, false, true, true, true) expect { result.decisions == []; };
-        step layout(80, 24, 0, false, false, false, false, true) refused(no-pending-action);
+        step layout(80, 24, 0, false, true, true, false, true, false) expect { result.decisions == []; };
+        step layout(80, 24, 5, false, false, true, true, true, false) expect { result.decisions == []; };
+        step layout(80, 24, 0, false, false, false, false, true, false) refused(no-pending-action);
     }
 }

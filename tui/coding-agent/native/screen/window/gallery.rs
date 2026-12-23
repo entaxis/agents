@@ -1,6 +1,6 @@
 //! Pictures of the real pages, drawn on the GPU without a window. Set
 //! `ENTAXIS_GALLERY` to a directory and run the ignored test.
-use super::super::{Activity, Message, SessionRow, tests::sample};
+use super::super::{Activity, Call, Message, SessionRow, tests::sample};
 use super::*;
 use agents_runtime::native::{Progress, Usage, protocol::Tool};
 use eframe::{
@@ -63,6 +63,29 @@ pub fn delay(attempt: u32, base: Duration) -> Duration {
 ---
 
 The table above has the full list.
+";
+
+const SOURCE: &str = "\
+//! Retries of the client.
+use std::time::Duration;
+
+pub struct Options {
+    pub attempts: u32,
+    pub deadline: Duration,
+}
+
+/// Wait before the next attempt.
+pub fn delay(attempt: u32, base: Duration) -> Duration {
+    let cap = base * 2u32.pow(attempt.min(6)); // 64 times
+    if cap.is_zero() { return base; }
+    Duration::from_millis(random(0, cap.as_millis() as u64))
+}
+";
+
+const FOUND: &str = "\
+src/client/retry.rs:31: let after = headers.get(\"Retry-After\");
+src/client/retry.rs:44: // Retry-After wins over the computed delay.
+docs/limits.md:12: The server sends Retry-After with each 503.
 ";
 
 fn ready<T>(work: impl Future<Output = T>) -> T {
@@ -276,14 +299,20 @@ fn work(done: bool, log: &mut Vec<Message>) -> Activity {
         }))
     };
     let call = |turn| Some(Progress::Reserved { turn, ceiling: 100 });
+    let result = |ok, output: &str| {
+        Some(Progress::Observed {
+            ok,
+            output: output.into(),
+        })
+    };
     step(40, call(1));
     step(1900, usage(1));
     step(1950, tool(Tool::ReadFile, "src/client/retry.rs"));
     step(1960, tool(Tool::Search, "Retry-After"));
     step(1970, tool(Tool::ReadFile, "docs/missing.md"));
-    step(2600, Some(Progress::Observed { ok: true }));
-    step(3400, Some(Progress::Observed { ok: true }));
-    step(3500, Some(Progress::Observed { ok: false }));
+    step(2600, result(true, SOURCE));
+    step(3400, result(true, FOUND));
+    step(3500, result(false, "No file at docs/missing.md"));
     step(3600, call(2));
     step(5200, None);
     if done {
@@ -397,6 +426,66 @@ fn pages_as_pictures() {
             activity: Some(&done),
             background: String::new(),
             messages: &log,
+            ..sample()
+        },
+    );
+
+    for (name, theme, size, details, opened) in [
+        ("output", Theme::Terminal, Vec2::new(1140., 780.), true, 0),
+        (
+            "output-light",
+            Theme::Light,
+            Vec2::new(1140., 780.),
+            false,
+            1,
+        ),
+        ("output-dark", Theme::Dark, Vec2::new(1140., 780.), true, 2),
+        (
+            "output-small",
+            Theme::Terminal,
+            Vec2::new(520., 640.),
+            false,
+            0,
+        ),
+    ] {
+        studio.take(
+            Shot {
+                theme,
+                size,
+                pointer: Some(Pos2::new(size.x * 0.4, 205.)),
+                ..shot(name)
+            },
+            &View {
+                activity: Some(&done),
+                spent: 8400,
+                messages: &log,
+                details,
+                opened: Some(opened),
+                reveal: true,
+                ..sample()
+            },
+        );
+    }
+    let errors: String = (1..=300)
+        .map(|n| format!("test client::retry::case_{n} ... ok\n"))
+        .chain(["test client::retry::keeps_the_deadline ... FAILED\n".into()])
+        .collect();
+    let failed = [
+        Message::User("Run the tests.".into()),
+        Message::Tool(Call {
+            text: "run_check  test  failed  8.4s".into(),
+            output: Some(errors),
+        }),
+        Message::Agent("One test fails: `keeps_the_deadline`.".into()),
+    ];
+    studio.take(
+        Shot {
+            size: Vec2::new(900., 640.),
+            ..shot("output-failed")
+        },
+        &View {
+            messages: &failed,
+            opened: Some(0),
             ..sample()
         },
     );

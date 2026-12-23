@@ -90,6 +90,12 @@ impl Painter {
                 Some(_) => *scroll = scroll.saturating_sub(bar.height),
                 None => {}
             },
+            Down(MouseButton::Left) if (self.frame.inset..bar.column).contains(&x) => {
+                self.grab = None;
+                let call = self.frame.calls.iter().find(|(row, _)| *row == y);
+                self.chosen = call.map(|(_, call)| *call);
+                return self.chosen.is_some();
+            }
             Drag(MouseButton::Left) if bar.travel > 0 => {
                 if let Some(grab) = self.grab {
                     let thumb = y.saturating_sub(bar.top + grab).min(bar.travel);

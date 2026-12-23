@@ -6,8 +6,8 @@ mod transcript;
 
 use super::super::super::{activity::duration, describe, dollars};
 use super::super::{
-    Activity, Button, Ink, Layout, LivePage, Message, PageFocus, ScreenAction, Theme, View, anchor,
-    highlight, layout, markdown, overview, printable,
+    Activity, Button, Call, Ink, Layout, LivePage, Message, PageFocus, ScreenAction, Theme, View,
+    anchor, excerpt, highlight, layout, markdown, overview, printable,
 };
 use super::effects::{self, Light, Shapes};
 use super::{Canvas, emoji, fonts};
@@ -209,7 +209,9 @@ fn runs(galley: &Galley, wanted: impl Fn(u32) -> bool) -> Vec<(u32, Rect)> {
     let mut out: Vec<(u32, Rect)> = Vec::new();
     for row in &galley.rows {
         let mut last = None;
-        for glyph in &row.glyphs {
+        // The space at which a row wraps is not part of the run.
+        let end = row.glyphs.iter().rposition(|g| !g.chr.is_whitespace());
+        for glyph in &row.glyphs[..end.map_or(0, |end| end + 1)] {
             let section = glyph.section_index;
             if wanted(section) {
                 let part = cell(glyph);
@@ -605,7 +607,7 @@ impl Page<'_> {
         if board {
             self.sessions(body);
         } else {
-            self.composer(&mut body);
+            let back = self.composer(&mut body, *scroll > 0);
             if self.layout.focus != PageFocus::Palette && !self.view.menu.is_empty() {
                 self.menu(&mut body);
             }
@@ -616,7 +618,11 @@ impl Page<'_> {
                     self.welcome(body, mid);
                 }
             } else {
-                self.transcript(body, scroll, prior);
+                let taken = back.map_or(0, |(_, taken)| taken);
+                self.transcript(body, scroll, prior, taken);
+                if let Some((back, _)) = back.filter(|_| *scroll > 0) {
+                    self.latest(back, scroll);
+                }
             }
         }
         let open = self.layout.focus == PageFocus::Palette;

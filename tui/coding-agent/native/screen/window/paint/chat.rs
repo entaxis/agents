@@ -203,7 +203,10 @@ impl Page<'_> {
         }
     }
 
-    pub(super) fn composer(&mut self, body: &mut Rect) {
+    /// Returns the place of the way back to the newest text. It stands beside
+    /// the status, or takes some height from the page, so that no text lies
+    /// under it.
+    pub(super) fn composer(&mut self, body: &mut Rect, scrolled: bool) -> Option<(Rect, usize)> {
         let p = self.p.clone();
         let c = self.colors;
         let view = self.view;
@@ -292,7 +295,9 @@ impl Page<'_> {
                 }
                 self.canvas.move_to(from, to, KeyCode::Left, KeyCode::Right);
             }
-            let x = origin.x + self.glide("caret-x", caret.left(), 0.05) - 1.;
+            // Left of a placeholder, not on its first letter.
+            let lead = if view.draft.is_empty() { 3. } else { 1. };
+            let x = origin.x + self.glide("caret-x", caret.left(), 0.05) - lead;
             let y = origin.y + self.glide("caret-y", caret.top(), 0.05) + 2.;
             glow(&clip, pos2(x, y + 10.), 13., c.accent.gamma_multiply(0.30));
             clip.vline(x, y..=y + 20., (1.8, c.accent));
@@ -333,7 +338,13 @@ impl Page<'_> {
             c.muted,
         );
         body.max.y = rect.top() - 16.;
-        if !view.status.is_empty() && !palette {
+        let mut taken = 0;
+        if view.status.is_empty() || palette {
+            if scrolled {
+                taken = 24;
+                body.max.y -= taken as f32;
+            }
+        } else {
             let status = if view.busy
                 && let Some(a) = view.activity
             {
@@ -346,7 +357,7 @@ impl Page<'_> {
                 clean(&status),
                 FontId::proportional(15.5),
                 Color::PLACEHOLDER,
-                (body.width() - 34.).max(1.),
+                (body.width() - if scrolled { 142. } else { 34. }).max(1.),
             );
             body.max.y -= galley.size().y;
             if view.busy {
@@ -359,5 +370,7 @@ impl Page<'_> {
             }
             body.max.y -= 13.;
         }
+        let back = area(rect.right() - 96., rect.top() - 38., 96., 26.);
+        scrolled.then_some((back, taken))
     }
 }

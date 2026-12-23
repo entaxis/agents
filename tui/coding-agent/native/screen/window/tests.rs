@@ -1,4 +1,4 @@
-use super::super::{Activity, Message, SessionRow, plain, tests::sample};
+use super::super::{Activity, Call, Message, SessionRow, plain, tests::sample};
 use super::*;
 use egui::{Modifiers, RawInput, Rect, Shape, Vec2};
 
@@ -79,7 +79,7 @@ fn same_live_page_supplies_window_shapes_and_terminal_labels() {
 fn busy_window_keeps_controls_and_wrapped_log_accessible() {
     let messages = [
         Message::Agent("line\n".repeat(90)),
-        Message::Tool("read_file a".into()),
+        Message::Tool("read_file a".to_owned().into()),
         Message::Note("Check changes".into()),
     ];
     let view = View {
@@ -214,6 +214,102 @@ fn gpu_is_an_interactive_native_mode_only() {
         assert!(Options::try_parse_from(["chat", "--native", "--gpu"].iter().chain(tail)).is_err());
     }
     assert!(Options::try_parse_from(["chat", "--gpu"]).is_err());
+}
+
+/// Every text of one frame and its place.
+fn texts(
+    ctx: &Context,
+    canvas: &mut Canvas,
+    view: &View<'_>,
+    scroll: &mut usize,
+    event: Option<egui::Event>,
+) -> Vec<(String, egui::Pos2)> {
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(
+            Default::default(),
+            Vec2::new(900., 500.),
+        )),
+        time: Some(canvas.now + 1. / 60.),
+        events: event.into_iter().collect(),
+        ..RawInput::default()
+    };
+    let output = ctx.run(input, |ctx| {
+        let prior = canvas.overflow;
+        canvas
+            .draw(ctx, view, scroll, prior, Theme::Terminal)
+            .unwrap();
+    });
+    output
+        .shapes
+        .into_iter()
+        .filter_map(|shape| match shape.shape {
+            Shape::Text(text) => Some((text.galley.job.text.clone(), text.pos)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_click_on_a_tool_row_opens_its_output_and_the_row_stays_in_place() {
+    let source: String = (1..=40).map(|n| format!("let n{n} = {n};\n")).collect();
+    let call = |text: &str, output: &str| {
+        Message::Tool(Call {
+            text: text.into(),
+            output: Some(output.into()),
+        })
+    };
+    let messages = [
+        Message::Agent("Text\n\n".repeat(30)),
+        call("search  first  ✓  9ms", "a.rs:1: first"),
+        call("read_file  second.rs  ✓  9ms", &source),
+        call("search  third  ✓  9ms", "a.rs:1: third"),
+    ];
+    let view = |opened| View {
+        messages: &messages,
+        opened,
+        reveal: opened.is_some(),
+        ..sample()
+    };
+    let ctx = Context::default();
+    let mut canvas = Canvas {
+        still: true,
+        ..Canvas::default()
+    };
+    let mut scroll = 0;
+    let place = |texts: &[(String, egui::Pos2)], name: &str| {
+        let found = texts.iter().find(|(text, _)| text == name);
+        found.unwrap_or_else(|| panic!("{name}")).1
+    };
+    // Open the second one, change to the first and close it again.
+    let mut opened = None;
+    for (call, name, part) in [
+        (1, "second.rs", Some("let n40 = 40;")),
+        (0, "first", Some("a.rs:1: first")),
+        (0, "first", None),
+    ] {
+        texts(&ctx, &mut canvas, &view(opened), &mut scroll, None);
+        let page = texts(&ctx, &mut canvas, &view(opened), &mut scroll, None);
+        let at = place(&page, name) + Vec2::new(4., 4.);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for event in [egui::Event::PointerMoved(at), button(true), button(false)] {
+            assert_eq!(canvas.chosen, None);
+            texts(&ctx, &mut canvas, &view(opened), &mut scroll, Some(event));
+        }
+        assert_eq!(canvas.chosen.take(), Some(call));
+        opened = part.map(|_| call);
+        let page = texts(&ctx, &mut canvas, &view(opened), &mut scroll, None);
+        let moved = place(&page, name) + Vec2::new(4., 4.) - at;
+        assert!(moved.length() < 1.5 || opened.is_none(), "{name} {moved:?}");
+        let text = page.into_iter().map(|(text, _)| text).collect::<String>();
+        assert_eq!(text.contains(part.unwrap_or("a.rs:1")), part.is_some());
+    }
+    assert!(canvas.events.is_empty());
+    assert_eq!(scroll, 0);
 }
 
 /// Frames until the page asks for no further one.

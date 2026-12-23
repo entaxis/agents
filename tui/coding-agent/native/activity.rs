@@ -8,6 +8,40 @@ pub(super) fn tool_label(tool: Tool, target: &str) -> String {
     format!("{}  {}", tool.name(), visible(target))
 }
 
+/// The text of a tool result without the escape sequences of a program. A row
+/// that a program wrote again shows its last state. Empty results have none.
+fn printed(text: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = text.chars().peekable();
+    while let Some(c) = rest.next() {
+        match c {
+            '\u{1b}' => match rest.next() {
+                Some('[') => {
+                    rest.by_ref()
+                        .find(|c| ('@'..='~').contains(c) || *c == '\n');
+                }
+                Some(']') => {
+                    let end = rest
+                        .by_ref()
+                        .find(|c| matches!(c, '\u{7}' | '\u{1b}' | '\n'));
+                    if end == Some('\u{1b}') {
+                        rest.next();
+                    }
+                }
+                _ => {}
+            },
+            '\r' if rest.peek().is_some_and(|c| *c != '\n') => {
+                out.truncate(out.rfind('\n').map_or(0, |at| at + 1));
+            }
+            '\t' => out.push_str("    "),
+            c => out.push(c),
+        }
+    }
+    let out = visible(&out);
+    let out = out.trim_end();
+    (!out.trim().is_empty()).then(|| out.trim_start_matches('\n').to_owned())
+}
+
 pub(super) fn duration(t: Duration) -> String {
     if t.as_secs() >= 60 {
         format!("{}m {:02}s", t.as_secs() / 60, t.as_secs() % 60)
@@ -123,16 +157,17 @@ impl Activity {
                 if native && matches!(tool, Tool::ListFiles | Tool::ReadFile | Tool::Search) {
                     self.peak_reads = self.peak_reads.max(self.pending.len());
                 }
-                log.push(Message::Tool(tool_label(*tool, target)));
+                log.push(Message::Tool(tool_label(*tool, target).into()));
                 self.record("Tool", tool.name().into());
             }
-            Progress::Observed { ok } => {
+            Progress::Observed { ok, output } => {
                 if let Some((index, start)) = self.pending.pop_front()
-                    && let Some(Message::Tool(text)) = log.get_mut(index)
+                    && let Some(Message::Tool(call)) = log.get_mut(index)
                 {
                     let mark = if *ok { "✓" } else { "failed" };
                     let elapsed = duration(self.observed.saturating_sub(start));
-                    text.push_str(&format!("  {mark}  {elapsed}"));
+                    call.text.push_str(&format!("  {mark}  {elapsed}"));
+                    call.output = printed(output);
                 }
                 self.failed += usize::from(!ok);
                 self.record(
@@ -149,7 +184,7 @@ impl Activity {
                     }
                     None => "reply  no valid call".into(),
                 };
-                log.push(Message::Tool(format!("{label}  failed  not run")));
+                log.push(Message::Tool(format!("{label}  failed  not run").into()));
                 log.push(Message::Note(format!("Refused: {why}")));
                 self.record("Processing", "Reply refused".into());
             }
@@ -248,6 +283,13 @@ fn timing_and_usage_follow_worker_events_across_turns() {
 }
 
 #[test]
+fn program_output_keeps_its_text_and_no_escape_sequence() {
+    let raw = "\n\u{1b}[1;31merror\u{1b}[0m: a\tb\r\n\u{1b}]8;;file://x\u{7}link\u{1b}]8;;\u{1b}\\ 1%\r 99%\n  done\n\n";
+    assert_eq!(printed(raw).as_deref(), Some("error: a    b\n 99%\n  done"));
+    assert_eq!(printed("\u{1b}[2K\r\n"), None);
+}
+
+#[test]
 fn native_reads_finish_on_their_own_rows_in_dispatch_order() {
     let mut activity = Activity::default();
     activity.start("Compare three files");
@@ -261,13 +303,31 @@ fn native_reads_finish_on_their_own_rows_in_dispatch_order() {
         activity.stamp(start + Duration::from_millis(ms));
         activity.observe(&read(tool), true, &mut log);
     }
-    for (ms, ok) in [(11, true), (15, false), (21, true)] {
+    let results = [
+        (11, true, "a.rs\nb.rs\n"),
+        (15, false, "not-found"),
+        (21, true, " \n"),
+    ];
+    for (ms, ok, output) in results {
         activity.stamp(start + Duration::from_millis(ms));
-        activity.observe(&Progress::Observed { ok }, true, &mut log);
+        let output = output.into();
+        activity.observe(&Progress::Observed { ok, output }, true, &mut log);
     }
-    assert!(matches!(&log[1], Message::Tool(t) if t == "list_files  src  ✓  10ms"));
-    assert!(matches!(&log[2], Message::Tool(t) if t == "read_file  src  failed  12ms"));
-    assert!(matches!(&log[3], Message::Tool(t) if t == "search  src  ✓  14ms"));
+    let rows: Vec<_> = log[1..]
+        .iter()
+        .map(|message| match message {
+            Message::Tool(call) => (call.text.as_str(), call.output.as_deref()),
+            _ => panic!("not a tool"),
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("list_files  src  ✓  10ms", Some("a.rs\nb.rs")),
+            ("read_file  src  failed  12ms", Some("not-found")),
+            ("search  src  ✓  14ms", None),
+        ]
+    );
     assert_eq!((activity.tools, activity.failed), (3, 1));
     activity.observe(&read(Tool::ReadFile), true, &mut log);
     activity.end(&Err("cancelled".into()));

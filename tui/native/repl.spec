@@ -34,6 +34,8 @@ struct Screen {
     pending: String?;
     previous: List<Round>;
     spent: Int;
+    /// The open tool output, counted over the tool calls that have one.
+    opened: Int?;
 }
 
 fn interpret(text: String) -> Intent {
@@ -87,6 +89,7 @@ system Repl {
         pending: String? = null;
         previous: List<Round> = [];
         spent: Int = 0;
+        opened: Int? = null;
     }
 
     let view = Screen {
@@ -94,6 +97,7 @@ system Repl {
         draft: state.draft, cursor: state.cursor, intent: state.intent,
         argument: state.argument, agent: state.agent, alias: state.alias,
         pending: state.pending, previous: state.previous, spent: state.spent,
+        opened: state.opened,
     };
 
     invariant state.cursor >= 0 && state.cursor <= len(state.draft);
@@ -102,6 +106,7 @@ system Repl {
     invariant (state.saved != null) == (state.recalled > 0);
     invariant (state.intent == Intent.submit) == (state.pending != null);
     invariant state.spent >= 0;
+    invariant state.opened == null || state.opened >= 0;
 
     query menu(models: List<String>, themes: List<String>) -> List<String> {
         completions(state.draft, models, themes)
@@ -143,6 +148,7 @@ system Repl {
             draft: if state.saved != null { state.saved.draft } else { state.draft },
             cursor: if state.saved != null { state.saved.cursor } else { state.cursor },
             saved: null, recalled: 0,
+            opened: if changed { null } else { state.opened },
         };
     }
 
@@ -188,6 +194,19 @@ system Repl {
         update { details: !state.details };
     }
 
+    /// One tool output is open at a time. A given row opens, or closes when it
+    /// is open. Without a row the newest opens, then the one before it, and
+    /// after the oldest none.
+    operation reveal(row: Int?, rows: Int) {
+        require rows > 0 else no-output;
+        require row == null || row >= 0 && row < rows else no-output;
+        let opened: Int? = if row != null { if state.opened == row { null } else { row } }
+            else if state.opened == null { rows - 1 }
+            else if state.opened > 0 { min(rows, state.opened) - 1 }
+            else { null };
+        update { opened: opened };
+    }
+
     operation enter() {
         require state.pending == null else busy;
         let text = trim(state.draft);
@@ -198,6 +217,7 @@ system Repl {
             details: if command == Intent.stats { !state.details } else { state.details },
             pending: if command == Intent.submit { text } else { null },
             previous: if command == Intent.clear { [] } else { state.previous },
+            opened: if command == Intent.clear || command == Intent.submit { null } else { state.opened },
         };
     }
 
@@ -286,6 +306,26 @@ system Repl {
         step finish("Done", 7);
         step insert("/stats");
         step enter() expect { !view.details; view.spent == 7; len(view.previous) == 1; };
+    }
+
+    scenario one-tool-output-at-a-time {
+        step reveal(null, 0) refused(no-output);
+        step reveal(3, 3) refused(no-output);
+        step reveal(null, 3) expect { view.opened == 2; };
+        step reveal(null, 3) expect { view.opened == 1; };
+        step reveal(0, 3) expect { view.opened == 0; };
+        step reveal(null, 3) expect { view.opened == null; };
+        step reveal(1, 3) expect { view.opened == 1; };
+        step reveal(1, 3) expect { view.opened == null; };
+        step reveal(1, 3);
+        step insert("/usage");
+        step enter() expect { view.opened == 1; };
+        step insert("Next");
+        step enter() expect { view.opened == null; };
+        step reveal(1, 3) expect { view.opened == 1; view.pending == "Next"; };
+        step finish("Done", 1);
+        step insert("/reset");
+        step enter() expect { view.opened == null; };
     }
 
     scenario tab-completion {

@@ -140,6 +140,10 @@ pub(in crate::native) struct Canvas {
     offset: Option<f32>,
     followed: bool,
     copied: Option<(Id, f64)>,
+    /// The tool call that a click chose, and where its message stood. The
+    /// page keeps it there when its output opens or closes.
+    pub(in crate::native) chosen: Option<usize>,
+    held: Option<(usize, f32)>,
 }
 
 impl Canvas {
@@ -296,6 +300,7 @@ impl Canvas {
                     Key::F4 => KeyCode::F(4),
                     Key::C
                     | Key::D
+                    | Key::E
                     | Key::J
                     | Key::N
                     | Key::O

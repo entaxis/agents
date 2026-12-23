@@ -25,10 +25,50 @@ use std::io::{self, Write};
 pub(super) use theme::Theme;
 use unicode_width::UnicodeWidthChar;
 
+/// A tool call on one row, and the text that came back from it.
+pub(super) struct Call {
+    pub text: String,
+    pub output: Option<String>,
+}
+
+impl From<String> for Call {
+    fn from(text: String) -> Self {
+        Self { text, output: None }
+    }
+}
+
+/// The part of an output that a page shows. A failure explains itself at its
+/// end.
+fn excerpt<'a>(call: &'a Call, output: &'a str, most: usize) -> (String, &'a str) {
+    let total = output.lines().count();
+    if total <= most {
+        let plural = if total == 1 { "" } else { "s" };
+        return (format!("{total} line{plural}"), output);
+    }
+    let failed = call.text.contains("  failed  ");
+    let skip = if failed { total - most } else { most };
+    let at = output
+        .match_indices('\n')
+        .nth(skip - 1)
+        .map_or(output.len(), |(at, _)| at);
+    if failed {
+        (format!("last {most} of {total} lines"), &output[at + 1..])
+    } else {
+        (format!("first {most} of {total} lines"), &output[..at])
+    }
+}
+
+/// The indexes of the tool calls that have an output to read.
+pub(super) fn outputs(messages: &[Message]) -> impl Iterator<Item = usize> + '_ {
+    messages.iter().enumerate().filter_map(|(n, message)| {
+        matches!(message, Message::Tool(call) if call.output.is_some()).then_some(n)
+    })
+}
+
 pub(super) enum Message {
     User(String),
     Agent(String),
-    Tool(String),
+    Tool(Call),
     Proposal(String),
     Note(String),
     Error(String),
@@ -50,6 +90,10 @@ pub(super) struct View<'a> {
     pub usage: &'a str,
     pub status: &'a str,
     pub messages: &'a [Message],
+    /// The open tool output, counted over the calls that have one.
+    pub opened: Option<usize>,
+    /// Bring the open output into view with this frame.
+    pub reveal: bool,
     pub draft: &'a str,
     pub cursor: usize,
     pub busy: bool,
@@ -73,6 +117,11 @@ impl View<'_> {
             }
             None => "Chat only".to_owned(),
         }
+    }
+
+    /// The message whose output is open.
+    fn opened(&self) -> Option<usize> {
+        outputs(self.messages).nth(self.opened?)
     }
 
     fn transcript(&self) -> &[Message] {
@@ -176,6 +225,7 @@ fn layout(view: &View<'_>, cols: usize, rows: usize) -> io::Result<Option<Layout
             ("busy", ValBool(view.busy)),
             ("palette", ValBool(view.theme_picker.is_some())),
             ("approval", ValBool(view.approval)),
+            ("outputs", ValBool(outputs(view.messages).next().is_some())),
         ]),
         &Map_::default(),
         &Val::default(),
@@ -313,9 +363,15 @@ impl Line {
     }
 }
 
-fn transcript(messages: &[Message], width: usize) -> Vec<Line> {
+/// The wrapped messages, and the line and output of each call that has one.
+fn transcript(
+    messages: &[Message],
+    width: usize,
+    opened: Option<usize>,
+) -> (Vec<Line>, Vec<(usize, usize)>) {
     let mut lines = Vec::new();
-    for message in messages {
+    let mut calls = Vec::new();
+    for (n, message) in messages.iter().enumerate() {
         if !lines.is_empty() && matches!(message, Message::User(_) | Message::Agent(_)) {
             lines.push(Line::default());
         }
@@ -361,14 +417,34 @@ fn transcript(messages: &[Message], width: usize) -> Vec<Line> {
                     );
                 }
             }
-            Message::Tool(text) => {
-                let mut row = line("  ↳ ", Quiet);
-                row.add(text, Muted);
-                lines.push(row.clipped(width));
+            Message::Tool(call) => {
+                let open = opened == Some(n);
+                let mark = match &call.output {
+                    None => "  ↳ ",
+                    Some(_) if open => "  ▾ ",
+                    Some(_) => "  ▸ ",
+                };
+                let mut row = line(mark, if open { Accent } else { Quiet });
+                row.add(&call.text, Muted);
+                if let Some(output) = &call.output {
+                    calls.push((lines.len(), calls.len()));
+                    lines.push(row.clipped(width));
+                    if open {
+                        let (size, text) = excerpt(call, output, 40);
+                        lines.push(line(&format!("    {size}"), Quiet).clipped(width));
+                        for part in text.lines() {
+                            let mut row = line("    │ ", Quiet);
+                            row.add(part, Body);
+                            lines.push(row.clipped(width));
+                        }
+                    }
+                } else {
+                    lines.push(row.clipped(width));
+                }
             }
         }
     }
-    lines
+    (lines, calls)
 }
 
 fn proposal_ink(part: &str) -> Ink {
@@ -460,6 +536,8 @@ struct Frame {
     cursor: Option<(usize, usize)>,
     overflow: usize,
     bar: Scrollbar,
+    /// The screen rows of tool calls with an output, and which one it is.
+    calls: Vec<(usize, usize)>,
     theme: Theme,
 }
 
@@ -563,10 +641,23 @@ fn compose(
     let top = (y + 1).saturating_sub(layout.draft_limit);
     let draft = &draft[top..draft.len().min(top + layout.draft_limit)];
     let height = layout.pane - draft.len();
-    let log = transcript(view.transcript(), width);
+    let (log, calls) = transcript(view.transcript(), width, view.opened());
     let overflow = log.len().saturating_sub(height);
-    let start = anchor(scroll, prior, overflow);
+    let mut start = anchor(scroll, prior, overflow);
+    if view.reveal
+        && let Some(&(row, _)) = view.opened.and_then(|n| calls.get(n))
+        // Its row, its size and the first lines.
+        && !(start..(start + height).saturating_sub(5)).contains(&row)
+    {
+        start = row.saturating_sub(1).min(overflow);
+        *scroll = overflow - start;
+    }
     let offset = lines.len();
+    let calls = calls
+        .into_iter()
+        .filter(|(row, _)| (start..start + height).contains(row))
+        .map(|(row, call)| (offset + row - start, call))
+        .collect();
     lines.extend(log.into_iter().skip(start).take(height));
     lines.resize(offset + height, Line::default());
     if view.messages.is_empty() && view.menu.is_empty() {
@@ -622,6 +713,7 @@ fn compose(
             overflow,
             start,
         ),
+        calls,
         theme: Theme::default(),
     })
 }
@@ -648,6 +740,8 @@ pub(super) struct Painter {
     size: Option<(u16, u16)>,
     frame: Frame,
     grab: Option<usize>,
+    /// The tool call that a click chose.
+    pub(super) chosen: Option<usize>,
 }
 
 impl Painter {

@@ -34,6 +34,11 @@ pub(super) enum Piece {
         /// Length of the line to the call above.
         rail: f32,
     },
+    /// The row of a tool call that opens its output.
+    Toggle {
+        rect: Rect,
+        open: bool,
+    },
 }
 
 #[derive(Default)]
@@ -46,6 +51,8 @@ pub(super) struct Section {
 const BODY: f32 = 17.;
 const LINE: f32 = 26.;
 const GUTTER: f32 = 36.;
+/// Room for the chip around inline code, on each side of its text.
+const CHIP: f32 = 4.;
 
 fn plain(at: Vec2, galley: Arc<Galley>) -> Piece {
     Piece::Text {
@@ -62,6 +69,31 @@ fn fill(rect: Rect, radius: u8, fill: Color, edge: Color) -> Piece {
         radius: CornerRadius::same(radius),
         fill,
         edge,
+    }
+}
+
+/// A chip that starts a wrapped row gets its room there too, so that its edge
+/// stands where the text of the other rows starts.
+pub(super) fn hang(galley: &mut Arc<Galley>, chips: &[u32]) {
+    let scale = galley.pixels_per_point;
+    let by = vec2((CHIP * scale).round() / scale, 0.);
+    for n in 1..galley.rows.len() {
+        let first = galley.rows[n].glyphs.first();
+        if !first.is_some_and(|g| g.pos.x < 1. && chips.contains(&g.section_index)) {
+            continue;
+        }
+        let galley = Arc::make_mut(galley);
+        let row = &mut galley.rows[n];
+        for glyph in &mut row.glyphs {
+            glyph.pos += by;
+        }
+        for vertex in &mut row.visuals.mesh.vertices {
+            vertex.pos += by;
+        }
+        row.visuals.mesh_bounds = row.visuals.mesh_bounds.translate(by);
+        row.rect.max += by;
+        galley.mesh_bounds = galley.mesh_bounds.union(row.visuals.mesh_bounds);
+        galley.rect = galley.rect.union(row.rect);
     }
 }
 
@@ -120,11 +152,15 @@ impl Page<'_> {
             if span.link.is_some() {
                 format.color = c.blue;
             }
-            // Room for the chip around inline code.
-            let space = if mono || code { 4. } else { 0. };
+            let space = if mono || code { CHIP } else { 0. };
             if mono {
                 chips.push(section);
-                job.append(&clean(&span.text), space, format);
+                let mut text = clean(&span.text);
+                // A short command stays on one row.
+                if text.chars().count() <= 28 {
+                    text = text.replace(' ', "\u{a0}");
+                }
+                job.append(&text, space, format);
             } else {
                 emoji::append(&self.p, &mut job, &span.text, space, format);
             }
@@ -134,9 +170,14 @@ impl Page<'_> {
             }
             code = mono;
         }
+        if !chips.is_empty() {
+            job.wrap.max_width -= CHIP;
+        }
+        let mut galley = self.p.layout_job(job);
+        hang(&mut galley, &chips);
         Piece::Text {
             at: Vec2::ZERO,
-            galley: self.p.layout_job(job),
+            galley,
             links,
             chips,
         }
@@ -557,9 +598,27 @@ impl Page<'_> {
         self.code(GUTTER, "Proposed change", text, lines, width)
     }
 
+    /// The output of a call on a card below its row.
+    pub(super) fn output(&self, call: &Call, width: f32) -> Option<Section> {
+        let output = call.output.as_deref()?;
+        let (size, text) = excerpt(call, output, 120);
+        let mut words = call.text.split("  ");
+        let language = match (words.next(), words.next()) {
+            (Some("read_file"), Some(path)) if !call.text.contains("  failed  ") => {
+                path.rsplit_once('.').map_or("", |(_, end)| end)
+            }
+            _ => "",
+        };
+        let lines = highlight::lines(text, language);
+        let mut section = self.code(GUTTER + 4., &size, output, lines, width);
+        section.gap = 4.;
+        Some(section)
+    }
+
     /// One tool call on one row. Calls that follow each other share a rail.
-    pub(super) fn tool(&self, text: &str, joined: bool, width: f32) -> Section {
+    pub(super) fn tool(&self, call: &Call, joined: bool, open: bool, width: f32) -> Section {
         let c = self.colors;
+        let text = call.text.as_str();
         let (head, result) = if let Some((head, time)) = text.rsplit_once("  ✓  ") {
             (head, Some((true, time)))
         } else if let Some((head, time)) = text.rsplit_once("  failed  ") {
@@ -571,13 +630,13 @@ impl Page<'_> {
         let height = 30.;
         let mid = |galley: &Galley| (height - galley.size().y) / 2.;
         let mut pieces = Vec::new();
+        let rect = area(GUTTER - 4., 1., width - GUTTER + 4., height - 2.);
         if let Some((false, _)) = result {
-            pieces.push(fill(
-                area(GUTTER - 4., 1., width - GUTTER + 4., height - 2.),
-                8,
-                c.error.gamma_multiply(0.09),
-                Color::TRANSPARENT,
-            ));
+            let tint = c.error.gamma_multiply(0.09);
+            pieces.push(fill(rect, 8, tint, Color::TRANSPARENT));
+        }
+        if call.output.is_some() {
+            pieces.push(Piece::Toggle { rect, open });
         }
         pieces.push(Piece::State {
             at: pos2(13., height / 2.),
@@ -591,7 +650,7 @@ impl Page<'_> {
         let at = vec2(x, mid(&title));
         x += title.size().x + 14.;
         pieces.push(plain(at, title));
-        let mut end = width - 10.;
+        let mut end = width - 28.;
         if let Some((ok, time)) = result {
             let note = if ok {
                 time.to_owned()
@@ -664,7 +723,7 @@ impl Piece {
     fn lower(&mut self, by: f32) {
         match self {
             Self::Text { at, .. } => at.y += by,
-            Self::Fill { rect, .. } | Self::Copy { rect, .. } => {
+            Self::Fill { rect, .. } | Self::Copy { rect, .. } | Self::Toggle { rect, .. } => {
                 *rect = rect.translate(vec2(0., by));
             }
             Self::Task { at, .. } | Self::Mark(at) | Self::State { at, .. } => at.y += by,

@@ -32,8 +32,10 @@ pub enum Progress {
         tool: Tool,
         target: String,
     },
+    /// The result of the oldest open tool call, with the text that came back.
     Observed {
         ok: bool,
+        output: String,
     },
     /// The session refused this reply, so nothing ran. `call` is absent when
     /// the reply holds no single call.
@@ -420,7 +422,7 @@ impl Engine {
         let observations = parallel_reads(
             &calls,
             |action| workspace.execute(action),
-            |ok| emit(Progress::Observed { ok }),
+            |Observation { ok, output }| emit(Progress::Observed { ok, output }),
         );
         let observations = match observations {
             Ok(observations) => observations,
@@ -454,7 +456,7 @@ impl Engine {
 fn parallel_reads(
     calls: &[Call],
     execute: impl Fn(&Action) -> Result<Observation> + Sync,
-    mut observed: impl FnMut(bool) -> Result<()>,
+    mut observed: impl FnMut(Observation) -> Result<()>,
 ) -> Result<Vec<Exchange>> {
     std::thread::scope(|scope| {
         let execute = &execute;
@@ -473,8 +475,14 @@ fn parallel_reads(
                     call: call.clone(),
                     result,
                 });
-            let progress = observed(outcome.as_ref().is_ok_and(|entry| entry.result.ok));
-            results.push(progress.and(outcome));
+            let seen = match &outcome {
+                Ok(entry) => entry.result.clone(),
+                Err(reason) => Observation {
+                    ok: false,
+                    output: reason.clone(),
+                },
+            };
+            results.push(observed(seen).and(outcome));
         }
         results.into_iter().collect()
     })
@@ -508,13 +516,13 @@ fn reads_overlap_and_report_in_call_order() {
                 output: action.target().to_owned(),
             })
         },
-        |ok| {
-            seen.push(ok);
+        |entry| {
+            seen.push((entry.ok, entry.output));
             Ok(())
         },
     )
     .unwrap();
-    assert_eq!(seen, [true, false]);
+    assert_eq!(seen, [(true, "first".into()), (false, "second".into())]);
     assert_eq!(output[0].result.output, "first");
     assert_eq!(output[1].result.output, "second");
 }
@@ -749,7 +757,8 @@ impl Run {
                     ("at", engine.at()),
                 ],
             )?;
-            emit(Progress::Observed { ok: observation.ok })?;
+            let Observation { ok, output } = observation;
+            emit(Progress::Observed { ok, output })?;
         }
     }
 

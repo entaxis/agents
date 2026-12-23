@@ -1,13 +1,28 @@
 use super::document::{Piece, Section};
 use super::*;
 
+/// What a message takes from the ones around it.
+#[derive(Clone, Copy)]
+struct Place {
+    /// It goes on from a call right above it.
+    joined: bool,
+    /// Its output is open.
+    open: bool,
+    /// Its number among the calls that have an output.
+    call: usize,
+}
+
 impl Page<'_> {
-    fn sections(&self, message: &Message, joined: bool, width: f32) -> Vec<Section> {
+    fn sections(&self, message: &Message, place: Place, width: f32) -> Vec<Section> {
         let c = self.colors;
         match message {
             Message::Agent(text) => self.agent(text, width),
             Message::User(text) => vec![self.user(text, width)],
-            Message::Tool(text) => vec![self.tool(text, joined, width)],
+            Message::Tool(call) => {
+                let mut rows = vec![self.tool(call, place.joined, place.open, width)];
+                rows.extend(place.open.then(|| self.output(call, width)).flatten());
+                rows
+            }
             Message::Proposal(text) => vec![self.proposal(text, width)],
             Message::Summary(text) => vec![self.note(text, c.muted, 13.5, false, width)],
             Message::Note(text) => vec![self.note(text, c.text, 16., false, width)],
@@ -17,34 +32,56 @@ impl Page<'_> {
 
     /// Height and number of parts of every message. Only a new or changed
     /// message is laid out for this, so a long chat stays cheap to draw.
-    fn measure(&mut self, log: &[Message], width: f32) -> Vec<(bool, f32, usize)> {
+    fn measure(&mut self, log: &[Message], width: f32) -> Vec<(Place, f32, usize)> {
         let scale = self.ui.ctx().pixels_per_point();
+        let opened = self.view.opened();
         let mut tool = false;
+        let mut calls = 0;
         log.iter()
-            .map(|message| {
-                let joined = std::mem::replace(&mut tool, matches!(message, Message::Tool(_)));
+            .enumerate()
+            .map(|(n, message)| {
+                let open = opened == Some(n);
+                let next = matches!(message, Message::Tool(_)) && !open;
+                let place = Place {
+                    joined: std::mem::replace(&mut tool, next),
+                    open,
+                    call: calls,
+                };
                 let (kind, text) = match message {
                     Message::Agent(text) => (0, text),
                     Message::User(text) => (1, text),
-                    Message::Tool(text) => (2, text),
+                    Message::Tool(call) => {
+                        calls += usize::from(call.output.is_some());
+                        (2, &call.text)
+                    }
                     Message::Proposal(text) => (3, text),
                     Message::Summary(text) => (4, text),
                     Message::Note(text) => (5, text),
                     Message::Error(text) => (6, text),
                 };
-                let id = Id::new((kind, text, joined, width.to_bits(), scale.to_bits()));
+                let size = (width.to_bits(), scale.to_bits());
+                // The place of an open output tells it from another one with
+                // the same row.
+                let id = Id::new((kind, text, place.joined, open.then_some(n), size));
                 let (height, parts) = self.canvas.size(id).unwrap_or_else(|| {
-                    let sections = self.sections(message, joined, width);
+                    let sections = self.sections(message, place, width);
                     let height = sections.iter().map(|s| s.gap + s.height).sum();
                     (height, sections.len())
                 });
                 self.canvas.keep(id, height, parts);
-                (joined, height, parts)
+                (place, height, parts)
             })
             .collect()
     }
 
-    pub(super) fn transcript(&mut self, body: Rect, scroll: &mut usize, prior: usize) {
+    /// `taken` is the height that the way back took from the page.
+    pub(super) fn transcript(
+        &mut self,
+        body: Rect,
+        scroll: &mut usize,
+        prior: usize,
+        taken: usize,
+    ) {
         if body.height() <= 1. {
             return;
         }
@@ -57,6 +94,7 @@ impl Page<'_> {
         self.canvas.overflow = max;
         self.canvas.page = body.height() as usize;
         anchor(scroll, prior, max);
+        let scrolled = *scroll > 0;
         let modal = self.layout.focus == PageFocus::Palette;
         let mut direct = false;
         if !modal {
@@ -67,13 +105,36 @@ impl Page<'_> {
         if max > 0 && !modal {
             direct |= self.scrollbar(&p, body, scroll, max);
         }
+        let above = |n: usize| sizes[..n].iter().map(|(_, height, _)| height).sum::<f32>();
+        if let Some((n, y)) = self.canvas.held.take().filter(|(n, _)| *n < sizes.len()) {
+            // A click opened or closed an output. Its row stays in place.
+            let start = (above(n) - (y - body.top())).round().max(0.) as usize;
+            *scroll = max - start.min(max);
+            direct = true;
+        } else if self.view.reveal
+            && let Some(n) = self.view.opened()
+        {
+            let (top, start) = (above(n), (max - *scroll) as f32);
+            let end = top + sizes[n].1.min(body.height() - 40.);
+            if top < start || end > start + body.height() {
+                *scroll = max - ((top - 24.).max(0.) as usize).min(max);
+            }
+        }
+        if scrolled && *scroll <= taken {
+            // Without the way back this is the end of the page.
+            *scroll = 0;
+        }
+        if (*scroll > 0) != scrolled {
+            // The next frame makes room for the way back, or gives it up.
+            self.ui.ctx().request_repaint();
+        }
         let target = (max - *scroll) as f32;
         let offset = self
             .canvas
             .follow(self.ui.ctx(), target, direct, body.height());
         let start = body.top() - offset;
         let mut y = start;
-        for (n, (message, (joined, height, parts))) in log.iter().zip(sizes).enumerate() {
+        for (n, (message, (place, height, parts))) in log.iter().zip(sizes).enumerate() {
             // A part that is out of view still counts as seen.
             let shown: Vec<f32> = (0..parts)
                 .map(|part| self.appear(("part", n, part), 0.))
@@ -82,7 +143,7 @@ impl Page<'_> {
                 y += height;
                 continue;
             }
-            let sections = self.sections(message, joined, width);
+            let sections = self.sections(message, place, width);
             for (part, (section, shown)) in sections.into_iter().zip(shown).enumerate() {
                 let top = y + section.gap;
                 y = top + section.height;
@@ -96,11 +157,8 @@ impl Page<'_> {
                     && n + 1 == log.len()
                     && part + 1 == parts
                     && matches!(message, Message::Agent(_));
-                self.section(&p, at, section, (n, part), caret);
+                self.section(&p, at, section, (n, part), place.call, caret);
             }
-        }
-        if *scroll > 0 {
-            self.latest(&p, body, scroll);
         }
     }
 
@@ -143,25 +201,18 @@ impl Page<'_> {
     }
 
     /// A way back to the newest text for a page that is scrolled up.
-    fn latest(&mut self, p: &Painter, body: Rect, scroll: &mut usize) {
+    pub(super) fn latest(&mut self, rect: Rect, scroll: &mut usize) {
         let c = self.colors;
         let shown = self.appear("latest", 0.);
-        let mut p = p.clone();
+        let mut p = self.p.clone();
         p.multiply_opacity(shown);
-        let rect = Rect::from_center_size(
-            pos2(
-                body.center().x - 13.,
-                body.bottom() - 24. + 8. * (1. - shown),
-            ),
-            vec2(104., 32.),
-        );
+        let rect = rect.translate(vec2(0., 6. * (1. - shown)));
         let hit = self.hit("latest", rect);
         let lit = self.ease("latest-hover", hit.hovered());
-        self.shadow(&p, rect, 16, 0.6);
         shell(
             &p,
             rect,
-            16,
+            13,
             mix(c.panel, c.accent, 0.12 * lit),
             mix(c.edge, c.accent, 0.3 + 0.5 * lit),
         );
@@ -170,10 +221,10 @@ impl Page<'_> {
             rect.center(),
             Align2::CENTER_CENTER,
             "↓  Latest",
-            14.5,
+            14.,
             mix(c.text, c.accent, lit),
         );
-        if hit.clicked() {
+        if hit.on_hover_text("^End").clicked() {
             *scroll = 0;
             self.ui.ctx().request_repaint();
         }
@@ -185,6 +236,7 @@ impl Page<'_> {
         at: Pos2,
         section: Section,
         id: (usize, usize),
+        call: usize,
         caret: bool,
     ) {
         let c = self.colors;
@@ -263,6 +315,15 @@ impl Page<'_> {
                     );
                 }
                 Piece::State { at, ok, rail } => self.state(p, at + origin, ok, rail),
+                Piece::Toggle { rect, open } => {
+                    let rect = rect.translate(origin);
+                    let top = at.y - section.gap;
+                    if self.toggle(p, rect, call, open) && !modal {
+                        self.canvas.chosen = Some(call);
+                        self.canvas.held = Some((id.0, top));
+                        self.ui.ctx().request_repaint();
+                    }
+                }
             }
         }
         if caret && let Some(at) = end {
@@ -307,6 +368,29 @@ impl Page<'_> {
                 p.circle_filled(at, 3., c.muted);
             }
         }
+    }
+
+    /// The row of a call with an output. Its arrow points down while the
+    /// output is open. Returns true on a click.
+    fn toggle(&self, p: &Painter, rect: Rect, call: usize, open: bool) -> bool {
+        let c = self.colors;
+        let clip = rect.intersect(p.clip_rect());
+        if !clip.is_positive() {
+            return false;
+        }
+        let hit = self.hit(("call", call), clip);
+        let lit = self.ease(("call-hover", call), hit.hovered());
+        let turn = self.ease(("call-open", call), open);
+        if lit > 0. {
+            p.rect_filled(rect, 8, c.text.gamma_multiply(0.06 * lit));
+        }
+        let at = pos2(rect.right() - 13., rect.center().y);
+        let turned = Vec2::angled(std::f32::consts::FRAC_PI_2 * turn);
+        let points = [(-1.8, -3.6), (1.8, 0.), (-1.8, 3.6)]
+            .map(|(x, y)| at + vec2(turned.x * x - turned.y * y, turned.y * x + turned.x * y));
+        let tint = mix(mix(c.muted, c.text, lit), c.accent, turn);
+        p.add(Shape::line(points.to_vec(), Stroke::new(1.5_f32, tint)));
+        hit.clicked()
     }
 
     /// Only a web address opens, and only on a click. Its target shows first.
