@@ -138,6 +138,10 @@ Vendor agents stay read-only.
 3. Type a question. Enter sends it. Ctrl+J adds a line. Esc requests
    cancellation while the agent is busy.
 
+You can write the next prompt while an answer runs or an approval waits. The
+draft stays in the prompt line, and the status says so. Enter sends it when
+the turn has ended. Only the keys and the buttons of an approval answer it.
+
 Type `/` to see commands. Up and Down highlight a match. Tab fills
 the composer without running the command. For example, type `/mo` and
 press Tab to see model aliases compatible with the current agent.

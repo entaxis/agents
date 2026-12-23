@@ -537,6 +537,51 @@ system Person {
         step sees(Sign.latest);
     }
 
+    /// Text that a person types during an answer stays a draft, and only an
+    /// `Enter` after the answer sends it.
+    scenario draft-during-answer {
+        step answers(Script.held(Held {start: "The first part", rest: " and the end."}));
+        step types("Explain the project");
+        step presses("Enter");
+        step sees(Sign.streams("The first part"));
+        step types("And the tests?");
+        step sees(Sign.draft("And the tests?"));
+        step sees(Sign.text("Draft kept"));
+        step presses("Enter");
+        step sees(Sign.draft("And the tests?"));
+        step resumes();
+        step sees(Sign.answered);
+        step sees(Sign.text("The first part and the end."));
+        step sees(Sign.draft("And the tests?"));
+        step sees(Sign.lacks("Draft kept"));
+        step answers(Script.text("They pass."));
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("They pass."));
+        step sees(Sign.draft(""));
+    }
+
+    /// No key of a draft decides about an action.
+    scenario draft-during-approval {
+        step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));
+        step answers(Script.text("The note stays."));
+        step types("Change the note");
+        step presses("Enter");
+        step sees(Sign.review);
+        step types("yes, allow it\nx and y");
+        step presses("Enter");
+        step presses("Tab");
+        step sees(Sign.draft("yes, allow it\nx and y"));
+        step sees(Sign.text("Draft kept"));
+        step sees(Sign.review);
+        step finds("notes.txt", "first\n");
+        step clicks("Deny");
+        step sees(Sign.answered);
+        step sees(Sign.text("The note stays."));
+        step sees(Sign.draft("yes, allow it\nx and y"));
+        step finds("notes.txt", "first\n");
+    }
+
     scenario approval-stays-with-the-person {
         given { params: {trial: false} }
         step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));

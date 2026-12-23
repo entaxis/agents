@@ -524,6 +524,21 @@ fn wide_characters_combining_marks_and_newlines_keep_the_cursor_in_view() {
 }
 
 #[test]
+fn the_cursor_stays_in_the_draft_during_an_answer_and_an_approval() {
+    for approval in [false, true] {
+        let view = View {
+            draft: "next",
+            cursor: 4,
+            busy: true,
+            approval,
+            ..sample()
+        };
+        let frame = compose(&view, 80, 24, &mut 0, 0).unwrap();
+        assert_eq!(frame.cursor, Some((9, 21)));
+    }
+}
+
+#[test]
 fn an_open_tool_output_comes_into_view_and_a_click_names_its_row() {
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     let call = |name: &str, state: &str, lines: usize| {

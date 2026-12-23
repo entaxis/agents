@@ -551,7 +551,25 @@ impl Chat {
         }
     }
 
-    fn view<'a>(&'a self, state: &'a Screen, menu: &'a [String], cost: &'a str) -> View<'a> {
+    fn status(&self, state: &Screen) -> String {
+        let mut status = if self.approval.is_some() {
+            permission::STATUS.to_owned()
+        } else {
+            self.status.clone()
+        };
+        if state.waits {
+            status.push_str("  ·  Draft kept, Enter sends it after this answer");
+        }
+        status
+    }
+
+    fn view<'a>(
+        &'a self,
+        state: &'a Screen,
+        menu: &'a [String],
+        cost: &'a str,
+        status: &'a str,
+    ) -> View<'a> {
         View {
             activity: Some(&self.activity),
             details: state.details,
@@ -567,11 +585,7 @@ impl Chat {
             workspace: self.run.workspace.as_ref().and_then(|w| w.root().to_str()),
             read_only: self.run.reviewer || self.agent != "native",
             usage: cost,
-            status: if self.approval.is_some() {
-                permission::STATUS
-            } else {
-                &self.status
-            },
+            status,
             messages: &self.log,
             opened: state.opened,
             reveal: self.reveal,
@@ -656,7 +670,7 @@ impl Chat {
         let state = self.ui.screen()?;
         let status = if self.approval.is_some() {
             format!("Open this chat to review · {}", self.status)
-        } else if !state.draft.is_empty() {
+        } else if state.pending.is_none() && !state.draft.is_empty() {
             format!("Draft · {}", state.draft.lines().next().unwrap_or_default())
         } else {
             self.status.clone()
@@ -1200,7 +1214,9 @@ impl Controller {
             } else {
                 Vec::new()
             };
-            let menu = if matches!(chat.picker, Picker::Commands) && !state.draft.starts_with('/') {
+            let busy = state.pending.is_some();
+            let writes = matches!(chat.picker, Picker::Commands) && !state.draft.starts_with('/');
+            let menu = if busy || writes {
                 Vec::new()
             } else {
                 chat.items(&models, themes)?
@@ -1208,7 +1224,8 @@ impl Controller {
             if redraw && painter.ready() {
                 let cost = dollars(state.spent + chat.turn.units);
                 let mut scroll = chat.scroll;
-                let mut view = chat.view(&state, &menu, &cost);
+                let status = chat.status(&state);
+                let mut view = chat.view(&state, &menu, &cost, &status);
                 view.needs = *needs;
                 let rows;
                 if let Some(open) = &prefs.open {
@@ -1279,7 +1296,6 @@ impl Controller {
                 }
                 redraw = false;
             }
-            let busy = state.pending.is_some();
             let event = match &mut painter {
                 Surface::Terminal(_) => {
                     if running > 0
@@ -1429,7 +1445,7 @@ impl Controller {
             let modal = !matches!(chat.picker, Picker::Commands);
             let mut action = Intent::Idle;
             let result = match event {
-                Event::Paste(value) if !busy && !modal => {
+                Event::Paste(value) if !modal => {
                     let clean = visible(
                         &value
                             .replace("\r\n", "\n")
@@ -1458,8 +1474,12 @@ impl Controller {
                             chat.cancel();
                             Ok(())
                         }
-                        _ if busy => continue,
-                        KeyCode::Char('d') if ctrl => {
+                        // During a turn the other keys only write the draft.
+                        KeyCode::Up | KeyCode::Down if busy => continue,
+                        KeyCode::Enter if busy && !key.modifiers.contains(KeyModifiers::SHIFT) => {
+                            continue;
+                        }
+                        KeyCode::Char('d') if ctrl && !busy => {
                             action = Intent::Quit;
                             Ok(())
                         }

@@ -35,6 +35,8 @@ pub struct Screen {
     pub spent: i64,
     /// Which tool output is open, counted over the rows that have one.
     pub opened: Option<usize>,
+    /// The draft stays until the running turn has ended.
+    pub waits: bool,
 }
 
 /// One tool call of a turn, how it ended and the text that came back.

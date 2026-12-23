@@ -276,7 +276,7 @@ impl Page<'_> {
         let draft_area = area(rect.left() + 19., rect.top() + 14., editor_width, height);
         let origin = draft_area.min - vec2(0., (caret.bottom() - height).max(0.));
         let clip = p.with_clip_rect(draft_area.expand(3.));
-        if !view.busy && !palette {
+        if !palette {
             let hit = self
                 .ui
                 .interact(draft_area, Id::new("editor"), Sense::CLICK)

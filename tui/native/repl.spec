@@ -36,6 +36,8 @@ struct Screen {
     spent: Int;
     /// The open tool output, counted over the tool calls that have one.
     opened: Int?;
+    /// The draft stays until the running turn has ended.
+    waits: Bool;
 }
 
 fn interpret(text: String) -> Intent {
@@ -114,7 +116,8 @@ fn account(calls: Int, deeds: List<Deed>) -> String {
 /// The conversation is local to one terminal. Reset clears context, never
 /// the amount already spent. A turn that fails or reaches a limit keeps its
 /// prompt, the reason and what it did in the context, so the next prompt can
-/// ask about them or go on. A cancelled turn adds nothing.
+/// ask about them or go on. A cancelled turn adds nothing. During a turn the
+/// draft can change, and only `enter` after the turn sends it.
 system Repl {
     state {
         details: Bool = false;
@@ -138,6 +141,7 @@ system Repl {
         argument: state.argument, agent: state.agent, alias: state.alias,
         pending: state.pending, previous: state.previous, spent: state.spent,
         opened: state.opened,
+        waits: state.pending != null && trim(state.draft) != "",
     };
 
     invariant state.cursor >= 0 && state.cursor <= len(state.draft);
@@ -193,22 +197,22 @@ system Repl {
     }
 
     operation insert(text: String) {
-        require state.pending == null else busy;
         require len(state.draft) + len(text) <= 16384 else too-long;
         let pos = state.cursor;
         update {
             draft: slice(state.draft, 0, pos) + text + slice(state.draft, pos, len(state.draft)),
-            cursor: pos + len(text), intent: Intent.idle, argument: "", recalled: 0, saved: null,
+            cursor: pos + len(text), intent: if state.pending == null { Intent.idle } else { state.intent },
+            argument: "", recalled: 0, saved: null,
         };
     }
 
     operation edit(key: Key) {
-        require state.pending == null else busy;
+        let recall = key == Key.older || key == Key.newer;
+        require !recall || state.pending == null else busy;
         let end = len(state.draft);
         let at = state.cursor;
         let prev: Int = max(0, at - 1);
         let next: Int = min(end, at + 1);
-        let recall = key == Key.older || key == Key.newer;
         let index: Int = if key == Key.older { min(len(state.previous), state.recalled + 1) }
             else { max(0, state.recalled - 1) };
         let original = if state.saved == null { Scratch {draft: state.draft, cursor: at} } else { state.saved };
@@ -219,7 +223,7 @@ system Repl {
             else if key == Key.delete { slice(state.draft, 0, at) + slice(state.draft, next, end) }
             else { state.draft };
         update {
-            draft: draft, intent: Intent.idle, argument: "",
+            draft: draft, intent: if state.pending == null { Intent.idle } else { state.intent }, argument: "",
             recalled: if recall { index } else if editing { 0 } else { state.recalled },
             saved: if editing || recall && index == 0 { null } else if recall { original } else { state.saved },
             cursor: if key == Key.home || key == Key.clear { 0 }
@@ -297,6 +301,21 @@ system Repl {
         step insert("/reset");
         step enter();
         expect { len(state.previous) == 0; state.intent == Intent.clear; state.spent == 14; }
+    }
+
+    scenario draft-waits-for-the-turn {
+        step insert("First");
+        step enter() expect { !view.waits; };
+        step insert("Secon") expect { view.waits; view.pending == "First"; view.intent == Intent.submit; };
+        step insert("dx");
+        step edit(Key.backspace) expect { view.draft == "Second"; view.pending == "First"; };
+        step edit(Key.older) refused(busy);
+        step enter() refused(busy);
+        step finish("Yes", 1) expect { view.draft == "Second"; view.pending == null; !view.waits; };
+        step enter() expect { view.pending == "Second"; view.draft == ""; };
+        step insert("Third");
+        step finish(null, 1) expect { view.draft == "Third"; view.pending == null; };
+        step enter() expect { view.pending == "Third"; };
     }
 
     scenario editing-bounds {

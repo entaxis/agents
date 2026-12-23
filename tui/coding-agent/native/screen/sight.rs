@@ -45,7 +45,7 @@ fn parts(view: &View<'_>, page: &super::Layout, below: usize, chats: usize) -> V
         Some(vec![key.to_owned(); from.abs_diff(to)])
     };
     let mut parts = Vec::new();
-    if matches!(page.focus, PageFocus::Editor | PageFocus::Choices) {
+    if !matches!(page.focus, PageFocus::Palette | PageFocus::Sessions) {
         parts.push(part("editor", Some(Vec::new()), None));
     }
     if matches!(page.focus, PageFocus::Choices | PageFocus::Palette) {

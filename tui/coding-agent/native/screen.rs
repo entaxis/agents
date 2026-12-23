@@ -832,8 +832,8 @@ fn compose(
     lines.extend(menu_rows(view, &layout));
     let rule = line(&"─".repeat(width), Quiet);
     lines.push(rule.clone());
-    let cursor = matches!(layout.focus, PageFocus::Editor | PageFocus::Choices)
-        .then_some((x + layout.inset, lines.len() + y - top));
+    let cursor =
+        (layout.focus != PageFocus::Palette).then_some((x + layout.inset, lines.len() + y - top));
     lines.extend_from_slice(draft);
     lines.push(rule);
     lines.push(line(&layout.hints, Quiet).right(line(view.usage, Quiet), width));
