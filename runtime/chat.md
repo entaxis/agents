@@ -514,6 +514,13 @@ ID, context and output limits, and rates in millionths of a US dollar per
 million tokens. The gateway uses them to bound a turn before it sends a
 prompt. A missing charge can keep a reservation open.
 
+A route for Native needs a `context` of more than 8,192. The client counts
+a byte as a token. It keeps the reply free, 2,048 for the request around
+the chat, and 512 for each tool on offer. With a reply of 512 and eight
+tools, 8,192 leaves 1,536 bytes for the chat, and its oldest rounds go
+after a few calls. The gateway starts with such a route. A prompt that has
+no room at all ends with `Context full`.
+
 Native streams Chat Completions. Its other wires display a complete
 answer in one step. For Codex and Claude Code the gateway previews text
 as it arrives, then releases the validated response to the CLI once
