@@ -1,6 +1,8 @@
 //! One owner-only ingress. Provider configuration and keys never cross
 //! its Unix socket. Every admission is selected by systems/agentic-dev.
 mod config;
+mod relay;
+mod stream;
 #[cfg(test)]
 mod tests;
 mod wire;
@@ -79,6 +81,11 @@ enum Attempt {
     Unavailable,
     Done(Response),
 }
+enum Inquiry {
+    Native(Request),
+    Supervised(RelayRequest),
+}
+
 impl Gateway {
     fn new(config: Config) -> Self {
         let http = ureq::Agent::config_builder()
@@ -96,13 +103,27 @@ impl Gateway {
         }
     }
 
-    fn forward(&self, route: &Route, upstream: &Upstream, body: &[u8]) -> Attempt {
+    fn forward(
+        &self,
+        route: &Route,
+        upstream: &Upstream,
+        body: &[u8],
+        supervised: bool,
+        client: Option<&mut UnixStream>,
+    ) -> Attempt {
         let url = format!("{}/{}", upstream.base_url, upstream.wire.path());
         let mut req = self
             .http
             .post(&url)
             .header("content-type", "application/json")
-            .header("accept", "application/json")
+            .header(
+                "accept",
+                if supervised || client.is_some() {
+                    "text/event-stream, application/json"
+                } else {
+                    "application/json"
+                },
+            )
             .header("accept-encoding", "identity");
         if upstream.wire == Wire::Messages {
             req = req.header("anthropic-version", "2023-06-01");
@@ -145,6 +166,28 @@ impl Gateway {
             }
             _ => return Attempt::Done(Response::Uncertain(format!("provider-http-{status}"))),
         }
+        let sse = reply
+            .headers()
+            .get("content-type")
+            .and_then(|h| h.to_str().ok())
+            .is_some_and(|s| {
+                s.split(';')
+                    .next()
+                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("text/event-stream"))
+            });
+        if sse
+            && let Some(client) = client
+            && upstream.wire == Wire::ChatCompletions
+        {
+            let reader = reply
+                .body_mut()
+                .with_config()
+                .limit(2 * 1024 * 1024)
+                .reader();
+            return Attempt::Done(stream::chat(route, upstream, reader, |delta| {
+                write_frame(client, &Response::Delta(delta))
+            }));
+        }
         let Ok(bytes) = reply
             .body_mut()
             .with_config()
@@ -161,6 +204,11 @@ impl Gateway {
         {
             return Attempt::Done(Response::Uncertain("private-provider-reply".into()));
         }
+        if supervised {
+            return Attempt::Done(
+                relay::decode(route, upstream, &bytes, sse).unwrap_or_else(Response::Uncertain),
+            );
+        }
         let response = wire::decode(route, upstream, &bytes);
         if let (Some(s), Response::Billed { content, .. }) = (&upstream.secret, &response) {
             let encoded = Zeroizing::new(serde_json::to_string(content).unwrap_or_default());
@@ -171,24 +219,43 @@ impl Gateway {
         Attempt::Done(response)
     }
 
-    fn infer(&self, request: Request) -> Result<Response> {
-        let alias = &request.quote.alias;
+    fn exchange(&self, request: Inquiry, mut stream: Option<&mut UnixStream>) -> Result<Response> {
+        let alias = match &request {
+            Inquiry::Native(n) => &n.quote.alias,
+            Inquiry::Supervised(s) => &s.alias,
+        };
         let quote = self.config.quote(alias)?;
-        request.admit(&quote)?;
-        let mut down = Vec::new();
+        let mut down = match &request {
+            Inquiry::Native(n) => {
+                n.admit(&quote)?;
+                Vec::new()
+            }
+            Inquiry::Supervised(s) => relay::incompatible(&self.config, &s.path)?,
+        };
         loop {
             let (route, upstream, body) = {
                 let mut window = self.tokens.lock().map_err(|_| "accounting-unavailable")?;
                 let used = window.entry(alias.clone()).or_default();
                 let (route, upstream) = self.config.select(alias, &down, *used, quote.context)?;
-                let body = wire::encode(route, upstream, &request)?;
+                let body = match &request {
+                    Inquiry::Native(n) => wire::encode(route, upstream, n, stream.is_some())?,
+                    Inquiry::Supervised(s) => relay::encode(route, upstream, s, &quote)?,
+                };
                 *used = used.checked_add(quote.context).ok_or("over-limit")?;
                 (route, upstream, body)
             };
-            let attempt = self.forward(route, upstream, &body);
+            let attempt = self.forward(
+                route,
+                upstream,
+                &body,
+                matches!(&request, Inquiry::Supervised(_)),
+                stream.as_deref_mut(),
+            );
             let actual = match &attempt {
                 Attempt::Unavailable | Attempt::Done(Response::Refused(_)) => 0,
-                Attempt::Done(Response::Billed { bill, .. }) => bill.input + bill.output,
+                Attempt::Done(Response::Billed { bill, .. } | Response::Relayed { bill, .. }) => {
+                    bill.input + bill.output
+                }
                 _ => quote.context,
             };
             let Ok(mut window) = self.tokens.lock() else {
@@ -207,7 +274,12 @@ impl Gateway {
         peer(&stream)?;
         let reply = match read_frame::<Command>(&mut stream) {
             Ok(Command::Quote { alias }) => self.config.quote(&alias).map(Response::Quote),
-            Ok(Command::Infer(request)) => self.infer(request),
+            Ok(Command::Routes {}) => Ok(Response::Routes(relay::routes(&self.config))),
+            Ok(Command::Infer(request)) => self.exchange(Inquiry::Native(request), None),
+            Ok(Command::Stream(request)) => {
+                self.exchange(Inquiry::Native(request), Some(&mut stream))
+            }
+            Ok(Command::Relay(request)) => self.exchange(Inquiry::Supervised(request), None),
             Err(_) => Err("invalid-request".into()),
         }
         .unwrap_or_else(Response::Refused);

@@ -7,12 +7,14 @@ fn example() -> Config {
 }
 
 fn routes() -> Config {
-    serde_json::from_value(json!({
+    let mut profile = tempfile::NamedTempFile::new_in(std::env::current_dir().unwrap()).unwrap();
+    serde_json::to_writer(&mut profile, &json!({
         "version":1,"routes":[{"alias":"a","model":"thing","upstreams":["x","y"],
             "limit":8192,"context":4096,"output":1024,"prompt_micros_per_million":0,"completion_micros_per_million":0}],
         "upstreams":[{"name":"y","base_url":"http://127.0.0.1:8801/v1","wire":"messages","credential":{"kind":"local"}},
             {"name":"x","base_url":"http://127.0.0.1:8802/v1","wire":"responses","credential":{"kind":"local"}}]
-    })).unwrap()
+    })).unwrap();
+    Config::load(profile.path()).unwrap()
 }
 
 #[test]
@@ -113,7 +115,7 @@ fn final_worker_turn_only_offers_finish() {
             },
         }],
     };
-    let data = wire::encode(route, &cfg.upstreams[0], &request).unwrap();
+    let data = wire::encode(route, &cfg.upstreams[0], &request, false).unwrap();
     let sent: Value = serde_json::from_slice(&data).unwrap();
     let tools = sent["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 1);
@@ -196,4 +198,223 @@ fn settle_before_rejecting_unsafe_results() {
         ),
         "provider-http-404-guardrail"
     );
+}
+
+#[test]
+fn supervised_route_has_one_alias_and_wire() {
+    let mut cfg = routes();
+    cfg.routes[0].prompt_micros_per_million = 1_000_000;
+    let quote = cfg.quote("a").unwrap();
+    let route = &cfg.routes[0];
+    let [info]: [RouteInfo; 1] = relay::routes(&cfg).try_into().unwrap();
+    assert!(info.codex && info.claude && info.alias == "a");
+    let denied = relay::incompatible(&cfg, "/v1/messages").unwrap();
+    let (_, upstream) = cfg.select("a", &denied, 0, 1).unwrap();
+    assert_eq!(upstream.wire, Wire::Messages);
+    let mut request = RelayRequest {
+        alias: "a".into(),
+        path: "/v1/messages".into(),
+        body: serde_json::from_str(
+            r#"{"model":"a","provider":"change","max_tokens":4096,"messages":[]}"#,
+        )
+        .unwrap(),
+        budget: quote.ceiling,
+    };
+    let encode = |request: &RelayRequest| relay::encode(route, upstream, request, &quote);
+    let body: Value = serde_json::from_slice(&encode(&request).unwrap()).unwrap();
+    assert_eq!(body["model"], "thing");
+    assert_eq!(body["max_tokens"], route.output);
+    assert!(body.get("provider").is_none());
+    request.budget -= 1;
+    assert_eq!(encode(&request).unwrap_err(), "over-budget");
+    request.budget += 1;
+    request.body = serde_json::from_str(r#"{"model":"other"}"#).unwrap();
+    assert_eq!(encode(&request).unwrap_err(), "wrong-model");
+    request.body = serde_json::from_str(r#"{"model":"a","model":"other"}"#).unwrap();
+    assert!(encode(&request).is_err());
+    request.body =
+        serde_json::from_str(r#"{"model":"a","tools":[{"name":"fetch","type":"web_search"}]}"#)
+            .unwrap();
+    assert!(encode(&request).is_err());
+    assert!(relay::incompatible(&cfg, "/v1/anything").is_err());
+}
+
+fn events(items: &[Value]) -> String {
+    items.iter().map(|e| format!("data: {e}\r\n\r\n")).collect()
+}
+
+#[test]
+fn vendor_streams_replace_private_model_and_require_a_final_bill() {
+    let mut cfg = routes();
+    cfg.routes[0].prompt_micros_per_million = 1_000_000;
+    let route = &cfg.routes[0];
+    let responses = events(&[
+        json!({"type":"response.output_text.delta","delta":"Hi"}),
+        json!({"type":"response.completed","response":{"model":"thing","usage":{"input_tokens":19,"output_tokens":5}}}),
+    ]);
+    let messages = events(&[
+        json!({"type":"message_start","message":{"model":"thing","usage":{"input_tokens":19,"output_tokens":0}}}),
+        json!({"type":"content_block_delta","delta":{"text":"Hi"}}),
+        json!({"type":"message_delta","usage":{"output_tokens":5}}),
+        json!({"type":"message_stop"}),
+    ]);
+    for (index, data) in [(0, messages), (1, responses)] {
+        let upstream = &mut cfg.upstreams[index];
+        let Response::Relayed {
+            body,
+            bill,
+            streaming,
+        } = relay::decode(route, upstream, data.as_bytes(), true).unwrap()
+        else {
+            panic!()
+        };
+        assert!(streaming && body.contains("Hi") && !body.contains("thing"));
+        assert_eq!((bill.input, bill.output, bill.units), (19, 5, 19));
+        assert!(relay::decode(route, upstream, data.trim_end().as_bytes(), true).is_err());
+        assert!(
+            relay::decode(
+                route,
+                upstream,
+                data.replace("thing", "wrong").as_bytes(),
+                true
+            )
+            .is_err()
+        );
+        upstream.secret = Some(Zeroizing::new("hidden".into()));
+        assert!(
+            relay::decode(
+                route,
+                upstream,
+                data.replace("Hi", r"hid\u0064en").as_bytes(),
+                true
+            )
+            .is_err()
+        );
+    }
+}
+
+fn chat_chunks(deltas: &[Value], finish: &str) -> String {
+    let mut items = deltas
+        .iter()
+        .map(|delta| json!({"model":"thing","id":"r","choices":[{"index":0,"delta":delta}]}))
+        .collect::<Vec<_>>();
+    items.push(
+        json!({"model":"thing","id":"r","choices":[{"index":0,"delta":{},"finish_reason":finish}]}),
+    );
+    items.push(json!({"model":"thing","id":"r","usage":{"prompt_tokens":12,"completion_tokens":3},"choices":[]}));
+    events(&items) + "data: [DONE]\n\n"
+}
+
+#[test]
+fn chat_deltas_never_release_keys_or_execute_fragments() {
+    let mut cfg = routes();
+    let route = &cfg.routes[0];
+    let upstream = &mut cfg.upstreams[0];
+    upstream.wire = Wire::ChatCompletions;
+    upstream.secret = Some(Zeroizing::new("hidden".into()));
+    let mut shown = Vec::new();
+    let mut send = |text| {
+        shown.push(text);
+        Ok(())
+    };
+    let good = chat_chunks(
+        &[json!({"content":"Hello "}), json!({"content":"World"})],
+        "stop",
+    );
+    assert!(
+        matches!(stream::chat(route,upstream,good.as_bytes(),&mut send),Response::Billed{content:Content::Answer(s),..} if s=="Hello World")
+    );
+    let leak = chat_chunks(
+        &[json!({"content":"hid"}), json!({"content":"den"})],
+        "stop",
+    );
+    assert!(matches!(
+        stream::chat(route, upstream, leak.as_bytes(), &mut send),
+        Response::Uncertain(_)
+    ));
+    let tool = chat_chunks(
+        &[
+            json!({"tool_calls":[{"id":"c","index":0,"type":"function","function":{"name":"list_files","arguments":"{\"path\":"}}]}),
+            json!({"tool_calls":[{"index":0,"function":{"arguments":"\".\"}"}}]}),
+        ],
+        "tool_calls",
+    );
+    assert!(matches!(
+        stream::chat(route, upstream, tool.as_bytes(), &mut send),
+        Response::Billed {
+            content: Content::Call(_),
+            ..
+        }
+    ));
+    assert!(matches!(
+        stream::chat(
+            route,
+            upstream,
+            tool.replace("data: [DONE]\n\n", "").as_bytes(),
+            &mut send
+        ),
+        Response::Billed {
+            content: Content::Invalid,
+            ..
+        }
+    ));
+    assert_eq!(shown, ["Hello ", "World"]);
+}
+
+#[test]
+fn gateway_delivers_preview_before_terminal_receipt() {
+    use std::{
+        io::{BufRead, BufReader, Read},
+        net::TcpListener,
+    };
+    let http = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut cfg = routes();
+    cfg.upstreams[1].wire = Wire::ChatCompletions;
+    cfg.upstreams[1].base_url = format!("http://{}/v1", http.local_addr().unwrap());
+    let request = Request {
+        version: 1,
+        quote: cfg.quote("a").unwrap(),
+        previous: vec![],
+        fields: vec![],
+        instructions: "Answer".into(),
+        prompt: "Greet".into(),
+        tools: vec![],
+        history: vec![],
+    };
+    let gateway = Gateway::new(cfg);
+    let (mut client, server) = UnixStream::pair().unwrap();
+    peer(&client).unwrap();
+    std::thread::scope(|scope| {
+        let task = scope.spawn(|| gateway.serve(server));
+        write_frame(&mut client, &Command::Stream(request)).unwrap();
+        let (mut upstream, _) = http.accept().unwrap();
+        let mut reader = BufReader::new(&upstream);
+        let mut size = None;
+        for line in reader.by_ref().lines() {
+            let line = line.unwrap();
+            if line.is_empty() {
+                break;
+            }
+            if let Some((header, n)) = line.split_once(':')
+                && header.eq_ignore_ascii_case("content-length")
+            {
+                size = Some(n.trim().parse::<u64>().unwrap());
+            }
+        }
+        let body: Value = serde_json::from_reader(reader.take(size.unwrap())).unwrap();
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["stream_options"]["include_usage"], true);
+        let data = chat_chunks(&[json!({"content":"Welcome"})], "stop");
+        let (first, rest) = data.split_at(data.find("\r\n\r\n").unwrap() + 4);
+        write!(upstream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{first}",data.len()).unwrap();
+        assert!(
+            matches!(read_frame::<Response>(&mut client).unwrap(), Response::Delta(s) if s=="Welcome")
+        );
+        upstream.write_all(rest.as_bytes()).unwrap();
+        assert!(
+            matches!(read_frame::<Response>(&mut client).unwrap(), Response::Billed{content:Content::Answer(s),..} if s=="Welcome")
+        );
+        task.join().unwrap().unwrap();
+    });
+    assert_eq!(gateway.tokens.lock().unwrap()["a"], 15);
 }

@@ -111,7 +111,7 @@ fn history(items: &mut Vec<Value>, wire: Wire, entry: &Exchange) -> Result<()> {
     Ok(())
 }
 
-pub fn encode(r: &Route, u: &Upstream, request: &Request) -> Result<Vec<u8>> {
+pub fn encode(r: &Route, u: &Upstream, request: &Request, streaming: bool) -> Result<Vec<u8>> {
     let mut items = Vec::new();
     if u.wire == Wire::ChatCompletions && !request.instructions.is_empty() {
         items.push(json!({"role":"system","content":request.instructions}));
@@ -172,6 +172,20 @@ pub fn encode(r: &Route, u: &Upstream, request: &Request) -> Result<Vec<u8>> {
             body["parallel_tool_calls"] = json!(false);
         }
     }
+    if streaming && !work && u.wire == Wire::ChatCompletions {
+        body["stream"] = json!(true);
+        body["stream_options"] = json!({"include_usage":true});
+    }
+    let data = packet(r, u, body)?;
+    // The local profile reserves the whole context. Restrict plain-text
+    // input to a smaller byte bound before making a billable request.
+    if data.len() as i64 + 1024 + r.output > r.context {
+        return Err("context-full".into());
+    }
+    Ok(data)
+}
+
+pub(super) fn packet(r: &Route, u: &Upstream, mut body: Value) -> Result<Vec<u8>> {
     if u.openrouter() {
         let provider = r.provider.as_ref().ok_or("provider-required")?;
         body["provider"] = json!({
@@ -181,13 +195,7 @@ pub fn encode(r: &Route, u: &Upstream, request: &Request) -> Result<Vec<u8>> {
                 "completion":r.completion_micros_per_million as f64/1e6,"request":0},
         });
     }
-    let data = serde_json::to_vec(&body).map_err(|_| "cannot-encode")?;
-    // The local profile reserves the whole context. Restrict plain-text
-    // input to a smaller byte bound before making a billable request.
-    if data.len() as i64 + 1024 + r.output > r.context {
-        return Err("context-full".into());
-    }
-    Ok(data)
+    serde_json::to_vec(&body).map_err(|_| "cannot-encode".into())
 }
 
 #[derive(Deserialize)]
@@ -197,7 +205,7 @@ struct Report {
     provider: Option<String>,
 }
 #[derive(Deserialize)]
-struct Usage {
+pub(super) struct Usage {
     prompt_tokens: Option<i64>,
     completion_tokens: Option<i64>,
     input_tokens: Option<i64>,
@@ -208,7 +216,7 @@ struct Usage {
     cost: Option<f64>,
 }
 
-fn bill(u: &Usage, r: &Route, upstream: &Upstream) -> Option<Bill> {
+pub(super) fn bill(u: &Usage, r: &Route, upstream: &Upstream) -> Option<Bill> {
     let (mut input, mut output) = match upstream.wire {
         Wire::ChatCompletions => (u.prompt_tokens?, u.completion_tokens?),
         _ => (u.input_tokens?, u.output_tokens?),
@@ -294,7 +302,7 @@ impl<'de> Visitor<'de> for UniqueFields {
     }
 }
 
-fn function(id: String, name: String, args: &str) -> Option<Content> {
+pub(super) fn function(id: String, name: String, args: &str) -> Option<Content> {
     if !args.trim_start().starts_with('{') {
         return None;
     }
@@ -433,15 +441,14 @@ fn messages(bytes: &[u8]) -> Option<Content> {
     }
 }
 
-pub fn decode(r: &Route, u: &Upstream, bytes: &[u8]) -> Response {
-    let Ok(report) = serde_json::from_slice::<Report>(bytes) else {
-        return Response::Uncertain("missing-usage".into());
-    };
-    let Some(bill) = bill(&report.usage, r, u) else {
-        return Response::Uncertain("invalid-usage".into());
-    };
-    let model_ok = report.model.as_ref().is_some_and(|id| {
-        id == &r.model
+pub(super) fn matches_route(
+    r: &Route,
+    u: &Upstream,
+    model: Option<&str>,
+    provider: Option<&str>,
+) -> bool {
+    let model_ok = model.is_some_and(|id| {
+        id == r.model
             || id.strip_prefix(&r.model).is_some_and(|suffix| {
                 suffix.len() == 11
                     && suffix.starts_with('-')
@@ -451,8 +458,18 @@ pub fn decode(r: &Route, u: &Upstream, bytes: &[u8]) -> Response {
     let pinned = !u.openrouter()
         || r.provider
             .as_ref()
-            .is_some_and(|p| Some(&p.name) == report.provider.as_ref());
-    let content = if model_ok && pinned {
+            .is_some_and(|p| Some(p.name.as_str()) == provider);
+    model_ok && pinned
+}
+
+pub fn decode(r: &Route, u: &Upstream, bytes: &[u8]) -> Response {
+    let Ok(report) = serde_json::from_slice::<Report>(bytes) else {
+        return Response::Uncertain("missing-usage".into());
+    };
+    let Some(bill) = bill(&report.usage, r, u) else {
+        return Response::Uncertain("invalid-usage".into());
+    };
+    let content = if matches_route(r, u, report.model.as_deref(), report.provider.as_deref()) {
         match u.wire {
             Wire::ChatCompletions => chat(bytes),
             Wire::Messages => messages(bytes),
