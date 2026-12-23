@@ -130,7 +130,13 @@ fn fit(p: &Painter, rect: Rect, text: &str, size: f32, color: Color) {
 }
 
 fn shell(p: &Painter, rect: Rect, radius: u8, bg: Color, edge: Color) {
-    p.rect(rect, radius, bg, Stroke::new(1., edge), StrokeKind::Inside);
+    p.rect(
+        rect,
+        radius,
+        bg,
+        Stroke::new(1_f32, edge),
+        StrokeKind::Inside,
+    );
 }
 
 fn glow(p: &Painter, at: Pos2, radius: f32, tint: Color) {
@@ -203,8 +209,10 @@ pub(super) fn draw(
 
 impl Page<'_> {
     fn hit(&self, id: impl std::hash::Hash, rect: Rect) -> Response {
+        // The Repl owns keyboard focus, including Enter and Tab. Request
+        // pointer clicks only, even after the user has clicked this control.
         self.ui
-            .interact(rect, Id::new(id), Sense::click())
+            .interact(rect, Id::new(id), Sense::CLICK)
             .on_hover_cursor(CursorIcon::PointingHand)
     }
 
@@ -265,8 +273,11 @@ impl Page<'_> {
         let width = (bounds.width() - 2. * margin).min(980. + side);
         let x = bounds.center().x - width / 2.;
         let header = area(x, bounds.top(), width, height);
-        self.p
-            .hline(bounds.x_range(), header.bottom(), Stroke::new(1., c.edge));
+        self.p.hline(
+            bounds.x_range(),
+            header.bottom(),
+            Stroke::new(1_f32, c.edge),
+        );
         let by = header.center().y;
         mark(&self.p, pos2(x + 13., by), 11., c.accent, self.pulse);
         label(
@@ -355,6 +366,8 @@ impl Page<'_> {
                 self.menu(&mut body);
             }
             if self.view.messages.is_empty() {
+                self.canvas.overflow = 0;
+                *scroll = 0;
                 if self.view.menu.is_empty() && self.view.draft.is_empty() {
                     self.welcome(body);
                 }

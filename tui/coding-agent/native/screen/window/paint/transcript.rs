@@ -139,9 +139,9 @@ impl Page<'_> {
             let h = (body.height() * body.height() / (body.height() + max as f32))
                 .clamp(24_f32.min(body.height()), body.height());
             let travel = (body.height() - h).max(1.);
-            let response = self
-                .ui
-                .interact(track, Id::new("scrollbar"), Sense::click_and_drag());
+            let response =
+                self.ui
+                    .interact(track, Id::new("scrollbar"), Sense::CLICK | Sense::DRAG);
             if response.dragged() {
                 *scroll = scroll
                     .saturating_add_signed(

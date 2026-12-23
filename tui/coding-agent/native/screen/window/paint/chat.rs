@@ -203,7 +203,7 @@ impl Page<'_> {
         if !view.busy && !palette {
             let hit = self
                 .ui
-                .interact(draft_area, Id::new("editor"), Sense::click())
+                .interact(draft_area, Id::new("editor"), Sense::CLICK)
                 .on_hover_cursor(CursorIcon::Text);
             if hit.clicked()
                 && let Some(at) = hit.interact_pointer_pos()

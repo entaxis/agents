@@ -141,6 +141,30 @@ fn approval_requires_keyboard_input_and_paste_stays_inert() {
 }
 
 #[test]
+fn keyboard_tab_and_enter_do_not_also_click_a_toolbar_button() {
+    let ctx = Context::default();
+    let mut canvas = Canvas::default();
+    let view = sample();
+    for key in [None, Some(Key::Tab), Some(Key::Enter)] {
+        let mut input = RawInput::default();
+        if let Some(key) = key {
+            input.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        let _ = ctx.run(input, |ctx| {
+            canvas.draw(ctx, &view, &mut 0, 0, Theme::Terminal).unwrap();
+        });
+        assert!(canvas.events.is_empty());
+        assert!(ctx.memory(|m| m.focused().is_none()));
+    }
+}
+
+#[test]
 fn gpu_is_an_interactive_native_mode_only() {
     use crate::Options;
     use clap::Parser;
