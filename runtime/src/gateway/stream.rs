@@ -49,6 +49,15 @@ struct Delta {
     tool_calls: Option<Vec<ToolDelta>>,
 }
 
+impl Delta {
+    fn empty_assistant(&self) -> bool {
+        matches!(self.role.as_deref(), None | Some("assistant"))
+            && self.refusal.is_none()
+            && self.content.as_deref().is_none_or(str::is_empty)
+            && self.tool_calls.as_ref().is_none_or(Vec::is_empty)
+    }
+}
+
 #[derive(Deserialize)]
 struct ToolDelta {
     index: u32,
@@ -186,15 +195,21 @@ pub(super) fn chat(
         }
         id = Some(chunk.id);
         if !chunk.choices.is_empty() {
-            if finish.is_some() {
-                return Err("duplicate-finish".into());
-            }
             let [choice]: [Choice; 1] = chunk.choices.try_into().map_err(|_| "multiple-choices")?;
             if choice.index != 0 {
                 return Err("wrong-choice".into());
             }
-            answer.append(choice.delta, upstream, &mut send)?;
-            finish = choice.finish_reason;
+            if finish.is_none() {
+                answer.append(choice.delta, upstream, &mut send)?;
+                finish = choice.finish_reason;
+            } else if chunk.usage.is_none()
+                || choice.finish_reason != finish
+                || !choice.delta.empty_assistant()
+            {
+                // OpenRouter echoes the finish on the usage chunk. Only an
+                // empty, matching echo may reach the single settlement below.
+                return Err("duplicate-finish".into());
+            }
         }
         if let Some(usage) = chunk.usage {
             if bill.is_some() || finish.is_none() {

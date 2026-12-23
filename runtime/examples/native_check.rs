@@ -27,6 +27,7 @@ const MODELS: &[&str] = &[
     "missing",
     "check",
     "history",
+    "listing",
     "hold",
     "again",
     "usage",
@@ -80,6 +81,41 @@ fn send(stream: &mut TcpStream, status: &str, body: Value) {
 
 fn tool(id: &str, name: &str, args: Value) -> Value {
     json!({"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}})
+}
+
+// Exercise the two streamed rounds needed to answer a directory listing.
+// OpenRouter repeats the finish choice on its final usage chunk.
+fn listing(stream: &mut TcpStream, body: &Value) {
+    assert_eq!(body["stream"], true);
+    assert_eq!(body["stream_options"]["include_usage"], true);
+    let messages = body["messages"].as_array().unwrap();
+    let last = messages.last().unwrap();
+    let (id, delta, reason) = if last["role"] == "tool" {
+        assert_eq!(last["tool_call_id"], "list_1");
+        let output = last["content"].as_str().unwrap();
+        assert!(
+            output.contains("sample.txt") && output.contains("Taskfile.yml"),
+            "{output}"
+        );
+        assert!(!output.contains(".git"));
+        (
+            "reply",
+            json!({"content":"Taskfile.yml and sample.txt"}),
+            "stop",
+        )
+    } else {
+        assert_eq!(last["content"], "list all files in this dir");
+        let mut call = tool("list_1", "list_files", json!({"path":"."}));
+        call["index"] = json!(0);
+        ("tool", json!({"tool_calls":[call]}), "tool_calls")
+    };
+    let part = json!({"model":"listing","id":id,"choices":[{"index":0,"delta":delta}]});
+    let end = json!({"model":"listing","id":id,"choices":[{"index":0,
+        "delta":{"content":"","role":"assistant"},"finish_reason":reason}]});
+    let mut usage = end.clone();
+    usage["usage"] = json!({"prompt_tokens":91,"completion_tokens":9,"total_tokens":100});
+    let data = format!("data: {part}\n\ndata: {end}\n\ndata: {usage}\n\ndata: [DONE]\n\n");
+    write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{data}",data.len()).unwrap();
 }
 
 fn answer(model: &str, path: &str, body: &Value) -> Value {
@@ -437,6 +473,11 @@ fn main() {
             }
             let (path, body) = request(&stream);
             let model = body["model"].as_str().unwrap();
+            if model == "listing" {
+                assert_eq!(path, "/v1/chat/completions");
+                listing(&mut stream, &body);
+                continue;
+            }
             if path == "/busy/chat/completions" {
                 assert_eq!(model, "fallback");
                 busy += 1;
@@ -551,6 +592,21 @@ fn main() {
         "{result}"
     );
     println!("REPL context, reset and spend");
+    terminal::drive(
+        f.program("entaxis-chat", "listing")
+            .args(["--native", "--workspace"])
+            .arg(&f.workspace),
+        |writer, frame| {
+            frame("Enter sends");
+            writer.write_all(b"list all files in this dir\r").unwrap();
+            // Wait for settlement, not a preview that could vanish on failure.
+            frame("182 in  18 out");
+            writer.write_all(b"/usage\r").unwrap();
+            frame("0.000022 spent");
+            writer.write_all(b"\x04").unwrap();
+        },
+    );
+    println!("terminal list_files + answer, repeated finish with usage settled once per call");
     terminal(&f, &arrived, &resume);
     let result = f
         .program("coding-agent", "usage")

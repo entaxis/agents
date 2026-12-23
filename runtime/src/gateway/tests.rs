@@ -323,6 +323,63 @@ fn chat_chunks(deltas: &[Value], finish: &str) -> String {
 }
 
 #[test]
+fn openrouter_usage_echo_settles_one_answer() {
+    let cfg = example();
+    let route = &cfg.routes[0];
+    let upstream = &cfg.upstreams[0];
+    let chunk = |delta: Value, finish: Option<&str>| {
+        json!({"model":route.model, "provider":"OpenAI", "id":"r",
+            "choices":[{"index":0,"delta":delta,"finish_reason":finish}]})
+    };
+    let answer = chunk(json!({"content":"Hello"}), None);
+    let end = chunk(json!({"role":"assistant","content":""}), Some("stop"));
+    let mut usage = end.clone();
+    usage["usage"] = json!({"prompt_tokens":12,"completion_tokens":3,"cost":0.000009});
+    let decode = |last: Value| {
+        let data = events(&[answer.clone(), end.clone(), last]) + "data: [DONE]\n\n";
+        let mut shown = vec![];
+        let response = stream::chat(route, upstream, data.as_bytes(), |delta| {
+            shown.push(delta);
+            Ok(())
+        });
+        assert_eq!(shown, ["Hello"]);
+        response
+    };
+    match decode(usage.clone()) {
+        Response::Billed {
+            bill,
+            content: Content::Answer(text),
+        } => {
+            assert_eq!(text, "Hello");
+            assert_eq!((bill.input, bill.output, bill.units), (12, 3, 9));
+        }
+        other => panic!("missing settled answer: {other:?}"),
+    }
+    for (pointer, value) in [
+        ("/usage", Value::Null),
+        ("/choices/0/index", json!(1)),
+        ("/choices/0/finish_reason", json!("tool_calls")),
+        ("/choices/0/delta/role", json!("user")),
+        ("/choices/0/delta/content", json!("more")),
+        ("/choices/0/delta", json!({"refusal":"denied"})),
+        (
+            "/choices/0/delta",
+            json!({"tool_calls":[{"index":0,"function":{"arguments":"{}"}}]}),
+        ),
+        ("/id", json!("different")),
+    ] {
+        let mut bad = usage.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        assert!(matches!(decode(bad), Response::Uncertain(_)), "{pointer}");
+    }
+    let data = events(&[answer, end, usage.clone(), usage]) + "data: [DONE]\n\n";
+    assert!(
+        matches!(stream::chat(route,upstream,data.as_bytes(),|_| Ok(())),
+        Response::Billed{bill,content:Content::Invalid} if bill.units == 9)
+    );
+}
+
+#[test]
 fn chat_deltas_never_release_keys_or_execute_fragments() {
     let mut cfg = routes();
     let route = &cfg.routes[0];
