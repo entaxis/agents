@@ -105,13 +105,13 @@ impl Theme {
                     SetBackgroundColor(Color::AnsiValue(index(0, 233, 255, 235)))
                 )?;
             }
-            if self != Self::Terminal || !matches!(ink, Body | Strong) {
+            if self != Self::Terminal || !matches!(ink, Body | Strong | Emphasis) {
                 let fg = match ink {
-                    Body | Strong => index(0, 253, 234, 223),
-                    Quiet | Ghost => index(245, 246, 241, 248),
+                    Body | Strong | Emphasis => index(0, 253, 234, 223),
+                    Quiet | Ghost | Struck => index(245, 246, 241, 248),
                     Accent | Selected => index(79, 80, 30, 215),
                     Literal => index(150, 150, 28, 150),
-                    Muted => index(110, 110, 24, 180),
+                    Muted | Link => index(110, 110, 24, 180),
                     Warning | Number => index(221, 221, 130, 221),
                     Error => index(210, 210, 160, 203),
                     Keyword => index(177, 177, 91, 174),
@@ -122,7 +122,9 @@ impl Theme {
         let attribute = match ink {
             Strong | Accent | Error => Attribute::Bold,
             Selected => Attribute::Reverse,
-            Ghost => Attribute::Italic,
+            Ghost | Emphasis => Attribute::Italic,
+            Struck => Attribute::CrossedOut,
+            Link => Attribute::Underlined,
             Quiet if self == Self::Mono => Attribute::Dim,
             _ => return Ok(()),
         };

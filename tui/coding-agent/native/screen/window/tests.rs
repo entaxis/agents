@@ -215,3 +215,56 @@ fn gpu_is_an_interactive_native_mode_only() {
     }
     assert!(Options::try_parse_from(["chat", "--gpu"]).is_err());
 }
+
+/// Frames until the page asks for no further one.
+fn frames(ctx: &Context, canvas: &mut Canvas, view: &View<'_>) -> usize {
+    let start = canvas.now;
+    for frame in 1..200 {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                Default::default(),
+                Vec2::new(900., 500.),
+            )),
+            time: Some(start + frame as f64 / 60.),
+            ..RawInput::default()
+        };
+        let output = ctx.run(input, |ctx| {
+            let prior = canvas.overflow;
+            canvas
+                .draw(ctx, view, &mut 0, prior, Theme::Terminal)
+                .unwrap();
+        });
+        let next = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        if frame > 1 && next == Duration::MAX {
+            return frame;
+        }
+    }
+    panic!("the page never comes to rest");
+}
+
+#[test]
+fn a_page_at_rest_asks_for_no_frames() {
+    let messages: Vec<_> = (0..9)
+        .map(|n| Message::Agent(format!("## Part {n}\n\n| A | B |\n|--|--|\n| 1 | 2 |\n")))
+        .chain([Message::User("Next".into())])
+        .collect();
+    let view = |count| View {
+        messages: &messages[..count],
+        ..sample()
+    };
+    for still in [false, true] {
+        let ctx = Context::default();
+        let mut canvas = Canvas {
+            still,
+            ..Canvas::default()
+        };
+        frames(&ctx, &mut canvas, &view(9));
+        assert_eq!(canvas.sizes.len(), 9);
+        let before = canvas.overflow;
+        // A new part fades in and the page follows it. Then both stop.
+        let taken = frames(&ctx, &mut canvas, &view(10));
+        assert!(canvas.overflow > before);
+        assert!(if still { taken == 2 } else { taken > 5 }, "{taken}");
+        assert_eq!(canvas.offset, Some(canvas.overflow as f32));
+    }
+}

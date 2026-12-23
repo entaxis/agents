@@ -267,7 +267,7 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
             if let Some(result) = result {
                 assert!(result.contains(SAMPLE), "{result}");
                 text = if model == "preview" {
-                    "The first line of `sample.txt` is **blue-sand-947**.\n\n### Read it in Rust\n```rust\nlet text = std::fs::read_to_string(\"sample.txt\")?;\nprintln!(\"{}\", text.lines().next().unwrap_or_default());\n```"
+                    "The first line of `sample.txt` is **blue-sand-947**.\n\n### Read it in Rust\n```rust\nlet text = std::fs::read_to_string(\"sample.txt\")?;\nprintln!(\"{}\", text.lines().next().unwrap_or_default());\n```\n\n| Call | Reads | Fits |\n|:--|:--|--:|\n| `read_to_string` | the whole file | up to 1 MB |\n| `BufReader::lines` | one line at a time | **any size** |\n\n- [x] Read the file\n- [ ] Handle a missing file\n\n> [!TIP]\n> `lines` drops the line end."
                 } else {
                     SAMPLE
                 };

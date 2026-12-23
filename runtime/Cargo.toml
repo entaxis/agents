@@ -45,19 +45,22 @@ name = "native_check"
 required-features = ["gateway", "worker"]
 
 [features]
-gpu = ["native", "dep:eframe"]
-native = ["dep:live-model", "dep:work-model", "dep:rustix", "dep:tempfile", "dep:unicode-width"]
+gpu = ["native", "dep:eframe", "dep:image", "dep:ttf-parser"]
+native = ["dep:live-model", "dep:work-model", "dep:rustix", "dep:tempfile", "dep:unicode-width", "dep:pulldown-cmark"]
 worker = ["native", "dep:shlex"]
 gateway = ["native", "dep:routing-model", "dep:ureq", "dep:url", "dep:zeroize"]
 
 [dependencies]
 eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "wgpu", "x11", "wayland"], optional = true }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 live-model = { path = "live-model", optional = true }
 work-model = { path = "work-model", optional = true }
 routing-model = { path = "routing-model", optional = true }
 rustix = { version = "1.1", features = ["fs", "process", "net", "linux_5_11", "pty", "termios"], optional = true }
 tempfile = { version = "3", optional = true }
 shlex = { version = "2", optional = true }
+pulldown-cmark = { version = "0.13.6", default-features = false, optional = true }
+ttf-parser = { version = "0.25", optional = true }
 unicode-width = { version = "0.2", optional = true }
 ureq = { version = "3.6", default-features = false, features = ["rustls"], optional = true }
 url = { version = "2.5", optional = true }

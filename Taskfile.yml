@@ -356,6 +356,13 @@ tasks:
       - cargo test --locked --manifest-path runtime/Cargo.toml --features gateway,worker,gpu --bin coding-agent
       - cargo clippy --locked --manifest-path runtime/Cargo.toml --features gateway,worker,gpu --bin coding-agent --tests -- -D warnings
 
+  gpu:gallery:
+    desc: Draw the window's pages as pictures without a display
+    env:
+      ENTAXIS_GALLERY: '{{.TASKFILE_DIR}}/build/gallery'
+    cmds:
+      - cargo test --locked --manifest-path runtime/Cargo.toml --features gateway,worker,gpu --bin coding-agent -- --ignored --nocapture pages_as_pictures
+
   gpu:preview:
     desc: Try the native window against a local sample model
     interactive: true

@@ -72,6 +72,10 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   configuration in the gateway. A model selection is a public alias.
   Exercise the real terminal with a synthetic upstream before a live test.
   See [Terminal chat](runtime/chat.md) for the build inputs and controls.
+- After a change to the window run `task gpu:test` and `task gpu:gallery`, and
+  look at the pictures in `build/gallery`. Both clients read a reply through
+  `screen/markdown.rs`: add a block there, then draw it in the terminal and in
+  `window/paint/document.rs`. A page at rest must not ask for frames.
 - Use a managed worktree based on `origin/main` and the Entaxis bot for
   GitHub. Keep private records and credentials out of the checkout.
 - Document plain Task commands. Keep machine-specific build settings

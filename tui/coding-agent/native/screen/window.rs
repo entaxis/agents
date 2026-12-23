@@ -1,5 +1,10 @@
 //! Native input and pixel presentation. The controller owns every conversation,
 //! focus, editor and command. Only transient pointer and viewport data stay here.
+mod effects;
+mod emoji;
+mod fonts;
+#[cfg(test)]
+mod gallery;
 mod paint;
 #[cfg(test)]
 mod tests;
@@ -8,31 +13,12 @@ use super::super::{Controller, Surface};
 use super::{ScreenAction, Theme, View, scroll};
 use agents_runtime::native::Result;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-use eframe::egui::{self, Context, Key, ViewportCommand};
-use std::{collections::VecDeque, io, time::Duration};
-
-fn install_symbols(ctx: &Context) {
-    // Keep the built-in fonts for text. Add a system fallback for the shared
-    // screen's tool status marks, arrows and keyboard hints.
-    let mut fonts = egui::FontDefinitions::default();
-    for path in [
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
-    ] {
-        let Ok(data) = std::fs::read(path) else {
-            continue;
-        };
-        fonts
-            .font_data
-            .insert("symbols".into(), egui::FontData::from_owned(data).into());
-        for family in fonts.families.values_mut() {
-            family.push("symbols".into());
-        }
-        ctx.set_fonts(fonts);
-        break;
-    }
-}
+use eframe::egui::{self, Context, Id, Key, ViewportCommand};
+use std::{
+    collections::{HashMap, VecDeque},
+    io,
+    time::Duration,
+};
 
 pub(in crate::native) fn open(controller: Controller) -> Result<()> {
     let options = eframe::NativeOptions {
@@ -47,20 +33,21 @@ pub(in crate::native) fn open(controller: Controller) -> Result<()> {
         "Entaxis",
         options,
         Box::new(move |cc| {
-            let adapter = cc
-                .wgpu_render_state
-                .as_ref()
-                .ok_or("wgpu-unavailable")?
-                .adapter
-                .get_info();
+            let state = cc.wgpu_render_state.as_ref().ok_or("wgpu-unavailable")?;
+            let adapter = state.adapter.get_info();
             eprintln!(
                 "wgpu {:?} · {} ({:?})",
                 adapter.backend, adapter.name, adapter.device_type
             );
-            install_symbols(&cc.egui_ctx);
+            fonts::install(&cc.egui_ctx);
+            effects::install(state);
             Ok(Box::new(Window {
                 controller,
-                canvas: Canvas::default(),
+                canvas: Canvas {
+                    lights: true,
+                    still: std::env::var_os("ENTAXIS_MOTION").is_some_and(|v| v == "off"),
+                    ..Canvas::default()
+                },
                 closing: false,
             }))
         }),
@@ -117,7 +104,10 @@ impl eframe::App for Window {
         if self.closing && !running {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         } else if running {
-            ctx.request_repaint_after(Duration::from_millis(32));
+            // Progress comes in between frames. Motion needs a full rate, and
+            // only while somebody can see it.
+            let shown = ctx.input(|i| i.focused) && !self.canvas.still;
+            ctx.request_repaint_after(Duration::from_millis(if shown { 16 } else { 32 }));
         }
     }
 
@@ -133,9 +123,100 @@ pub(in crate::native) struct Canvas {
     pub(in crate::native) events: VecDeque<Event>,
     page: usize,
     overflow: usize,
+    /// The shader pipeline is ready.
+    lights: bool,
+    /// Draw every state at rest.
+    still: bool,
+    busy: bool,
+    running: bool,
+    now: f64,
+    step: f32,
+    flow: f32,
+    frame: u64,
+    slot: u32,
+    sent: Option<f64>,
+    seen: HashMap<Id, (f64, u64)>,
+    sizes: HashMap<Id, (f32, usize, u64)>,
+    offset: Option<f32>,
+    followed: bool,
+    copied: Option<(Id, f64)>,
 }
 
 impl Canvas {
+    fn begin(&mut self, ctx: &Context, busy: bool, running: bool) {
+        let now = ctx.input(|i| i.time);
+        // A page at rest draws no frames. Light goes on from where it stopped.
+        self.step = (now - self.now).clamp(0., 0.05) as f32;
+        self.now = now;
+        if !self.still {
+            self.flow = (self.flow + self.step) % 3600.;
+        }
+        if busy && !self.busy && self.frame > 0 {
+            self.sent = Some(now);
+        }
+        self.busy = busy;
+        self.running = running;
+        self.frame += 1;
+        self.slot = 1;
+        self.followed = false;
+    }
+
+    fn end(&mut self) {
+        let frame = self.frame;
+        self.seen.retain(|_, (_, last)| *last == frame);
+        self.sizes.retain(|_, (_, _, last)| *last == frame);
+        if !self.followed {
+            self.offset = None;
+        }
+    }
+
+    fn size(&self, id: Id) -> Option<(f32, usize)> {
+        self.sizes
+            .get(&id)
+            .map(|(height, parts, _)| (*height, *parts))
+    }
+
+    fn keep(&mut self, id: Id, height: f32, parts: usize) {
+        self.sizes.insert(id, (height, parts, self.frame));
+    }
+
+    fn clock(&self) -> f32 {
+        self.flow
+    }
+
+    /// Seconds since a part came onto the page. The first page is complete.
+    fn age(&mut self, id: Id) -> f32 {
+        let (now, frame) = (self.now, self.frame);
+        let first = if frame == 1 { f64::NEG_INFINITY } else { now };
+        let part = self.seen.entry(id).or_insert((first, frame));
+        part.1 = frame;
+        (now - part.0) as f32
+    }
+
+    /// Seconds since the last prompt was sent, for one wave of light.
+    fn ripple(&self) -> f32 {
+        match self.sent {
+            Some(at) if !self.still => (self.now - at) as f32,
+            _ => 9.,
+        }
+    }
+
+    /// The top of the visible part of a page. It follows `target` in short
+    /// steps, or at once for a pointer and for a far jump.
+    fn follow(&mut self, ctx: &Context, target: f32, direct: bool, page: f32) -> f32 {
+        self.followed = true;
+        let from = self.offset.unwrap_or(target);
+        let left = target - from;
+        let next = if direct || self.still || left.abs() < 0.5 || left.abs() > page * 1.5 {
+            target
+        } else {
+            ctx.request_repaint();
+            from + left * (1. - (-self.step.max(0.008) * 18.).exp())
+        };
+        self.offset = Some(next);
+        next
+    }
+
     pub(in crate::native) fn navigate(&self, key: KeyEvent, scroll: &mut usize) -> bool {
         scroll::navigate(key, scroll, self.page, self.overflow)
     }

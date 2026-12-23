@@ -1,18 +1,20 @@
 //! Pixel layout of the live page. No terminal buffers, cell widths or escape codes.
 mod chat;
+mod document;
 mod sessions;
 mod transcript;
 
 use super::super::super::{activity::duration, describe, dollars};
 use super::super::{
     Activity, Button, Ink, Layout, LivePage, Message, PageFocus, ScreenAction, Theme, View, anchor,
-    layout, markdown, overview, printable,
+    highlight, layout, markdown, overview, printable,
 };
-use super::Canvas;
+use super::effects::{self, Light, Shapes};
+use super::{Canvas, emoji, fonts};
 use crossterm::event::{Event, KeyCode};
 use eframe::egui::{
-    self, Align2, Color32 as Color, CursorIcon, FontId, Galley, Id, Painter, Pos2, Rect, Response,
-    Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2,
+    self, Align2, Color32 as Color, CornerRadius, CursorIcon, FontFamily, FontId, Galley, Id,
+    Painter, Pos2, Rect, Response, Sense, Shadow, Shape, Stroke, StrokeKind, Ui, Vec2, lerp, pos2,
     text::{LayoutJob, TextFormat},
     vec2,
 };
@@ -35,6 +37,7 @@ struct Palette {
     error: Color,
     keyword: Color,
     literal: Color,
+    shade: Color,
 }
 
 impl Palette {
@@ -86,15 +89,16 @@ impl Palette {
             error,
             keyword,
             literal,
+            shade: Color::from_black_alpha(if theme == Theme::Light { 26 } else { 92 }),
         }
     }
 
     fn ink(self, tone: Ink) -> Color {
         match tone {
-            Ink::Body | Ink::Strong => self.text,
-            Ink::Quiet | Ink::Ghost => self.muted,
+            Ink::Body | Ink::Strong | Ink::Emphasis => self.text,
+            Ink::Quiet | Ink::Ghost | Ink::Struck => self.muted,
             Ink::Accent | Ink::Selected => self.accent,
-            Ink::Muted => self.blue,
+            Ink::Muted | Ink::Link => self.blue,
             Ink::Warning | Ink::Number => self.warning,
             Ink::Error => self.error,
             Ink::Keyword => self.keyword,
@@ -103,30 +107,46 @@ impl Palette {
     }
 }
 
+fn mix(from: Color, to: Color, t: f32) -> Color {
+    from.lerp_to_gamma(to, t.clamp(0., 1.))
+}
+
 fn area(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_min_size(pos2(x, y), vec2(w.max(1.), h.max(1.)))
 }
 
-fn clean(text: &str) -> String {
+pub(super) fn clean(text: &str) -> String {
     text.chars()
-        .map(|c| if c == '\n' { c } else { printable(c) })
+        .map(|c| match c {
+            '\n' => c,
+            c if emoji::is_joint(c) => '\u{200b}',
+            c if emoji::is_place(c) => '�',
+            c => printable(c),
+        })
         .collect()
 }
 
-fn label(p: &Painter, at: Pos2, align: Align2, text: &str, size: f32, color: Color) {
-    p.text(at, align, clean(text), FontId::proportional(size), color);
+fn write(p: &Painter, at: Pos2, align: Align2, text: &str, font: FontId, color: Color) -> Rect {
+    let galley = p.layout_job(emoji::simple(p, text, font, color));
+    let rect = align.anchor_size(at, galley.size());
+    emoji::paint(p, rect.min, galley, color);
+    rect
 }
 
-fn fit(p: &Painter, rect: Rect, text: &str, size: f32, color: Color) {
-    let mut job = LayoutJob::simple_singleline(clean(text), FontId::proportional(size), color);
+fn label(p: &Painter, at: Pos2, align: Align2, text: &str, size: f32, color: Color) {
+    write(p, at, align, text, FontId::proportional(size), color);
+}
+
+fn fit(p: &Painter, rect: Rect, text: &str, font: FontId, color: Color) -> f32 {
+    let mut job = emoji::simple(p, text, font, color);
+    job.break_on_newline = false;
     job.wrap.max_width = rect.width().max(1.);
     job.wrap.max_rows = 1;
     let galley = p.layout_job(job);
-    p.galley(
-        rect.left_center() - vec2(0., galley.size().y / 2.),
-        galley,
-        color,
-    );
+    let width = galley.size().x;
+    let at = rect.left_center() - vec2(0., galley.size().y / 2.);
+    emoji::paint(p, at, galley, color);
+    width
 }
 
 fn shell(p: &Painter, rect: Rect, radius: u8, bg: Color, edge: Color) {
@@ -142,24 +162,66 @@ fn shell(p: &Painter, rect: Rect, radius: u8, bg: Color, edge: Color) {
 fn glow(p: &Painter, at: Pos2, radius: f32, tint: Color) {
     let mut mesh = egui::Mesh::default();
     mesh.colored_vertex(at, tint);
-    for i in 0..=48 {
-        let angle = std::f32::consts::TAU * i as f32 / 48.;
-        mesh.colored_vertex(at + Vec2::angled(angle) * radius, Color::TRANSPARENT);
-        if i > 0 {
-            mesh.add_triangle(0, i, i + 1);
+    // Two rings approximate a round falloff without a visible rim.
+    for ring in [0.45, 1.] {
+        let color = if ring < 1. {
+            tint.gamma_multiply(0.36)
+        } else {
+            Color::TRANSPARENT
+        };
+        for i in 0..48 {
+            let angle = std::f32::consts::TAU * i as f32 / 48.;
+            mesh.colored_vertex(at + Vec2::angled(angle) * radius * ring, color);
         }
+    }
+    for i in 0..48 {
+        let next = (i + 1) % 48;
+        mesh.add_triangle(0, 1 + i, 1 + next);
+        mesh.add_triangle(1 + i, 49 + i, 49 + next);
+        mesh.add_triangle(1 + i, 49 + next, 1 + next);
     }
     p.add(Shape::mesh(mesh));
 }
 
 fn mark(p: &Painter, at: Pos2, size: f32, tint: Color, pulse: f32) {
-    glow(p, at, size * 2.6, tint.gamma_multiply(0.10 + pulse * 0.06));
+    glow(p, at, size * 2.6, tint.gamma_multiply(0.14 + pulse * 0.08));
     for side in [-1., 1.] {
         let points = [(0.56, -0.86), (0.96, -0.86), (0.96, 0.86), (0.56, 0.86)]
             .map(|(x, y)| at + vec2(side * x, y) * size);
         p.add(Shape::line(points.to_vec(), Stroke::new(size * 0.15, tint)));
     }
     p.circle_filled(at, size * (0.25 + 0.06 * pulse), tint);
+}
+
+/// The font's box around a glyph. A row can be higher than its font, and
+/// then the text stands at the top of the row.
+fn cell(glyph: &egui::epaint::text::Glyph) -> Rect {
+    let top = glyph.pos.y - glyph.font_ascent;
+    Rect::from_min_max(
+        pos2(glyph.pos.x, top),
+        pos2(glyph.max_x(), top + glyph.font_height),
+    )
+}
+
+/// The boxes of the glyphs in each layout section that `wanted` names, one
+/// per row, relative to the text.
+fn runs(galley: &Galley, wanted: impl Fn(u32) -> bool) -> Vec<(u32, Rect)> {
+    let mut out: Vec<(u32, Rect)> = Vec::new();
+    for row in &galley.rows {
+        let mut last = None;
+        for glyph in &row.glyphs {
+            let section = glyph.section_index;
+            if wanted(section) {
+                let part = cell(glyph);
+                match out.last_mut() {
+                    Some((_, run)) if last == Some(section) => *run = run.union(part),
+                    _ => out.push((section, part)),
+                }
+            }
+            last = Some(section);
+        }
+    }
+    out
 }
 
 struct Page<'a> {
@@ -170,6 +232,8 @@ struct Page<'a> {
     view: &'a View<'a>,
     layout: Layout,
     pulse: f32,
+    strong: FontFamily,
+    italic: FontFamily,
 }
 
 pub(super) fn draw(
@@ -184,30 +248,96 @@ pub(super) fn draw(
     let colors = Palette::new(theme);
     let p = ui.painter().clone();
     p.rect_filled(rect, 0, colors.base);
-    let (em, line) = ui.fonts(|fonts| {
+    let (em, line, families) = ui.fonts(|fonts| {
         let font = FontId::proportional(17.);
-        (fonts.glyph_width(&font, 'n'), fonts.row_height(&font) + 6.)
+        (
+            fonts.glyph_width(&font, 'n'),
+            fonts.row_height(&font) + 6.,
+            fonts.families(),
+        )
     });
     let cols = (rect.width() / em) as usize;
     let rows = (rect.height() / line) as usize;
     let Some(layout) = layout(view, cols, rows)? else {
         return Ok(());
     };
-    let pulse = ui.input(|i| (i.time * 2.6).sin() as f32 * 0.5 + 0.5);
+    // A face that is not installed keeps the regular one.
+    let face = |name: &str| {
+        let family = FontFamily::Name(name.into());
+        if families.contains(&family) {
+            family
+        } else {
+            FontFamily::Proportional
+        }
+    };
+    let running = view.busy
+        || view
+            .sessions
+            .is_some_and(|all| all.iter().any(|s| s.activity.running()));
+    canvas.begin(ui.ctx(), view.busy, running);
+    let pulse = if canvas.still {
+        0.5
+    } else {
+        (canvas.now * 2.6).sin() as f32 * 0.5 + 0.5
+    };
     let mut page = Page {
         ui,
         p,
         colors,
+        strong: face(fonts::STRONG),
+        italic: face(fonts::ITALIC),
         canvas,
         view,
         layout,
         pulse,
     };
     page.draw(rect, scroll, prior);
+    page.canvas.end();
     Ok(())
 }
 
 impl Page<'_> {
+    fn strong(&self, size: f32) -> FontId {
+        FontId::new(size, self.strong.clone())
+    }
+
+    /// Distance from the top of a line to the baseline.
+    fn ascent(&self, font: FontId) -> f32 {
+        let galley = self.p.layout_no_wrap("x".into(), font, Color::PLACEHOLDER);
+        let glyph = galley.rows.first().and_then(|row| row.glyphs.first());
+        glyph.map_or(0., |glyph| glyph.pos.y)
+    }
+
+    /// Ease a state from 0 to 1. Without motion it changes at once.
+    fn ease(&self, id: impl std::hash::Hash, on: bool) -> f32 {
+        if self.canvas.still {
+            return f32::from(u8::from(on));
+        }
+        self.ui.ctx().animate_bool_with_time_and_easing(
+            Id::new(id),
+            on,
+            0.14,
+            egui::emath::easing::cubic_out,
+        )
+    }
+
+    fn glide(&self, id: impl std::hash::Hash, value: f32, seconds: f32) -> f32 {
+        let seconds = if self.canvas.still { 0. } else { seconds };
+        self.ui
+            .ctx()
+            .animate_value_with_time(Id::new(id), value, seconds)
+    }
+
+    /// Progress of a part that came onto the page, from 0 to 1.
+    fn appear(&mut self, id: impl std::hash::Hash, delay: f32) -> f32 {
+        let age = self.canvas.age(Id::new(id)) - delay;
+        if self.canvas.still || age >= 0.22 {
+            return 1.;
+        }
+        self.ui.ctx().request_repaint();
+        egui::emath::easing::cubic_out((age / 0.22).clamp(0., 1.))
+    }
+
     fn hit(&self, id: impl std::hash::Hash, rect: Rect) -> Response {
         // The Repl owns keyboard focus, including Enter and Tab. Request
         // pointer clicks only, even after the user has clicked this control.
@@ -216,47 +346,132 @@ impl Page<'_> {
             .on_hover_cursor(CursorIcon::PointingHand)
     }
 
+    fn shadow(&self, p: &Painter, rect: Rect, radius: u8, lift: f32) {
+        let shadow = Shadow {
+            offset: [0, (3. + 5. * lift) as i8],
+            blur: (14. + 14. * lift) as u8,
+            spread: 0,
+            color: self.colors.shade.gamma_multiply(0.55 + 0.45 * lift),
+        };
+        p.add(shadow.as_shape(rect, CornerRadius::same(radius)));
+    }
+
+    /// Light that runs along the outline of a shape. Slots are per frame.
+    fn beam(
+        &mut self,
+        p: &Painter,
+        rect: Rect,
+        radius: f32,
+        tint: Color,
+        energy: f32,
+        opacity: f32,
+    ) {
+        let slot = self.canvas.slot;
+        if !self.canvas.lights || slot >= effects::SLOTS {
+            return;
+        }
+        self.canvas.slot += 1;
+        let light = Light {
+            area: rect,
+            time: self.canvas.clock(),
+            energy,
+            pointer: None,
+            base: self.colors.base,
+            first: tint,
+            second: self.colors.blue,
+        };
+        p.add(effects::shape(
+            slot,
+            p.clip_rect().intersect(self.ui.max_rect()),
+            light,
+            Shapes::Beam {
+                radius,
+                opacity: opacity * p.opacity(),
+            },
+        ));
+    }
+
+    fn backdrop(&mut self, bounds: Rect, focus: Option<(Pos2, f32)>) {
+        if !self.canvas.lights {
+            return;
+        }
+        let energy = self.ui.ctx().animate_bool_with_time(
+            Id::new("energy"),
+            self.canvas.running,
+            if self.canvas.still { 0. } else { 1.2 },
+        );
+        let light = Light {
+            area: bounds,
+            time: self.canvas.clock(),
+            energy,
+            pointer: self.ui.input(|i| i.pointer.hover_pos()),
+            base: self.colors.base,
+            first: self.colors.accent,
+            second: self.colors.blue,
+        };
+        let ripple = self.canvas.ripple();
+        if ripple < 1.4 {
+            self.ui.ctx().request_repaint();
+        }
+        self.p.add(effects::shape(
+            0,
+            bounds,
+            light,
+            Shapes::Backdrop { focus, ripple },
+        ));
+    }
+
     fn button(&self, rect: Rect, item: &Button, primary: bool) -> bool {
         let c = self.colors;
         let response = self.hit(("button", &item.label), rect);
+        let hover = self.ease(("button-hover", &item.label), response.hovered());
+        let down = response.is_pointer_button_down_on();
+        let rect = if down { rect.shrink(1.) } else { rect };
         let tint = if item.action == ScreenAction::Cancel {
             c.warning
         } else {
             c.accent
         };
         let active = item.action == ScreenAction::Stats && self.view.details;
+        let lit = hover.max(f32::from(u8::from(active)));
         if primary {
-            self.p.rect_filled(
-                rect,
-                10,
-                if response.hovered() {
-                    tint
-                } else {
-                    tint.gamma_multiply(0.92)
-                },
-            );
-        } else if response.hovered() || active {
+            if hover > 0. {
+                self.p.add(
+                    Shadow {
+                        offset: [0, 2],
+                        blur: 18,
+                        spread: 0,
+                        color: tint.gamma_multiply(0.38 * hover),
+                    }
+                    .as_shape(rect, CornerRadius::same(11)),
+                );
+            }
+            self.p
+                .rect_filled(rect, 11, mix(tint.gamma_multiply(0.9), tint, hover));
+        } else if lit > 0. {
             shell(
                 &self.p,
                 rect,
-                9,
-                tint.gamma_multiply(0.09),
-                tint.gamma_multiply(0.28),
+                10,
+                tint.gamma_multiply(0.10 * lit),
+                tint.gamma_multiply(0.30 * lit),
             );
         }
         let color = if primary {
             c.base
-        } else if active || response.hovered() {
-            tint
         } else {
-            c.text
+            mix(c.text, tint, lit)
         };
-        label(
+        write(
             &self.p,
             rect.center(),
             Align2::CENTER_CENTER,
             &item.label,
-            15.,
+            if primary {
+                self.strong(15.5)
+            } else {
+                FontId::proportional(15.5)
+            },
             color,
         );
         let clicked = response.clicked();
@@ -264,28 +479,90 @@ impl Page<'_> {
         clicked
     }
 
+    /// The shared hint line with each key on a small cap.
+    fn hints(&self, rect: Rect, text: &str) {
+        let c = self.colors;
+        let mut job = LayoutJob::default();
+        job.wrap.max_width = rect.width().max(1.);
+        job.wrap.max_rows = 1;
+        for (n, part) in text.split("   ").enumerate() {
+            let (key, rest) = part.split_once(' ').unwrap_or((part, ""));
+            if n > 0 {
+                job.append(
+                    "   ",
+                    0.,
+                    TextFormat::simple(FontId::proportional(13.5), c.muted),
+                );
+            } else {
+                job.append("", 0., TextFormat::default());
+            }
+            job.append(
+                &clean(key),
+                6.,
+                TextFormat::simple(FontId::proportional(13.), mix(c.muted, c.text, 0.6)),
+            );
+            job.append(
+                &clean(&format!(" {rest}")),
+                9.,
+                TextFormat::simple(FontId::proportional(13.5), c.muted),
+            );
+        }
+        let galley = self.p.layout_job(job);
+        let at = rect.left_center() - vec2(0., galley.size().y / 2.);
+        for (_, key) in runs(&galley, |section| section % 3 == 1) {
+            let cap = key.translate(at.to_vec2()).expand2(vec2(6., 1.));
+            shell(&self.p, cap, 5, c.panel, mix(c.edge, c.muted, 0.18));
+        }
+        self.p.galley(at, galley, c.muted);
+    }
+
     fn draw(&mut self, bounds: Rect, scroll: &mut usize, prior: usize) {
         let c = self.colors;
         let narrow = bounds.width() < 740.;
         let margin = if narrow { 16. } else { 34. };
-        let height = if narrow { 54. } else { 68. };
-        let side = if self.layout.sidebar > 0 { 286. } else { 0. };
+        let height = if narrow { 54. } else { 64. };
+        let side = if self.layout.sidebar > 0 { 306. } else { 0. };
         let width = (bounds.width() - 2. * margin).min(980. + side);
         let x = bounds.center().x - width / 2.;
         let header = area(x, bounds.top(), width, height);
+        let board = self.layout.page == LivePage::Agents;
+        let info = if narrow {
+            area(x, header.bottom() + 6., width, 24.)
+        } else {
+            Rect::NOTHING
+        };
+        let top = if narrow {
+            info.bottom() + 10.
+        } else {
+            header.bottom() + 16.
+        };
+        let page = area(x, top, width, bounds.bottom() - top - 14.);
+        let welcome = !board
+            && self.view.messages.is_empty()
+            && self.view.menu.is_empty()
+            && self.view.draft.is_empty();
+        let focus = welcome.then(|| {
+            let room = page.width() - side;
+            let mid = pos2(page.left() + room / 2., page.top() + page.height() * 0.33);
+            (mid, 250.)
+        });
+        self.backdrop(bounds, focus);
+
+        let bar = Rect::from_x_y_ranges(bounds.x_range(), bounds.top()..=header.bottom());
+        self.p.rect_filled(bar, 0, c.base.gamma_multiply(0.45));
         self.p.hline(
             bounds.x_range(),
             header.bottom(),
-            Stroke::new(1_f32, c.edge),
+            Stroke::new(1_f32, c.edge.gamma_multiply(0.8)),
         );
         let by = header.center().y;
         mark(&self.p, pos2(x + 13., by), 11., c.accent, self.pulse);
-        label(
+        let name = write(
             &self.p,
             pos2(x + 38., by),
             Align2::LEFT_CENTER,
             &self.layout.title,
-            21.,
+            self.strong(20.),
             c.text,
         );
         let mut edge = header.right();
@@ -297,48 +574,14 @@ impl Page<'_> {
             }
             edge -= w + 4.;
         }
-        let board = self.layout.page == LivePage::Agents;
-        let mut top = header.bottom() + 16.;
         let info = if narrow {
-            top += 30.;
-            area(x, top - 40., width, 24.)
+            info
         } else {
-            area(x + 144., by - 16., edge - x - 156., 32.)
+            area(name.right() + 22., by - 15., edge - name.right() - 34., 30.)
         };
-        let route = if let Some(sessions) = self.view.sessions {
-            overview::counts(sessions)
-        } else {
-            format!("{}  ·  {}", self.view.agent, self.view.model)
-        };
-        let tag = area(
-            info.left(),
-            info.top(),
-            (self
-                .p
-                .layout_no_wrap(route.clone(), FontId::proportional(15.), c.blue)
-                .size()
-                .x
-                + 26.)
-                .min(info.width()),
-            info.height(),
-        );
-        self.p.rect_filled(tag, 14, c.blue.gamma_multiply(0.09));
-        fit(&self.p, tag.shrink2(vec2(12., 0.)), &route, 15., c.blue);
-        if !board && edge - tag.right() > 140. {
-            fit(
-                &self.p,
-                area(
-                    tag.right() + 16.,
-                    info.top(),
-                    edge - tag.right() - 20.,
-                    info.height(),
-                ),
-                &self.view.background,
-                14.,
-                c.muted,
-            );
-        }
-        let mut body = area(x, top, width, bounds.bottom() - top - 15.);
+        self.route(info, board);
+
+        let mut body = page;
         if side > 0. {
             let panel = area(body.right() - side + 20., top, side - 20., body.height());
             self.activity(panel);
@@ -346,18 +589,19 @@ impl Page<'_> {
         } else if self.layout.stats > 0 {
             self.compact_activity(&mut body);
         }
-        let mut hints = self.layout.hints.as_str();
+        let foot = area(body.left(), body.bottom() - 20., body.width(), 20.);
         if board && !self.view.background.is_empty() {
-            hints = &self.view.background;
+            fit(
+                &self.p,
+                foot,
+                &self.view.background,
+                FontId::proportional(13.5),
+                c.muted,
+            );
+        } else {
+            self.hints(foot, &self.layout.hints);
         }
-        fit(
-            &self.p,
-            area(body.left(), body.bottom() - 18., body.width(), 18.),
-            hints,
-            13.,
-            c.muted,
-        );
-        body.max.y -= 30.;
+        body.max.y -= 32.;
         if board {
             self.sessions(body);
         } else {
@@ -368,39 +612,113 @@ impl Page<'_> {
             if self.view.messages.is_empty() {
                 self.canvas.overflow = 0;
                 *scroll = 0;
-                if self.view.menu.is_empty() && self.view.draft.is_empty() {
-                    self.welcome(body);
+                if let Some((mid, _)) = focus {
+                    self.welcome(body, mid);
                 }
             } else {
                 self.transcript(body, scroll, prior);
             }
         }
-        if self.layout.focus == PageFocus::Palette {
-            self.p.rect_filled(bounds, 0, Color::from_black_alpha(115));
-            let w = (width - 16.).min(422.);
-            let mut dialog = Rect::from_center_size(
-                bounds.center(),
-                vec2(w, 84. + 39. * self.view.menu.len() as f32),
-            );
-            shell(&self.p, dialog, 18, c.panel, c.edge);
-            label(
+        let open = self.layout.focus == PageFocus::Palette;
+        let shown = self.ease("palette", open);
+        if open {
+            self.palette(bounds, width, shown);
+        }
+    }
+
+    /// The agent and model of this chat, or the counts of the overview.
+    fn route(&self, info: Rect, board: bool) {
+        let c = self.colors;
+        let route = if let Some(sessions) = self.view.sessions {
+            overview::counts(sessions)
+        } else {
+            format!("{}  ·  {}", self.view.agent, self.view.model)
+        };
+        let font = FontId::proportional(14.5);
+        let text = self.p.layout_no_wrap(clean(&route), font.clone(), c.blue);
+        let live = self.canvas.running;
+        let lead = if live { 24. } else { 12. };
+        let tag = area(
+            info.left(),
+            info.top(),
+            (text.size().x + lead + 14.).min(info.width()),
+            info.height(),
+        );
+        shell(
+            &self.p,
+            tag,
+            15,
+            c.blue.gamma_multiply(0.10),
+            c.blue.gamma_multiply(0.20),
+        );
+        if live {
+            let dot = pos2(tag.left() + 14., tag.center().y);
+            glow(
                 &self.p,
-                dialog.left_top() + vec2(21., 24.),
-                Align2::LEFT_CENTER,
-                &self.layout.greeting,
-                19.,
-                c.text,
+                dot,
+                11.,
+                c.warning.gamma_multiply(0.25 + 0.3 * self.pulse),
             );
-            label(
+            self.p.circle_filled(dot, 3., c.warning);
+        }
+        fit(
+            &self.p,
+            area(
+                tag.left() + lead,
+                tag.top(),
+                tag.width() - lead - 8.,
+                tag.height(),
+            ),
+            &route,
+            font,
+            c.blue,
+        );
+        if !board && info.right() - tag.right() > 120. {
+            fit(
                 &self.p,
-                dialog.left_bottom() + vec2(21., -21.),
-                Align2::LEFT_CENTER,
-                &self.layout.hints,
-                13.,
+                area(
+                    tag.right() + 14.,
+                    info.top(),
+                    info.right() - tag.right() - 18.,
+                    info.height(),
+                ),
+                &self.view.background,
+                FontId::proportional(14.),
                 c.muted,
             );
-            dialog = dialog.shrink2(vec2(10., 40.));
-            self.menu(&mut dialog);
         }
+    }
+
+    fn palette(&mut self, bounds: Rect, width: f32, shown: f32) {
+        let c = self.colors;
+        self.p
+            .rect_filled(bounds, 0, Color::from_black_alpha((125. * shown) as u8));
+        let w = (width - 16.).min(422.);
+        let mut dialog = Rect::from_center_size(
+            bounds.center() + vec2(0., 10. * (1. - shown)),
+            vec2(w, 84. + 39. * self.view.menu.len() as f32),
+        );
+        let p = self.p.clone();
+        self.p.multiply_opacity(shown);
+        self.shadow(&self.p, dialog, 18, 1.);
+        shell(&self.p, dialog, 18, c.panel, c.edge);
+        write(
+            &self.p,
+            dialog.left_top() + vec2(21., 24.),
+            Align2::LEFT_CENTER,
+            &self.layout.greeting,
+            self.strong(18.),
+            c.text,
+        );
+        let foot = area(
+            dialog.left() + 17.,
+            dialog.bottom() - 32.,
+            dialog.width() - 34.,
+            20.,
+        );
+        self.hints(foot, &self.layout.hints);
+        dialog = dialog.shrink2(vec2(10., 40.));
+        self.menu(&mut dialog);
+        self.p = p;
     }
 }

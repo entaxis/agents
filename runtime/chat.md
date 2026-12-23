@@ -39,6 +39,13 @@ refused tool call shows its target and the reason. Nothing runs, and the
 agent gets the reason and tries again, up to three times in a turn. Each try
 is charged. A cancelled turn adds nothing.
 
+Both show a reply as Markdown: headings, nested and numbered lists, task
+lists, tables, quotes, notes such as `> [!WARNING]`, links, rules and code
+with colors. A table that is too wide for the terminal turns into one
+labelled line per cell. In the window, `Copy` on a code card copies its
+source, and a click on a web link opens the browser after the pointer has
+shown its address.
+
 From a checkout, the workspace defaults to that checkout. A prebuilt
 copy outside a checkout opens without workspace tools. Set
 `WORKSPACE=/path/to/git-worktree` to choose a project. To build explicitly
@@ -153,6 +160,17 @@ and `/theme mono` to turn colors off. The saved choice lives in
 The window uses a dark blue background for `terminal`. The terminal
 honors `NO_COLOR`. Select `mono` for a monochrome window. Use Ctrl+wheel
 or Ctrl+plus and Ctrl+minus to zoom. Ctrl+0 restores the default size.
+
+The window draws light behind the page and around a running prompt. It
+draws frames only while something moves, and fewer when it has no focus.
+Set `ENTAXIS_MOTION=off` before the start to keep every shape at rest:
+
+```sh
+ENTAXIS_MOTION=off task gpu
+```
+
+`task gpu:gallery` draws the pages as pictures into `build/gallery`
+without opening a window. It needs a GPU.
 
 ## Work with several agents
 

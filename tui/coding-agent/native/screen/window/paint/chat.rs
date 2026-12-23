@@ -2,36 +2,44 @@ use super::*;
 use egui::text::CCursor;
 
 impl Page<'_> {
-    pub(super) fn welcome(&mut self, body: Rect) {
+    pub(super) fn welcome(&mut self, body: Rect, focus: Pos2) {
         let c = self.colors;
         let p = self.p.with_clip_rect(body);
         let full = body.height() >= 235.;
-        let mid = body.center() - vec2(0., if full { 4. } else { 40. });
+        let mid = if full {
+            focus + vec2(0., 78.)
+        } else {
+            body.center() - vec2(0., 40.)
+        };
         let small = body.width() < 575.;
         if full {
-            glow(
-                &p,
-                mid - vec2(0., 72.),
-                220.,
-                c.accent.gamma_multiply(0.055),
-            );
-            mark(&p, mid - vec2(0., 74.), 26., c.accent, self.pulse);
-            self.ui
-                .ctx()
-                .request_repaint_after(Duration::from_millis(50));
+            let shown = self.appear("mark", 0.);
+            let mut p = p.clone();
+            p.multiply_opacity(shown);
+            mark(&p, focus, 21. + 5. * shown, c.accent, self.pulse);
+            if !self.canvas.still && self.ui.input(|i| i.focused) {
+                self.ui
+                    .ctx()
+                    .request_repaint_after(Duration::from_millis(33));
+            }
         }
-        let title_size = (body.width() / 14.).min(32.);
-        label(
-            &p,
-            mid,
+        let title_size = (body.width() / 14.).min(33.);
+        let shown = self.appear("greeting", 0.05);
+        let mut top = p.clone();
+        top.multiply_opacity(shown);
+        write(
+            &top,
+            mid + vec2(0., 8. * (1. - shown)),
             Align2::CENTER_CENTER,
             &self.layout.greeting,
-            title_size,
+            self.strong(title_size),
             c.text,
         );
         let total = body.width().min(645.);
         let width = total / self.layout.welcome.len() as f32;
-        for (i, item) in self.layout.welcome.iter().enumerate() {
+        for i in 0..self.layout.welcome.len() {
+            let shown = self.appear(("welcome-card", i), 0.10 + 0.05 * i as f32);
+            let item = &self.layout.welcome[i];
             let rect = area(
                 mid.x - total / 2. + width * i as f32 + 5.,
                 mid.y + 38.,
@@ -39,10 +47,21 @@ impl Page<'_> {
                 74.,
             );
             let hit = self.hit(("welcome", i), rect);
-            let tint = if hit.hovered() { c.accent } else { c.edge };
-            shell(&p, rect, 13, c.panel, tint);
+            let lit = self.ease(("welcome-hover", i), hit.hovered());
+            let rect = rect.translate(vec2(0., 10. * (1. - shown) - 2. * lit));
+            let mut p = p.clone();
+            p.multiply_opacity(shown);
+            self.shadow(&p, rect, 13, 0.25 + 0.75 * lit);
+            shell(
+                &p,
+                rect,
+                13,
+                mix(c.panel, c.accent, 0.07 * lit),
+                mix(c.edge, c.accent, lit),
+            );
             let at = rect.left_top() + vec2(if small { 10. } else { 17. }, 23.);
-            p.text(
+            write(
+                &p,
                 at,
                 Align2::LEFT_CENTER,
                 &item.command,
@@ -53,14 +72,14 @@ impl Page<'_> {
                 &p,
                 area(at.x, at.y + 14., rect.right() - at.x - 6., 25.),
                 &item.label,
-                if small { 13. } else { 15. },
+                FontId::proportional(if small { 13.5 } else { 15.5 }),
                 c.text,
             );
             if !small {
                 p.arrow(
-                    rect.right_top() + vec2(-28., 28.),
+                    rect.right_top() + vec2(-28. + 2. * lit, 28. - 2. * lit),
                     vec2(9., -9.),
-                    (1.4, if hit.hovered() { tint } else { c.muted }),
+                    (1.4, mix(c.muted, c.accent, lit)),
                 );
             }
             if hit.clicked() {
@@ -89,19 +108,33 @@ impl Page<'_> {
         let start = (selected + 1).saturating_sub(count);
         let top = body.bottom() - count as f32 * row_h;
         if !palette {
-            shell(
-                &self.p,
-                area(
-                    body.left(),
-                    top - 7.,
-                    body.width(),
-                    count as f32 * row_h + 14.,
-                ),
-                13,
-                c.panel,
-                c.edge,
+            let card = area(
+                body.left(),
+                top - 7.,
+                body.width(),
+                count as f32 * row_h + 14.,
             );
+            self.shadow(&self.p, card, 13, 0.8);
+            shell(&self.p, card, 13, c.panel, c.edge);
         }
+        // One bar moves between the options.
+        let shift = self.glide(
+            ("option-bar", palette),
+            selected.saturating_sub(start) as f32,
+            0.07,
+        );
+        let bar = area(
+            body.left() + 6.,
+            top + shift * row_h,
+            body.width() - 12.,
+            row_h - 2.,
+        );
+        self.p.rect_filled(bar, 8, c.accent.gamma_multiply(0.14));
+        self.p.rect_filled(
+            area(bar.left() + 2., bar.top() + 7., 3., bar.height() - 14.),
+            2,
+            c.accent,
+        );
         for (index, item) in self.view.menu.iter().enumerate().skip(start).take(count) {
             let rect = area(
                 body.left() + 6.,
@@ -111,34 +144,31 @@ impl Page<'_> {
             );
             let r = self.hit(("option", index), rect);
             let chosen = index == selected;
-            if chosen || r.hovered() {
-                self.p.rect_filled(
-                    rect,
-                    8,
-                    c.accent.gamma_multiply(if chosen { 0.14 } else { 0.07 }),
-                );
-            }
+            let lit = self.ease(("option-hover", index), r.hovered() && !chosen);
+            self.p
+                .rect_filled(rect, 8, c.accent.gamma_multiply(0.07 * lit));
             let mut x = rect.left() + 16.;
             if palette && let Some(theme) = Theme::parse(item) {
                 let swatch = Palette::new(theme);
-                self.p
-                    .circle_filled(pos2(x, rect.center().y), 6., swatch.accent);
-                x += 22.;
-            }
-            let color = if chosen { c.accent } else { c.text };
-            if chosen {
-                self.p.rect_filled(
-                    area(rect.left() + 2., rect.top() + 7., 3., rect.height() - 14.),
-                    2,
-                    color,
-                );
+                for (n, tint) in [swatch.base, swatch.accent, swatch.blue]
+                    .into_iter()
+                    .enumerate()
+                {
+                    self.p.circle(
+                        pos2(x + 9. * n as f32, rect.center().y),
+                        6.,
+                        tint,
+                        (1., swatch.edge),
+                    );
+                }
+                x += 38.;
             }
             fit(
                 &self.p,
                 area(x, rect.top(), rect.right() - x - 12., rect.height()),
                 &describe(item),
-                15.,
-                color,
+                FontId::proportional(15.5),
+                if chosen { c.accent } else { c.text },
             );
             if r.clicked() {
                 self.canvas
@@ -149,8 +179,32 @@ impl Page<'_> {
         body.max.y = top - 14.;
     }
 
+    /// Text with a light that passes over it from left to right.
+    pub(super) fn shimmer(&self, p: &Painter, at: Pos2, galley: Arc<Galley>, tint: Color) {
+        let c = self.colors;
+        let size = galley.size();
+        if self.canvas.still {
+            p.galley(at, galley, tint);
+            return;
+        }
+        p.galley(at, galley.clone(), mix(tint, c.muted, 0.35));
+        let band = 74.;
+        let reach = size.x + band * 2.;
+        let x = at.x - band + (self.canvas.clock() * 170.) % reach.max(260.);
+        for (half, power) in [(1., 0.25), (0.66, 0.35), (0.33, 0.5)] {
+            let half = band * half / 2.;
+            let clip = Rect::from_x_y_ranges(x - half..=x + half, at.y..=at.y + size.y);
+            p.with_clip_rect(p.clip_rect().intersect(clip))
+                .galley_with_override_text_color(
+                    at,
+                    galley.clone(),
+                    mix(tint, c.text, 0.75).gamma_multiply(power),
+                );
+        }
+    }
+
     pub(super) fn composer(&mut self, body: &mut Rect) {
-        let p = &self.p;
+        let p = self.p.clone();
         let c = self.colors;
         let view = self.view;
         let palette = self.layout.focus == PageFocus::Palette;
@@ -167,8 +221,10 @@ impl Page<'_> {
         };
         for (text, tone) in [(view.draft, c.text), (ghost, c.muted)] {
             if !text.is_empty() {
-                job.append(
-                    &clean(text),
+                emoji::append(
+                    &p,
+                    &mut job,
+                    text,
                     0.,
                     TextFormat {
                         font_id: FontId::proportional(17.),
@@ -191,16 +247,30 @@ impl Page<'_> {
             body.width(),
             height + 60.,
         );
-        let pulse = if view.busy {
-            0.3 + self.pulse * 0.4
-        } else {
-            0.34
-        };
+        self.shadow(&p, rect, 16, 0.7);
         let border = if view.busy { c.warning } else { c.accent };
-        shell(p, rect, 16, c.panel, border.gamma_multiply(pulse));
+        let typing = self.ease("typing", !view.busy && !view.draft.is_empty());
+        shell(
+            &p,
+            rect,
+            16,
+            mix(c.panel, c.base, 0.12),
+            mix(c.edge, border, 0.35 + 0.45 * typing),
+        );
+        let live = self.glide("beam", f32::from(u8::from(view.busy)), 0.35);
+        if live > 0. {
+            self.beam(
+                &p,
+                rect,
+                16.,
+                if review { c.warning } else { c.accent },
+                1.,
+                live,
+            );
+        }
         let draft_area = area(rect.left() + 19., rect.top() + 14., editor_width, height);
         let origin = draft_area.min - vec2(0., (caret.bottom() - height).max(0.));
-        let clip = p.with_clip_rect(draft_area.expand(1.));
+        let clip = p.with_clip_rect(draft_area.expand(3.));
         if !view.busy && !palette {
             let hit = self
                 .ui
@@ -222,11 +292,12 @@ impl Page<'_> {
                 }
                 self.canvas.move_to(from, to, KeyCode::Left, KeyCode::Right);
             }
-            let x = origin.x + caret.left();
-            let y = origin.y + caret.top() + 2.;
-            clip.vline(x, y..=y + 20., (1.7, c.accent));
+            let x = origin.x + self.glide("caret-x", caret.left(), 0.05) - 1.;
+            let y = origin.y + self.glide("caret-y", caret.top(), 0.05) + 2.;
+            glow(&clip, pos2(x, y + 10.), 13., c.accent.gamma_multiply(0.30));
+            clip.vline(x, y..=y + 20., (1.8, c.accent));
         }
-        clip.galley(origin, draft, c.text);
+        emoji::paint(&clip, origin, draft, c.text);
         let sent = area(rect.right() - 98., rect.top() + 12., 85., 40.);
         if !palette && self.button(sent, &self.layout.primary, !review) {
             self.canvas.action(self.layout.primary.action);
@@ -246,13 +317,19 @@ impl Page<'_> {
             rect.width() - 230.,
             20.,
         );
-        fit(p, meta, &view.access(), 13., c.muted);
+        fit(
+            &p,
+            meta,
+            &view.access(),
+            FontId::proportional(13.5),
+            c.muted,
+        );
         label(
-            p,
-            pos2(sent.left() - 14., meta.center().y),
+            &p,
+            pos2(sent.right() - 6., meta.center().y),
             Align2::RIGHT_CENTER,
             view.usage,
-            13.,
+            13.5,
             c.muted,
         );
         body.max.y = rect.top() - 16.;
@@ -267,21 +344,19 @@ impl Page<'_> {
             let tint = if view.busy { c.warning } else { c.muted };
             let galley = p.layout(
                 clean(&status),
-                FontId::proportional(15.),
-                tint,
+                FontId::proportional(15.5),
+                Color::PLACEHOLDER,
                 (body.width() - 34.).max(1.),
             );
             body.max.y -= galley.size().y;
             if view.busy {
-                let dot = body.left_bottom() + vec2(10., 10.);
-                glow(p, dot, 15., tint.gamma_multiply(0.35));
+                let dot = body.left_bottom() + vec2(13., 10.);
+                glow(&p, dot, 15., tint.gamma_multiply(0.35));
                 p.circle_filled(dot, 3. + self.pulse, tint);
+                self.shimmer(&p, body.left_bottom() + vec2(36., 0.), galley, tint);
+            } else {
+                p.galley(body.left_bottom(), galley, tint);
             }
-            p.galley(
-                body.left_bottom() + vec2(if view.busy { 24. } else { 0. }, 0.),
-                galley,
-                tint,
-            );
             body.max.y -= 13.;
         }
     }

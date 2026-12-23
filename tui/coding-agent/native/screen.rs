@@ -1,5 +1,6 @@
 //! The live display binds a View and the generated Repl.layout page.
 //! Terminal cells and window shapes are separate projections of those inputs.
+mod highlight;
 mod markdown;
 mod overview;
 mod scroll;
@@ -189,7 +190,7 @@ fn layout(view: &View<'_>, cols: usize, rows: usize) -> io::Result<Option<Layout
         .map_err(|_| io::Error::other("invalid terminal layout"))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ink {
     Body,
     Strong,
@@ -203,6 +204,9 @@ enum Ink {
     Number,
     Ghost,
     Selected,
+    Emphasis,
+    Struck,
+    Link,
 }
 use Ink::*;
 

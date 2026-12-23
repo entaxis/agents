@@ -1,0 +1,495 @@
+//! Pictures of the real pages, drawn on the GPU without a window. Set
+//! `ENTAXIS_GALLERY` to a directory and run the ignored test.
+use super::super::{Activity, Message, SessionRow, tests::sample};
+use super::*;
+use agents_runtime::native::{Progress, Usage, protocol::Tool};
+use eframe::{
+    egui::{FullOutput, Pos2, RawInput, Rect, Vec2, mutex::RwLock},
+    egui_wgpu::{RenderState, Renderer, ScreenDescriptor},
+    icon_data::IconDataExt,
+    wgpu,
+};
+use std::{
+    path::PathBuf,
+    pin::pin,
+    sync::Arc,
+    task::{Poll, Waker},
+    time::Instant,
+};
+
+const ANSWER: &str = "\
+# Retry policy
+
+The client retries **only** on `503`, with *full* jitter. A ~~fixed~~ delay \
+made every client return at once. See [the design](https://example.com/retry) \
+and `src/client/retry.rs`.
+
+## What changed
+
+| Case | Before | After | Attempts |
+|:-----|:------:|-------|---------:|
+| `503` with `Retry-After` | ignored | **waits** for the header, up to 30 s | 5 |
+| `500` ❌ | retried | returned to the caller | 1 |
+| Timeout | retried | retried when the call is *idempotent*, which the caller declares | 3 |
+
+- One budget covers all attempts
+  - A cancelled call stops the wait
+  - The budget comes from `Options::deadline`
+- Each wait is recorded
+
+1. Read the header
+2. Clamp it to the budget
+10. Return the last error
+
+- [x] Unit tests
+- [ ] Load test
+
+🚀 Ready for review 👩‍💻👍🏽 — ⚠️ the load test is still open, ✅ `cargo test` passes in 🇩🇪 and 🇫🇷.
+
+> [!WARNING]
+> A proxy that rewrites `503` to `500` hides the retry.
+
+> Quoted text keeps a quiet tone.
+
+```rust
+/// Wait before the next attempt.
+pub fn delay(attempt: u32, base: Duration) -> Duration {
+    let cap = base * 2u32.pow(attempt.min(6)); // 64 times
+    if cap.is_zero() { return base; }
+    Duration::from_millis(random(0, cap.as_millis() as u64))
+}
+```
+
+---
+
+The table above has the full list.
+";
+
+fn ready<T>(work: impl Future<Output = T>) -> T {
+    let mut work = pin!(work);
+    let mut cx = std::task::Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(value) = work.as_mut().poll(&mut cx) {
+            return value;
+        }
+    }
+}
+
+fn state() -> RenderState {
+    let instance = wgpu::Instance::new(&Default::default());
+    let adapter = ready(instance.request_adapter(&Default::default())).expect("adapter");
+    let (device, queue) = ready(adapter.request_device(&Default::default(), None)).expect("device");
+    let target_format = wgpu::TextureFormat::Rgba8Unorm;
+    let renderer = Renderer::new(&device, target_format, None, 1, true);
+    RenderState {
+        available_adapters: Vec::new(),
+        adapter,
+        device,
+        queue,
+        target_format,
+        renderer: Arc::new(RwLock::new(renderer)),
+    }
+}
+
+struct Studio {
+    state: RenderState,
+    folder: PathBuf,
+}
+
+/// One picture: `scroll` in points from the end, `pointer` in points.
+struct Shot<'a> {
+    name: &'a str,
+    size: Vec2,
+    scale: f32,
+    theme: Theme,
+    scroll: usize,
+    pointer: Option<Pos2>,
+}
+
+impl Studio {
+    fn upload(&self, output: &FullOutput) {
+        let mut renderer = self.state.renderer.write();
+        for (id, delta) in &output.textures_delta.set {
+            renderer.update_texture(&self.state.device, &self.state.queue, *id, delta);
+        }
+    }
+
+    fn take(&self, shot: Shot<'_>, view: &View<'_>) {
+        let ctx = Context::default();
+        fonts::install(&ctx);
+        let mut canvas = Canvas {
+            lights: true,
+            ..Canvas::default()
+        };
+        let mut scroll = shot.scroll;
+        let mut last = None;
+        let mut spent = Duration::ZERO;
+        for frame in 0..50 {
+            let mut input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, shot.size)),
+                time: Some(frame as f64 / 60.),
+                focused: true,
+                ..RawInput::default()
+            };
+            input
+                .viewports
+                .entry(input.viewport_id)
+                .or_default()
+                .native_pixels_per_point = Some(shot.scale);
+            if let Some(at) = shot.pointer {
+                input.events.push(egui::Event::PointerMoved(at));
+            }
+            let start = Instant::now();
+            let output = ctx.run(input, |ctx| {
+                let prior = canvas.overflow;
+                canvas
+                    .draw(ctx, view, &mut scroll, prior, shot.theme)
+                    .unwrap();
+            });
+            spent = start.elapsed();
+            self.upload(&output);
+            last = Some(output);
+        }
+        let output = last.unwrap();
+        let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
+        let size = shot.size * shot.scale;
+        let (width, height) = (size.x as u32, size.y as u32);
+        let pixels = self.render(&jobs, width, height, output.pixels_per_point);
+        let icon = egui::IconData {
+            rgba: pixels,
+            width,
+            height,
+        };
+        let file = self.folder.join(format!("{}.png", shot.name));
+        std::fs::write(&file, icon.to_png_bytes().unwrap()).unwrap();
+        println!(
+            "{} · layout {:.1} ms",
+            file.display(),
+            spent.as_secs_f64() * 1e3
+        );
+    }
+
+    fn render(
+        &self,
+        jobs: &[egui::ClippedPrimitive],
+        width: u32,
+        height: u32,
+        pixels_per_point: f32,
+    ) -> Vec<u8> {
+        let RenderState { device, queue, .. } = &self.state;
+        let extent = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.state.target_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let target = texture.create_view(&Default::default());
+        let screen = ScreenDescriptor {
+            size_in_pixels: [width, height],
+            pixels_per_point,
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut renderer = self.state.renderer.write();
+        let mut work = renderer.update_buffers(device, queue, &mut encoder, jobs, &screen);
+        {
+            let mut pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &target,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                })
+                .forget_lifetime();
+            renderer.render(&mut pass, jobs, &screen);
+        }
+        let stride = (width * 4).next_multiple_of(256);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(stride * height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: None,
+                },
+            },
+            extent,
+        );
+        work.push(encoder.finish());
+        queue.submit(work);
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        device.poll(wgpu::Maintain::Wait);
+        let data = buffer.slice(..).get_mapped_range();
+        data.chunks(stride as usize)
+            .flat_map(|row| row[..width as usize * 4].iter().copied())
+            .collect()
+    }
+}
+
+/// A prompt with two model calls and tools between them.
+fn work(done: bool, log: &mut Vec<Message>) -> Activity {
+    let mut activity = Activity::default();
+    let start = Instant::now();
+    activity.start("Explain the retry policy of the client");
+    let mut step = |ms: u64, event: Option<Progress>| {
+        activity.stamp(start + Duration::from_millis(ms));
+        match event {
+            Some(event) => activity.observe(&event, true, log),
+            None => activity.text(),
+        }
+    };
+    let tool = |tool, target: &str| {
+        Some(Progress::Tool {
+            tool,
+            target: target.into(),
+        })
+    };
+    let usage = |turns| {
+        Some(Progress::Charged(Usage {
+            units: 4200 * turns,
+            input: 5120 * turns,
+            output: 640 * turns,
+            turns,
+        }))
+    };
+    let call = |turn| Some(Progress::Reserved { turn, ceiling: 100 });
+    step(40, call(1));
+    step(1900, usage(1));
+    step(1950, tool(Tool::ReadFile, "src/client/retry.rs"));
+    step(1960, tool(Tool::Search, "Retry-After"));
+    step(1970, tool(Tool::ReadFile, "docs/missing.md"));
+    step(2600, Some(Progress::Observed { ok: true }));
+    step(3400, Some(Progress::Observed { ok: true }));
+    step(3500, Some(Progress::Observed { ok: false }));
+    step(3600, call(2));
+    step(5200, None);
+    if done {
+        step(8100, usage(2));
+        activity.end(&Ok("ok".into()));
+    } else {
+        step(6900, tool(Tool::Search, "fn delay"));
+    }
+    activity
+}
+
+#[test]
+#[ignore = "needs a GPU and ENTAXIS_GALLERY"]
+fn pages_as_pictures() {
+    let folder = PathBuf::from(std::env::var_os("ENTAXIS_GALLERY").expect("ENTAXIS_GALLERY"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let studio = Studio {
+        state: state(),
+        folder,
+    };
+    effects::install(&studio.state);
+    let shot = |name| Shot {
+        name,
+        size: Vec2::new(1140., 780.),
+        scale: 1.,
+        theme: Theme::Terminal,
+        scroll: 0,
+        pointer: None,
+    };
+    let ready = View {
+        activity: None,
+        ..sample()
+    };
+    studio.take(
+        Shot {
+            pointer: Some(Pos2::new(570., 470.)),
+            ..shot("welcome")
+        },
+        &ready,
+    );
+    for (name, theme) in [
+        ("welcome-light", Theme::Light),
+        ("welcome-warm", Theme::Warm),
+        ("welcome-dark", Theme::Dark),
+    ] {
+        studio.take(
+            Shot {
+                theme,
+                ..shot(name)
+            },
+            &ready,
+        );
+    }
+    studio.take(
+        Shot {
+            size: Vec2::new(480., 420.),
+            ..shot("welcome-small")
+        },
+        &ready,
+    );
+
+    let mut log = vec![Message::User(
+        "Explain the retry policy of the client, and list what changed 🙏".into(),
+    )];
+    let done = work(true, &mut log);
+    log.push(Message::Agent(ANSWER.into()));
+    log.push(Message::Summary(done.summary()));
+    let chat = View {
+        activity: Some(&done),
+        details: true,
+        spent: 8400,
+        messages: &log,
+        ..sample()
+    };
+    for (name, theme, scroll) in [
+        ("answer-end", Theme::Terminal, 0),
+        ("answer-middle", Theme::Terminal, 480),
+        ("answer-top", Theme::Terminal, 5000),
+        ("answer-light", Theme::Light, 760),
+        ("answer-dark", Theme::Dark, 760),
+    ] {
+        studio.take(
+            Shot {
+                theme,
+                scroll,
+                ..shot(name)
+            },
+            &chat,
+        );
+    }
+    studio.take(
+        Shot {
+            size: Vec2::new(520., 640.),
+            scroll: 820,
+            ..shot("answer-small")
+        },
+        &View {
+            details: false,
+            ..chat
+        },
+    );
+    studio.take(
+        Shot {
+            scale: 2.,
+            size: Vec2::new(760., 620.),
+            scroll: 700,
+            ..shot("answer-sharp")
+        },
+        &View {
+            details: false,
+            activity: Some(&done),
+            background: String::new(),
+            messages: &log,
+            ..sample()
+        },
+    );
+
+    // A long chat has to stay cheap: compare its layout time with the others.
+    let long: Vec<Message> = (0..60)
+        .flat_map(|n| {
+            [
+                Message::User(format!("Question {n}")),
+                Message::Agent(format!("{n}. {ANSWER}")),
+            ]
+        })
+        .collect();
+    studio.take(
+        shot("long"),
+        &View {
+            messages: &long,
+            ..sample()
+        },
+    );
+
+    let mut log = vec![Message::User("Rename the delay function.".into())];
+    let busy = work(false, &mut log);
+    let view = View {
+        activity: Some(&busy),
+        details: true,
+        spent: 4200,
+        held: Some(30000),
+        busy: true,
+        status: "Reading  ·  Esc cancel",
+        messages: &log,
+        ..sample()
+    };
+    studio.take(shot("busy"), &view);
+    log.push(Message::Proposal(
+        "src/client/retry.rs\n- pub fn delay(attempt: u32) -> Duration {\n+ pub fn backoff(attempt: u32) -> Duration {".into(),
+    ));
+    studio.take(
+        shot("review"),
+        &View {
+            activity: Some(&busy),
+            busy: true,
+            approval: true,
+            read_only: false,
+            status: "Ctrl+Y once  ·  Ctrl+X deny  ·  Esc cancel",
+            messages: &log,
+            ..sample()
+        },
+    );
+
+    let idle = Activity::default();
+    let row = |agent, activity, last: &str, active, unread| SessionRow {
+        agent,
+        model: "code",
+        activity,
+        last: last.into(),
+        spent: 8400,
+        active,
+        unread,
+    };
+    let rows = [
+        row(
+            "Native",
+            &done,
+            "The table above has the full list.",
+            true,
+            false,
+        ),
+        row("Claude Code", &busy, "Searching for fn delay", false, false),
+        row("Codex", &done, "Both tests pass.", false, true),
+        row("Native", &idle, "", false, false),
+    ];
+    studio.take(
+        Shot {
+            pointer: Some(Pos2::new(570., 420.)),
+            ..shot("agents")
+        },
+        &View {
+            sessions: Some(&rows),
+            activity: Some(&done),
+            details: true,
+            spent: 8400,
+            ..sample()
+        },
+    );
+    let menu = ["terminal", "dark", "light", "warm", "mono"].map(String::from);
+    studio.take(
+        shot("themes"),
+        &View {
+            theme_picker: Some(1),
+            menu: &menu,
+            messages: &log,
+            ..sample()
+        },
+    );
+}

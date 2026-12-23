@@ -262,8 +262,8 @@ pub(super) fn board(
         }
         lines[y + 1] = route.right(line(&detail, Quiet), width);
         if !compact {
-            lines[y + 2] =
-                super::markdown::inline(&format!("   {}", session.last), Quiet).clipped(width);
+            let last = super::markdown::brief(&session.last);
+            lines[y + 2] = line(&format!("   {last}"), Quiet).clipped(width);
         }
     }
     lines[rows - 2] = if !notice.is_empty() {
