@@ -281,12 +281,14 @@ enum Beat {
     Decide,
     Time,
     End,
+    Fail,
 }
 
 enum Stage {
     Reading,
     Asking,
     Checked,
+    Failed,
     Done,
 }
 
@@ -306,6 +308,7 @@ fn work(stage: Stage, log: &mut Vec<Message>) -> Activity {
             }
             Beat::Time => {}
             Beat::End => activity.end(&Ok("ok".into())),
+            Beat::Fail => activity.end(&Err("no answer".into())),
         }
     };
     let tool = |tool, target: &str| {
@@ -365,11 +368,18 @@ fn work(stage: Stage, log: &mut Vec<Message>) -> Activity {
             step(16_500, usage(4));
             step(16_500, Beat::End);
         }
+        Stage::Failed => step(9300, Beat::Fail),
         Stage::Done => {
             step(8100, usage(2));
             step(8100, Beat::End);
         }
     }
+    activity
+}
+
+fn titled(stage: Stage, title: &str) -> Activity {
+    let mut activity = work(stage, &mut Vec::new());
+    activity.title = title.into();
     activity
 }
 
@@ -389,6 +399,17 @@ fn card<'a>(
         spent: 8400,
         active: false,
         need,
+    }
+}
+
+fn board<'a>(rows: &'a [SessionRow<'a>], done: &'a Activity) -> View<'a> {
+    View {
+        sessions: Some(rows),
+        needs: rows.iter().filter(|row| row.need != Need::None).count(),
+        activity: Some(done),
+        details: true,
+        spent: 8400,
+        ..sample()
     }
 }
 
@@ -593,15 +614,17 @@ fn pages_as_pictures() {
         ..sample()
     };
     studio.take(shot("busy"), &view);
+    let mut log = vec![Message::User("Rename the delay function.".into())];
+    let asking = work(Stage::Asking, &mut log);
     log.push(Message::Proposal(
         "src/client/retry.rs\n- pub fn delay(attempt: u32) -> Duration {\n+ pub fn backoff(attempt: u32) -> Duration {".into(),
     ));
-    let asking = work(Stage::Asking, &mut Vec::new());
     studio.take(
         shot("review"),
         &View {
             activity: Some(&asking),
             details: true,
+            spent: 8400,
             busy: true,
             approval: true,
             read_only: false,
@@ -644,29 +667,25 @@ fn pages_as_pictures() {
     let reply = [Message::Agent(ANSWER.into())];
     let short = [Message::Agent("Both tests pass.".into())];
     let failed = [Message::Error("The gateway did not answer.".into())];
+    let writing = titled(Stage::Reading, "Compare the two retry clients");
+    let editing = titled(Stage::Asking, "Rename the delay function");
+    let tested = titled(Stage::Done, "Run the tests of the client");
+    let broken = titled(Stage::Failed, "Read the limits of the server");
     let rows = [
         SessionRow {
             active: true,
             ..card("Native", &done, "", &reply, Need::None)
         },
-        card("Claude Code", &busy, "Responding…", &live, Need::None),
+        card("Claude Code", &writing, "Responding…", &live, Need::None),
         card(
             "Native",
-            &busy,
+            &editing,
             "Open this chat to review · Edit",
             &log,
             Need::Approval,
         ),
-        card("Codex", &done, "", &short, Need::Reply),
+        card("Codex", &tested, "", &short, Need::Reply),
     ];
-    let board = |rows| View {
-        sessions: Some(rows),
-        needs: 2,
-        activity: Some(&done),
-        details: true,
-        spent: 8400,
-        ..sample()
-    };
     for (name, theme, size) in [
         ("agents", Theme::Terminal, Vec2::new(1140., 780.)),
         ("agents-light", Theme::Light, Vec2::new(1140., 780.)),
@@ -680,19 +699,19 @@ fn pages_as_pictures() {
                 pointer: Some(Pos2::new(size.x * 0.4, size.y * 0.5)),
                 ..shot(name)
             },
-            &board(&rows),
+            &board(&rows, &done),
         );
     }
-    studio.take(shot("agents-two"), &board(&rows[..2]));
+    studio.take(shot("agents-two"), &board(&rows[..2], &done));
     let many: Vec<_> = (0..12)
         .map(|n| match n % 4 {
             0 => card("Native", &done, "", &reply, Need::None),
-            1 => card("Codex", &busy, "Responding…", &live, Need::None),
-            2 => card("Claude Code", &done, "", &failed, Need::Failure),
+            1 => card("Codex", &writing, "Responding…", &live, Need::None),
+            2 => card("Claude Code", &broken, "", &failed, Need::Failure),
             _ => card("Native", &idle, "", &[], Need::None),
         })
         .collect();
-    studio.take(shot("agents-many"), &board(&many));
+    studio.take(shot("agents-many"), &board(&many, &done));
     let menu = ["terminal", "dark", "light", "warm", "mono"].map(String::from);
     studio.take(
         shot("themes"),

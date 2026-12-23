@@ -139,6 +139,35 @@ fn a_card_follows_a_running_turn_and_shows_the_start_of_a_finished_one() {
         full.matches("line 1\n").count(),
         full.matches("Native").count()
     );
+    let table = [Message::Agent("| A | B |\n|---|---|\n| 1 | 2 |".into())];
+    let card = SessionRow {
+        agent: "Native",
+        model: "code",
+        activity: &activity,
+        state: String::new(),
+        log: &table,
+        spent: 0,
+        active: false,
+        need: Need::None,
+    };
+    let rows = card.text(40, 12);
+    assert_eq!(rows.len(), 2, "a row of borders alone is left out");
+    let mut running = Activity::default();
+    running.start("Count");
+    let card = SessionRow {
+        activity: &running,
+        state: "Responding…".into(),
+        log: &log,
+        ..card
+    };
+    let shown = |most| -> Vec<String> {
+        let rows = card.text(40, most);
+        let text = |row: &Line| row.0.iter().map(|(c, _)| *c).collect();
+        rows.iter().map(|(row, _)| text(row)).collect()
+    };
+    assert!(shown(1)[0].contains("line 40"), "{:?}", shown(1));
+    assert!(shown(2)[0].contains("Responding…"), "{:?}", shown(2));
+    assert!(shown(2)[1].contains("line 40"), "{:?}", shown(2));
 }
 
 #[test]

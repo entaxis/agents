@@ -491,7 +491,9 @@ impl Page<'_> {
         let mut job = LayoutJob::default();
         job.wrap.max_width = rect.width().max(1.);
         job.wrap.max_rows = 1;
-        for (n, part) in text.split("   ").enumerate() {
+        // A narrow page has two spaces between its keys, a wide one three.
+        let parts = text.split("  ").map(str::trim).filter(|p| !p.is_empty());
+        for (n, part) in parts.enumerate() {
             let (key, rest) = part.split_once(' ').unwrap_or((part, ""));
             if n > 0 {
                 job.append(

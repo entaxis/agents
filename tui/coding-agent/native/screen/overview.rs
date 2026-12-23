@@ -131,9 +131,14 @@ impl SessionRow<'_> {
             }
         };
         let mut lines = transcript(part, width, None).lines;
-        lines.retain(|row| row.0.iter().any(|(c, _)| *c != ' '));
+        // A row of table borders says nothing in a card, with a bullet or not.
+        lines.retain(|row| {
+            let border = |c| matches!(c, ' ' | '●' | '\u{2500}'..='\u{257f}');
+            row.0.iter().any(|(c, _)| !border(*c))
+        });
         let mut rows = Vec::new();
-        if !self.state.is_empty() {
+        // With one row, the live text says more than the state.
+        if !self.state.is_empty() && !(live && most == 1 && !lines.is_empty()) {
             rows.push((line(&self.state, Quiet), 1.));
         }
         let room = most.saturating_sub(rows.len());
@@ -283,7 +288,7 @@ pub(super) fn sidebar(view: &View<'_>, lines: &mut [Line], width: usize, side: u
         panel.push(line("Send a prompt to begin", Quiet));
     }
     let skip = a.steps.len().saturating_sub(room);
-    panel.extend(a.steps.iter().skip(skip).map(|s| bar(s, a.now(), n)));
+    panel.extend(a.steps.iter().skip(skip).map(|s| bar(s, a.elapsed(), n)));
     panel.resize(lines.len(), Line::default());
     for (row, info) in lines.iter_mut().zip(panel) {
         row.add(&" ".repeat(width.saturating_sub(row.width())), Body);

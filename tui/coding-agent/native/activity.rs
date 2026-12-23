@@ -119,12 +119,8 @@ impl Activity {
     }
     pub fn elapsed(&self) -> Duration {
         self.ended
-            .or_else(|| self.started.map(|s| s.elapsed()))
+            .or_else(|| self.started.map(|s| s.elapsed().max(self.observed)))
             .unwrap_or_default()
-    }
-    /// The end of the time axis of the steps.
-    pub fn now(&self) -> Duration {
-        self.elapsed().max(self.observed)
     }
     pub fn running(&self) -> bool {
         self.started.is_some() && self.ended.is_none()
@@ -446,7 +442,7 @@ fn the_wait_for_a_decision_is_no_time_of_the_tool() {
             "edit_file  a.rs  failed  0ms"
         ]
     );
-    let now = activity.now();
+    let now = activity.elapsed();
     let steps = activity.steps.iter();
     let steps: Vec<_> = steps
         .map(|step| (step.name.as_str(), step.time(now).as_millis(), step.cost))

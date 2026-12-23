@@ -215,7 +215,7 @@ impl Page<'_> {
         let radius = (track.height() / 2.) as u8;
         p.rect_filled(track, radius, c.edge.gamma_multiply(0.55));
         for step in &a.steps {
-            self.span(p, track, step, a.now());
+            self.span(p, track, step, a.elapsed());
         }
         if a.running() {
             glow(
@@ -431,7 +431,7 @@ impl Page<'_> {
                 &p,
                 pos2(end, y),
                 Align2::RIGHT_CENTER,
-                &duration(step.time(a.now())),
+                &duration(step.time(a.elapsed())),
                 FontId::monospace(12.5),
                 if step.end.is_none() { c.text } else { c.muted },
             );
@@ -456,7 +456,7 @@ impl Page<'_> {
             );
             let track = area(x, y + 12., width, 4.);
             p.rect_filled(track, 2, c.edge.gamma_multiply(0.45));
-            self.span(&p, track, step, a.now());
+            self.span(&p, track, step, a.elapsed());
             y += size;
         }
     }
