@@ -326,3 +326,69 @@ extend system NativeSession {
         expect { state.workspacePending == null; state.pending.call.id == "c1"; phase == agents::Phase.waitingTool; }
     }
 }
+
+extend system NativeSession {
+    scenario token-usage-settled {
+        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read, maxTurns: 4} }
+        step start("r", "Measure usage.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step tokenUsage() expect {
+            result.input == 0; result.output == 0; result.settled == 0;
+            result.pending == true; result.uncertain == false;
+            result.input >= 0; result.output >= 0; result.settled >= 0;
+        };
+        step settle(Charge {id: attempt(1, 1), route: Route.primary, input: -1, output: 100, units: 1}) refused(invalid-usage);
+        step tokenUsage() expect {
+            result.input == 0; result.output == 0; result.settled == 0;
+            result.pending == true; result.uncertain == false;
+        };
+        step settle(charge(attempt(1, 1), Route.primary, 0));
+        step tokenUsage() expect {
+            result.input == 700; result.output == 100; result.settled == 1;
+            result.pending == false; result.uncertain == false;
+            result.input >= 0; result.output >= 0; result.settled >= 0;
+        };
+        step expect { phase == agents::Phase.waitingModel; state.stage == ModelStage.settled; };
+    }
+
+    scenario token-usage-cancel {
+        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read, maxTurns: 2} }
+        step start("r", "Cancel after send.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step tokenUsage() expect {
+            result.input == 0; result.output == 0; result.settled == 0;
+            result.pending == true; result.uncertain == false;
+        };
+        step cancel("r");
+        step tokenUsage() expect {
+            result.input == 0; result.output == 0; result.settled == 0;
+            result.pending == false; result.uncertain == true;
+            result.input >= 0; result.output >= 0; result.settled >= 0;
+        };
+    }
+
+    scenario token-usage-totals {
+        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read, maxTurns: 3} }
+        step start("r", "Two measured turns.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 0));
+        step receiveWorkspace(workspaceReply(1, "c1", listRoot()), 7, 4);
+        step sendWorkspace(attempt(1, 1), "c1", 7, 5);
+        step observeWorkspace(attempt(1, 1), "c1", agents::Tool.list_files, resultOf("ok"), 7, 6);
+        step reserve("r", 2, workspaceOffers(Role.coder), 7);
+        step sendModel(attempt(2, 2), 7, 8);
+        step tokenUsage() expect {
+            result.input == 700; result.output == 100; result.settled == 1;
+            result.pending == true; result.uncertain == false;
+        };
+        step settle(charge(attempt(2, 2), Route.primary, 0));
+        step tokenUsage() expect {
+            result.input == 1400; result.output == 200; result.settled == 2;
+            result.pending == false; result.uncertain == false;
+            result.input >= 0; result.output >= 0; result.settled >= 0;
+        };
+    }
+}

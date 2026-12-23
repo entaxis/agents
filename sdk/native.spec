@@ -27,6 +27,14 @@ fn countedDispatch(intent: WorkspaceIntent?, tool: agents::Tool) -> Int {
         && agents::workspaceTool(intent.call.action) == tool { 1 } else { 0 }
 }
 
+struct TokenUsage {
+    input: Tokens;
+    output: Tokens;
+    settled: Int;
+    pending: Bool;
+    uncertain: Bool;
+}
+
 /// Host-side controller. A provider receives one outbound event. Only its trusted decoder reports results.
 system NativeSession {
     params {
@@ -363,6 +371,16 @@ system NativeSession {
             stoppedWorkspace: if state.workspacePending != null && state.workspacePending.stage != ToolStage.prepared { state.workspacePending } else { null },
             pending: null, workspacePending: null,
         };
+    }
+
+    query tokenUsage() -> TokenUsage {
+        TokenUsage {
+            input: sum(map(state.charges, |c| c.input)),
+            output: sum(map(state.charges, |c| c.output)),
+            settled: len(state.charges),
+            pending: state.stage == ModelStage.sent,
+            uncertain: state.stage == ModelStage.uncertain,
+        }
     }
 
     query usage() -> Accounting {
