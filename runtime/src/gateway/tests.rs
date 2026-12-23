@@ -354,7 +354,7 @@ fn parallel_reads_keep_the_newest_round_whole_and_name_each_older_file() {
             // It does not know the wire and leaves room for the largest one.
             // So one more of the older results can go, and at most two more
             // of the oldest rounds.
-            let sent = request.clone().framed().unwrap();
+            let sent = request.clone().framed(false).unwrap();
             let after = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &sent, false).unwrap();
             let (_, results) = dialogue(wire, &serde_json::from_slice(&after).unwrap());
             let entries = sent.history.iter().flat_map(ToolRound::entries);
@@ -364,10 +364,7 @@ fn parallel_reads_keep_the_newest_round_whole_and_name_each_older_file() {
                     .eq(results.iter().map(|r| &r.1))
             );
             let (left, kept) = look(&after, read);
-            assert!(
-                (gone..=gone + 2 * 8).contains(&left),
-                "{left} for {gone}"
-            );
+            assert!((gone..=gone + 2 * 8).contains(&left), "{left} for {gone}");
             assert!(kept <= whole && kept + 1 >= whole, "{kept} for {whole}");
             if packet.len() + 8192 < budget && whole == read {
                 assert_eq!(after, packet);

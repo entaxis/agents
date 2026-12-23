@@ -619,12 +619,13 @@ impl Request {
         limit: i64,
         refusal: &str,
     ) -> Result<Self> {
+        let sent = recent(prior);
         let mut fields = client(
             "project",
             &[
                 ("request", request),
                 ("quote", quote.value()),
-                ("previous", previous(prior)),
+                ("previous", previous(sent)),
                 ("fields", schema(fields)),
                 ("limit", V2_Int(limit)),
                 ("refusal", text(refusal)),
@@ -646,7 +647,8 @@ impl Request {
             .iter()
             .map(|k| fields.remove(k).ok_or("missing-projection".into()))
             .collect::<Result<Vec<_>>>()?;
-        decode::<Self>(&V2_RecOf(&key("live::Request"), &names, &values))?.framed()
+        decode::<Self>(&V2_RecOf(&key("live::Request"), &names, &values))?
+            .framed(sent.len() < prior.len())
     }
 
     /// The bytes that this request can fill on its route. The gateway defines
@@ -674,15 +676,14 @@ impl Request {
     /// A chat that has outgrown its route gives up its oldest results here, by
     /// the rule that the gateway applies. A gateway from before that rule cuts
     /// every result to one short length, so it must get a request that fits.
-    pub fn framed(mut self) -> Result<Self> {
+    /// `older` says that the chat has exchanges before those of this request.
+    pub fn framed(mut self, older: bool) -> Result<Self> {
         if !self.fields.is_empty() {
             return Ok(self);
         }
         let budget = self.room()?;
         let mut previous = take(&mut self.previous);
         let mut history = take(&mut self.history);
-        let older = previous.len() - recent(&previous).len();
-        previous.drain(..older);
         let line = forgotten()?;
         let room = Room {
             budget,
@@ -711,7 +712,7 @@ impl Request {
             None
         };
         let mut lines = String::new();
-        if older > 0 || fit.as_ref().is_some_and(|fit| fit.earlier > 0) {
+        if older || fit.as_ref().is_some_and(|fit| fit.earlier > 0) {
             lines.push_str(&format!("\n\n{line}"));
         }
         if let Some(fit) = fit {
