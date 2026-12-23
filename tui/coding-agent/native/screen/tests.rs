@@ -221,10 +221,48 @@ fn chats_that_need_the_user_are_counted_on_every_page() {
                 ..sample()
             };
             let some = plain(&view(2), width, height);
-            assert!(some.contains("● 2 need you ^G"), "{some}");
+            assert!(some.contains("● 2 need you Ctrl+G"), "{some}");
             assert!(!plain(&view(0), width, height).contains("need you"));
         }
     }
+}
+
+#[test]
+fn a_narrow_footer_leaves_out_whole_hints_from_the_right() {
+    let output = Call {
+        text: "search  a  ✓  1ms".into(),
+        output: Some("a".into()),
+        ..Call::default()
+    };
+    let messages = [Message::Tool(output), Message::Agent("word\n\n".repeat(60))];
+    let view = View {
+        messages: &messages,
+        ..sample()
+    };
+    let all = "Enter sends   / menu   Ctrl+E output   Ctrl+O chats   Ctrl+T activity   F4 theme   F5 settings";
+    let last = |width| {
+        let page = plain(&view, width, 24);
+        page.lines().last().unwrap().trim().to_owned()
+    };
+    assert_eq!(last(130).split(view.usage).next().unwrap().trim(), all);
+    for width in 40..130 {
+        let row = last(width);
+        assert!(row.starts_with("Enter sends") && row.ends_with(view.usage));
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let hints = words(row.strip_suffix(view.usage).unwrap());
+        let rest = words(all);
+        let rest = rest.strip_prefix(&hints).unwrap();
+        // The next hint starts with a key.
+        let key = rest.starts_with(" Ctrl+") || rest.starts_with(" F");
+        assert!(rest.is_empty() || key, "{row}");
+    }
+    let page = |width| {
+        let frame = compose(&view, width, 24, &mut 9, 0).unwrap();
+        let text = |row: &Line| row.0.iter().map(|&(c, _)| c).collect::<String>();
+        frame.lines.iter().map(text).collect::<Vec<_>>().join("\n")
+    };
+    assert!(page(80).contains("rows above latest  Ctrl+End"));
+    assert!(page(30).contains("rows above latest") && !page(30).contains("Ctrl+"));
 }
 
 #[test]
@@ -596,7 +634,7 @@ fn an_open_tool_output_comes_into_view_and_a_click_names_its_row() {
     let (rows, closed) = show(None, &mut scroll, 0);
     assert!(closed.calls.is_empty());
     assert!(!rows.concat().contains("search"));
-    assert!(rows.last().unwrap().contains("^E output"));
+    assert!(rows.last().unwrap().contains("Ctrl+E output"));
 
     let (rows, late) = show(Some(1), &mut scroll, closed.overflow);
     let text = rows.join("\n");

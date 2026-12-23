@@ -158,6 +158,27 @@ fn decisions_only_appear_during_review_and_share_the_terminal_keys() {
 }
 
 #[test]
+fn a_narrow_window_leaves_out_whole_hints_from_the_right() {
+    let all = [
+        "Enter sends",
+        "/ menu",
+        "Ctrl+O chats",
+        "Ctrl+T activity",
+        "F4 theme",
+        "F5 settings",
+    ];
+    for (width, shown) in [(1140., 6), (480., 2)] {
+        let (window, _) = paint(&sample(), width, 780.);
+        let mut rows = window.lines().filter(|line| line.starts_with(all[0]));
+        let row = rows.next().unwrap();
+        let count = all.iter().filter(|hint| row.contains(*hint)).count();
+        assert!(count >= shown, "{row}");
+        assert_eq!(row, all[..count].join("   "));
+        assert_eq!(count == all.len(), width > 1000., "{row}");
+    }
+}
+
+#[test]
 fn chats_that_need_the_user_have_one_way_there_at_every_size() {
     for (width, height) in [(1140., 780.), (480., 420.)] {
         let view = |needs| View { needs, ..sample() };

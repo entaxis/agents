@@ -244,7 +244,8 @@ struct Layout {
     menu_rows: usize,
     header_gap: usize,
     compact: bool,
-    hints: String,
+    hints: Vec<String>,
+    more: Vec<String>,
 }
 
 /// The answer of a rule that needs no state.
@@ -571,8 +572,33 @@ fn proposal_ink(part: &str) -> Ink {
 
 fn attention(item: &Button) -> Line {
     let mut text = line(&format!("● {} ", item.label), Warning);
-    text.add(&item.shortcut.replace("Ctrl+", "^"), Quiet);
+    text.add(&item.shortcut, Quiet);
     text
+}
+
+/// The keys of this page, the cost, and the keys of every page. What has no
+/// room is left out from the right.
+fn footer(layout: &Layout, cost: &str, ink: Ink, width: usize) -> Line {
+    let cost = line(cost, Quiet);
+    let mut text = Line::default();
+    for (n, hint) in layout.hints.iter().chain(&layout.more).enumerate() {
+        let gap = match n {
+            0 => "",
+            _ if layout.compact => "  ",
+            _ => "   ",
+        };
+        let next = line(&format!("{gap}{hint}"), ink);
+        let taken = if n < layout.hints.len() {
+            0
+        } else {
+            cost.width() + 2
+        };
+        if n > 0 && text.width() + next.width() + taken > width {
+            break;
+        }
+        text.0.extend(next.0);
+    }
+    text.right(cost, width)
 }
 
 /// Preserve a character-indexed cursor even when the previous glyph used
@@ -814,7 +840,11 @@ fn compose(
     let mut status = if layout.focus == PageFocus::Palette {
         line(&layout.greeting, Strong)
     } else if *scroll != 0 {
-        line(&format!("↑ {} rows above latest", *scroll), Muted)
+        let mut text = line(&format!("↑ {} rows above latest", *scroll), Muted);
+        if text.width() + 2 + scroll::LATEST.len() <= width {
+            text.add(&format!("  {}", scroll::LATEST), Quiet);
+        }
+        text
     } else if view.busy {
         line(
             &format!("{} ", view.activity.map_or('◌', Activity::pulse)),
@@ -842,7 +872,7 @@ fn compose(
         (layout.focus != PageFocus::Palette).then_some((x + layout.inset, lines.len() + y - top));
     lines.extend_from_slice(draft);
     lines.push(rule);
-    lines.push(line(&layout.hints, Quiet).right(line(view.usage, Quiet), width));
+    lines.push(footer(&layout, view.usage, Quiet, width));
     if layout.sidebar > 0 {
         overview::sidebar(view, &mut lines, width, layout.sidebar);
     }

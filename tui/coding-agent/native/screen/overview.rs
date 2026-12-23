@@ -6,7 +6,7 @@ use super::super::{
 use super::{
     Activity, Frame,
     Ink::{self, *},
-    Layout, Line, Message, View, ask, attention, line, transcript,
+    Layout, Line, Message, View, ask, attention, footer, line, transcript,
 };
 use agents_runtime::native::{live::*, repl::Need};
 use std::time::Duration;
@@ -289,7 +289,7 @@ pub(super) fn sidebar(view: &View<'_>, lines: &mut [Line], width: usize, side: u
     let hide = if view.sessions.is_some() {
         ""
     } else {
-        "^T hide"
+        "Ctrl+T hide"
     };
     let mut panel = vec![
         line(&heading(view), Strong).right(line(hide, Quiet), n),
@@ -412,7 +412,7 @@ pub(super) fn board(
     } else {
         line(&"─".repeat(width), Quiet)
     };
-    lines[rows - 1] = line(&layout.hints, Muted).clipped(width);
+    lines[rows - 1] = footer(layout, "", Muted, width);
     Frame {
         lines,
         inset: layout.inset,

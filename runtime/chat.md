@@ -174,6 +174,9 @@ output and steps to older ones. A long
 output is cut and says how much it shows. In the window, `Copy` on the
 output takes all of it.
 
+The last line names the keys. A narrow page leaves out the last ones, and
+`/help` lists them all.
+
 ## Change the theme
 
 Press F4 or enter `/theme`. Move through the choices to preview the

@@ -1,7 +1,7 @@
 //! The page as data, for a program in a person's place.
 use super::{
     Landmark, LivePage, Message, PageFocus, SessionRow, SettingsPage, Theme, View, layout, outputs,
-    overview,
+    overview, scroll::LATEST,
 };
 use agents_runtime::native::{
     drive::{Area, ChatEntry, Focus, Page, Part, Sight, Utterance, Voice},
@@ -67,7 +67,7 @@ fn parts(view: &View<'_>, page: &super::Layout, below: usize, chats: usize) -> V
         }
     }
     if below > 0 && page.focus != PageFocus::Palette {
-        parts.push(part("Latest", None, Some("Ctrl+End")));
+        parts.push(part("Latest", None, Some(LATEST)));
     }
     let buttons = page.toolbar.iter().chain(&page.attention);
     for button in buttons.chain(&page.decisions) {
@@ -130,12 +130,15 @@ fn rows(page: &SettingsPage) -> Vec<Utterance> {
 }
 
 /// What stands around the messages on a page with room for all of it.
-fn labels(view: &View<'_>, page: &super::Layout) -> Vec<String> {
+fn labels(view: &View<'_>, page: &super::Layout, below: usize) -> Vec<String> {
     let mut labels = vec![page.title.clone()];
     let buttons = page.toolbar.iter().chain(&page.attention);
     let buttons = buttons.chain(&page.decisions).chain([&page.primary]);
     labels.extend(buttons.map(|button| button.label.clone()));
-    labels.push(page.hints.clone());
+    labels.push([&page.hints[..], &page.more].concat().join("   "));
+    if below > 0 {
+        labels.push(format!("Latest  {LATEST}"));
+    }
     if view.settings.is_some() {
         return labels;
     }
@@ -230,7 +233,7 @@ pub(in crate::native) fn sight(
     // The terminal draws no button.
     let filled = pointer && !board && page.focus != PageFocus::Palette;
     Ok(Sight {
-        labels: labels(view, &page),
+        labels: labels(view, &page, below),
         lead: page.lead.filter(|_| filled),
         page: match page.page {
             LivePage::Chat => Page::Chat,

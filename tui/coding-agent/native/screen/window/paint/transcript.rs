@@ -280,15 +280,18 @@ impl Page<'_> {
             mix(c.panel, c.accent, 0.12 * lit),
             mix(c.edge, c.accent, 0.3 + 0.5 * lit),
         );
-        label(
-            &p,
-            rect.center(),
-            Align2::CENTER_CENTER,
-            "↓  Latest",
-            14.,
-            mix(c.text, c.accent, lit),
-        );
-        if hit.on_hover_text("^End").clicked() {
+        let wide = rect.width() > 100.;
+        let (at, align) = if wide {
+            (rect.left_center() + vec2(14., 0.), Align2::LEFT_CENTER)
+        } else {
+            (rect.center(), Align2::CENTER_CENTER)
+        };
+        label(&p, at, align, "↓  Latest", 14., mix(c.text, c.accent, lit));
+        if wide {
+            let at = rect.right_center() - vec2(14., 0.);
+            label(&p, at, Align2::RIGHT_CENTER, LATEST, 12.5, c.muted);
+        }
+        if hit.on_hover_text(LATEST).clicked() {
             *scroll = 0;
             self.ui.ctx().request_repaint();
         }

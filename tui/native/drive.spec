@@ -624,6 +624,32 @@ system Person {
         step sees(Sign.earlier);
     }
 
+    /// The page names a key as a person presses it. A letter alone belongs to
+    /// the prompt.
+    scenario keys-by-their-names {
+        step answers(Script.call(agents::WorkspaceAction.read_file(agents::ReadFile {path: "notes.txt", offset: 0, limit: 10})));
+        step answers(Script.lines(120));
+        step types("Read the note and count to 120");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("Ctrl+E output"));
+        step sees(Sign.text("Ctrl+O chats"));
+        step sees(Sign.text("Ctrl+T activity"));
+        step sees(Sign.lacks("^"));
+        step sees(Sign.lacks("Ctrl+End"));
+        step types("e");
+        step sees(Sign.draft("e"));
+        step sees(Sign.lacks("\nfirst"));
+        step presses("Ctrl+E");
+        step sees(Sign.text("\nfirst"));
+        step sees(Sign.earlier);
+        step sees(Sign.text("Ctrl+End"));
+        step sees(Sign.draft("e"));
+        step presses("Ctrl+End");
+        step sees(Sign.latest);
+        step sees(Sign.lacks("Ctrl+End"));
+    }
+
     /// A chat is a chat on every page. The old commands still work.
     scenario one-word-for-each-thing {
         step sees(Sign.part("Chats"));

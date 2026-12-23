@@ -11,7 +11,8 @@ use super::super::super::{
 };
 use super::super::{
     Activity, Button, Call, Ink, Landmark, Layout, LivePage, Message, PageFocus, ScreenAction,
-    Theme, View, anchor, chart, excerpt, highlight, layout, markdown, overview, printable, sight,
+    Theme, View, anchor, chart, excerpt, highlight, layout, markdown, overview, printable,
+    scroll::LATEST, sight,
 };
 use super::effects::{self, Light, Shapes};
 use super::{Canvas, emoji, fonts};
@@ -517,16 +518,32 @@ impl Page<'_> {
         clicked
     }
 
-    /// The shared hint line with each key on a small cap.
-    fn hints(&self, rect: Rect, text: &str) {
+    /// The shared hint line with each key on a small cap. Hints without room
+    /// are left out from the right.
+    fn hints(&self, rect: Rect) {
+        let c = self.colors;
+        let hints: Vec<_> = self.layout.hints.iter().chain(&self.layout.more).collect();
+        let mut count = hints.len();
+        let galley = loop {
+            let galley = self.p.layout_job(self.keys(&hints[..count]));
+            if count <= 1 || galley.size().x <= rect.width() {
+                break galley;
+            }
+            count -= 1;
+        };
+        let at = rect.left_center() - vec2(0., galley.size().y / 2.);
+        for (_, key) in runs(&galley, |section| section % 3 == 1) {
+            let cap = key.translate(at.to_vec2()).expand2(vec2(6., 1.));
+            shell(&self.p, cap, 5, c.panel, mix(c.edge, c.muted, 0.18));
+        }
+        self.p.galley(at, galley, c.muted);
+    }
+
+    fn keys(&self, hints: &[&String]) -> LayoutJob {
         let c = self.colors;
         let mut job = LayoutJob::default();
-        job.wrap.max_width = rect.width().max(1.);
-        job.wrap.max_rows = 1;
-        // A narrow page has two spaces between its keys, a wide one three.
-        let parts = text.split("  ").map(str::trim).filter(|p| !p.is_empty());
-        for (n, part) in parts.enumerate() {
-            let (key, rest) = part.split_once(' ').unwrap_or((part, ""));
+        for (n, part) in hints.iter().enumerate() {
+            let (key, rest) = part.split_once(' ').unwrap_or((part.as_str(), ""));
             if n > 0 {
                 job.append(
                     "   ",
@@ -547,13 +564,7 @@ impl Page<'_> {
                 TextFormat::simple(FontId::proportional(13.5), c.muted),
             );
         }
-        let galley = self.p.layout_job(job);
-        let at = rect.left_center() - vec2(0., galley.size().y / 2.);
-        for (_, key) in runs(&galley, |section| section % 3 == 1) {
-            let cap = key.translate(at.to_vec2()).expand2(vec2(6., 1.));
-            shell(&self.p, cap, 5, c.panel, mix(c.edge, c.muted, 0.18));
-        }
-        self.p.galley(at, galley, c.muted);
+        job
     }
 
     fn draw(&mut self, bounds: Rect, scroll: &mut usize, prior: usize) {
@@ -648,7 +659,7 @@ impl Page<'_> {
         if board && !notice.is_empty() {
             fit(&self.p, foot, notice, FontId::proportional(13.5), c.muted);
         } else {
-            self.hints(foot, &self.layout.hints);
+            self.hints(foot);
         }
         body.max.y -= 32.;
         if let Some(settings) = self.view.settings {
@@ -800,7 +811,7 @@ impl Page<'_> {
             dialog.width() - 34.,
             20.,
         );
-        self.hints(foot, &self.layout.hints);
+        self.hints(foot);
         dialog = dialog.shrink2(vec2(10., 40.));
         self.menu(&mut dialog);
         self.p = p;

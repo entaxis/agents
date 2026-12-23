@@ -350,6 +350,8 @@ impl Page<'_> {
             c.muted,
         );
         body.max.y = rect.top() - 16.;
+        // A narrow page leaves out the key of the way back.
+        let way = if body.width() < 620. { 96. } else { 160. };
         let mut taken = 0;
         if view.status.is_empty() || palette {
             if scrolled {
@@ -369,7 +371,7 @@ impl Page<'_> {
                 clean(&status),
                 FontId::proportional(15.5),
                 Color::PLACEHOLDER,
-                (body.width() - if scrolled { 142. } else { 34. }).max(1.),
+                (body.width() - if scrolled { way + 46. } else { 34. }).max(1.),
             );
             body.max.y -= galley.size().y;
             if view.busy {
@@ -382,7 +384,7 @@ impl Page<'_> {
             }
             body.max.y -= 13.;
         }
-        let back = area(rect.right() - 96., rect.top() - 38., 96., 26.);
+        let back = area(rect.right() - way, rect.top() - 38., way, 26.);
         scrolled.then_some((back, taken))
     }
 }

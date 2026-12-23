@@ -3,6 +3,9 @@ use super::{Ink, Landmark, Painter, sight};
 use agents_runtime::native::drive::Area;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
+/// The key that returns to the newest text.
+pub(super) const LATEST: &str = "Ctrl+End";
+
 #[derive(Default)]
 pub(super) struct Scrollbar {
     column: usize,

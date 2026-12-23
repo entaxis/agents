@@ -44,7 +44,11 @@ struct ChatLayout {
     menuRows: Int;
     headerGap: Int;
     compact: Bool;
-    hints: String;
+    /// The keys of this page. Without room for all of them the last ones are
+    /// left out. No key name is cut.
+    hints: List<String>;
+    /// Keys that work on every chat page, after `hints` and the cost.
+    more: List<String>;
 }
 
 extend system Repl {
@@ -78,7 +82,8 @@ extend system Repl {
         let reset = Button {action: ScreenAction.reset, label: "Reset all", shortcut: "Ctrl+R"};
         let allow = Button {action: ScreenAction.approve, label: "Allow once", shortcut: "Ctrl+Y"};
         let deny = Button {action: ScreenAction.deny, label: "Deny", shortcut: "Ctrl+X"};
-        let last = (if outputs { "^E output" } else { "F4 theme" }) + "   F5 settings";
+        let common: List<String> = (if outputs { ["Ctrl+E output"] } else { [] })
+            + [chats.shortcut + " chats", inspect.shortcut + " activity", theme.shortcut + " theme", adjust.shortcut + " settings"];
         let primary = if palette { Button {action: ScreenAction.save, label: "Save", shortcut: "Enter"} }
             else if settings { Button {action: ScreenAction.select, label: "Change", shortcut: "Enter"} }
             else if browsing { Button {action: ScreenAction.select, label: "Open", shortcut: "Enter"} }
@@ -110,18 +115,17 @@ extend system Repl {
             menuRows: options,
             headerGap: gap,
             compact: compact,
-            hints: if palette { "↑↓ preview   Enter save   Esc cancel" }
-                else if settings && compact { "↑↓  ←→ change  ^R reset  Esc" }
-                else if settings { "↑↓ choose   ←→ change   ^R reset all   Esc back" }
-                else if browsing && compact { "↑↓  Enter open  n new  x stop  Esc" }
-                else if browsing { "↑↓ choose   Enter open   n new chat   x cancel turn   Esc back" }
-                else if approval { allow.shortcut + " allow once   " + deny.shortcut + " deny   Esc cancel turn" }
-                else if busy && outputs && !compact { "Esc cancels   ^O chats   ^T activity   " + last }
-                else if busy { "Esc cancels   ^O chats   ^T activity" }
-                else if menu > 0 && compact { "↑↓  Tab fill  Enter select  Esc close" }
-                else if menu > 0 { "↑↓ choose   Tab complete   Enter select   Esc close" }
-                else if compact { "Enter sends   / menu" }
-                else { "Enter sends   / menu   ^O chats   ^T activity   " + last },
+            hints: if palette { ["↑↓ preview", "Enter save", "Esc cancel"] }
+                else if settings && compact { ["↑↓", "←→ change", reset.shortcut + " reset", "Esc"] }
+                else if settings { ["↑↓ choose", "←→ change", reset.shortcut + " reset all", "Esc back"] }
+                else if browsing && compact { ["↑↓", "Enter open", "n new", "x stop", "Esc"] }
+                else if browsing { ["↑↓ choose", "Enter open", "n new chat", "x cancel turn", "Esc back"] }
+                else if approval { [allow.shortcut + " allow once", deny.shortcut + " deny", "Esc cancel turn"] }
+                else if busy { ["Esc cancels"] }
+                else if menu > 0 && compact { ["↑↓", "Tab fill", "Enter select", "Esc close"] }
+                else if menu > 0 { ["↑↓ choose", "Tab complete", "Enter select", "Esc close"] }
+                else { ["Enter sends", "/ menu"] },
+            more: if focus == PageFocus.editor || focus == PageFocus.waiting { common } else { [] },
         }
     }
 
@@ -187,7 +191,7 @@ extend system Repl {
         };
         step layout(120, 40, 0, true, true, false, false, false, false, 0, true) expect { result.page == LivePage.settings; result.sidebar == 0; };
         step layout(80, 24, 5, false, false, false, true, false, false, 0, true) expect { result.page == LivePage.settings; result.focus == PageFocus.palette; };
-        step layout(80, 24, 0, false, false, false, false, false, false, 0, false) expect { result.toolbar[2].shortcut == "F5"; endswith(result.hints, "F5 settings"); };
+        step layout(80, 24, 0, false, false, false, false, false, false, 0, false) expect { result.toolbar[2].shortcut == "F5"; result.more[len(result.more) - 1] == "F5 settings"; };
     }
 
     scenario review-actions {
@@ -197,7 +201,10 @@ extend system Repl {
             result.decisions[1].action == ScreenAction.deny;
             result.lead == null;
             result.primary.action == ScreenAction.cancel;
+            result.hints[0] == "Ctrl+Y allow once";
+            result.more == [];
         };
+        step layout(80, 24, 0, false, false, true, false, false, true, 0, false) expect { result.hints == ["Esc cancels"]; result.more[0] == "Ctrl+E output"; };
         step layout(80, 24, 0, false, true, true, false, true, false, 0, false) expect { result.decisions == []; };
         step layout(80, 24, 5, false, false, true, true, true, false, 0, false) expect { result.decisions == []; };
         step layout(80, 24, 0, false, false, false, false, true, false, 0, false) refused(no-pending-action);
