@@ -600,7 +600,7 @@ fn a_removed_outline_or_listing_says_what_it_held() {
     let text = "[1 entry: size, lines, path]\n2 B  1 line  src/a.rs";
     assert_eq!(
         line(Shown::Changed, list, text),
-        "[Removed to save room: list_files src, 1 entry. A later call created or deleted a file below it. Call it again if you need the new list.]"
+        "[Removed to save room: list_files src, 1 entry. A later call created, moved or deleted something below it. Call it again if you need the new list.]"
     );
 }
 

@@ -735,8 +735,7 @@ fn approvals(f: &Fixture) {
             fs::write(old.join("deep/a.txt"), "a").unwrap();
             symlink("../sample.txt", old.join("link")).unwrap();
             writer.write_all(b"clear\r").unwrap();
-            frame("Git does not hold this content");
-            frame("Ctrl+Y allow once");
+            frame("delete the folder with everything in it");
             writer.write_all(b"\x19").unwrap();
             frame("old folder is gone");
             assert!(!old.exists() && f.workspace.join("sample.txt").exists());
