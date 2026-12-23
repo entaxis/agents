@@ -278,7 +278,7 @@ pub(super) mod tests {
                 .collect(),
             ..sound(
                 Phase::Recording,
-                "Recording 0:07 of 2:00 · Ctrl+R stops · Desk microphone",
+                "Recording 0:07 of 2:00 · Ctrl+R stops · stays in memory, never leaves this computer · Desk microphone",
                 "Stop",
             )
         }

@@ -80,6 +80,11 @@ fn quiet(peak: Int) -> String {
     if peak < 20 { " · almost no sound, check the microphone's mute and volume" } else { "" }
 }
 
+/// The first recording says where it is kept.
+fn promise(recordings: Int) -> String {
+    if recordings == 1 { " · stays in memory, never leaves this computer" } else { "" }
+}
+
 fn marked(chosen: Bool) -> String {
     if chosen { "  · current" } else { "" }
 }
@@ -99,6 +104,7 @@ system Recorder {
         length: Int = 0;
         level: Int = 0;
         peak: Int = 0;
+        recordings: Int = 0;
         problem: AudioProblem? = null;
     }
 
@@ -120,7 +126,7 @@ system Recorder {
             phase: state.phase,
             line: if state.phase == AudioPhase.idle { "" }
                 else if state.phase == AudioPhase.recording { "Recording " + kept + " of " + clock(recordingLimit())
-                    + (if state.length < 3000 { "" } else { quiet(state.peak) }) + " · Ctrl+R stops · " + state.label }
+                    + (if state.length < 3000 { "" } else { quiet(state.peak) }) + " · Ctrl+R stops" + promise(state.recordings) + " · " + state.label }
                 else if state.phase == AudioPhase.playing { (if state.tone { "Test tone" } else { "Playing " + kept }) + " · Ctrl+R stops · " + state.label }
                 else if state.phase == AudioPhase.failed { failure(state.problem, state.speaking) + (if state.length > 0 { " · kept " + kept } else { "" }) }
                 else { "Recorded " + kept + (if state.length == recordingLimit() { ", the limit" } else { "" })
@@ -154,6 +160,7 @@ system Recorder {
             label: if ready { found[0].label } else { "" },
             length: if ready { 0 } else { state.length },
             peak: if ready { 0 } else { state.peak },
+            recordings: if ready { state.recordings + 1 } else { state.recordings },
             problem: if ready { null } else if driven { AudioProblem.driven } else if device == systemDevice() { AudioProblem.absent } else { AudioProblem.missing },
             speaking: false, tone: false, level: 0,
         };
@@ -216,12 +223,12 @@ system Recorder {
         step record(false, "default", [{name: "usb", label: "Desk", preferred: false}, {name: "pci", label: "Built-in", preferred: true}]);
         step page(false) expect {
             result.target == "pci"; result.control.label == "Stop";
-            result.line == "Recording 0:00 of 2:00 · Ctrl+R stops · Built-in";
+            result.line == "Recording 0:00 of 2:00 · Ctrl+R stops · stays in memory, never leaves this computer · Built-in";
         };
         step heard(65200, 48);
         step heard(65100, 48) refused(runs-backwards);
         step heard(65300, 101) refused(invalid-level);
-        step page(false) expect { result.level == 48; result.line == "Recording 1:05 of 2:00 · Ctrl+R stops · Built-in"; };
+        step page(false) expect { result.level == 48; result.line == "Recording 1:05 of 2:00 · Ctrl+R stops · stays in memory, never leaves this computer · Built-in"; };
         step finish();
         step page(false) expect { result.phase == AudioPhase.recorded; result.target == ""; result.level == 0; result.line == "Recorded 1:05 · /audio to play or delete"; };
         step play(false, "default", [{name: "hdmi", label: "Screen", preferred: true}]);
@@ -255,12 +262,22 @@ system Recorder {
     scenario a-silent-microphone-is-named-while-it-records {
         step record(false, "default", [{name: "mic", label: "Desk", preferred: true}]);
         step heard(2900, 12);
-        step page(false) expect { result.line == "Recording 0:02 of 2:00 · Ctrl+R stops · Desk"; };
+        step page(false) expect { result.line == "Recording 0:02 of 2:00 · Ctrl+R stops · stays in memory, never leaves this computer · Desk"; };
         step heard(3000, 12);
-        step page(false) expect { result.line == "Recording 0:03 of 2:00 · almost no sound, check the microphone's mute and volume · Ctrl+R stops · Desk"; };
+        step page(false) expect { result.line == "Recording 0:03 of 2:00 · almost no sound, check the microphone's mute and volume · Ctrl+R stops · stays in memory, never leaves this computer · Desk"; };
         step heard(3100, 45);
         step heard(3200, 0);
-        step page(false) expect { result.line == "Recording 0:03 of 2:00 · Ctrl+R stops · Desk"; };
+        step page(false) expect { result.line == "Recording 0:03 of 2:00 · Ctrl+R stops · stays in memory, never leaves this computer · Desk"; };
+    }
+
+    scenario the-first-recording-says-where-it-stays {
+        step record(false, "default", []);
+        step record(false, "default", [{name: "mic", label: "Desk", preferred: true}]);
+        step page(false) expect { result.line == "Recording 0:00 of 2:00 · Ctrl+R stops · stays in memory, never leaves this computer · Desk"; };
+        step heard(500, 40);
+        step finish();
+        step record(false, "default", [{name: "mic", label: "Desk", preferred: true}]);
+        step page(false) expect { result.line == "Recording 0:00 of 2:00 · Ctrl+R stops · Desk"; };
     }
 
     scenario a-lost-device-keeps-what-was-heard {

@@ -243,10 +243,11 @@ In an open chat, in the window or the terminal:
    output without a recording.
 
 A red mark, the length and a moving level stay on the page while the
-microphone is open. When it is muted or turned down, the row says after three
-seconds that there is almost no sound. The client never changes a volume. A
-chosen device that is not connected is named and never replaced by a different
-one.
+microphone is open. The first recording of a client also says that it stays in
+memory and never leaves this computer. When the microphone is muted or turned
+down, the row says after three seconds that there is almost no sound. The client
+never changes a volume. A chosen device that is not connected is named and never
+replaced by a different one.
 
 The microphone also closes after two minutes, when the device goes away, when
 you open the overview, the settings or the theme list, when the window is
