@@ -9,6 +9,24 @@ fn offered(grants: List<Grant>) -> agents::ToolGrants {
     filter([agents::Tool.lookup, agents::Tool.issueStatus], |t| contains(allowed, t))
 }
 
+struct WorkspaceToolCount {
+    tool: agents::Tool;
+    dispatched: Int;
+    failed: Int;
+}
+
+fn workspaceFailed(exchange: agents::Exchange) -> Bool {
+    match exchange.reply {
+        agents::ToolReply.workspace(report) => !report.result.ok,
+        _ => false,
+    }
+}
+
+fn countedDispatch(intent: WorkspaceIntent?, tool: agents::Tool) -> Int {
+    if intent != null && intent.stage != ToolStage.prepared
+        && agents::workspaceTool(intent.call.action) == tool { 1 } else { 0 }
+}
+
 /// Host-side controller. A provider receives one outbound event. Only its trusted decoder reports results.
 system NativeSession {
     params {
@@ -353,6 +371,20 @@ system NativeSession {
 
     query measurements() -> agents::RunMetrics {
         parts.agent.let.metrics
+    }
+
+    query workspaceCounts() -> List<WorkspaceToolCount> {
+        map([agents::Tool.list_files, agents::Tool.read_file, agents::Tool.search,
+             agents::Tool.edit_file, agents::Tool.write_file, agents::Tool.run_check], |tool| WorkspaceToolCount {
+            tool: tool,
+            dispatched: len(filter(parts.agent.history, |e| agents::workspaceCall(e.call) != null
+                    && agents::workspaceTool(agents::workspaceCall(e.call).action) == tool))
+                + countedDispatch(state.workspacePending, tool)
+                + countedDispatch(state.stoppedWorkspace, tool),
+            failed: len(filter(parts.agent.history, |e| agents::workspaceCall(e.call) != null
+                    && agents::workspaceTool(agents::workspaceCall(e.call).action) == tool
+                    && workspaceFailed(e))),
+        })
     }
 
     scenario deny-by-default {
