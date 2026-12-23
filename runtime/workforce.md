@@ -256,6 +256,9 @@ time in milliseconds since 1970.
 - `tool_denied` is a call that the session refused: a tool the role does not
   have, a path outside the project or an invalid call. No tool ran, so none
   failed. A reply without a single call has `null` as `call`, `tool` and `target`.
+  Nobody could read that reply. The model reads why and replies again, up to three
+  times in a run. Each of these replies is charged and is one of the model calls.
+  Every other refused reply ends the run.
   Its `reason` is a name: `tool-denied` is a limit of the role, and any other,
   such as `invalid-call`, is a wrong call of the model. A reason that is no name
   becomes `refused`.

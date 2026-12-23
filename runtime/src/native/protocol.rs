@@ -492,6 +492,12 @@ pub fn prior_start(budget: usize, preview: usize, pairs: &[usize]) -> Result<usi
     )?)
 }
 
+/// Whether the model may replace a reply that was refused for this reason.
+pub(crate) fn replaceable(reason: &str, task: bool) -> Result<bool> {
+    let values = [("reason", text(reason)), ("task", ValBool(task))];
+    decode(&ingress("replaceable", &values)?)
+}
+
 /// The prompt, then the note to the model when the prompt has one.
 pub fn spoken(prompt: &str) -> Result<Vec<String>> {
     decode(&ingress("spoken", &[("prompt", text(prompt))])?)
@@ -553,6 +559,7 @@ impl Request {
         quote: &Quote,
         prior: &[Round],
         fields: &[Field],
+        call: i64,
         limit: i64,
         refusal: &str,
     ) -> Result<Self> {
@@ -563,6 +570,7 @@ impl Request {
                 ("quote", quote.value()),
                 ("previous", previous(prior)),
                 ("fields", schema(fields)),
+                ("call", V2_Int(call)),
                 ("limit", V2_Int(limit)),
                 ("refusal", text(refusal)),
             ],

@@ -374,9 +374,47 @@ fn a_task_can_finish_in_its_last_call() {
     assert_eq!(answer.unwrap_err(), "turn-limit");
     assert_eq!((spent, sent.len()), (240, 8));
 
-    let (answer, _, sent) = ask(calls(7).chain([Content::Invalid]).collect());
+    // An unreadable reply uses a call. The one after the last is not sent.
+    let (answer, spent, sent) = ask(calls(7).chain([Content::Invalid]).collect());
+    assert_eq!(answer.unwrap_err(), "turn-limit");
+    assert_eq!((spent, sent.len()), (240, 8));
+
+    // Three unreadable replies in a run are replaced, the fourth ends it.
+    let invalid = || Content::Invalid;
+    let finish = Content::Finish {
+        id: "c9".into(),
+        fields: [("passed".into(), work::Given::Flag(true))].into(),
+    };
+    let replies = [invalid()]
+        .into_iter()
+        .chain(calls(2))
+        .chain([invalid(), finish]);
+    let (answer, spent, sent) = ask(replies.collect());
+    assert_eq!(answer.unwrap(), "Task completed");
+    assert_eq!(spent, 150);
+    for (body, refused) in sent.iter().zip([false, true, false, false, true]) {
+        assert_eq!(body.prompt.contains("refused"), refused, "{}", body.prompt);
+        assert!(!body.prompt.contains("the answer"), "{}", body.prompt);
+    }
+    assert!(
+        sent[1]
+            .prompt
+            .contains("Continue with a valid tool call or with finish.")
+    );
+    assert_eq!(sent[4].history.len(), 2);
+    let replies = calls(1).chain([invalid(), invalid(), invalid(), invalid()]);
+    let (answer, spent, _) = ask(replies.collect());
     assert_eq!(answer.unwrap_err(), "invalid-provider-result");
-    assert_eq!(sent.len(), 8);
+    assert_eq!(spent, 150);
+
+    // A call that can be read and is not granted ends the run at once.
+    let denied = Content::Call(Call {
+        id: "c1".into(),
+        action: Action::DeleteFile { path: "a".into() },
+    });
+    let (answer, spent, _) = ask(vec![invalid(), denied]);
+    assert_eq!(answer.unwrap_err(), "tool-denied");
+    assert_eq!(spent, 60);
 }
 
 /// The running gateway can be older than the client. It refuses the question

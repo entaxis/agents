@@ -132,14 +132,15 @@ system ModelClient {
     }
 
     /// Keep ownership, attempt numbers and policy outside the dialogue. The
-    /// refusal says why the last reply was refused.
-    query project(request: agents::ModelRequest, quote: Quote, previous: List<Round>, fields: List<Field>, limit: Int, refusal: String) -> Request {
+    /// refusal says why the last reply was refused, and `call` is the number
+    /// of this model call out of `limit`.
+    query project(request: agents::ModelRequest, quote: Quote, previous: List<Round>, fields: List<Field>, call: Int, limit: Int, refusal: String) -> Request {
         require request.model == quote.alias, validQuote(quote) else bad-quote;
         let history: List<List<agents::WorkspaceObservation>> = map(request.history, |e| observations(e));
         require all(history, |items| len(items) > 0) else wrong-history;
         let reads = any(request.tools, |t| contains(agents::readTools(), t)) || any(history, |items| len(items) > 1);
         let task = len(fields) > 0;
-        let left: Int = limit - request.turn + 1;
+        let left: Int = limit - call + 1;
         // A chat without a project never had a tool to lose.
         let end = if left < 1 || !task && len(history) == 0 { "" } else { ending(left, limit, task) };
         let body = Request {
@@ -203,6 +204,22 @@ system ModelIngress {
         step price(0, 0, 400000, 1600000) expect { result == 0; };
         step price(-1, 0, 0, 0) refused(invalid-usage);
         step price(1, 0, -1, 0) refused(invalid-price);
+    }
+
+    /// Which refused replies the model may replace. Nobody can tell what a
+    /// reply wanted that cannot be read. A task ends at a call that can.
+    query replaceable(reason: String, task: Bool) -> Bool {
+        contains(["invalid-provider-result", "invalid-batch"], reason)
+            || !task && contains(["invalid-call", "reused-id", "tool-denied"], reason)
+    }
+
+    scenario a-task-ends-at-a-call-that-is-denied {
+        step replaceable("invalid-provider-result", true) expect { result; };
+        step replaceable("invalid-batch", true) expect { result; };
+        step replaceable("tool-denied", true) expect { !result; };
+        step replaceable("invalid-call", true) expect { !result; };
+        step replaceable("tool-denied", false) expect { result; };
+        step replaceable("bad-answer", false) expect { !result; };
     }
 
     /// The prompt and its note, or the prompt alone.

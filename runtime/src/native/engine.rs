@@ -170,7 +170,7 @@ impl Engine {
             ("workspace", workspace),
             ("instructions", text(&options.instructions)),
             ("maxTurns", V2_Int(options.max_turns)),
-            ("repairs", V2_Int(options.repairs())),
+            ("repairs", V2_Int(REPAIRS)),
         ]);
         world.i0 = native_NativeSession_New(&params, &Map_::default(), &world, &V2_None());
         world.made = 1;
@@ -288,13 +288,14 @@ impl Engine {
         self.verify()
     }
 
+    /// Reserve and send. Returns the attempt and the number of its model call.
     fn reserve(&mut self) -> Result<(Val, i64)> {
-        let turn = self.field("turn");
+        let (turn, call) = (self.field("turn"), self.field("modelCall"));
         self.step(
             "reserve",
             &[
                 ("run", self.run.clone()),
-                ("forTurn", turn.clone()),
+                ("forTurn", turn),
                 ("offers", V2_ListOf(&vec![self.offer.clone()])),
                 ("at", self.at()),
             ],
@@ -308,7 +309,7 @@ impl Engine {
                 ("at", self.at()),
             ],
         )?;
-        Ok((id, turn.n))
+        Ok((id, call.n))
     }
 
     fn settle(&mut self, id: &Val, bill: &Bill) -> Result<()> {
@@ -553,22 +554,18 @@ fn objection(reason: &str, action: Option<&Action>, tools: bool) -> Option<&'sta
 }
 
 impl Run {
-    /// A task ends at its first refused reply. Its caller judges the reason.
-    fn repairs(&self) -> i64 {
+    /// A worker runs an assigned task, a chat has none.
+    fn works(&self) -> bool {
         #[cfg(feature = "worker")]
-        if self.task.is_some() {
-            return 0;
-        }
-        REPAIRS
+        let works = self.task.is_some();
+        #[cfg(not(feature = "worker"))]
+        let works = false;
+        works
     }
 
     /// The rest of the budget of a chat does not cover another call.
     fn spent_up(&self, engine: &Engine, quote: &Quote) -> bool {
-        #[cfg(feature = "worker")]
-        if self.task.is_some() {
-            return false;
-        }
-        self.budget - engine.world.i0.s_spent.n < quote.ceiling
+        !self.works() && self.budget - engine.world.i0.s_spent.n < quote.ceiling
     }
 
     /// The tools that the gateway knows. Only a session that can offer
@@ -660,7 +657,8 @@ impl Run {
             #[cfg(not(feature = "worker"))]
             let fields = &[];
             let asked = engine.field("modelRequest");
-            let body = Request::project(asked, &quote, prior, fields, self.max_turns, &refusal)?;
+            let limit = self.max_turns;
+            let body = Request::project(asked, &quote, prior, fields, turn, limit, &refusal)?;
             refusal.clear();
             emit(Progress::Reserved {
                 turn,
@@ -739,7 +737,8 @@ impl Run {
                 Ok(None) => {}
                 Err(reason) => {
                     let tools = !body.tools.is_empty();
-                    let Some(why) = objection(&reason, action.as_ref(), tools) else {
+                    let works = self.works();
+                    let Some(why) = objection(&reason, action.as_ref(), tools || works) else {
                         return Err(reason);
                     };
                     let call = action.map(|action| (action.tool(), action.target().to_owned()));
@@ -751,23 +750,20 @@ impl Run {
                     } else {
                         ""
                     };
+                    let end = if works { "finish" } else { "the answer" };
                     refusal = format!(
-                        "Your last reply was refused and nothing ran.{subject} {why}. Continue with {next}the answer."
+                        "Your last reply was refused and nothing ran.{subject} {why}. Continue with {next}{end}."
                     );
                     emit(Progress::Refused {
                         call,
                         reason: reason.clone(),
                         why,
                     })?;
-                    if engine.discard(&id)? {
+                    if replaceable(&reason, works)? && engine.discard(&id)? {
                         continue;
                     }
-                    #[cfg(feature = "worker")]
-                    if self.task.is_some() {
-                        return Err(reason);
-                    }
                     // The prompt is out of calls. That is no fault of its reply.
-                    let ended = !tools && !body.history.is_empty();
+                    let ended = !works && !tools && !body.history.is_empty();
                     return Err(if ended { "turn-limit".into() } else { reason });
                 }
             }

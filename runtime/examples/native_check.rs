@@ -40,6 +40,8 @@ const MODELS: &[&str] = &[
     "record",
     "last",
     "stuck",
+    "mixed",
+    "garbled",
 ];
 
 /// What a model reads in place of the result of a check.
@@ -466,6 +468,37 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                 ))
             }
         }
+        // Two edits, a reply that nobody can read, then the end. `garbled`
+        // sends such a reply first and then a call outside its grants.
+        "mixed" => Some(
+            match (result.map(|_| last["tool_call_id"].as_str().unwrap()), note) {
+                (None, _) => tool(
+                    "one_1",
+                    "write_file",
+                    json!({"path":"one.txt","content":"first"}),
+                ),
+                (Some("one_1"), _) => tool(
+                    "two_2",
+                    "write_file",
+                    json!({"path":"two.txt","content":"second"}),
+                ),
+                (Some("two_2"), None) => tool("bad_3", "shell", json!({"command":"ls"})),
+                (Some("two_2"), Some(note)) => {
+                    assert!(note.contains("or with finish."), "{note}");
+                    finish(json!({"summary":"done","closing_test":"fixture"}))
+                }
+                _ => panic!("unexpected call"),
+            },
+        ),
+        "garbled" => Some(if note.is_none() {
+            tool("bad_1", "shell", json!({"command":"ls"}))
+        } else {
+            tool(
+                "bad_2",
+                "write_file",
+                json!({"path":"forbidden.txt","content":"bad"}),
+            )
+        }),
         // Both call a tool in the last reply, once and then always. The
         // prompt after it is answered from its request, without a tool.
         "last" | "stuck" => {
@@ -1112,7 +1145,26 @@ fn main() {
         fs::read_to_string(f.workspace.join("created.txt")).unwrap(),
         "new"
     );
-    // A task ends at its first refused reply. The model would repeat the call.
+    // An unreadable reply is replaced, and the edits before it stay.
+    assert_eq!(f.outcome("mixed", true)["fields"]["summary"], "done");
+    for (name, text) in [("one.txt", "first"), ("two.txt", "second")] {
+        assert_eq!(fs::read_to_string(f.workspace.join(name)).unwrap(), text);
+    }
+    let unreadable = |turn: i64| json!({"tool_denied":{"turn":turn,"call":null,"tool":null,"target":null,"reason":"invalid-provider-result"}});
+    let events = f.activity("mixed");
+    assert_eq!(
+        events[9..12],
+        [
+            json!({"turn_begun":{"turn":3}}),
+            events[10].clone(),
+            unreadable(3)
+        ]
+    );
+    assert_eq!(events[12], json!({"turn_begun":{"turn":4}}));
+    assert_eq!(f.outcome("garbled", false)["reason"], "tool-denied");
+    assert_eq!(f.activity("garbled")[3], unreadable(1));
+    assert!(!f.workspace.join("forbidden.txt").exists());
+    // A task ends at its first denied call. The model would repeat it.
     let result = f.outcome("deny", false);
     assert_eq!(
         requests.try_iter().count(),

@@ -104,6 +104,8 @@ system NativeSession {
     let phase: agents::Phase = parts.agent.phase;
     let active: Bool = phase == agents::Phase.waitingModel || phase == agents::Phase.waitingTool;
     let turn: agents::Turn = len(parts.agent.history) + 1;
+    /// The number of the next model call. A task counts a discarded reply too.
+    let modelCall: Int = if params.workspace != WorkspaceAccess.disabled && params.allowedWorkspace != null { turn + state.discarded } else { turn };
     let selected: agents::ToolGrants = servedTools(selectedTools(params.workspace, params.needs.actor.role, params.allowedWorkspace), params.served);
     let workspaceEnabled: Bool = params.workspace != WorkspaceAccess.disabled;
     let offering: Bool = turn < dialogueTurns(params.maxTurns, params.workspace, params.allowedWorkspace)
@@ -230,7 +232,7 @@ system NativeSession {
         require !offering || all(params.grants, |g| validGrant(g, params.needs, at)) else expired;
         require reusable(parts.agent.history, params.grants, params.needs, selected, at) else expired;
         require len(set(map(offers, |o| o.route))) == len(offers) else conflicting-offer;
-        require turn <= params.maxTurns else turn-limit;
+        require modelCall <= params.maxTurns else turn-limit;
         let choice = selectRoute(params.needs, offers, state.tried, offering, params.needs.budget - state.spent, at);
         require choice != null else no-route;
         update {
