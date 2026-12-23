@@ -43,6 +43,8 @@ system NativeSession {
         stoppedRead: ToolIntent? = null;
         workspacePending: WorkspaceIntent? = null;
         stoppedWorkspace: WorkspaceIntent? = null;
+        readsPending: ReadsIntent? = null;
+        stoppedReads: ReadsIntent? = null;
     }
 
     let phase: agents::Phase = parts.agent.phase;
@@ -81,9 +83,9 @@ system NativeSession {
     invariant len(set(map(state.charges, |c| c.id))) == len(state.charges);
     invariant len(set(map(state.messages, |m| m.id))) == len(state.messages);
     invariant len(state.messages) == if workspaceEnabled { 0 } else { len(parts.agent.history) };
-    invariant len(agents::workspaceIds(parts.agent.history)) == if workspaceEnabled { len(parts.agent.history) } else { 0 };
+    invariant len(agents::workspaceIds(parts.agent.history)) == if workspaceEnabled { parts.agent.let.metrics.toolReplies } else { 0 };
     invariant !workspaceEnabled || state.pending == null;
-    invariant phase != agents::Phase.waitingTool || state.pending != null || state.workspacePending != null;
+    invariant phase != agents::Phase.waitingTool || state.pending != null || state.workspacePending != null || state.readsPending != null;
     invariant state.pending == null || phase == agents::Phase.waitingTool && state.reservation == null;
     invariant state.stoppedRead == null || phase == agents::Phase.cancelled;
     invariant state.workspacePending == null || workspaceEnabled && phase == agents::Phase.waitingTool && state.reservation == null
@@ -92,6 +94,11 @@ system NativeSession {
         && !contains(agents::workspaceIds(parts.agent.history), state.workspacePending.call.id)
         && contains(map(state.charges, |c| c.id), state.workspacePending.id);
     invariant state.stoppedWorkspace == null || phase == agents::Phase.cancelled && state.stoppedWorkspace.stage != ToolStage.prepared;
+    invariant state.readsPending == null || workspaceEnabled && phase == agents::Phase.waitingTool && state.reservation == null
+        && state.readsPending.id.run == state.run && state.readsPending.id.turn == turn
+        && parts.agent.pending == agents::Call.reads(state.readsPending.calls)
+        && contains(map(state.charges, |c| c.id), state.readsPending.id);
+    invariant state.stoppedReads == null || phase == agents::Phase.cancelled && state.stoppedReads.stage != ToolStage.prepared;
     invariant state.reservation == null || state.reservation.id.run == parts.agent.run && state.reservation.id.turn == turn;
     invariant active || state.stage == ModelStage.idle || state.stage == ModelStage.uncertain;
 
@@ -107,6 +114,8 @@ system NativeSession {
     event WriteFileRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::WriteFile; }
     event RunCheckRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::RunCheck; }
     event WorkspaceReported { run: agents::RunId; turn: agents::Turn; id: FunctionId; report: agents::WorkspaceReport; }
+    event ReadsRequested { run: agents::RunId; turn: agents::Turn; calls: List<agents::WorkspaceCall>; }
+    event ReadsReported { run: agents::RunId; turn: agents::Turn; observations: List<agents::WorkspaceObservation>; }
     event Completed { run: agents::RunId; turn: agents::Turn; text: agents::Answer; }
     event Stopped { run: agents::RunId; }
 
@@ -123,6 +132,8 @@ system NativeSession {
         WriteFileRequested: [agent.requestWriteFile];
         RunCheckRequested: [agent.requestRunCheck];
         WorkspaceReported: [agent.reportWorkspace];
+        ReadsRequested: [agent.requestReads];
+        ReadsReported: [agent.reportReads];
         Completed: [agent.finish];
         Stopped: [agent.cancel];
     }
@@ -299,6 +310,51 @@ system NativeSession {
         update { workspacePending: null, tried: [], clock: at };
     }
 
+    /// The complete ordered list is a single dispatch bound to one settled
+    /// attempt. Neither individual reads nor partial observations may advance it.
+    operation receiveReads(reply: WorkspaceCompletion, revision: Revision, at: Instant) {
+        require phase == agents::Phase.waitingModel, state.stage == ModelStage.settled else not-settled;
+        require state.reservation.id == reply.id else wrong-attempt;
+        require revision == params.needs.revision else revoked;
+        require at >= state.clock, at < state.reservation.expires, at < params.needs.expires else expired;
+        require reusable(parts.agent.history, params.grants, params.needs, selected, at) else expired;
+        require reply.projection == Projection.accepted else unsafe-reply;
+        require reply.complete else partial;
+        require agents::readBatch(reply.calls) else invalid-batch;
+        require offering, all(reply.calls, |c| contains(selected, agents::workspaceTool(c.action))) else tool-denied;
+        let prior = agents::workspaceIds(parts.agent.history);
+        require !any(reply.calls, |c| contains(prior, c.id)) else reused-id;
+        emit ReadsRequested {run: reply.id.run, turn: turn, calls: reply.calls};
+        update {
+            stage: ModelStage.idle, reservation: null, clock: at,
+            readsPending: ReadsIntent {id: reply.id, calls: reply.calls, stage: ToolStage.prepared},
+        };
+    }
+
+    operation sendReads(id: AttemptId, calls: List<agents::WorkspaceCall>, revision: Revision, at: Instant) {
+        require state.readsPending != null, state.readsPending.stage == ToolStage.prepared else not-prepared;
+        require state.readsPending.id == id, state.readsPending.calls == calls else wrong-call;
+        require revision == params.needs.revision else revoked;
+        require at >= state.clock, at < params.needs.expires else expired;
+        update { readsPending: ReadsIntent {id: id, calls: calls, stage: ToolStage.sent}, clock: at };
+    }
+
+    operation missingReads(id: AttemptId) {
+        require state.readsPending != null, state.readsPending.stage == ToolStage.sent else not-sent;
+        require state.readsPending.id == id else wrong-call;
+        update { readsPending: ReadsIntent {id: id, calls: state.readsPending.calls, stage: ToolStage.uncertain} };
+    }
+
+    operation observeReads(id: AttemptId, observations: List<agents::WorkspaceObservation>, revision: Revision, at: Instant) {
+        require state.readsPending != null, state.readsPending.stage != ToolStage.prepared else not-sent;
+        require state.readsPending.id == id else wrong-call;
+        require revision == params.needs.revision else revoked;
+        require at >= state.clock, at < params.needs.expires else expired;
+        require agents::matchingReads(state.readsPending.calls, observations) else wrong-results;
+        emit ReadsReported {run: id.run, turn: turn, observations: observations};
+        update { readsPending: null, tried: [], clock: at };
+    }
+
     operation sendRead(id: AttemptId, call: FunctionId, current: Grant, at: Instant) {
         require state.pending != null, state.pending.stage == ToolStage.prepared else not-prepared;
         require state.pending.id == id, state.pending.call.id == call else wrong-call;
@@ -342,7 +398,8 @@ system NativeSession {
             stage: if sent { ModelStage.uncertain } else { ModelStage.idle },
             stoppedRead: if state.pending != null && state.pending.stage != ToolStage.prepared { state.pending } else { null },
             stoppedWorkspace: if state.workspacePending != null && state.workspacePending.stage != ToolStage.prepared { state.workspacePending } else { null },
-            pending: null, workspacePending: null,
+            stoppedReads: if state.readsPending != null && state.readsPending.stage != ToolStage.prepared { state.readsPending } else { null },
+            pending: null, workspacePending: null, readsPending: null,
         };
     }
 

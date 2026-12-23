@@ -75,6 +75,27 @@ struct WorkspaceReport {
     result: WorkspaceResult;
 }
 
+/// Keep every result bound to the exact action and provider ID it answered.
+struct WorkspaceObservation {
+    call: WorkspaceCall;
+    result: WorkspaceResult;
+}
+
+fn readTools() -> ToolGrants {
+    [Tool.list_files, Tool.read_file, Tool.search]
+}
+
+fn readBatch(calls: List<WorkspaceCall>) -> Bool {
+    len(calls) >= 2 && len(calls) <= 8
+        && len(set(map(calls, |c| c.id))) == len(calls)
+        && all(calls, |c| validWorkspaceCall(c) && contains(readTools(), workspaceTool(c.action)))
+}
+
+fn matchingReads(calls: List<WorkspaceCall>, observations: List<WorkspaceObservation>) -> Bool {
+    map(observations, |item| item.call) == calls
+        && all(observations, |item| type_problems(item, WorkspaceObservation) == [])
+}
+
 fn workspaceTool(action: WorkspaceAction) -> Tool {
     match action {
         WorkspaceAction.list_files(details) => Tool.list_files,
@@ -107,41 +128,82 @@ fn validWorkspaceCall(call: WorkspaceCall) -> Bool {
 }
 
 /// A lookup takes an order number. An issue query takes an issue number.
-enum Call { lookup(OrderNumber), proposePatch(Patch), retryMatrix(CheckInvocation), issueStatus(IssueNumber), workspace(WorkspaceCall) }
+enum Call {
+    lookup(OrderNumber), proposePatch(Patch), retryMatrix(CheckInvocation), issueStatus(IssueNumber),
+    workspace(WorkspaceCall), reads(List<WorkspaceCall>)
+}
 
-enum ToolReply { lookup(OrderStatus), proposePatch(PatchRef), retryMatrix(CheckResult), issueStatus(IssueStatus), workspace(WorkspaceReport) }
+enum ToolReply {
+    lookup(OrderStatus), proposePatch(PatchRef), retryMatrix(CheckResult), issueStatus(IssueStatus),
+    workspace(WorkspaceReport), reads(List<WorkspaceObservation>)
+}
 
 fn workspaceCall(call: Call) -> WorkspaceCall? {
     match call { Call.workspace(value) => value, _ => null }
 }
 
 fn workspaceIds(history: List<Exchange>) -> List<String> {
-    map(filter(history, |e| workspaceCall(e.call) != null), |e| workspaceCall(e.call).id)
+    flatten(map(history, |e| match e.call {
+        Call.workspace(call) => [call.id],
+        Call.reads(calls) => map(calls, |c| c.id),
+        _ => [],
+    }))
 }
 
-fn requested(call: Call) -> Tool {
+/// Single-tool operations must never match one member of a batch.
+fn requested(call: Call) -> Tool? {
     match call {
         Call.lookup(order) => Tool.lookup,
         Call.proposePatch(change) => Tool.proposePatch,
         Call.retryMatrix(patch) => Tool.retryMatrix,
         Call.issueStatus(issue) => Tool.issueStatus,
         Call.workspace(call) => workspaceTool(call.action),
+        Call.reads(calls) => null,
     }
 }
 
-fn answered(reply: ToolReply) -> Tool {
+fn answered(reply: ToolReply) -> Tool? {
     match reply {
         ToolReply.lookup(status) => Tool.lookup,
         ToolReply.proposePatch(patch) => Tool.proposePatch,
         ToolReply.retryMatrix(result) => Tool.retryMatrix,
         ToolReply.issueStatus(status) => Tool.issueStatus,
         ToolReply.workspace(report) => report.tool,
+        ToolReply.reads(observations) => null,
     }
 }
 
 /// Each operation accepts its own input and reply type. The session owns ordering and grants.
 extend system AgentSession {
     invariant len(set(workspaceIds(state.history))) == len(workspaceIds(state.history));
+
+    /// One model exchange can contain independent reads. No member becomes
+    /// executable until the entire list is validated and granted.
+    operation requestReads(run: RunId, turn: Turn, calls: List<WorkspaceCall>) {
+        require state.phase == Phase.waitingModel else not-waiting-model;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        require turn < params.maxTurns else turn-limit;
+        require readBatch(calls) else invalid-batch;
+        require all(calls, |c| contains(params.tools, workspaceTool(c.action))) else tool-denied;
+        let prior = workspaceIds(state.history);
+        require !any(calls, |c| contains(prior, c.id)) else reused-id;
+        update { phase: Phase.waitingTool, pending: Call.reads(calls) };
+    }
+
+    operation reportReads(run: RunId, turn: Turn, observations: List<WorkspaceObservation>) {
+        require state.phase == Phase.waitingTool else not-waiting-tool;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        let calls = match state.pending { Call.reads(items) => items, _ => null };
+        require calls != null else wrong-tool;
+        require matchingReads(calls, observations) else wrong-results;
+        update {
+            phase: Phase.waitingModel,
+            history: append(state.history, Exchange {call: state.pending, reply: ToolReply.reads(observations)}),
+            pending: null,
+        };
+    }
 
     operation requestListFiles(run: RunId, turn: Turn, id: String, details: ListFiles) {
         require state.phase == Phase.waitingModel else not-waiting-model;

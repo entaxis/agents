@@ -12,7 +12,7 @@ enum WorkspaceAccess { disabled, read, write }
 /// One workspace chosen by the trusted caller for the lifetime of a run.
 /// The model sees only the allowed tool names and paths inside that root.
 fn workspaceTools(access: WorkspaceAccess, role: Role) -> agents::ToolGrants {
-    let reads = [agents::Tool.list_files, agents::Tool.read_file, agents::Tool.search];
+    let reads = agents::readTools();
     if access == WorkspaceAccess.write && role == Role.coder {
         reads + [agents::Tool.edit_file, agents::Tool.write_file, agents::Tool.run_check]
     } else if access == WorkspaceAccess.read && contains([Role.coder, Role.reviewer], role) {
@@ -60,6 +60,12 @@ struct WorkspaceCompletion {
 struct WorkspaceIntent {
     id: AttemptId;
     call: agents::WorkspaceCall;
+    stage: ToolStage;
+}
+
+struct ReadsIntent {
+    id: AttemptId;
+    calls: List<agents::WorkspaceCall>;
     stage: ToolStage;
 }
 
@@ -111,6 +117,7 @@ fn reusable(history: List<agents::Exchange>, grants: List<Grant>, needs: Require
         agents::Call.issueStatus(issue) => authorized(grants, needs, Read.issue(issue), at) != null,
         agents::Call.lookup(order) => authorized(grants, needs, Read.order(order), at) != null,
         agents::Call.workspace(call) => at < needs.expires && contains(workspace, agents::workspaceTool(call.action)),
+        agents::Call.reads(calls) => at < needs.expires && all(calls, |c| contains(workspace, agents::workspaceTool(c.action))),
         _ => false,
     })
 }
