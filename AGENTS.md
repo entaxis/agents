@@ -113,3 +113,10 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   For the receive-only worker run `task worker`. For the workforce program run
   `task rehearsal`. Keep
   file-backed demonstrations bounded and synthetic.
+- `task test` compiles the Rust crate without the features `gateway`,
+  `worker` and `gpu`. For a change to the gateway, native sessions, the
+  worker, the tool program or the live terminal also run
+  `task native:build native:test gpu:test`, then `task native:host-check`.
+  Pass `SYSTEMS_REPO` and `WORK_REPO` as checkouts of the two commits that
+  `tui:bootstrap` names. Run them with `slot --here`: no file of Work goes
+  to a build node.
