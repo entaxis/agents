@@ -167,10 +167,6 @@ impl Answer {
             return Ok(());
         }
         if !text.is_empty() {
-            if !self.calls.is_empty() {
-                self.invalid_tools = true;
-                return Ok(());
-            }
             self.text.push_str(&text);
             self.preview.push(&text, upstream, send)?;
         }
@@ -260,19 +256,15 @@ pub(super) fn chat(
                     })
                 }) =>
         {
-            let content = wire::functions(
-                answer.calls.into_values().collect(),
-                parallel,
-                !answer.text.is_empty(),
-            )
-            .filter(|content| {
-                !upstream.secret.as_ref().is_some_and(|s| {
-                    serde_json::to_string(content)
-                        .unwrap_or_default()
-                        .contains(s.as_str())
+            let content = wire::functions(answer.calls.into_values().collect(), parallel)
+                .filter(|content| {
+                    !upstream.secret.as_ref().is_some_and(|s| {
+                        serde_json::to_string(content)
+                            .unwrap_or_default()
+                            .contains(s.as_str())
+                    })
                 })
-            })
-            .unwrap_or(Content::Invalid);
+                .unwrap_or(Content::Invalid);
             if !matches!(content, Content::Invalid) {
                 let _ = answer.preview.finish(send);
             }

@@ -100,6 +100,11 @@ window also offers `Allow once` and `Deny` beside the editor. Esc cancels
 the turn. Opening another conversation leaves the decision with its
 original chat.
 
+The model can write text beside a change. The page shows it as a quote under
+`The model wrote beside its change`. Only the lines below it are what you
+approve. The text is no part of the change and does not go back to the model.
+Several changes in one reply are refused.
+
 Native can delete only a file that it created in the same conversation, and
 only while the file still has the text it last wrote. For any other file it
 gets a refusal and you get no question. A change that you save during the

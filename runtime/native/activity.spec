@@ -10,7 +10,7 @@ struct Line {
 }
 
 enum Event {
-    run_begun(Setup), turn_begun(Asked), turn_ended(Answered), tool_begun(Named), tool_ended(Observed), tool_denied(Denied), full, run_ended(End)
+    run_begun(Setup), turn_begun(Asked), remarked(Asked), turn_ended(Answered), tool_begun(Named), tool_ended(Observed), tool_denied(Denied), full, run_ended(End)
 }
 
 /// `cents` is the ceiling of the run and `deadline` a number of seconds.
@@ -123,6 +123,7 @@ fn fitting(lines: Int, at: Int, events: List<Event>) -> List<Line> {
 system Activity {
     state {
         turn: Int = 0;
+        remarked: Int = 0;
         waiting: Bool = false;
         used: Used = {turns: 0, units: 0, input: 0, output: 0};
         calls: Int = 0;
@@ -147,6 +148,13 @@ system Activity {
         require !state.waiting, state.open == [], turn >= state.turn else wrong-turn;
         let added = fitting(state.lines, at, [Event.turn_begun(Asked {turn: turn})]);
         update { turn: turn, waiting: true, added: added, lines: state.lines + len(added) };
+    }
+
+    /// The model wrote text beside its call. A turn has one line for it, and
+    /// the text itself goes nowhere.
+    operation remark(at: Int) {
+        let added = if state.remarked == state.turn { [] } else { fitting(state.lines, at, [Event.remarked(Asked {turn: state.turn})]) };
+        update { remarked: state.turn, added: added, lines: state.lines + len(added) };
     }
 
     /// A request that got no reply and is not billed repeats the count before
@@ -228,6 +236,17 @@ system Activity {
         step answer(Used {turns: 3, units: 40, input: 300, output: 30}, 110);
         step leave(120) expect { added == []; state.lines == 11; };
         step finish(11, "completed", 130) expect { added == [Line {at: 130, event: Event.run_ended(End {reason: "completed"})}]; state.lines == 12; };
+    }
+
+    scenario text-beside-a-call {
+        step ask(1, 10);
+        step remark(20) expect { added == [Line {at: 20, event: Event.remarked(Asked {turn: 1})}]; state.lines == 2; };
+        step remark(20) expect { added == []; state.lines == 2; };
+        step answer(Used {turns: 1, units: 11, input: 91, output: 9}, 20);
+        step call(agents::Tool.edit_file, "src/main.rs", 30) expect { state.lines == 4; };
+        step observe(true, null, 40);
+        step ask(2, 50);
+        step remark(60) expect { added == [Line {at: 60, event: Event.remarked(Asked {turn: 2})}]; };
     }
 
     scenario refused-replies {

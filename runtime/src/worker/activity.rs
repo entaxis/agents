@@ -92,6 +92,7 @@ impl Activity {
                     &[("tool", tool), ("text", target), ("reason", text(reason))],
                 )
             }
+            Progress::Delta(text) if !text.trim().is_empty() => self.fire("remark", &[]),
             Progress::Delta(_) | Progress::Completed(_) => Ok(()),
         }
     }
@@ -404,10 +405,11 @@ mod tests {
         finish(&log.path, &sentence()).unwrap();
         assert!(!log.text().contains(PLANTED));
         let events = log.events();
-        assert_eq!(events.len(), 20);
+        assert_eq!(events.len(), 21);
+        assert_eq!(events[3], json!({"remarked":{"turn":1}}));
         let target = |i: usize| events[i]["tool_begun"]["target"].clone();
         assert_eq!(
-            [3, 5, 7, 9, 11, 13, 15].map(target),
+            [4, 6, 8, 10, 12, 14, 16].map(target),
             [
                 json!({"path":"src"}),
                 json!({"path":"a"}),
@@ -419,7 +421,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            events[17..],
+            events[18..],
             [
                 json!({"tool_denied":{"turn":1,"call":8,"tool":"write_file","target":"outside","reason":"refused"}}),
                 json!({"tool_denied":{"turn":1,"call":null,"tool":null,"target":null,"reason":"refused"}}),

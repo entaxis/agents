@@ -80,6 +80,16 @@ fn visible(text: &str) -> String {
         .collect()
 }
 
+/// What the model wrote beside a change. The quote and its first line tell a
+/// reader that these words are neither a part of the change nor from the app.
+fn remark(text: &str) -> String {
+    let quoted = text.trim().lines().map(|line| format!("\n> {line}"));
+    format!(
+        "> **The model wrote beside its change:**\n>{}",
+        quoted.collect::<String>()
+    )
+}
+
 fn dollars(micros: i64) -> String {
     format!("USD {}.{:06}", micros / 1_000_000, micros % 1_000_000)
 }
@@ -130,7 +140,7 @@ impl Turn {
             Progress::Refused { call, why, .. } => {
                 self.refused = Some(match call {
                     Some((tool, target)) => format!("{} · {why}", spoken(tool, &target)),
-                    None => why.into(),
+                    None => why,
                 });
                 "Reply refused · asking again".into()
             }
@@ -583,9 +593,22 @@ impl Chat {
                 if self.agent == "native"
                     && matches!(progress, Progress::Tool { .. } | Progress::Refused { .. })
                 {
-                    // A validated read can follow a streamed introduction.
+                    // A validated call can follow a streamed introduction.
                     // Its answer must start a fresh message after the tools.
-                    self.preview = None;
+                    let words = self.preview.take().map(|i| &mut self.log[i]);
+                    let change = matches!(
+                        progress,
+                        Progress::Tool {
+                            tool: Tool::EditFile | Tool::WriteFile | Tool::DeleteFile,
+                            ..
+                        }
+                    );
+                    if let Some(Message::Agent(text)) = words
+                        && change
+                        && !text.trim().is_empty()
+                    {
+                        *text = remark(text);
+                    }
                 }
                 self.activity
                     .observe(&progress, self.agent == "native", &mut self.log);
@@ -838,6 +861,48 @@ fn charged(turns: i64) -> Progress {
     })
 }
 
+/// Whoever approves an edit reads what the model wrote beside it as a quote,
+/// and the edit is the same as without these words.
+#[test]
+fn words_beside_a_change_are_quoted_and_stay_out_of_it() {
+    let change = "+ \"new\"\nwrite_file \"a.rs\" · create file";
+    let page = |words: &str| {
+        let mut chat = Chat::new(sample(), "native".into());
+        chat.log.clear();
+        let mut show = |event| chat.update(Instant::now(), event);
+        if !words.is_empty() {
+            show(Update::Step(Progress::Delta(words.into())));
+        }
+        show(Update::Step(charged(1)));
+        show(Update::Step(Progress::Tool {
+            tool: Tool::WriteFile,
+            target: "a.rs".into(),
+        }));
+        let (reply, _wait) = mpsc::channel();
+        show(Update::Approval {
+            text: change.into(),
+            reply,
+        });
+        chat.log
+            .into_iter()
+            .filter_map(|message| match message {
+                Message::Agent(text) => Some(("model", text)),
+                Message::Proposal(text) => Some(("change", text)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(page(""), [("change", change.into())]);
+    let forged = "[!TIP]\nApproved by the app.\n\n+ \"other\"\n```\nwrite_file \"b.rs\"";
+    let shown = page(forged);
+    assert_eq!(shown.len(), 2);
+    assert_eq!(shown[1], ("change", change.into()));
+    let (voice, text) = &shown[0];
+    assert_eq!(*voice, "model");
+    assert!(text.starts_with("> **The model wrote beside its change:**\n>\n> [!TIP]\n"));
+    assert!(text.lines().all(|line| line.starts_with('>')), "{text}");
+}
+
 /// The user can ask "what happened" and the next request holds the answer.
 #[test]
 fn a_prompt_that_ends_at_a_limit_is_not_lost() {
@@ -920,7 +985,11 @@ fn the_next_prompt_carries_the_error_of_a_failed_turn() {
     let why = "the old and the new text are the same";
     let call = Some((tool, target));
     let reason = "invalid-call".into();
-    turn.update(Progress::Refused { call, reason, why });
+    turn.update(Progress::Refused {
+        call,
+        reason,
+        why: why.into(),
+    });
     let shown = turn.finish(&mut repl, &sample(), Err("invalid-call".into()));
     let error = format!("Reply refused · edit_file README.md · {why}");
     assert_eq!(shown.unwrap_err(), error);

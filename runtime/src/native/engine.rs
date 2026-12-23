@@ -25,7 +25,8 @@ pub enum Progress {
         turn: i64,
         ceiling: i64,
     },
-    /// Preview only. The final, settled answer replaces this text.
+    /// Preview only. The final, settled answer replaces this text. Before a
+    /// call it is a remark of the model and no part of the call.
     Delta(String),
     Charged(Usage),
     Tool {
@@ -544,7 +545,7 @@ fn objection(reason: &str, action: Option<&Action>, tools: bool) -> Option<&'sta
         ) if !tools => "this request offered no tool, so only an answer in text counts",
         ("invalid-call", Some(action)) => action.objection(),
         ("invalid-provider-result", _) => {
-            "a change or check must be the only call in a reply, without text and with valid arguments"
+            "a change or check must be the only call in a reply and its arguments must be valid"
         }
         ("invalid-batch", _) => "a group takes 2 to 8 valid reads and nothing else",
         ("reused-id", _) => "the call repeats the ID of an earlier call",

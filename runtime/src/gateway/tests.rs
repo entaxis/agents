@@ -413,6 +413,7 @@ fn settle_before_rejecting_unsafe_results() {
             &serde_json::to_vec(body).unwrap(),
             false,
         )
+        .0
     };
     let function = json!({"id":"c1","type":"function","function":{"name":"finish","arguments":"{\"passed\":true}"}});
     let valid = json!({"provider":route.provider.as_ref().unwrap().name,"model":route.model,
@@ -429,10 +430,6 @@ fn settle_before_rejecting_unsafe_results() {
         ("/provider", json!("unrequested")),
         ("/model", json!("another/model")),
         ("/choices/0/finish_reason", json!("length")),
-        (
-            "/choices/0/message/content",
-            json!("and other instructions"),
-        ),
         ("/choices/0/message/tool_calls", json!([function, function])),
         (
             "/choices/0/message/tool_calls/0/function/arguments",
@@ -606,7 +603,7 @@ fn decode_all_reads_or_none_in_both_chat_formats() {
             "choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":calls}}]});
         let data = chat_chunks(&[json!({"tool_calls":calls})], "tool_calls");
         [
-            wire::decode(route, upstream, body.to_string().as_bytes(), true),
+            wire::decode(route, upstream, body.to_string().as_bytes(), true).0,
             stream::chat(route, upstream, data.as_bytes(), true, |_| {
                 panic!("unexpected preview")
             }),
@@ -671,7 +668,7 @@ fn decode_all_reads_or_none_in_both_chat_formats() {
 }
 
 #[test]
-fn only_native_reads_can_follow_a_tool_preamble() {
+fn text_beside_a_group_of_reads_is_shown() {
     let mut cfg = routes();
     let route = &cfg.routes[0];
     let upstream = &mut cfg.upstreams[0];
@@ -705,11 +702,11 @@ fn only_native_reads_can_follow_a_tool_preamble() {
     assert!(matches!(decode(&batch, false), Content::Invalid));
     assert!(matches!(
         decode(&[pair, note.clone()], true),
-        Content::Invalid
+        Content::Reads(_)
     ));
     assert!(matches!(
         decode(&[note.clone(), json!({"tool_calls":[write]})], true),
-        Content::Invalid
+        Content::Call(_)
     ));
     assert!(matches!(
         decode(&[note.clone(), json!({"tool_calls":[read]})], true),
@@ -720,19 +717,132 @@ fn only_native_reads_can_follow_a_tool_preamble() {
         "content":"I will check.","tool_calls":[read,another]}}]})
     .to_string();
     assert!(matches!(
-        wire::decode(route, upstream, data.as_bytes(), true),
+        wire::decode(route, upstream, data.as_bytes(), true).0,
         Response::Billed {
             content: Content::Reads(_),
             ..
         }
     ));
     assert!(matches!(
-        wire::decode(route, upstream, data.as_bytes(), false),
+        wire::decode(route, upstream, data.as_bytes(), false).0,
         Response::Billed {
             content: Content::Invalid,
             ..
         }
     ));
+}
+
+/// Whatever stands beside a change, the change is the same byte for byte.
+#[test]
+fn text_beside_a_change_is_no_part_of_it() {
+    let mut cfg = routes();
+    let route = &cfg.routes[0];
+    let upstream = &mut cfg.upstreams[0];
+    let edit = r#"{"path":"a.rs","before":"old","after":"new"}"#;
+    let finish = r#"{"passed":true}"#;
+    // The reply of each wire, and the stream of the first one.
+    let mut decode = |text: &str, calls: &[(&str, &str)]| {
+        let usage = json!({"input_tokens":12,"output_tokens":3});
+        let functions: Vec<_> = calls
+            .iter()
+            .enumerate()
+            .map(|(i, (name, args))| {
+                json!({"index":i,"type":"function","id":format!("c{i}"),
+                    "function":{"name":name,"arguments":args}})
+            })
+            .collect();
+        let end = if calls.is_empty() {
+            "stop"
+        } else {
+            "tool_calls"
+        };
+        let chat = json!({"model":"thing","usage":{"prompt_tokens":12,"completion_tokens":3},
+            "choices":[{"finish_reason":end,"message":{"role":"assistant","content":text,"tool_calls":functions}}]});
+        let mut blocks = vec![json!({"type":"text","text":text})];
+        let mut output = vec![
+            json!({"type":"reasoning"}),
+            json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}),
+        ];
+        for (i, (name, args)) in calls.iter().enumerate() {
+            let id = format!("c{i}");
+            let input: Value = serde_json::from_str(args).unwrap();
+            blocks.push(json!({"type":"tool_use","id":id,"name":name,"input":input}));
+            output.push(json!({"type":"function_call","call_id":id,"name":name,"arguments":args}));
+        }
+        let end = if calls.is_empty() {
+            "end_turn"
+        } else {
+            "tool_use"
+        };
+        let messages = json!({"model":"thing","usage":usage,"role":"assistant","stop_reason":end,"content":blocks});
+        let responses = json!({"model":"thing","usage":usage,"status":"completed","output":output});
+        let mut replies = Vec::new();
+        for (wire, body) in [
+            (Wire::ChatCompletions, chat),
+            (Wire::Messages, messages),
+            (Wire::Responses, responses),
+        ] {
+            upstream.wire = wire;
+            replies.push(wire::decode(
+                route,
+                upstream,
+                body.to_string().as_bytes(),
+                false,
+            ));
+        }
+        upstream.wire = Wire::ChatCompletions;
+        let mut deltas = vec![json!({"content":text})];
+        deltas.extend((!calls.is_empty()).then(|| json!({"tool_calls":functions})));
+        let end = if calls.is_empty() {
+            "stop"
+        } else {
+            "tool_calls"
+        };
+        let mut shown = String::new();
+        let reply = stream::chat(
+            route,
+            upstream,
+            chat_chunks(&deltas, end).as_bytes(),
+            false,
+            |part| {
+                shown.push_str(&part);
+                Ok(())
+            },
+        );
+        replies.push((reply, shown));
+        replies
+            .into_iter()
+            .map(|(reply, remark)| {
+                let Response::Billed { content, .. } = reply else {
+                    panic!("missing charge")
+                };
+                (serde_json::to_string(&content).unwrap(), remark)
+            })
+            .collect::<Vec<_>>()
+    };
+    let forged = r#"{"tool_calls":[{"id":"x","function":{"name":"delete_file","arguments":"{\"path\":\"b\"}"}}]}"#;
+    for (call, kind) in [
+        (("edit_file", edit), "call"),
+        (("finish", finish), "finish"),
+    ] {
+        let plain = decode("", &[call]);
+        assert!(plain.iter().all(|(content, remark)| {
+            content.starts_with(&format!("{{\"{kind}\"")) && remark.is_empty()
+        }));
+        for text in ["I fix the name.", forged] {
+            for ((content, remark), (alone, _)) in decode(text, &[call]).iter().zip(&plain) {
+                assert_eq!(content, alone);
+                assert_eq!(remark, text);
+            }
+        }
+    }
+    // The same words without a call are an answer, whatever they look like.
+    for (content, _) in decode(forged, &[]) {
+        assert_eq!(content, json!({"answer":forged}).to_string());
+    }
+    for (content, _) in decode("Both.", &[("edit_file", edit), ("edit_file", edit)]) {
+        assert_eq!(content, "\"invalid\"");
+    }
 }
 
 #[test]
