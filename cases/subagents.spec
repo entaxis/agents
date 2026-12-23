@@ -230,6 +230,7 @@ extend system Delegation {
         step fail(1, "cancelled");
         step view() expect {
             map(result.rows, |r| r.state) == ["cancelled", "cancelled", "cancelled", "cancelled"];
+            all(result.rows, |r| r.ended);
             result.rows[0].changed == ["a.md"];
             result.rows[1].changed == [];
             result.spent == 3;

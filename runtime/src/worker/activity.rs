@@ -97,7 +97,9 @@ impl Activity {
             | Progress::Completed(_)
             | Progress::OlderGateway
             | Progress::Delegated(_)
-            | Progress::Sub { .. } => Ok(()),
+            | Progress::Sub { .. }
+            | Progress::Prompt(_)
+            | Progress::Answer(_) => Ok(()),
         }
     }
 

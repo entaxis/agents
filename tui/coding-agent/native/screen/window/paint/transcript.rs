@@ -8,8 +8,8 @@ struct Place {
     joined: bool,
     /// Its output is open.
     open: bool,
-    /// Its number among the calls that have an output.
-    call: usize,
+    /// What a click on its row opens.
+    opens: Option<Opens>,
 }
 
 impl Page<'_> {
@@ -37,7 +37,7 @@ impl Page<'_> {
         let scale = self.ui.ctx().pixels_per_point();
         let opened = self.view.opened();
         let mut tool = false;
-        let mut calls = 0;
+        let mut outputs = 0;
         log.iter()
             .enumerate()
             .map(|(n, message)| {
@@ -49,16 +49,20 @@ impl Page<'_> {
                     }
                     _ => (false, None),
                 };
+                let opens = match message {
+                    Message::Tool(call) => call.opens(outputs),
+                    _ => None,
+                };
                 let place = Place {
                     joined: std::mem::replace(&mut tool, row && !open),
                     open,
-                    call: calls,
+                    opens,
                 };
                 let (kind, text) = match message {
                     Message::Agent(text) => (0, text),
                     Message::User(text) => (1, text),
                     Message::Tool(call) => {
-                        calls += usize::from(call.output.is_some());
+                        outputs += usize::from(call.output.is_some());
                         (2, &call.text)
                     }
                     Message::Proposal(text) => (3, text),
@@ -176,7 +180,7 @@ impl Page<'_> {
                     && n + 1 == log.len()
                     && part + 1 == parts
                     && matches!(message, Message::Agent(_));
-                self.section(&p, at, section, (n, part), place.call, caret);
+                self.section(&p, at, section, (n, part), place.opens, caret);
             }
         }
     }
@@ -303,7 +307,7 @@ impl Page<'_> {
         at: Pos2,
         section: Section,
         id: (usize, usize),
-        call: usize,
+        opens: Option<Opens>,
         caret: bool,
     ) {
         let c = self.colors;
@@ -385,9 +389,14 @@ impl Page<'_> {
                 Piece::Toggle { rect, open } => {
                     let rect = rect.translate(origin);
                     let top = at.y - section.gap;
-                    if self.toggle(p, rect, call, open) && !modal {
-                        self.canvas.chosen = Some(call);
-                        self.canvas.held = (!open).then_some((id.0, top));
+                    if let Some(opens) = opens
+                        && self.toggle(p, rect, opens, open)
+                        && !modal
+                    {
+                        self.canvas.chosen = Some(opens);
+                        // A sub-agent takes the page, an output only a part.
+                        let below = !open && matches!(opens, Opens::Output(_));
+                        self.canvas.held = below.then_some((id.0, top));
                         self.ui.ctx().request_repaint();
                     }
                 }
@@ -453,20 +462,20 @@ impl Page<'_> {
         }
     }
 
-    /// The row of a call with an output. Its arrow points down while the
-    /// output is open. Returns true on a click.
-    fn toggle(&self, p: &Painter, rect: Rect, call: usize, open: bool) -> bool {
+    /// A row that opens something. Its arrow points down while an output is
+    /// open. Returns true on a click.
+    fn toggle(&self, p: &Painter, rect: Rect, opens: Opens, open: bool) -> bool {
         let c = self.colors;
         let clip = rect.intersect(p.clip_rect());
         if !clip.is_positive() {
             return false;
         }
-        let hit = self.hit(("call", call), clip);
+        let hit = self.hit(("call", opens), clip);
         if self.layout.focus != PageFocus::Palette {
-            self.canvas.part(&sight::output(call), clip);
+            self.canvas.part(&opens.name(), clip);
         }
-        let lit = self.ease(("call-hover", call), hit.hovered());
-        let turn = self.ease(("call-open", call), open);
+        let lit = self.ease(("call-hover", opens), hit.hovered());
+        let turn = self.ease(("call-open", opens), open);
         if lit > 0. {
             p.rect_filled(rect, 8, c.text.gamma_multiply(0.06 * lit));
         }

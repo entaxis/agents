@@ -1,6 +1,6 @@
 use super::super::{
     Activity, Call, Message, SessionRow, plain,
-    tests::{sample, settings},
+    tests::{sample, settings, subagents},
 };
 use super::*;
 use agents_runtime::native::repl::Need;
@@ -197,6 +197,45 @@ fn chats_that_need_the_user_have_one_way_there_at_every_size() {
 }
 
 #[test]
+fn a_sub_agent_has_a_row_and_a_way_back_at_every_size() {
+    let chat = subagents();
+    for (width, height) in [(1140., 780.), (480., 420.)] {
+        let view = View {
+            messages: &chat,
+            subagents: 2,
+            busy: true,
+            ..sample()
+        };
+        let (window, canvas) = paint(&view, width, height);
+        for part in [
+            "Guide",
+            "asks you  ·  3 calls  ·  USD 0.0021",
+            "changed start.md",
+        ] {
+            assert!(window.contains(part), "{part}\n{window}");
+        }
+        assert!(
+            window.contains("failed  ·  1 call  ·  USD 0.000020"),
+            "{window}"
+        );
+        let drawn = canvas.drawn();
+        assert!(
+            drawn.iter().any(|(part, _)| part == "Sub-agent 2"),
+            "{drawn:?}"
+        );
+        let view = View {
+            visited: Some(1),
+            ..view
+        };
+        let (window, mut canvas) = paint(&view, width, height);
+        assert!(window.contains("Back to the chat"), "{window}");
+        canvas.action(ScreenAction::Back);
+        let esc = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(canvas.events.pop_front(), Some(esc));
+    }
+}
+
+#[test]
 fn approval_shortcuts_ignore_repeats_and_paste_stays_inert() {
     let mut canvas = Canvas::default();
     let paste = "\u{19}/quit\n";
@@ -348,7 +387,7 @@ fn a_click_on_a_tool_row_opens_its_output_and_the_row_stays_in_place() {
             assert_eq!(canvas.chosen, None);
             texts(&ctx, &mut canvas, &view(opened), &mut scroll, Some(event));
         }
-        assert_eq!(canvas.chosen.take(), Some(call));
+        assert_eq!(canvas.chosen.take(), Some(Opens::Output(call)));
         opened = part.map(|_| call);
         let page = texts(&ctx, &mut canvas, &view(opened), &mut scroll, None);
         let moved = place(&page, name) + Vec2::new(4., 4.) - at;

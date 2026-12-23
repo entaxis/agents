@@ -11,9 +11,9 @@ use super::super::super::{
     describe, dollars, price,
 };
 use super::super::{
-    Activity, Button, Call, Ink, Landmark, Layout, LivePage, Message, PageFocus, ScreenAction,
-    Theme, View, anchor, chart, excerpt, highlight, layout, markdown, options, overview, printable,
-    scroll::LATEST, sight,
+    Activity, Button, Call, Ink, Landmark, Layout, LivePage, Message, Opens, PageFocus,
+    ScreenAction, Theme, View, anchor, chart, excerpt, highlight, layout, markdown, options,
+    overview, printable, scroll::LATEST,
 };
 use super::effects::{self, Light, Shapes};
 use super::{Canvas, emoji, fonts};

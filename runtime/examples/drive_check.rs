@@ -3,12 +3,13 @@
 //! a real gateway and a new project, and the client gets the steps as the
 //! input of a person. The window opens on a display of its own. No live key.
 use agents_runtime::native::{
-    Result,
+    Result, delegate,
     drive::{self, Ask, Reply, Sign},
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
+    collections::VecDeque,
     env, fs,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
@@ -87,6 +88,16 @@ enum Script {
     Held { start: String, rest: String },
     Call(Map<String, Value>),
     Always(Map<String, Value>),
+    Costly(String),
+    Titled(Titled),
+}
+
+/// A script that only the sub-agent with this title gets.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Titled {
+    title: String,
+    reply: Box<Script>,
 }
 
 /// A constant of the model, as the wire of the client writes it.
@@ -107,6 +118,10 @@ fn plain(node: &Value) -> Result<Value> {
                 .map(|f| Ok((f.field, plain(&f.value)?)))
                 .collect::<Result<Map<_, _>>>()?;
             Ok(Value::Object(fields))
+        }
+        "list" => {
+            let items = node["items"].as_array().into_iter().flatten();
+            items.map(plain).collect::<Result<_>>().map(Value::Array)
         }
         kind => Err(format!("a step cannot hold a value of the form {kind:?}")),
     }
@@ -138,6 +153,9 @@ impl Scenario {
                 ("turns", Value::Number(turns)) => {
                     options.extend(["--max-turns".into(), turns.to_string()]);
                 }
+                ("cents", Value::Number(cents)) => {
+                    options.extend(["--budget-cents".into(), cents.to_string()]);
+                }
                 _ => return Err("unknown parameter".into()),
             }
         }
@@ -163,7 +181,7 @@ impl Drop for Running {
 }
 
 /// The body of one request. Its headers hold no credential.
-fn request(stream: &TcpStream) -> std::io::Result<()> {
+fn request(stream: &TcpStream) -> std::io::Result<Value> {
     stream.set_read_timeout(Some(Duration::from_secs(8)))?;
     let mut reader = BufReader::new(stream);
     let mut length = 0;
@@ -178,7 +196,15 @@ fn request(stream: &TcpStream) -> std::io::Result<()> {
             length = value.trim().parse().unwrap_or(0);
         }
     }
-    std::io::copy(&mut reader.take(length), &mut std::io::sink()).map(|_| ())
+    Ok(serde_json::from_reader(reader.take(length)).unwrap_or_default())
+}
+
+/// The title of the sub-agent that sends this request.
+fn title(request: &Value) -> Option<&str> {
+    let messages = request["messages"].as_array()?;
+    let mut prompts = messages.iter().filter(|m| m["role"] == "user");
+    let prompt = prompts.next()?["content"].as_str()?;
+    prompt.strip_prefix(delegate::PART)?.lines().next()
 }
 
 /// The events up to the point where a held answer stops, and the rest.
@@ -191,7 +217,8 @@ fn events(script: &Script, turn: usize) -> (String, String) {
     };
     let text = |text: &str| part(json!({"content":text}));
     let (first, mut rest) = match script {
-        Script::Text(answer) => (text(answer), String::new()),
+        Script::Text(answer) | Script::Costly(answer) => (text(answer), String::new()),
+        Script::Titled(titled) => return events(&titled.reply, turn),
         Script::Lines(count) => {
             let lines: Vec<_> = (1..=*count).map(|n| format!("Line {n}")).collect();
             (text(&lines.join("\n\n")), String::new())
@@ -215,20 +242,37 @@ fn events(script: &Script, turn: usize) -> (String, String) {
     };
     let end = event(json!([{"index":0,"delta":{},"finish_reason":reason}]));
     let mut usage = event(json!([]));
-    usage["usage"] = json!({"prompt_tokens":91,"completion_tokens":9,"total_tokens":100});
+    let (prompt, answer) = match script {
+        Script::Costly(_) => (31000, 1000),
+        _ => (91, 9),
+    };
+    usage["usage"] =
+        json!({"prompt_tokens":prompt,"completion_tokens":answer,"total_tokens":prompt+answer});
     rest.push_str(&format!("data: {end}\n\ndata: {usage}\n\ndata: [DONE]\n\n"));
     (first, rest)
 }
 
-/// The scripts in their order.
+/// The scripts in their order. Those for a sub-agent stand apart.
 struct Queue {
     next: mpsc::Receiver<Script>,
+    chat: VecDeque<Script>,
+    titled: Vec<Titled>,
     standing: Option<Script>,
 }
 
 impl Queue {
-    fn take(&mut self) -> Option<Script> {
-        let Ok(script) = self.next.try_recv() else {
+    fn take(&mut self, title: Option<&str>) -> Option<Script> {
+        for script in self.next.try_iter() {
+            match script {
+                Script::Titled(titled) => self.titled.push(titled),
+                script => self.chat.push_back(script),
+            }
+        }
+        if let Some(title) = title {
+            let at = self.titled.iter().position(|t| t.title == title)?;
+            return Some(*self.titled.remove(at).reply);
+        }
+        let Some(script) = self.chat.pop_front() else {
             return self.standing.clone();
         };
         self.standing = matches!(script, Script::Always(_)).then(|| script.clone());
@@ -245,6 +289,8 @@ fn service(hold: Duration) -> Result<(u16, mpsc::Sender<Script>, mpsc::Sender<()
     let (resume, resumed) = mpsc::channel();
     let queue = Queue {
         next,
+        chat: VecDeque::new(),
+        titled: Vec::new(),
         standing: None,
     };
     let shared = Arc::new((Mutex::new(queue), Mutex::new(resumed)));
@@ -253,8 +299,8 @@ fn service(hold: Duration) -> Result<(u16, mpsc::Sender<Script>, mpsc::Sender<()
             let shared = shared.clone();
             thread::spawn(move || -> std::io::Result<()> {
                 let mut stream = stream?;
-                request(&stream)?;
-                let script = shared.0.lock().unwrap().take();
+                let request = request(&stream)?;
+                let script = shared.0.lock().unwrap().take(title(&request));
                 let Some(script) = script else {
                     return write!(
                         stream,

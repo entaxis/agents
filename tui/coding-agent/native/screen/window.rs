@@ -11,7 +11,7 @@ mod remote;
 mod tests;
 
 use super::super::{Controller, Surface, drive::DriveOptions, settings::Values};
-use super::{ScreenAction, Theme, View, scroll};
+use super::{Opens, ScreenAction, Theme, View, scroll};
 use agents_runtime::native::{Result, settings::Setting};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use eframe::egui::{self, Context, Id, Key, ViewportCommand};
@@ -220,9 +220,9 @@ pub(in crate::native) struct Canvas {
     offset: Option<f32>,
     followed: bool,
     copied: Option<(Id, f64)>,
-    /// The tool call that a click chose, and where its message stood. The
-    /// page keeps it there when its output opens.
-    pub(in crate::native) chosen: Option<usize>,
+    /// The row that a click chose, and where its message stood. The page
+    /// keeps it there when its output opens.
+    pub(in crate::native) chosen: Option<Opens>,
     held: Option<(usize, f32)>,
     hand: remote::Hand,
 }
@@ -390,6 +390,7 @@ impl Canvas {
                     Key::F3 => KeyCode::F(3),
                     Key::F4 => KeyCode::F(4),
                     Key::F5 => KeyCode::F(5),
+                    Key::F6 => KeyCode::F(6),
                     Key::C
                     | Key::D
                     | Key::E

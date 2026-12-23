@@ -1,7 +1,9 @@
+use super::super::crew::tests as crew;
 use super::*;
 use agents_runtime::native::{
     Report, RouteInfo,
     audio::{Device, Devices},
+    delegate::Row,
     protocol::{Quote, RouteDetail},
     repl::Need,
     settings::{Entry, Facts, Setting, Settings},
@@ -27,6 +29,8 @@ pub(super) fn sample() -> View<'static> {
         usage: "3.2k tokens",
         status: "",
         messages: &[],
+        subagents: 0,
+        visited: None,
         opened: None,
         reveal: false,
         draft: "",
@@ -728,8 +732,83 @@ fn an_open_tool_output_comes_into_view_and_a_click_names_its_row() {
         };
         (painter.mouse(event, &mut scroll), painter.chosen.take())
     };
-    assert_eq!(click(row), (true, Some(1)));
+    assert_eq!(click(row), (true, Some(Opens::Output(1))));
     assert_eq!(click(row + 1), (false, None));
+}
+
+/// Two sub-agents of one call: one that asks, one that failed.
+pub(super) fn subagents() -> [Message; 4] {
+    let row = |text: &str, reason: Option<&str>, n| {
+        Message::Tool(Call {
+            text: text.into(),
+            reason: reason.map(str::to_owned),
+            subagent: Some(n),
+            ..Call::default()
+        })
+    };
+    [
+        Message::User("Write the documentation".into()),
+        Message::Tool("delegate  2 sub-agents".to_owned().into()),
+        row(
+            "Guide  asks you  3 calls  USD 0.0021  write_file guide.md",
+            Some("changed start.md"),
+            0,
+        ),
+        row(
+            "Limits  failed  1 call  USD 0.000020",
+            Some("Gateway unavailable"),
+            1,
+        ),
+    ]
+}
+
+/// The same two in the activity panel.
+pub(super) fn members() -> Vec<Row> {
+    vec![
+        crew::row("Guide", "asks you", 3),
+        crew::row("Limits and the numbers behind them", "failed", 1),
+    ]
+}
+
+#[test]
+fn the_page_of_a_sub_agent_covers_its_chat() {
+    let chat = subagents();
+    let mut activity = Activity::default();
+    activity.members = members();
+    let view = View {
+        messages: &chat,
+        activity: Some(&activity),
+        details: true,
+        subagents: 2,
+        busy: true,
+        ..sample()
+    };
+    let page = plain(&view, 120, 40);
+    for part in [
+        "▸ Guide  asks you  3 calls  USD 0.0021  write_file guide.md",
+        "changed start.md",
+        "▸ Limits  failed  1 call",
+        "Esc cancels",
+        "F6 sub-agents",
+        // The panel cuts a long title and never the state.
+        "Limits and the",
+        "…  failed",
+    ] {
+        assert!(page.contains(part), "{part}\n{page}");
+    }
+    let log = [Message::User("Do this part: Guide".into())];
+    let view = View {
+        messages: &log,
+        visited: Some(0),
+        needs: 1,
+        ..view
+    };
+    let page = plain(&view, 120, 40);
+    for part in ["Do this part: Guide", "1 needs you", "Esc back to the chat"] {
+        assert!(page.contains(part), "{part}\n{page}");
+    }
+    assert!(!page.contains("Write the documentation"));
+    assert!(!page.contains("Ctrl+Y"));
 }
 
 #[test]

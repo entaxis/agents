@@ -113,7 +113,8 @@ also stays when the app stops in the middle of a delete.
 `/new`, `/reset` and another agent or model start a new chat, which
 has created no file yet. A gateway from before `delete_file` or `outline` still
 works: the client then leaves out the tool that it does not know. Restart the
-gateway to get it.
+gateway to get it. For [sub-agents](#hand-parts-of-the-work-to-sub-agents) the
+chat says this in a note.
 
 The app runs no checks, tests or builds, and it offers Native no tool for
 them. Native reads the project, names the command, such as `task check`, and
@@ -414,6 +415,48 @@ after reserving room for the reply. The activity panel totals tokens
 across all model calls for your prompt. Only a prompt that has no room
 with the instructions alone is refused, before that call incurs a charge.
 
+## Hand parts of the work to sub-agents
+
+A question that needs many files can fill the context of a chat before its
+answer. Native can then hand parts of the work to sub-agents with one
+`delegate` call. Each one starts with its own instruction and an empty history.
+What it reads stays with it, and the chat gets only its answer. Ask for it, for
+example: "Write the user guide of this project. List the files, then let one
+sub-agent write each section."
+
+The chat shows a row for each sub-agent: its title, its state, its model calls,
+its cost and what it does now. Below it stand the files that it changed, or the
+reason why it stopped. Click a row to see all that it read and wrote. F6 opens
+the first one, then the next one, and then the chat again. Esc goes back to the
+chat and does not cancel the turn. The activity panel lists the sub-agents too.
+
+A sub-agent has the workspace, the model route and the rights of its chat. In a
+read-only chat it only reads. Each change needs your decision in the chat, one
+at a time, and the question ends with the sub-agent that asks, for example
+`asked by sub-agent 2, Guide`. The others go on meanwhile. Two edits of one file
+come one after the other, and the second one has to match the file as it is
+then.
+
+These limits hold, and [delegation.spec](../sdk/delegation.spec) is their source:
+
+- One call has one to six tasks. Three run at the same time.
+- Each one can use as many model calls as a prompt of the chat.
+- All of them spend from the budget of the chat. A call that has no room waits
+  for the bill of another one, or its sub-agent stops. One call always stays for
+  the chat, so that it can use the answers.
+- All answers together have 24,000 characters. A longer one keeps its beginning
+  and says how much is missing. A long result belongs in a file.
+- A prompt has one hour, also while a question waits for you. The sub-agents end
+  five minutes before it, so that the chat can still use what is ready.
+- A sub-agent has no sub-agents.
+
+Esc in the chat cancels all of them. A file that one has written stays, and its
+row names it.
+
+Only the terminal client and the window offer sub-agents, because only they can
+show them. One-shot `-p` requests, piped input, workers and the vendor agents
+have none.
+
 ## Use a client from a program
 
 Start either client with `--drive NAME` to let a program see and use it.
@@ -452,6 +495,7 @@ person reads on it, such as `1 needs you`. The others have a number:
 
 - `Chat 2`: a card of the overview
 - `Output 1`: the row of a tool call, which opens and closes its output
+- `Sub-agent 1`: the row of a sub-agent, which opens its page
 - `Prompt mark 1`, `Action mark 1`, `Failure mark 1`: a mark on the scrollbar
 - `Copy`, `Copy 2`: the buttons in view, from the top
 - `Step 3 · read_file a.rs`: the bar of a step, which takes no click

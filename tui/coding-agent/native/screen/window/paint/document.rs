@@ -642,7 +642,22 @@ impl Page<'_> {
     pub(super) fn tool(&self, call: &Call, joined: bool, open: bool, width: f32) -> Section {
         let c = self.colors;
         let text = call.text.as_str();
-        let (head, end, note) = if let Some((head, time)) = text.rsplit_once("  ✓  ") {
+        let mut doing = "";
+        let (head, end, note) = if call.subagent.is_some() {
+            let mut parts = text.splitn(5, "  ");
+            let mut part = || parts.next().unwrap_or_default();
+            let (title, state) = (part(), part());
+            let end = match state {
+                "done" => Some(End::Done),
+                "failed" => Some(End::Failed),
+                "stopped" => Some(End::Refused),
+                "cancelled" => Some(End::Denied),
+                _ => None,
+            };
+            let note = format!("{state}  ·  {}  ·  {}", part(), part());
+            doing = part();
+            (title, end, note)
+        } else if let Some((head, time)) = text.rsplit_once("  ✓  ") {
             (head, Some(End::Done), time.to_owned())
         } else if let Some((head, time)) = text.rsplit_once("  failed  ") {
             (head, Some(End::Failed), format!("failed  {time}"))
@@ -655,7 +670,7 @@ impl Page<'_> {
         } else {
             (text, None, String::new())
         };
-        let (name, target) = head.split_once("  ").unwrap_or((head, ""));
+        let (name, target) = head.split_once("  ").unwrap_or((head, doing));
         let row = 30.;
         let mid = |galley: &Galley| (row - galley.size().y) / 2.;
         let mut pieces = Vec::new();
@@ -673,7 +688,7 @@ impl Page<'_> {
             let tint = c.error.gamma_multiply(0.09);
             pieces.insert(0, fill(rect, 8, tint, Color::TRANSPARENT));
         }
-        if call.output.is_some() {
+        if call.output.is_some() || call.subagent.is_some() {
             pieces.push(Piece::Toggle { rect: line, open });
         }
         pieces.push(Piece::State {
@@ -681,19 +696,13 @@ impl Page<'_> {
             end,
             rail: if joined { row - 14. } else { 0. },
         });
-        let title = self
-            .p
-            .layout_no_wrap(clean(name), FontId::monospace(14.), c.text);
         let mut x = GUTTER + 4.;
-        let at = vec2(x, mid(&title));
-        x += title.size().x + 14.;
-        pieces.push(plain(at, title));
         let mut right = width - 28.;
-        if let Some(end) = end {
+        if !note.is_empty() {
             let tone = match end {
-                End::Done | End::Denied => c.muted,
-                End::Failed => c.error,
-                End::Handed | End::Refused => c.warning,
+                Some(End::Done | End::Denied) => c.muted,
+                Some(End::Failed) => c.error,
+                Some(End::Handed | End::Refused) | None => c.warning,
             };
             let galley = self
                 .p
@@ -701,6 +710,13 @@ impl Page<'_> {
             right -= galley.size().x;
             pieces.push(plain(vec2(right, mid(&galley)), galley));
         }
+        let mut job = LayoutJob::simple_singleline(clean(name), FontId::monospace(14.), c.text);
+        job.wrap.max_width = (right - x - 14.).max(40.);
+        job.wrap.max_rows = 1;
+        let title = self.p.layout_job(job);
+        let at = vec2(x, mid(&title));
+        x += title.size().x + 14.;
+        pieces.push(plain(at, title));
         if !target.is_empty() && right - x > 40. {
             let mut job =
                 LayoutJob::simple_singleline(clean(target), FontId::monospace(14.), c.blue);

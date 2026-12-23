@@ -25,7 +25,7 @@ use std::{
 const WAITS: usize = 16;
 /// One write of this size reaches the terminal client in one piece.
 const TEXT: usize = 3000;
-const KEYS: [&str; 17] = [
+const KEYS: [&str; 18] = [
     "Enter",
     "Esc",
     "Tab",
@@ -43,6 +43,7 @@ const KEYS: [&str; 17] = [
     "F3",
     "F4",
     "F5",
+    "F6",
 ];
 
 #[derive(Args)]
@@ -618,7 +619,7 @@ mod tests {
         assert_eq!(focus("dark").unwrap(), [key("Down"), key("Down")]);
         assert!(focus("Allow once").is_err());
         assert!(click("light").is_err());
-        for name in ["", "a", "A", "Ctrl+a", "Ctrl+V", "Ctrl+F2", "Alt+Up", "F6"] {
+        for name in ["", "a", "A", "Ctrl+a", "Ctrl+V", "Ctrl+F2", "Alt+Up", "F7"] {
             assert!(stroke(name).is_err(), "{name}");
         }
         for text in ["", "\u{1b}[I", "a\tb", &"a".repeat(TEXT + 1)] {

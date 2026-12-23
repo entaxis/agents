@@ -37,6 +37,17 @@ pub(super) struct Call {
     pub command: Option<String>,
     /// Why the call failed, in one line.
     pub reason: Option<String>,
+    /// The sub-agent that this row is about, counted over all of the chat.
+    pub subagent: Option<usize>,
+}
+
+/// What a click on a row opens. Both count from 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Opens {
+    /// The output of a tool call, among the calls that have one.
+    Output(usize),
+    /// The page of a sub-agent.
+    Subagent(usize),
 }
 
 impl From<String> for Call {
@@ -55,6 +66,12 @@ impl Call {
 
     fn refused(&self) -> bool {
         self.text.contains("  refused  ")
+    }
+
+    /// `outputs` is the number of calls above this one that have an output.
+    fn opens(&self, outputs: usize) -> Option<Opens> {
+        let output = self.output.is_some().then_some(Opens::Output(outputs));
+        self.subagent.map(Opens::Subagent).or(output)
     }
 }
 
@@ -126,6 +143,10 @@ pub(super) struct View<'a> {
     pub usage: &'a str,
     pub status: &'a str,
     pub messages: &'a [Message],
+    /// How many sub-agents the chat has.
+    pub subagents: usize,
+    /// The sub-agent whose messages these are.
+    pub visited: Option<usize>,
     /// The open tool output, counted over the calls that have one.
     pub opened: Option<usize>,
     /// Bring the open output into view with this frame.
@@ -275,6 +296,11 @@ fn ask(rule: &str, fields: &[(&str, Val)]) -> Result<Map_<Val>, String> {
 }
 
 fn layout(view: &View<'_>, cols: usize, rows: usize) -> io::Result<Option<Layout>> {
+    let subagents = match view.visited {
+        Some(_) => "open",
+        None if view.subagents > 0 => "some",
+        None => "none",
+    };
     let answer = ask(
         "layout",
         &[
@@ -293,6 +319,7 @@ fn layout(view: &View<'_>, cols: usize, rows: usize) -> io::Result<Option<Layout
                 "resets",
                 ValBool(view.settings.is_some_and(|page| page.asks)),
             ),
+            ("subagents", member("live::Subagents", subagents)),
         ],
     );
     if answer.as_ref().is_err_and(|reason| reason == "too-small") {
@@ -474,8 +501,8 @@ fn chart(
 
 struct Log {
     lines: Vec<Line>,
-    /// The line and the number of each call that has an output.
-    calls: Vec<(usize, usize)>,
+    /// The line of each row that opens something.
+    calls: Vec<(usize, Opens)>,
     places: Vec<(usize, Landmark)>,
 }
 
@@ -483,6 +510,7 @@ struct Log {
 fn transcript(messages: &[Message], width: usize, opened: Option<usize>) -> Log {
     let mut lines = Vec::new();
     let mut calls = Vec::new();
+    let mut outputs = 0;
     let mut places = Vec::new();
     for (n, message) in messages.iter().enumerate() {
         if !lines.is_empty() && matches!(message, Message::User(_) | Message::Agent(_)) {
@@ -533,16 +561,16 @@ fn transcript(messages: &[Message], width: usize, opened: Option<usize>) -> Log 
             }
             Message::Tool(call) => {
                 let open = opened == Some(n);
-                let mark = match &call.output {
+                let opens = call.opens(outputs);
+                let mark = match opens {
                     None => "  ↳ ",
                     Some(_) if open => "  ▾ ",
                     Some(_) => "  ▸ ",
                 };
                 let mut row = line(mark, if open { Accent } else { Quiet });
                 row.add(&call.text, Muted);
-                if call.output.is_some() {
-                    calls.push((lines.len(), calls.len()));
-                }
+                calls.extend(opens.map(|opens| (lines.len(), opens)));
+                outputs += usize::from(call.output.is_some());
                 lines.push(row.clipped(width));
                 if let Some(reason) = &call.reason {
                     let indent = line("    ", Body);
@@ -694,8 +722,8 @@ struct Frame {
     cursor: Option<(usize, usize)>,
     overflow: usize,
     bar: Scrollbar,
-    /// The screen rows of tool calls with an output, and which one it is.
-    calls: Vec<(usize, usize)>,
+    /// The screen rows that open something, and what.
+    calls: Vec<(usize, Opens)>,
     theme: Theme,
 }
 
@@ -891,8 +919,9 @@ fn compose(
     let marks = chart(places, log.len(), height);
     let overflow = log.len().saturating_sub(height);
     let mut start = anchor(scroll, prior, overflow);
+    let opened = view.opened.map(Opens::Output);
     if view.reveal
-        && let Some(&(row, _)) = view.opened.and_then(|n| calls.get(n))
+        && let Some(&(row, _)) = calls.iter().find(|(_, opens)| Some(*opens) == opened)
         // Its row, its size and the first lines.
         && !(start..(start + height).saturating_sub(5)).contains(&row)
     {
@@ -993,8 +1022,8 @@ pub(super) struct Painter {
     size: Option<(u16, u16)>,
     frame: Frame,
     grab: Option<usize>,
-    /// The tool call that a click chose.
-    pub(super) chosen: Option<usize>,
+    /// The row that a click chose.
+    pub(super) chosen: Option<Opens>,
 }
 
 impl Painter {

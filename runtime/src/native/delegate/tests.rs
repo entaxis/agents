@@ -51,7 +51,7 @@ fn delegates(titles: &[&str]) -> Response {
 
 /// The part that a request is about, or None for the chat itself.
 fn part(body: &Request) -> Option<&str> {
-    body.prompt.lines().next()?.strip_prefix("Do this part: ")
+    body.prompt.lines().next()?.strip_prefix(PART)
 }
 
 /// The text that the last tool call of a request brought back.
@@ -88,6 +88,8 @@ struct Seen {
     older: usize,
     /// The tools that each sub-agent called, by its place.
     tools: Vec<(usize, Tool)>,
+    /// The prompt and the answer of each sub-agent, by its place.
+    said: Vec<(usize, String)>,
 }
 
 impl Seen {
@@ -160,6 +162,7 @@ fn ask(setup: Setup<'_>, reply: &(dyn Fn(&Request) -> Response + Sync)) -> Seen 
             rows: Rows::default(),
             older: 0,
             tools: Vec::new(),
+            said: Vec::new(),
         };
         seen.answer = run.perform("Explain the project", &[], setup.stop, |step| {
             match step {
@@ -171,11 +174,11 @@ fn ask(setup: Setup<'_>, reply: &(dyn Fn(&Request) -> Response + Sync)) -> Seen 
                     seen.rows = rows;
                 }
                 Progress::OlderGateway => seen.older += 1,
-                Progress::Sub { who, step } => {
-                    if let Progress::Tool { tool, .. } = *step {
-                        seen.tools.push((who, tool));
-                    }
-                }
+                Progress::Sub { who, step } => match *step {
+                    Progress::Tool { tool, .. } => seen.tools.push((who, tool)),
+                    Progress::Prompt(text) | Progress::Answer(text) => seen.said.push((who, text)),
+                    _ => {}
+                },
                 _ => {}
             }
             Ok(())
@@ -231,6 +234,18 @@ fn sub_agents_work_at_the_same_time_and_the_chat_pays_and_reads() {
     });
     assert_eq!(seen.answer.unwrap(), "Both parts are read.");
     assert_eq!(seen.units, 4 * 30);
+    let mut said = seen.said.clone();
+    said.sort_by_key(|(who, _)| *who);
+    let said: Vec<_> = said.iter().map(|(who, text)| (*who, &text[..])).collect();
+    assert_eq!(
+        said,
+        [
+            (0, "Do this part: Start\n\nRead the files of Start."),
+            (0, "Answer of Start"),
+            (1, "Do this part: Limits\n\nRead the files of Limits."),
+            (1, "Answer of Limits"),
+        ]
+    );
     assert!(seen.rows.ended && seen.rows.held == 0);
     for row in &seen.rows.rows {
         assert_eq!((row.state.as_str(), row.calls, row.units), ("done", 1, 30));

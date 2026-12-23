@@ -1,7 +1,10 @@
 //! Each proposal travels on one chat's progress channel. Its reply
 //! channel is consumed by one decision and never reused by the next tool.
-use super::{Instant, Result, Update, mpsc};
-use agents_runtime::native::{protocol::Action, sandbox::Approval};
+use super::{Instant, Result, Update, mpsc, visible};
+use agents_runtime::native::{
+    protocol::Action,
+    sandbox::{Approval, Asker},
+};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::{
     fmt::Write,
@@ -85,24 +88,32 @@ fn proposal(action: &Action) -> Result<String> {
 }
 
 impl Approval for Prompt {
-    fn confirm(&self, action: &Action) -> Result<bool> {
+    fn confirm(&self, action: &Action, asker: Option<&Asker>) -> Result<bool> {
         if self.stop.load(Ordering::Acquire) {
             return Err("cancelled".into());
         }
         let (reply, wait) = mpsc::channel();
+        let mut text = proposal(action)?;
+        let mut deadline = self.deadline;
+        if let Some(asker) = asker {
+            let title = visible(&asker.title);
+            text.push_str(&format!(" · asked by sub-agent {}, {title}", asker.number));
+            deadline = deadline.min(asker.until);
+        }
         let update = Update::Approval {
-            text: proposal(action)?,
+            text,
+            asker: asker.map(|asker| asker.number),
             reply,
         };
         self.tx
             .send((Instant::now(), update))
             .map_err(|_| "cancelled")?;
-        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        let remaining = deadline.saturating_duration_since(Instant::now());
         let response = wait.recv_timeout(remaining);
         if self.stop.load(Ordering::Acquire) {
             return Err("cancelled".into());
         }
-        if Instant::now() >= self.deadline {
+        if Instant::now() >= deadline {
             return Err("approval-timeout".into());
         }
         match response {
@@ -138,6 +149,39 @@ mod tests {
             }),
             None
         );
+    }
+
+    #[test]
+    fn a_question_names_the_sub_agent_and_ends_with_its_time() {
+        let (tx, rx) = mpsc::sync_channel(2);
+        let hour = Instant::now() + std::time::Duration::from_secs(3600);
+        let prompt = Prompt {
+            tx,
+            stop: Arc::default(),
+            deadline: hour,
+        };
+        let write = Action::WriteFile {
+            path: "guide.md".into(),
+            content: "text\n".into(),
+        };
+        let asker = |until| Asker {
+            number: 2,
+            title: "Guide".into(),
+            until,
+        };
+        std::thread::scope(|scope| {
+            let asked = scope.spawn(|| prompt.confirm(&write, Some(&asker(hour))));
+            let (_, Update::Approval { text, asker, reply }) = rx.recv().unwrap() else {
+                panic!("no question")
+            };
+            assert_eq!(asker, Some(2));
+            let label = "write_file \"guide.md\" · create file · asked by sub-agent 2, Guide";
+            assert_eq!(text.lines().last(), Some(label));
+            reply.send(Decision::Allow).unwrap();
+            assert_eq!(asked.join().unwrap(), Ok(true));
+        });
+        let late = prompt.confirm(&write, Some(&asker(Instant::now())));
+        assert_eq!(late, Err("approval-timeout".into()));
     }
 
     #[test]

@@ -351,8 +351,11 @@ impl Page<'_> {
         }
         let pair = |y: &mut f32, name: &str, value: &str| {
             *y += 25.;
-            label(&p, pos2(x, *y), Align2::LEFT_CENTER, name, 14.5, c.muted);
-            label(&p, pos2(end, *y), Align2::RIGHT_CENTER, value, 14.5, c.text);
+            let at = pos2(end, *y);
+            let font = FontId::proportional(14.5);
+            let value = write(&p, at, Align2::RIGHT_CENTER, value, font.clone(), c.text);
+            let room = area(x, *y - 10., value.left() - x - 12., 20.);
+            fit(&p, room, name, font, c.muted);
         };
         y += 4.;
         for (name, value) in overview::metrics(a) {

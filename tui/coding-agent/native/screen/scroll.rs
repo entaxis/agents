@@ -86,8 +86,8 @@ impl Painter {
         moved
     }
 
-    /// What takes a click, for a program: the tool rows with an output and
-    /// the marks beside the thumb.
+    /// What takes a click, for a program: the rows that open something and the
+    /// marks beside the thumb.
     pub(in crate::native) fn drawn(&self) -> Vec<sight::Drawn> {
         let (frame, bar) = (&self.frame, &self.frame.bar);
         let area = |x: usize, row: usize, width: usize| Area {
@@ -98,7 +98,7 @@ impl Painter {
         };
         let calls = frame.calls.iter().map(|&(row, call)| {
             let width = frame.lines[row].width();
-            (sight::output(call), area(frame.inset, row, width))
+            (call.name(), area(frame.inset, row, width))
         });
         let marks = sight::marks(&bar.marks)
             .into_iter()

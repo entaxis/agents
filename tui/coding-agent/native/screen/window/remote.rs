@@ -256,7 +256,7 @@ pub(super) fn sign(ctx: &Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{Call, Message, Theme, View, sight, tests::sample};
+    use super::super::super::{Call, Message, Opens, Theme, View, sight, tests::sample};
     use super::*;
     use crossterm::event::{Event as Entry, KeyCode, KeyModifiers};
 
@@ -351,7 +351,7 @@ mod tests {
         assert_eq!(canvas.chosen, None);
         let row = click(&canvas, "Output 1");
         work(&ctx, &mut canvas, &view, &mut scroll, row);
-        assert_eq!(canvas.chosen, Some(0));
+        assert_eq!(canvas.chosen, Some(Opens::Output(0)));
     }
 
     #[test]

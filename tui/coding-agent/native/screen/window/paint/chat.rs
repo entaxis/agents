@@ -234,7 +234,11 @@ impl Page<'_> {
         let palette = self.layout.focus == PageFocus::Palette;
         let review = self.layout.focus == PageFocus::Review;
         let record = self.record_width();
-        let editor_width = (body.width() - if review { 314. } else { 140. } - record).max(40.);
+        // The way back from a sub-agent has a longer name than the others.
+        let back = self.layout.primary.action == ScreenAction::Back;
+        let sent_width = if back { 140. } else { 85. };
+        let buttons = if review { 314. } else { 55. + sent_width };
+        let editor_width = (body.width() - buttons - record).max(40.);
         let mut job = LayoutJob::default();
         job.wrap.max_width = editor_width;
         let ghost = if view.draft.is_empty() {
@@ -326,7 +330,8 @@ impl Page<'_> {
             clip.vline(x, y..=y + 20., (1.8, c.accent));
         }
         emoji::paint(&clip, origin, draft, c.text);
-        let sent = area(rect.right() - 98., rect.top() + 12., 85., 40.);
+        let left = rect.right() - 13. - sent_width;
+        let sent = area(left, rect.top() + 12., sent_width, 40.);
         let primary = &self.layout.primary;
         let pressed = if review {
             self.choice(sent, primary)

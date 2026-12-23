@@ -56,7 +56,7 @@ fn calls(a: &Activity) -> String {
     }
 }
 
-pub(super) fn metrics(a: &Activity) -> Vec<(&'static str, String)> {
+pub(super) fn metrics(a: &Activity) -> Vec<(&str, String)> {
     let mut values = vec![
         (
             "First text",
@@ -72,6 +72,8 @@ pub(super) fn metrics(a: &Activity) -> Vec<(&'static str, String)> {
         values.push(("Waited for you", duration(a.waited)));
     }
     values.push(("Tokens", tokens(a)));
+    let members = a.members.iter();
+    values.extend(members.map(|m| (m.title.as_str(), m.state.clone())));
     values
 }
 
@@ -212,17 +214,22 @@ pub(super) fn spent(sessions: &[SessionRow<'_>], compact: bool) -> String {
 
 /// The title of the activity panel. The overview shows the selected chat.
 pub(super) fn heading(view: &View<'_>) -> String {
-    if view.sessions.is_some() {
-        format!("Activity · Chat {}", view.selected + 1)
-    } else {
-        "Activity".into()
+    match view.activity {
+        _ if view.sessions.is_some() => format!("Activity · Chat {}", view.selected + 1),
+        Some(a) if view.visited.is_some() && !a.title.is_empty() => {
+            format!("Activity · {}", a.title)
+        }
+        _ => "Activity".into(),
     }
 }
 
 pub(super) const BUDGET: &str = "Chat budget";
 
+/// A long name gives way to its value.
 fn pair(label: &str, value: &str, width: usize) -> Line {
-    line(label, Quiet).right(line(value, Body), width)
+    let value = line(value, Body);
+    let name = line(label, Quiet).clipped(width.saturating_sub(value.width() + 2));
+    name.right(value, width)
 }
 
 fn budget(view: &View<'_>, width: usize) -> Line {
@@ -258,6 +265,9 @@ pub(super) fn strip(view: &View<'_>, width: usize, height: usize) -> Vec<Line> {
         let mut tools = line(&format!("Calls {}  Tools {}", calls(a), a.tools), Muted);
         if a.peak_reads > 1 && width >= 50 {
             tools.add(&format!("  ·  {} parallel reads", a.peak_reads), Accent);
+        }
+        if !a.members.is_empty() && width >= 50 {
+            tools.add(&format!("  ·  {} sub-agents", a.members.len()), Accent);
         }
         lines.push(tools.right(
             line(

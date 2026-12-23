@@ -262,6 +262,7 @@ fn pressed(stroke: &Stroke) -> String {
         "F3" => "\x1bOR".into(),
         "F4" => "\x1bOS".into(),
         "F5" => "\x1b[15~".into(),
+        "F6" => "\x1b[17~".into(),
         // A letter comes with Ctrl only.
         key => key
             .bytes()
@@ -441,6 +442,7 @@ mod tests {
             ("PageUp", "\x1b[5~"),
             ("F4", "\x1bOS"),
             ("F5", "\x1b[15~"),
+            ("F6", "\x1b[17~"),
         ] {
             assert_eq!(bytes(name), wanted, "{name}");
         }

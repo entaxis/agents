@@ -23,6 +23,9 @@ use std::{
 /// chat needs one for its answer.
 const LAST: Duration = Duration::from_secs(300);
 
+/// The prompt of a sub-agent starts with this and the title of its part.
+pub const PART: &str = "Do this part: ";
+
 /// How soon a cancelled prompt reaches the sub-agents.
 const TICK: Duration = Duration::from_millis(100);
 
@@ -46,6 +49,8 @@ pub struct Row {
     pub asks: bool,
     /// This one wants to ask, after another one.
     pub queued: bool,
+    /// This one does not change any more.
+    pub ended: bool,
     pub calls: i64,
     pub units: i64,
     pub changed: Vec<String>,
@@ -191,7 +196,7 @@ fn member(
             until,
         })
     });
-    let prompt = format!("Do this part: {}\n\n{}", task.title, task.instruction);
+    let prompt = format!("{PART}{}\n\n{}", task.title, task.instruction);
     (run, prompt)
 }
 
@@ -261,6 +266,7 @@ impl Desk<'_> {
             Said::Ended(result) => {
                 match result {
                     Ok(answer) if !answer.trim().is_empty() => {
+                        self.pass(who, Progress::Answer(answer.clone()))?;
                         self.note("finish", who, &[("text", text(&answer))])?;
                     }
                     Ok(_) => self.fail(who, "empty-reply")?,
@@ -382,6 +388,9 @@ pub(super) fn run(
         let mut jobs = Vec::new();
         let ended = (|| -> Result<()> {
             desk.show()?;
+            for (who, (_, prompt)) in members.iter().enumerate() {
+                desk.pass(who, Progress::Prompt(prompt.clone()))?;
+            }
             loop {
                 while let Some(who) = desk.rows.next {
                     desk.note("start", who, &[])?;

@@ -36,6 +36,8 @@ pub struct Screen {
     pub spent: i64,
     /// Which tool output is open, counted over the rows that have one.
     pub opened: Option<usize>,
+    /// Which sub-agent is on the page, counted over all of the chat.
+    pub visited: Option<usize>,
     /// The draft stays until the running turn has ended.
     pub waits: bool,
 }
@@ -210,6 +212,22 @@ impl Repl {
     pub fn reveal(&mut self, row: Option<usize>, rows: usize) -> Result<()> {
         let row = row.map_or_else(none, |n| V2_Int(n as i64));
         self.fire("reveal", &[("row", row), ("rows", V2_Int(rows as i64))])
+    }
+    /// Show a sub-agent in place of the chat, or the one after it without a
+    /// `row`. `newest` is the first one of the newest call.
+    pub fn visit(&mut self, row: Option<usize>, newest: usize, rows: usize) -> Result<()> {
+        let row = row.map_or_else(none, |n| V2_Int(n as i64));
+        self.fire(
+            "visit",
+            &[
+                ("row", row),
+                ("newest", V2_Int(newest as i64)),
+                ("rows", V2_Int(rows as i64)),
+            ],
+        )
+    }
+    pub fn leave(&mut self) -> Result<()> {
+        self.fire("leave", &[])
     }
     pub fn enter(&mut self) -> Result<Screen> {
         self.fire("enter", &[])?;

@@ -3,7 +3,7 @@
 use super::super::{
     super::audio::tests as audio,
     Activity, Message, SessionRow,
-    tests::{sample, settings},
+    tests::{members, sample, settings, subagents},
 };
 use super::*;
 use agents_runtime::native::{Progress, Usage, protocol::Tool, repl::Need};
@@ -657,6 +657,63 @@ fn pages_as_pictures() {
             ..sample()
         },
     );
+
+    let chat = subagents();
+    let mut leading = work(Stage::Reading, &mut Vec::new());
+    leading.members = members();
+    let mut part = vec![Message::User(
+        "Do this part: Guide\n\nRead src/client and write guide.md.".into(),
+    )];
+    let member = titled(Stage::Done, "Guide");
+    work(Stage::Done, &mut part);
+    part.push(Message::Agent("The guide is written.".into()));
+    for (name, theme, size, visited) in [
+        ("sub-agents", Theme::Terminal, Vec2::new(1140., 780.), None),
+        (
+            "sub-agents-light",
+            Theme::Light,
+            Vec2::new(1140., 780.),
+            None,
+        ),
+        ("sub-agents-small", Theme::Dark, Vec2::new(520., 640.), None),
+        (
+            "sub-agent",
+            Theme::Terminal,
+            Vec2::new(1140., 780.),
+            Some(0),
+        ),
+        (
+            "sub-agent-small",
+            Theme::Dark,
+            Vec2::new(520., 640.),
+            Some(0),
+        ),
+    ] {
+        let (activity, messages) = match visited {
+            Some(_) => (&member, &part[..]),
+            None => (&leading, &chat[..]),
+        };
+        studio.take(
+            Shot {
+                theme,
+                size,
+                ..shot(name)
+            },
+            &View {
+                activity: Some(activity),
+                details: true,
+                spent: 8400,
+                held: Some(30000),
+                busy: true,
+                needs: 1,
+                status: "1 of 2 sub-agents ready",
+                messages,
+                subagents: 2,
+                visited,
+                ..sample()
+            },
+        );
+    }
 
     let mut checks = vec![Message::User("Rename it, then run the tests.".into())];
     let checked = work(Stage::Checked, &mut checks);

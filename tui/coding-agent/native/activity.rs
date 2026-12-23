@@ -2,7 +2,7 @@
 //! gateway's cumulative charge for this prompt, never from counting text.
 use super::{Duration, Instant, LIMIT, Message, Progress, Result, permission, price, visible};
 use agents_runtime::native::{
-    Usage,
+    Usage, delegate,
     protocol::{Tool, held, structure},
 };
 use std::collections::VecDeque;
@@ -124,6 +124,8 @@ pub(super) struct Activity {
     pub failed: usize,
     pub phase: &'static str,
     pub steps: Vec<Step>,
+    /// The sub-agents of the newest call of this turn.
+    pub members: Vec<delegate::Row>,
     /// How long each prompt took, without the time it waited for the user.
     pub times: Vec<Duration>,
 }
@@ -244,7 +246,13 @@ impl Activity {
                 let at = self.observed;
                 let cost = usage.units - self.usage.units;
                 self.usage = *usage;
-                if let Some(call) = self.call() {
+                // A bill inside an open call is the one of its sub-agents.
+                if native
+                    && let Some(&(_, step)) = self.pending.front()
+                    && let Some(step) = self.steps.get_mut(step)
+                {
+                    step.cost += cost;
+                } else if let Some(call) = self.call() {
                     call.end.get_or_insert(at);
                     call.cost += cost;
                 }
@@ -346,7 +354,13 @@ impl Activity {
                 log.push(Message::Tool(row.into()));
                 log.push(Message::Note(note));
             }
-            Progress::Delta(_) | Progress::Completed(_) => {}
+            Progress::Delegated(rows) => self.members = rows.rows.clone(),
+            Progress::Delta(_)
+            | Progress::Completed(_)
+            | Progress::OlderGateway
+            | Progress::Sub { .. }
+            | Progress::Prompt(_)
+            | Progress::Answer(_) => {}
         }
     }
     pub fn end(&mut self, result: &Result<String>) {

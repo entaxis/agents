@@ -289,7 +289,8 @@ system Repl {
             pending: if command == Intent.submit { text } else { null },
             previous: if command == Intent.clear { [] } else { state.previous },
             opened: if command == Intent.clear || command == Intent.submit { null } else { state.opened },
-            visited: if command == Intent.clear || command == Intent.submit { null } else { state.visited },
+            // What a command says stands in the chat.
+            visited: null,
         };
     }
 
@@ -470,6 +471,9 @@ system Repl {
         step leave() expect { view.visited == null; };
         step visit(3, 2, 4);
         step visit(3, 2, 4) expect { view.visited == null; };
+        step visit(3, 2, 4);
+        step insert("/help");
+        step enter() expect { view.visited == null; };
         step visit(3, 2, 4);
         step insert("Next");
         step enter() expect { view.visited == null; view.pending == "Next"; };

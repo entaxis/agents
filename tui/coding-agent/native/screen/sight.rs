@@ -1,6 +1,6 @@
 //! The page as data, for a program in a person's place.
 use super::{
-    Landmark, LivePage, Message, PageFocus, SessionRow, SettingsPage, Theme, View, layout, outputs,
+    Landmark, LivePage, Message, Opens, PageFocus, SessionRow, SettingsPage, Theme, View, layout,
     overview, scroll::LATEST,
 };
 use agents_runtime::native::{
@@ -13,9 +13,14 @@ use std::io;
 /// person reads on it, or its kind and number.
 pub(in crate::native) type Drawn = (String, Area);
 
-/// The row of a tool call that has an output. `call` counts from 0.
-pub(super) fn output(call: usize) -> String {
-    format!("Output {}", call + 1)
+impl Opens {
+    /// The name of a row that opens something.
+    pub(super) fn name(self) -> String {
+        match self {
+            Self::Output(n) => format!("Output {}", n + 1),
+            Self::Subagent(n) => format!("Sub-agent {}", n + 1),
+        }
+    }
 }
 
 /// The cells of a scrollbar that hold a mark, and the names of the marks.
@@ -172,7 +177,7 @@ fn labels(view: &View<'_>, page: &super::Layout, below: usize) -> Vec<String> {
 /// The messages with what the page shows below their rows.
 fn utterances(view: &View<'_>) -> Vec<Utterance> {
     let opened = view.opened();
-    let calls: Vec<_> = outputs(view.messages).collect();
+    let mut outputs = 0;
     let utterance = |(n, message): (usize, &Message)| {
         let mut part = None;
         let (voice, text) = match message {
@@ -183,7 +188,8 @@ fn utterances(view: &View<'_>) -> Vec<Utterance> {
             Message::Error(text) => (Voice::Error, text.clone()),
             Message::Summary(text) => (Voice::Summary, text.clone()),
             Message::Tool(call) => {
-                part = calls.iter().position(|call| *call == n).map(output);
+                part = call.opens(outputs).map(Opens::name);
+                outputs += usize::from(call.output.is_some());
                 let open = call.output.as_ref().filter(|_| opened == Some(n));
                 let below = call.reason.iter().chain(&call.command).chain(open);
                 let rows: Vec<_> = std::iter::once(&call.text).chain(below).cloned().collect();
@@ -413,8 +419,8 @@ mod tests {
             assert!(painter.mouse(click, scroll), "{name}");
             painter.chosen.take()
         };
-        assert_eq!(press("Output 1", &mut 0), Some(0));
-        assert_eq!(press("Output 2", &mut 0), Some(1));
+        assert_eq!(press("Output 1", &mut 0), Some(Opens::Output(0)));
+        assert_eq!(press("Output 2", &mut 0), Some(Opens::Output(1)));
         let mut scroll = 0;
         assert_eq!(press("Prompt mark 1", &mut scroll), None);
         assert!(scroll > 0);

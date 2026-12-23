@@ -46,7 +46,7 @@ struct Subagent {
 
 /// Both clients draw one row from this. `state` and `note` are words for the
 /// person. `asks` marks the one whose question is open, and `queued` one that
-/// asks after it.
+/// asks after it. One that `ended` does not change any more.
 struct SubagentRow {
     title: String;
     state: String;
@@ -54,6 +54,7 @@ struct SubagentRow {
     doing: Doing?;
     asks: Bool;
     queued: Bool;
+    ended: Bool;
     calls: Int;
     units: Units;
     changed: List<String>;
@@ -316,7 +317,8 @@ system Delegation {
                     else { stateWord(state.members[i].state) },
                 note: stateNote(state.members[i].state),
                 doing: state.members[i].doing, asks: holder == i,
-                queued: contains(state.asking, i) && holder != i, calls: state.members[i].meter.calls,
+                queued: contains(state.asking, i) && holder != i, ended: !unfinished(state.members[i]),
+                calls: state.members[i].meter.calls,
                 units: state.members[i].meter.units + default(state.members[i].meter.open, 0),
                 changed: state.members[i].changed,
             }),

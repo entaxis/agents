@@ -57,6 +57,10 @@ pub enum Progress {
         who: usize,
         step: Box<Progress>,
     },
+    /// The prompt of a sub-agent, before its other steps.
+    Prompt(String),
+    /// The settled answer of a sub-agent. It replaces the preview.
+    Answer(String),
 }
 
 #[derive(Clone)]
