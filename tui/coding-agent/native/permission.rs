@@ -1,7 +1,10 @@
 //! Each proposal travels on one chat's progress channel. Its reply
 //! channel is consumed by one decision and never reused by the next tool.
 use super::{Instant, Result, Update, mpsc};
-use agents_runtime::native::{protocol::Action, sandbox::Approval};
+use agents_runtime::native::{
+    protocol::{Action, Task},
+    sandbox::Approval,
+};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::{
     fmt::Write,
@@ -62,10 +65,15 @@ fn proposal(action: &Action) -> Result<String> {
             lines(&mut text, '+', content);
             format!("write_file {path:?} · create file")
         }
-        Action::RunCheck { task } => format!(
-            "run_check {} · run the project task in its sandbox",
-            task.name()
-        ),
+        Action::RunCheck { task } => {
+            let detail = match task {
+                Task::Check => "task check · runs project code",
+                Task::Test => "task test · runs project code",
+                Task::Build => "task build · runs project code in a disposable copy",
+                Task::Validate => "spec check · validate the project",
+            };
+            format!("run_check {} · {detail}", task.name())
+        }
         _ => return Err("unexpected-approval".into()),
     };
     Ok(format!(

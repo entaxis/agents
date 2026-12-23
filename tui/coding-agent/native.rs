@@ -34,6 +34,10 @@ pub(super) struct NativeOptions {
     /// Open the overview of concurrent conversations.
     #[arg(long, requires = "native")]
     agents: bool,
+    /// Open the live conversation in a native wgpu window.
+    #[cfg(feature = "gpu")]
+    #[arg(long, requires = "native", conflicts_with_all = ["print", "write", "prompt"])]
+    gpu: bool,
     /// Which agent runs this conversation.
     #[arg(long, requires="native", value_parser=["native","codex","claude"],default_value="native")]
     agent: String,
@@ -725,16 +729,7 @@ fn set_theme(theme: &mut Theme, choice: Theme) -> String {
 }
 
 fn interactive(run: Run, agent: String, print: bool, browse: bool) -> Result<()> {
-    let mut chats = vec![Chat::new(run, agent)];
-    let mut sessions = Sessions::default();
-    if browse {
-        sessions.navigate("browse")?;
-    }
-    let mut notice = String::new();
-    let mut painter = Painter::default();
-    let mut theme = Theme::load();
-    let themes = Theme::ALL.map(|t| t.name().to_owned());
-    let mut theme_picker: Option<usize> = None;
+    let mut controller = Controller::new(run, agent, browse)?;
     let _guard = if print {
         None
     } else {
@@ -745,307 +740,416 @@ fn interactive(run: Run, agent: String, print: bool, browse: bool) -> Result<()>
     } else {
         Some(MouseCapture::enter().map_err(|_| "mouse-unavailable")?)
     };
-    let mut redraw = true;
-    let mut last_tick = Instant::now();
-    loop {
-        let focus = sessions.focus()?;
-        if focus.count != chats.len() {
-            return Err("invalid-session-count".into());
-        }
-        for (i, chat) in chats.iter_mut().enumerate() {
-            for _ in 0..128 {
-                let Ok((at, update)) = chat.rx.try_recv() else {
-                    break;
-                };
-                if matches!(update, Update::Done(_) | Update::Approval { .. })
-                    && (focus.browsing || i != focus.active)
-                {
-                    chat.unread = true;
-                }
-                chat.update(at, update);
-                redraw = true;
-            }
-        }
-        if !focus.browsing {
-            chats[focus.active].unread = false;
-        }
-        let running = chats.iter().filter(|c| c.activity.running()).count();
-        if running > 0 && last_tick.elapsed() >= Duration::from_millis(100) {
-            last_tick = Instant::now();
-            redraw = true;
-        }
-        let chat = &chats[focus.active];
-        let state = chat.ui.screen()?;
-        let models = if state.draft.starts_with("/model ") {
-            chat.ui.aliases(&chat.agent, &chat.catalog)?
-        } else {
-            Vec::new()
-        };
-        let menu = if matches!(chat.picker, Picker::Commands) && !state.draft.starts_with('/') {
-            Vec::new()
-        } else {
-            chat.items(&models, &themes)?
-        };
-        if redraw {
-            let cost = dollars(state.spent + chat.turn.units);
-            let mut scroll = chat.scroll;
-            let mut view = chat.view(&state, &menu, &cost);
-            let rows;
-            if focus.browsing {
-                rows = chats
-                    .iter()
-                    .enumerate()
-                    .map(|(i, c)| c.row(i == focus.active))
-                    .collect::<Result<Vec<_>>>()?;
-                view.sessions = Some(&rows);
-                view.selected = focus.selected;
-                let selected = &chats[focus.selected];
-                view.activity = Some(&selected.activity);
-                view.read_only = selected.run.reviewer || selected.agent != "native";
-                view.spent = rows[focus.selected].spent;
-                view.held = selected.turn.pending;
-                view.budget = selected.run.budget;
-                view.background = notice.clone();
-            } else if chats.len() > 1 {
-                let unread = chats.iter().filter(|c| c.unread).count();
-                view.background = format!(
-                    "{} / {}  ·  {} running",
-                    focus.active + 1,
-                    chats.len(),
-                    running
-                );
-                if unread > 0 {
-                    view.background.push_str(&format!("  ·  {unread} new"));
-                }
-            }
-            let palette = if let Some(index) = theme_picker {
-                view.menu = &themes;
-                view.theme_picker = theme_picker;
-                view.ghost = "";
-                Theme::ALL[index]
-            } else if !focus.browsing && state.draft.starts_with("/theme ") {
-                menu.get(chat.selected)
-                    .and_then(|item| item.strip_prefix("/theme "))
-                    .and_then(Theme::parse)
-                    .unwrap_or(theme)
-            } else {
-                theme
-            };
-            if print {
-                let (w, h) = crossterm::terminal::size().unwrap_or((80, 24));
-                println!("{}", screen::plain(&view, w.into(), h.into()));
-                return Ok(());
-            }
-            let overflow = painter
-                .draw(&view, &mut scroll, chat.overflow, palette)
-                .map_err(|_| "terminal-draw")?;
-            if !focus.browsing {
-                chats[focus.active].scroll = scroll;
-                chats[focus.active].overflow = overflow;
-            }
-            redraw = false;
-        }
-        let busy = state.pending.is_some();
-        if running > 0 && !event::poll(Duration::from_millis(32)).map_err(|_| "input")? {
-            continue;
-        }
-        let event = event::read().map_err(|_| "input")?;
-        if let Event::Mouse(mouse) = event {
-            redraw = !focus.browsing
-                && theme_picker.is_none()
-                && painter.mouse(mouse, &mut chats[focus.active].scroll);
-            continue;
-        }
-        redraw = true;
-        if let Event::Key(key) = &event
-            && key.kind != KeyEventKind::Release
-        {
-            let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-            if let Some(index) = theme_picker {
-                match key.code {
-                    KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab => {
-                        theme_picker = Some(choose(index, key.code, themes.len()));
-                    }
-                    KeyCode::Enter => {
-                        let label = set_theme(&mut theme, Theme::ALL[index]);
-                        if focus.browsing {
-                            notice = label;
-                        } else {
-                            chats[focus.active].status = label;
-                        }
-                        theme_picker = None;
-                    }
-                    KeyCode::Esc | KeyCode::F(4) => theme_picker = None,
-                    KeyCode::Char('c') if ctrl => theme_picker = None,
-                    _ => {}
-                }
-                continue;
-            }
-            if key.code == KeyCode::F(4) {
-                theme_picker = Theme::ALL.iter().position(|&t| t == theme);
-                continue;
-            }
-            if key.code == KeyCode::F(3) || ctrl && key.code == KeyCode::Char('o') {
-                sessions.navigate(if focus.browsing { "back" } else { "browse" })?;
-                notice.clear();
-                continue;
-            }
-            if (ctrl || focus.browsing) && key.code == KeyCode::Char('n') {
-                let source = &chats[focus.selected];
-                let chat = Chat::new(source.run.clone(), source.agent.clone());
-                sessions.navigate("create")?;
-                chats.push(chat);
-                notice.clear();
-                continue;
-            }
-            if focus.browsing {
-                notice.clear();
-                match key.code {
-                    KeyCode::Up | KeyCode::BackTab | KeyCode::Char('k') => {
-                        sessions.navigate("up")?
-                    }
-                    KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') => {
-                        sessions.navigate("down")?
-                    }
-                    KeyCode::Enter => sessions.navigate("open")?,
-                    KeyCode::Esc => sessions.navigate("back")?,
-                    KeyCode::Char('x') => chats[focus.selected].cancel(),
-                    KeyCode::Char('q') | KeyCode::Char('d')
-                        if key.code == KeyCode::Char('q') || ctrl =>
-                    {
-                        if running == 0 {
-                            break;
-                        }
-                        notice = "Still running · x cancels a turn".into();
-                    }
-                    _ => {}
-                }
-                continue;
-            }
-            if key.code == KeyCode::F(2) || ctrl && key.code == KeyCode::Char('t') {
-                chats[focus.active].ui.inspect()?;
-                continue;
-            }
-        }
-        if focus.browsing || theme_picker.is_some() {
-            continue;
-        }
-        let chat = &mut chats[focus.active];
-        let modal = !matches!(chat.picker, Picker::Commands);
-        let mut action = Intent::Idle;
-        let result = match event {
-            Event::Paste(value) if !busy && !modal => {
-                let clean = visible(
-                    &value
-                        .replace("\r\n", "\n")
-                        .replace('\r', "\n")
-                        .replace('\t', "    "),
-                );
-                chat.selected = 0;
-                chat.ui.insert(&clean)
-            }
-            Event::Key(key) if key.kind != KeyEventKind::Release => {
-                let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-                if chat.approval.is_some()
-                    && let Some(decision) = permission::decision(key)
-                {
-                    chat.decide(decision);
-                    continue;
-                }
-                match key.code {
-                    _ if painter.navigate(key, &mut chat.scroll) => Ok(()),
-                    KeyCode::Esc | KeyCode::Char('c')
-                        if busy && (key.code == KeyCode::Esc || ctrl) =>
-                    {
-                        chat.cancel();
-                        Ok(())
-                    }
-                    _ if busy => continue,
-                    KeyCode::Char('d') if ctrl => {
-                        action = Intent::Quit;
-                        Ok(())
-                    }
-                    KeyCode::Char('c') if ctrl && !modal && state.draft.is_empty() => {
-                        action = Intent::Quit;
-                        Ok(())
-                    }
-                    KeyCode::Esc | KeyCode::Char('c') if ctrl || key.code == KeyCode::Esc => {
-                        chat.reset_picker();
-                        chat.status.clear();
-                        chat.ui.key("clear")
-                    }
-                    KeyCode::Tab if !modal && !menu.is_empty() => chat.complete(&models, &themes),
-                    KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab
-                        if !menu.is_empty() =>
-                    {
-                        chat.selected = choose(chat.selected, key.code, menu.len());
-                        Ok(())
-                    }
-                    KeyCode::Enter if !key.modifiers.contains(KeyModifiers::SHIFT) => chat
-                        .enter(!menu.is_empty(), &models, &themes)
-                        .map(|intent| action = intent),
-                    _ if modal => continue,
-                    code => {
-                        chat.selected = 0;
-                        match code {
-                            KeyCode::Char('u') if ctrl => chat.ui.key("clear"),
-                            KeyCode::Char('j') if ctrl => chat.ui.insert("\n"),
-                            KeyCode::Enter => chat.ui.insert("\n"),
-                            KeyCode::Char(c) if !ctrl && !c.is_control() => {
-                                chat.ui.insert(&visible(&c.to_string()))
-                            }
-                            KeyCode::Up => chat.ui.key("older"),
-                            KeyCode::Down => chat.ui.key("newer"),
-                            KeyCode::Left => chat.ui.key("left"),
-                            KeyCode::Right => chat.ui.key("right"),
-                            KeyCode::Home => chat.ui.key("home"),
-                            KeyCode::End => chat.ui.key("end"),
-                            KeyCode::Backspace => chat.ui.key("backspace"),
-                            KeyCode::Delete => chat.ui.key("delete"),
-                            _ => continue,
-                        }
-                    }
-                }
-            }
-            _ => continue,
-        };
-        if let Err(error) = result {
-            chat.status = problem(&error);
-        }
-        match action {
-            Intent::Theme => {
-                let argument = chat.ui.screen()?.argument;
-                if argument.is_empty() {
-                    theme_picker = Theme::ALL.iter().position(|&t| t == theme);
-                } else if let Some(choice) = Theme::parse(&argument) {
-                    chat.status = set_theme(&mut theme, choice);
-                } else {
-                    chat.status = "Unknown theme · /theme to choose".into();
-                }
-            }
-            Intent::Quit if running == 0 => break,
-            Intent::Quit | Intent::Agents => {
-                notice = if action == Intent::Quit {
-                    "Still running · x cancels a turn".into()
-                } else {
-                    String::new()
-                };
-                sessions.navigate("browse")?;
-            }
-            Intent::Create => {
-                let next = Chat::new(chat.run.clone(), chat.agent.clone());
-                sessions.navigate("create")?;
-                chats.push(next);
-            }
-            _ => {}
+    controller.pump(Surface::Terminal(&mut Painter::default()), print)?;
+    Ok(())
+}
+
+enum Surface<'a> {
+    Terminal(&'a mut Painter),
+    #[cfg(feature = "gpu")]
+    Window(&'a mut screen::window::Canvas, &'a eframe::egui::Context),
+}
+
+impl Surface<'_> {
+    fn ready(&self) -> bool {
+        match self {
+            Self::Terminal(_) => true,
+            #[cfg(feature = "gpu")]
+            Self::Window(canvas, _) => canvas.events.is_empty(),
         }
     }
-    Ok(())
+
+    fn draw(
+        &mut self,
+        view: &View<'_>,
+        scroll: &mut usize,
+        prior: usize,
+        theme: Theme,
+    ) -> io::Result<usize> {
+        match self {
+            Self::Terminal(painter) => painter.draw(view, scroll, prior, theme),
+            #[cfg(feature = "gpu")]
+            Self::Window(canvas, ctx) => canvas.draw(ctx, view, scroll, prior, theme),
+        }
+    }
+
+    fn navigate(&mut self, key: event::KeyEvent, scroll: &mut usize) -> bool {
+        match self {
+            Self::Terminal(painter) => painter.navigate(key, scroll),
+            #[cfg(feature = "gpu")]
+            Self::Window(canvas, _) => canvas.navigate(key, scroll),
+        }
+    }
+
+    fn mouse(&mut self, mouse: event::MouseEvent, scroll: &mut usize) -> bool {
+        match self {
+            Self::Terminal(painter) => painter.mouse(mouse, scroll),
+            #[cfg(feature = "gpu")]
+            Self::Window(_, _) => false,
+        }
+    }
+}
+
+struct Controller {
+    chats: Vec<Chat>,
+    sessions: Sessions,
+    notice: String,
+    theme: Theme,
+    themes: [String; Theme::ALL.len()],
+    theme_picker: Option<usize>,
+}
+
+impl Controller {
+    fn new(run: Run, agent: String, browse: bool) -> Result<Self> {
+        let mut sessions = Sessions::default();
+        if browse {
+            sessions.navigate("browse")?;
+        }
+        Ok(Self {
+            chats: vec![Chat::new(run, agent)],
+            sessions,
+            notice: String::new(),
+            theme: Theme::load(),
+            themes: Theme::ALL.map(|t| t.name().to_owned()),
+            theme_picker: None,
+        })
+    }
+
+    // Both surfaces pass through the same generated editor, menu, session and
+    // cancellation paths. Return to the window event loop after one frame.
+    fn pump(&mut self, mut painter: Surface<'_>, print: bool) -> Result<bool> {
+        let Self {
+            chats,
+            sessions,
+            notice,
+            theme,
+            themes,
+            theme_picker,
+        } = self;
+        let mut redraw = true;
+        let mut last_tick = Instant::now();
+        loop {
+            let focus = sessions.focus()?;
+            if focus.count != chats.len() {
+                return Err("invalid-session-count".into());
+            }
+            for (i, chat) in chats.iter_mut().enumerate() {
+                for _ in 0..128 {
+                    let Ok((at, update)) = chat.rx.try_recv() else {
+                        break;
+                    };
+                    if matches!(update, Update::Done(_) | Update::Approval { .. })
+                        && (focus.browsing || i != focus.active)
+                    {
+                        chat.unread = true;
+                    }
+                    chat.update(at, update);
+                    redraw = true;
+                }
+            }
+            if !focus.browsing {
+                chats[focus.active].unread = false;
+            }
+            let running = chats.iter().filter(|c| c.activity.running()).count();
+            if running > 0 && last_tick.elapsed() >= Duration::from_millis(100) {
+                last_tick = Instant::now();
+                redraw = true;
+            }
+            let chat = &chats[focus.active];
+            let state = chat.ui.screen()?;
+            let models = if state.draft.starts_with("/model ") {
+                chat.ui.aliases(&chat.agent, &chat.catalog)?
+            } else {
+                Vec::new()
+            };
+            let menu = if matches!(chat.picker, Picker::Commands) && !state.draft.starts_with('/') {
+                Vec::new()
+            } else {
+                chat.items(&models, themes)?
+            };
+            if redraw && painter.ready() {
+                let cost = dollars(state.spent + chat.turn.units);
+                let mut scroll = chat.scroll;
+                let mut view = chat.view(&state, &menu, &cost);
+                let rows;
+                if focus.browsing {
+                    rows = chats
+                        .iter()
+                        .enumerate()
+                        .map(|(i, c)| c.row(i == focus.active))
+                        .collect::<Result<Vec<_>>>()?;
+                    view.sessions = Some(&rows);
+                    view.selected = focus.selected;
+                    let selected = &chats[focus.selected];
+                    view.activity = Some(&selected.activity);
+                    view.read_only = selected.run.reviewer || selected.agent != "native";
+                    view.spent = rows[focus.selected].spent;
+                    view.held = selected.turn.pending;
+                    view.budget = selected.run.budget;
+                    view.background = notice.clone();
+                } else if chats.len() > 1 {
+                    let unread = chats.iter().filter(|c| c.unread).count();
+                    view.background = format!(
+                        "{} / {}  ·  {} running",
+                        focus.active + 1,
+                        chats.len(),
+                        running
+                    );
+                    if unread > 0 {
+                        view.background.push_str(&format!("  ·  {unread} new"));
+                    }
+                }
+                let palette = if let Some(index) = *theme_picker {
+                    view.menu = themes;
+                    view.theme_picker = *theme_picker;
+                    view.ghost = "";
+                    Theme::ALL[index]
+                } else if !focus.browsing && state.draft.starts_with("/theme ") {
+                    menu.get(chat.selected)
+                        .and_then(|item| item.strip_prefix("/theme "))
+                        .and_then(Theme::parse)
+                        .unwrap_or(*theme)
+                } else {
+                    *theme
+                };
+                if print {
+                    let (w, h) = crossterm::terminal::size().unwrap_or((80, 24));
+                    println!("{}", screen::plain(&view, w.into(), h.into()));
+                    return Ok(false);
+                }
+                let overflow = painter
+                    .draw(&view, &mut scroll, chat.overflow, palette)
+                    .map_err(|_| "terminal-draw")?;
+                if !focus.browsing {
+                    chats[focus.active].scroll = scroll;
+                    chats[focus.active].overflow = overflow;
+                }
+                redraw = false;
+            }
+            let busy = state.pending.is_some();
+            let event = match &mut painter {
+                Surface::Terminal(_) => {
+                    if running > 0
+                        && !event::poll(Duration::from_millis(32)).map_err(|_| "input")?
+                    {
+                        continue;
+                    }
+                    event::read().map_err(|_| "input")?
+                }
+                #[cfg(feature = "gpu")]
+                Surface::Window(canvas, _) => {
+                    if !redraw {
+                        return Ok(true);
+                    }
+                    let Some(event) = canvas.events.pop_front() else {
+                        return Ok(true);
+                    };
+                    event
+                }
+            };
+            if let Event::Mouse(mouse) = event {
+                redraw = !focus.browsing
+                    && theme_picker.is_none()
+                    && painter.mouse(mouse, &mut chats[focus.active].scroll);
+                continue;
+            }
+            redraw = true;
+            if let Event::Key(key) = &event
+                && key.kind != KeyEventKind::Release
+            {
+                let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                if let Some(index) = *theme_picker {
+                    match key.code {
+                        KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab => {
+                            *theme_picker = Some(choose(index, key.code, themes.len()));
+                        }
+                        KeyCode::Enter => {
+                            let label = set_theme(theme, Theme::ALL[index]);
+                            if focus.browsing {
+                                *notice = label;
+                            } else {
+                                chats[focus.active].status = label;
+                            }
+                            *theme_picker = None;
+                        }
+                        KeyCode::Esc | KeyCode::F(4) => *theme_picker = None,
+                        KeyCode::Char('c') if ctrl => *theme_picker = None,
+                        _ => {}
+                    }
+                    continue;
+                }
+                if key.code == KeyCode::F(4) {
+                    *theme_picker = Theme::ALL.iter().position(|t| t == theme);
+                    continue;
+                }
+                if key.code == KeyCode::F(3) || ctrl && key.code == KeyCode::Char('o') {
+                    sessions.navigate(if focus.browsing { "back" } else { "browse" })?;
+                    notice.clear();
+                    continue;
+                }
+                if (ctrl || focus.browsing) && key.code == KeyCode::Char('n') {
+                    let source = &chats[focus.selected];
+                    let chat = Chat::new(source.run.clone(), source.agent.clone());
+                    sessions.navigate("create")?;
+                    chats.push(chat);
+                    notice.clear();
+                    continue;
+                }
+                if focus.browsing {
+                    notice.clear();
+                    match key.code {
+                        KeyCode::Up | KeyCode::BackTab | KeyCode::Char('k') => {
+                            sessions.navigate("up")?
+                        }
+                        KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') => {
+                            sessions.navigate("down")?
+                        }
+                        KeyCode::Enter => sessions.navigate("open")?,
+                        KeyCode::Esc => sessions.navigate("back")?,
+                        KeyCode::Char('x') => chats[focus.selected].cancel(),
+                        KeyCode::Char('q') | KeyCode::Char('d')
+                            if key.code == KeyCode::Char('q') || ctrl =>
+                        {
+                            if running == 0 {
+                                break;
+                            }
+                            *notice = "Still running · x cancels a turn".into();
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                if key.code == KeyCode::F(2) || ctrl && key.code == KeyCode::Char('t') {
+                    chats[focus.active].ui.inspect()?;
+                    continue;
+                }
+            }
+            if focus.browsing || theme_picker.is_some() {
+                continue;
+            }
+            let chat = &mut chats[focus.active];
+            let modal = !matches!(chat.picker, Picker::Commands);
+            let mut action = Intent::Idle;
+            let result = match event {
+                Event::Paste(value) if !busy && !modal => {
+                    let clean = visible(
+                        &value
+                            .replace("\r\n", "\n")
+                            .replace('\r', "\n")
+                            .replace('\t', "    "),
+                    );
+                    chat.selected = 0;
+                    chat.ui.insert(&clean)
+                }
+                Event::Key(key) if key.kind != KeyEventKind::Release => {
+                    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                    if chat.approval.is_some()
+                        && let Some(decision) = permission::decision(key)
+                    {
+                        chat.decide(decision);
+                        continue;
+                    }
+                    match key.code {
+                        _ if painter.navigate(key, &mut chat.scroll) => Ok(()),
+                        KeyCode::Esc | KeyCode::Char('c')
+                            if busy && (key.code == KeyCode::Esc || ctrl) =>
+                        {
+                            chat.cancel();
+                            Ok(())
+                        }
+                        _ if busy => continue,
+                        KeyCode::Char('d') if ctrl => {
+                            action = Intent::Quit;
+                            Ok(())
+                        }
+                        KeyCode::Char('c') if ctrl && !modal && state.draft.is_empty() => {
+                            action = Intent::Quit;
+                            Ok(())
+                        }
+                        KeyCode::Esc | KeyCode::Char('c') if ctrl || key.code == KeyCode::Esc => {
+                            chat.reset_picker();
+                            chat.status.clear();
+                            chat.ui.key("clear")
+                        }
+                        KeyCode::Tab if !modal && !menu.is_empty() => {
+                            chat.complete(&models, themes)
+                        }
+                        KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab
+                            if !menu.is_empty() =>
+                        {
+                            chat.selected = choose(chat.selected, key.code, menu.len());
+                            Ok(())
+                        }
+                        KeyCode::Enter if !key.modifiers.contains(KeyModifiers::SHIFT) => chat
+                            .enter(!menu.is_empty(), &models, themes)
+                            .map(|intent| action = intent),
+                        _ if modal => continue,
+                        code => {
+                            chat.selected = 0;
+                            match code {
+                                KeyCode::Char('u') if ctrl => chat.ui.key("clear"),
+                                KeyCode::Char('j') if ctrl => chat.ui.insert("\n"),
+                                KeyCode::Enter => chat.ui.insert("\n"),
+                                KeyCode::Char(c) if !ctrl && !c.is_control() => {
+                                    chat.ui.insert(&visible(&c.to_string()))
+                                }
+                                KeyCode::Up => chat.ui.key("older"),
+                                KeyCode::Down => chat.ui.key("newer"),
+                                KeyCode::Left => chat.ui.key("left"),
+                                KeyCode::Right => chat.ui.key("right"),
+                                KeyCode::Home => chat.ui.key("home"),
+                                KeyCode::End => chat.ui.key("end"),
+                                KeyCode::Backspace => chat.ui.key("backspace"),
+                                KeyCode::Delete => chat.ui.key("delete"),
+                                _ => continue,
+                            }
+                        }
+                    }
+                }
+                _ => continue,
+            };
+            if let Err(error) = result {
+                chat.status = problem(&error);
+            }
+            match action {
+                Intent::Theme => {
+                    let argument = chat.ui.screen()?.argument;
+                    if argument.is_empty() {
+                        *theme_picker = Theme::ALL.iter().position(|t| t == theme);
+                    } else if let Some(choice) = Theme::parse(&argument) {
+                        chat.status = set_theme(theme, choice);
+                    } else {
+                        chat.status = "Unknown theme · /theme to choose".into();
+                    }
+                }
+                Intent::Quit if running == 0 => break,
+                Intent::Quit | Intent::Agents => {
+                    *notice = if action == Intent::Quit {
+                        "Still running · x cancels a turn".into()
+                    } else {
+                        String::new()
+                    };
+                    sessions.navigate("browse")?;
+                }
+                Intent::Create => {
+                    let next = Chat::new(chat.run.clone(), chat.agent.clone());
+                    sessions.navigate("create")?;
+                    chats.push(next);
+                }
+                _ => {}
+            }
+        }
+        Ok(false)
+    }
 }
 
 pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
     let terminal = io::stdin().is_terminal() && io::stdout().is_terminal();
-    let ask = print || terminal && options.prompt.is_none();
+    #[cfg(feature = "gpu")]
+    let window = options.gpu;
+    #[cfg(not(feature = "gpu"))]
+    let window = false;
+    let ask = print || window || terminal && options.prompt.is_none();
     let workspace = options
         .workspace
         .as_deref()
@@ -1082,6 +1186,10 @@ pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
         budget: options.budget_cents * 10000,
         timeout: Duration::from_secs(3600),
     };
+    #[cfg(feature = "gpu")]
+    if options.gpu {
+        return screen::window::open(Controller::new(run, options.agent, options.agents)?);
+    }
     if print {
         return interactive(run, options.agent, true, options.agents);
     }

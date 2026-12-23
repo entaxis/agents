@@ -51,19 +51,25 @@ impl Scrollbar {
     }
 }
 
+pub(super) fn navigate(key: KeyEvent, scroll: &mut usize, page: usize, overflow: usize) -> bool {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    *scroll = match key.code {
+        KeyCode::PageUp => scroll.saturating_add(page).min(overflow),
+        KeyCode::PageDown => scroll.saturating_sub(page),
+        KeyCode::Home if ctrl => overflow,
+        KeyCode::End if ctrl => 0,
+        _ => return false,
+    };
+    true
+}
+
 impl Painter {
     pub(in crate::native) fn navigate(&mut self, key: KeyEvent, scroll: &mut usize) -> bool {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let page = self.frame.bar.height;
-        *scroll = match key.code {
-            KeyCode::PageUp => scroll.saturating_add(page).min(self.frame.overflow),
-            KeyCode::PageDown => scroll.saturating_sub(page),
-            KeyCode::Home if ctrl => self.frame.overflow,
-            KeyCode::End if ctrl => 0,
-            _ => return false,
-        };
-        self.grab = None;
-        true
+        let moved = navigate(key, scroll, self.frame.bar.height, self.frame.overflow);
+        if moved {
+            self.grab = None;
+        }
+        moved
     }
 
     pub(in crate::native) fn mouse(&mut self, event: MouseEvent, scroll: &mut usize) -> bool {
