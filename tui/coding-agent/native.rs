@@ -139,6 +139,8 @@ impl Turn {
             Progress::Observed { ok, output } => {
                 let (end, label) = if let Some(command) = activity::handed(ok, &output) {
                     ("not run", format!("Run this yourself: {command}"))
+                } else if activity::denied(ok, &output) {
+                    ("denied by the user", "Action denied".into())
                 } else if ok {
                     ("done", "Tool completed".into())
                 } else {

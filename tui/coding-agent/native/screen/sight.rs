@@ -182,7 +182,7 @@ fn utterances(view: &View<'_>) -> Vec<Utterance> {
             Message::Tool(call) => {
                 part = calls.iter().position(|call| *call == n).map(output);
                 let open = call.output.as_ref().filter(|_| opened == Some(n));
-                let below = call.command.iter().chain(open);
+                let below = call.reason.iter().chain(&call.command).chain(open);
                 let rows: Vec<_> = std::iter::once(&call.text).chain(below).cloned().collect();
                 (Voice::Tool, rows.join("\n"))
             }
@@ -366,6 +366,7 @@ mod tests {
                 text: text.into(),
                 output: output.map(str::to_owned),
                 command: command.map(str::to_owned),
+                ..Call::default()
             })
         };
         let log = [

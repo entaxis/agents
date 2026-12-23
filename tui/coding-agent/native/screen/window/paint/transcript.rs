@@ -42,7 +42,13 @@ impl Page<'_> {
             .enumerate()
             .map(|(n, message)| {
                 let open = opened == Some(n);
-                let row = matches!(message, Message::Tool(call) if call.command.is_none());
+                let (row, reason) = match message {
+                    Message::Tool(call) => {
+                        let alone = call.command.is_some() || call.reason.is_some();
+                        (!alone, call.reason.as_deref())
+                    }
+                    _ => (false, None),
+                };
                 let place = Place {
                     joined: std::mem::replace(&mut tool, row && !open),
                     open,
@@ -63,7 +69,8 @@ impl Page<'_> {
                 let size = (width.to_bits(), scale.to_bits());
                 // The place of an open output tells it from another one with
                 // the same row.
-                let id = Id::new((kind, text, place.joined, open.then_some(n), size));
+                let open = open.then_some(n);
+                let id = Id::new((kind, text, reason, place.joined, open, size));
                 let (height, parts) = self.canvas.size(id).unwrap_or_else(|| {
                     let sections = self.sections(message, place, width);
                     let height = sections.iter().map(|s| s.gap + s.height).sum();
@@ -410,6 +417,11 @@ impl Page<'_> {
                 let points = [(-1.6, -3.4), (1.8, 0.), (-1.6, 3.4)];
                 let points = points.map(|(x, y)| at + vec2(x, y)).to_vec();
                 p.add(Shape::line(points, Stroke::new(1.7_f32, c.warning)));
+            }
+            Some(End::Denied) => {
+                p.circle_filled(at, 8., c.muted.gamma_multiply(0.20));
+                let half = vec2(3.4, 0.);
+                p.line_segment([at - half, at + half], (1.6, c.muted));
             }
             Some(End::Failed) => {
                 p.circle_filled(at, 8., c.error.gamma_multiply(0.20));

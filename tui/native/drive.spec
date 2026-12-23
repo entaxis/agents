@@ -582,6 +582,26 @@ system Person {
         step finds("notes.txt", "first\n");
     }
 
+    /// The row of a call says who stopped it and why, with its output closed.
+    scenario denied-and-refused {
+        step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));
+        step answers(Script.text("You denied the edit."));
+        step types("Change the note");
+        step presses("Enter");
+        step sees(Sign.review);
+        step clicks("Deny");
+        step sees(Sign.answered);
+        step sees(Sign.text("edit_file  notes.txt  denied by you"));
+        step sees(Sign.lacks("  failed  "));
+        step answers(Script.call(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "notes.txt"})));
+        step answers(Script.text("The note is yours to delete."));
+        step types("Delete the note");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("Not deleted: you can delete only a file that you created in this chat"));
+        step finds("notes.txt", "first\n");
+    }
+
     scenario approval-stays-with-the-person {
         given { params: {trial: false} }
         step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));

@@ -95,7 +95,8 @@ task gpu WORKSPACE=/path/to/project -- --read-only
 
 Reads run without a prompt. Native can propose creating a file, replacing
 one exact match or deleting a file. Scroll to review the quoted lines.
-Ctrl+Y allows only that action. Ctrl+X denies it and tells the model. The
+Ctrl+Y allows only that action. Ctrl+X denies it and tells the model, and its
+row reads `denied by you`. A call that fails shows why below its row. The
 window also offers `Allow once` and `Deny` beside the editor. Esc cancels
 the turn. Opening another conversation leaves the decision with its
 original chat.

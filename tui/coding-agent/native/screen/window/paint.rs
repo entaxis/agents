@@ -6,7 +6,7 @@ mod settings;
 mod transcript;
 
 use super::super::super::{
-    activity::{Kind, Step, duration},
+    activity::{DENIED, Kind, Step, duration},
     describe, dollars,
 };
 use super::super::{

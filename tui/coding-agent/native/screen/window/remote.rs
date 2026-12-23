@@ -318,7 +318,7 @@ mod tests {
         let call = Call {
             text: "read_file  a.txt  ✓  1ms".into(),
             output: Some("one".into()),
-            command: None,
+            ..Call::default()
         };
         let long = ["A line"; 90].join("\n\n");
         let log = [

@@ -35,6 +35,8 @@ pub(super) struct Call {
     pub output: Option<String>,
     /// The command of a check, which the user runs.
     pub command: Option<String>,
+    /// Why the call failed, in one line.
+    pub reason: Option<String>,
 }
 
 impl From<String> for Call {
@@ -527,20 +529,22 @@ fn transcript(messages: &[Message], width: usize, opened: Option<usize>) -> Log 
                 };
                 let mut row = line(mark, if open { Accent } else { Quiet });
                 row.add(&call.text, Muted);
-                if let Some(output) = &call.output {
+                if call.output.is_some() {
                     calls.push((lines.len(), calls.len()));
-                    lines.push(row.clipped(width));
-                    if open {
-                        let (size, text) = excerpt(output, 40);
-                        lines.push(line(&format!("    {size}"), Quiet).clipped(width));
-                        for part in text.lines() {
-                            let mut row = line("    │ ", Quiet);
-                            row.add(part, Body);
-                            lines.push(row.clipped(width));
-                        }
+                }
+                lines.push(row.clipped(width));
+                if let Some(reason) = &call.reason {
+                    let indent = line("    ", Body);
+                    line(reason, Body).wrap(&mut lines, width, indent.clone(), indent, true);
+                }
+                if let Some(output) = call.output.as_ref().filter(|_| open) {
+                    let (size, text) = excerpt(output, 40);
+                    lines.push(line(&format!("    {size}"), Quiet).clipped(width));
+                    for part in text.lines() {
+                        let mut row = line("    │ ", Quiet);
+                        row.add(part, Body);
+                        lines.push(row.clipped(width));
                     }
-                } else {
-                    lines.push(row.clipped(width));
                 }
                 if let Some(command) = &call.command {
                     lines.push(line(&format!("    {command}"), Strong).clipped(width));
