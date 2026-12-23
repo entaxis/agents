@@ -166,14 +166,18 @@ impl Answer {
         if self.invalid_tools {
             return Ok(());
         }
-        if !calls.is_empty() || !self.calls.is_empty() {
-            // A malformed list still consumes one billable turn. Drain
-            // through usage without forwarding text or partial actions.
-            self.invalid_tools =
-                !text.is_empty() || !self.text.is_empty() || self.fragments(calls).is_none();
-        } else if !text.is_empty() {
+        if !text.is_empty() {
+            if !self.calls.is_empty() {
+                self.invalid_tools = true;
+                return Ok(());
+            }
             self.text.push_str(&text);
             self.preview.push(&text, upstream, send)?;
+        }
+        if !calls.is_empty() {
+            // A malformed list still consumes one billable turn. Drain
+            // through usage without forwarding text or partial actions.
+            self.invalid_tools = self.fragments(calls).is_none();
         }
         Ok(())
     }
@@ -183,6 +187,7 @@ pub(super) fn chat(
     route: &Route,
     upstream: &Upstream,
     reader: impl Read,
+    parallel: bool,
     mut send: impl FnMut(String) -> Result<()>,
 ) -> Response {
     let mut answer = Answer::default();
@@ -255,15 +260,23 @@ pub(super) fn chat(
                     })
                 }) =>
         {
-            wire::functions(answer.calls.into_values().collect())
-                .filter(|content| {
-                    !upstream.secret.as_ref().is_some_and(|s| {
-                        serde_json::to_string(content)
-                            .unwrap_or_default()
-                            .contains(s.as_str())
-                    })
+            let content = wire::functions(
+                answer.calls.into_values().collect(),
+                parallel,
+                !answer.text.is_empty(),
+            )
+            .filter(|content| {
+                !upstream.secret.as_ref().is_some_and(|s| {
+                    serde_json::to_string(content)
+                        .unwrap_or_default()
+                        .contains(s.as_str())
                 })
-                .unwrap_or(Content::Invalid)
+            })
+            .unwrap_or(Content::Invalid);
+            if !matches!(content, Content::Invalid) {
+                let _ = answer.preview.finish(send);
+            }
+            content
         }
         _ => Content::Invalid,
     };

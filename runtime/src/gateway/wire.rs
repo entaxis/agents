@@ -344,10 +344,26 @@ pub(super) fn function(id: String, name: String, args: &str) -> Option<Content> 
 // the complete typed batch and all its grants belongs to NativeSession.
 pub(super) const MAX_CALLS: usize = 8;
 
-pub(super) fn functions(mut calls: Vec<(String, String, String)>) -> Option<Content> {
+pub(super) fn functions(
+    mut calls: Vec<(String, String, String)>,
+    parallel: bool,
+    preamble: bool,
+) -> Option<Content> {
+    // Only the native read protocol permits commentary before tools.
+    // Keep it out of the action, result and follow-up history.
+    if !parallel && (preamble || calls.len() != 1) {
+        return None;
+    }
     if calls.len() == 1 {
         let (id, name, args) = calls.pop()?;
-        return function(id, name, &args);
+        let content = function(id, name, &args)?;
+        if preamble
+            && !matches!(&content, Content::Call(call)
+            if matches!(call.action.tool(), Tool::ListFiles | Tool::ReadFile | Tool::Search))
+        {
+            return None;
+        }
+        return Some(content);
     }
     if calls.is_empty() || calls.len() > MAX_CALLS {
         return None;
@@ -362,7 +378,7 @@ pub(super) fn functions(mut calls: Vec<(String, String, String)>) -> Option<Cont
     Content::reads(decoded)
 }
 
-fn chat(bytes: &[u8]) -> Option<Content> {
+fn chat(bytes: &[u8], parallel: bool) -> Option<Content> {
     let response: Chat = serde_json::from_slice(bytes).ok()?;
     let [choice]: [Choice; 1] = response.choices.try_into().ok()?;
     let m = choice.message;
@@ -372,7 +388,7 @@ fn chat(bytes: &[u8]) -> Option<Content> {
     let calls = m.tool_calls.unwrap_or_default();
     match choice.finish_reason.as_str() {
         "stop" if calls.is_empty() => Some(Content::Answer(m.content?)),
-        "tool_calls" if m.content.as_ref().is_none_or(|s| s.trim().is_empty()) => {
+        "tool_calls" => {
             if calls.len() > MAX_CALLS {
                 return None;
             }
@@ -383,7 +399,11 @@ fn chat(bytes: &[u8]) -> Option<Content> {
                 }
                 list.push((call.id, call.function.name, call.function.arguments));
             }
-            functions(list)
+            functions(
+                list,
+                parallel,
+                m.content.is_some_and(|s| !s.trim().is_empty()),
+            )
         }
         _ => None,
     }
@@ -508,7 +528,7 @@ pub(super) fn matches_route(
     model_ok && pinned
 }
 
-pub fn decode(r: &Route, u: &Upstream, bytes: &[u8]) -> Response {
+pub fn decode(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool) -> Response {
     let Ok(report) = serde_json::from_slice::<Report>(bytes) else {
         return Response::Uncertain("missing-usage".into());
     };
@@ -517,7 +537,7 @@ pub fn decode(r: &Route, u: &Upstream, bytes: &[u8]) -> Response {
     };
     let content = if matches_route(r, u, report.model.as_deref(), report.provider.as_deref()) {
         match u.wire {
-            Wire::ChatCompletions => chat(bytes),
+            Wire::ChatCompletions => chat(bytes, parallel),
             Wire::Messages => messages(bytes),
             Wire::Responses => responses(bytes),
         }

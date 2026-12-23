@@ -435,6 +435,11 @@ impl Chat {
                 self.status = "Responding…".into();
             }
             Update::Step(progress) => {
+                if self.agent == "native" && matches!(progress, Progress::Tool { .. }) {
+                    // A validated read can follow a streamed introduction.
+                    // Its answer must start a fresh message after the tools.
+                    self.preview = None;
+                }
                 self.activity
                     .observe(&progress, self.agent == "native", &mut self.log);
                 let label = self.turn.update(progress);

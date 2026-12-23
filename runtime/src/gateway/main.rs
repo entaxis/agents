@@ -108,9 +108,11 @@ impl Gateway {
         route: &Route,
         upstream: &Upstream,
         body: &[u8],
-        supervised: bool,
+        request: &Inquiry,
         client: Option<&mut UnixStream>,
     ) -> Attempt {
+        let supervised = matches!(request, Inquiry::Supervised(_));
+        let parallel = matches!(request, Inquiry::Native(n) if n.parallel());
         let url = format!("{}/{}", upstream.base_url, upstream.wire.path());
         let mut req = self
             .http
@@ -201,7 +203,7 @@ impl Gateway {
                 .with_config()
                 .limit(2 * 1024 * 1024)
                 .reader();
-            return Attempt::Done(stream::chat(route, upstream, reader, |delta| {
+            return Attempt::Done(stream::chat(route, upstream, reader, parallel, |delta| {
                 write_frame(client, &Response::Delta(delta))
             }));
         }
@@ -221,7 +223,7 @@ impl Gateway {
         {
             return Attempt::Done(Response::Uncertain("private-provider-reply".into()));
         }
-        let response = wire::decode(route, upstream, &bytes);
+        let response = wire::decode(route, upstream, &bytes, parallel);
         if let (Some(s), Response::Billed { content, .. }) = (&upstream.secret, &response) {
             let encoded = Zeroizing::new(serde_json::to_string(content).unwrap_or_default());
             if encoded.contains(s.as_str()) {
@@ -256,13 +258,7 @@ impl Gateway {
                 *used = used.checked_add(quote.context).ok_or("over-limit")?;
                 (route, upstream, body)
             };
-            let attempt = self.forward(
-                route,
-                upstream,
-                &body,
-                matches!(&request, Inquiry::Supervised(_)),
-                stream.as_deref_mut(),
-            );
+            let attempt = self.forward(route, upstream, &body, &request, stream.as_deref_mut());
             let actual = match &attempt {
                 Attempt::Unavailable | Attempt::Done(Response::Refused(_)) => 0,
                 Attempt::Done(Response::Billed { bill, .. } | Response::Relayed { bill, .. }) => {
@@ -277,16 +273,6 @@ impl Gateway {
             drop(window);
             match attempt {
                 Attempt::Unavailable => down.push(upstream.name.clone()),
-                Attempt::Done(Response::Billed {
-                    bill,
-                    content: Content::Reads(_),
-                }) if !matches!(&request, Inquiry::Native(n) if n.parallel()) => {
-                    // Legacy clients can still settle an unsolicited batch.
-                    return Ok(Response::Billed {
-                        bill,
-                        content: Content::Invalid,
-                    });
-                }
                 Attempt::Done(response) => return Ok(response),
             }
         }

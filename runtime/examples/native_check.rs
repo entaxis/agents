@@ -122,7 +122,7 @@ fn listing(stream: &mut TcpStream, body: &Value) {
         assert_eq!(body["parallel_tool_calls"], true);
         (
             "tool",
-            json!({"tool_calls":[
+            json!({"content":"I will inspect these files.","tool_calls":[
                 tool("list_1", "list_files", json!({"path":"."})),
                 tool("read_2", "read_file", json!({"path":"sample.txt","offset":0,"limit":1})),
                 tool("search_3", "search", json!({"path":".","query":"blue-sand"})),

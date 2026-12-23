@@ -144,8 +144,14 @@ fn final_worker_turn_only_offers_finish() {
 fn settle_before_rejecting_unsafe_results() {
     let cfg = example();
     let route = &cfg.routes[0];
-    let decode =
-        |body: &Value| wire::decode(route, &cfg.upstreams[0], &serde_json::to_vec(body).unwrap());
+    let decode = |body: &Value| {
+        wire::decode(
+            route,
+            &cfg.upstreams[0],
+            &serde_json::to_vec(body).unwrap(),
+            false,
+        )
+    };
     let function = json!({"id":"c1","type":"function","function":{"name":"finish","arguments":"{\"passed\":true}"}});
     let valid = json!({"provider":route.provider.as_ref().unwrap().name,"model":route.model,
         "usage":{"prompt_tokens":60,"completion_tokens":9,"cost":0.000015},
@@ -338,8 +344,8 @@ fn decode_all_reads_or_none_in_both_chat_formats() {
             "choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":calls}}]});
         let data = chat_chunks(&[json!({"tool_calls":calls})], "tool_calls");
         [
-            wire::decode(route, upstream, body.to_string().as_bytes()),
-            stream::chat(route, upstream, data.as_bytes(), |_| {
+            wire::decode(route, upstream, body.to_string().as_bytes(), true),
+            stream::chat(route, upstream, data.as_bytes(), true, |_| {
                 panic!("unexpected preview")
             }),
         ]
@@ -385,7 +391,7 @@ fn decode_all_reads_or_none_in_both_chat_formats() {
     let last = json!({"tool_calls":[{"index":1,"function":{"arguments":"file\",\"offset\":0,\"limit\":3}"}}]});
     let data = chat_chunks(&[first, second, last], "tool_calls");
     let stream = |data: &str| {
-        stream::chat(route, upstream, data.as_bytes(), |_| {
+        stream::chat(route, upstream, data.as_bytes(), true, |_| {
             panic!("unexpected preview")
         })
     };
@@ -395,6 +401,71 @@ fn decode_all_reads_or_none_in_both_chat_formats() {
     );
     assert!(matches!(
         stream(&data.replace("file\\\"", "hidden\\\"")),
+        Response::Billed {
+            content: Content::Invalid,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn only_native_reads_can_follow_a_tool_preamble() {
+    let mut cfg = routes();
+    let route = &cfg.routes[0];
+    let upstream = &mut cfg.upstreams[0];
+    upstream.wire = Wire::ChatCompletions;
+    let read = json!({"index":0,"type":"function","id":"a",
+        "function":{"name":"list_files","arguments":"{\"path\":\".\"}"}});
+    let mut another = read.clone();
+    another["index"] = json!(1);
+    another["id"] = json!("b");
+    let write = json!({"index":0,"type":"function","id":"w",
+        "function":{"name":"write_file","arguments":"{\"path\":\"x\",\"content\":\"data\"}"}});
+    let note = json!({"content":"I will check."});
+    let pair = json!({"tool_calls":[read,another]});
+    let decode = |deltas: &[Value], parallel| {
+        let data = chat_chunks(deltas, "tool_calls");
+        let mut shown = String::new();
+        let response = stream::chat(route, upstream, data.as_bytes(), parallel, |text| {
+            shown.push_str(&text);
+            Ok(())
+        });
+        if deltas.first() == Some(&note) {
+            assert_eq!(shown, "I will check.");
+        }
+        let Response::Billed { content, .. } = response else {
+            panic!("missing charge")
+        };
+        content
+    };
+    let batch = [note.clone(), pair.clone()];
+    assert!(matches!(decode(&batch, true), Content::Reads(calls) if calls.len()==2));
+    assert!(matches!(decode(&batch, false), Content::Invalid));
+    assert!(matches!(
+        decode(&[pair, note.clone()], true),
+        Content::Invalid
+    ));
+    assert!(matches!(
+        decode(&[note.clone(), json!({"tool_calls":[write]})], true),
+        Content::Invalid
+    ));
+    assert!(matches!(
+        decode(&[note.clone(), json!({"tool_calls":[read]})], true),
+        Content::Call(_)
+    ));
+    let data = json!({"model":"thing","usage":{"prompt_tokens":12,"completion_tokens":3},
+        "choices":[{"finish_reason":"tool_calls","message":{"role":"assistant",
+        "content":"I will check.","tool_calls":[read,another]}}]})
+    .to_string();
+    assert!(matches!(
+        wire::decode(route, upstream, data.as_bytes(), true),
+        Response::Billed {
+            content: Content::Reads(_),
+            ..
+        }
+    ));
+    assert!(matches!(
+        wire::decode(route, upstream, data.as_bytes(), false),
         Response::Billed {
             content: Content::Invalid,
             ..
@@ -418,7 +489,7 @@ fn openrouter_usage_echo_settles_one_answer() {
     let decode = |last: Value| {
         let data = events(&[answer.clone(), end.clone(), last]) + "data: [DONE]\n\n";
         let mut shown = vec![];
-        let response = stream::chat(route, upstream, data.as_bytes(), |delta| {
+        let response = stream::chat(route, upstream, data.as_bytes(), false, |delta| {
             shown.push(delta);
             Ok(())
         });
@@ -454,7 +525,7 @@ fn openrouter_usage_echo_settles_one_answer() {
     }
     let data = events(&[answer, end, usage.clone(), usage]) + "data: [DONE]\n\n";
     assert!(
-        matches!(stream::chat(route,upstream,data.as_bytes(),|_| Ok(())),
+        matches!(stream::chat(route,upstream,data.as_bytes(),false,|_| Ok(())),
         Response::Billed{bill,content:Content::Invalid} if bill.units == 9)
     );
 }
@@ -476,14 +547,14 @@ fn chat_deltas_never_release_keys_or_execute_fragments() {
         "stop",
     );
     assert!(
-        matches!(stream::chat(route,upstream,good.as_bytes(),&mut send),Response::Billed{content:Content::Answer(s),..} if s=="Hello World")
+        matches!(stream::chat(route,upstream,good.as_bytes(),false,&mut send),Response::Billed{content:Content::Answer(s),..} if s=="Hello World")
     );
     let leak = chat_chunks(
         &[json!({"content":"hid"}), json!({"content":"den"})],
         "stop",
     );
     assert!(matches!(
-        stream::chat(route, upstream, leak.as_bytes(), &mut send),
+        stream::chat(route, upstream, leak.as_bytes(), false, &mut send),
         Response::Uncertain(_)
     ));
     let tool = chat_chunks(
@@ -494,7 +565,7 @@ fn chat_deltas_never_release_keys_or_execute_fragments() {
         "tool_calls",
     );
     assert!(matches!(
-        stream::chat(route, upstream, tool.as_bytes(), &mut send),
+        stream::chat(route, upstream, tool.as_bytes(), false, &mut send),
         Response::Billed {
             content: Content::Call(_),
             ..
@@ -505,6 +576,7 @@ fn chat_deltas_never_release_keys_or_execute_fragments() {
             route,
             upstream,
             tool.replace("data: [DONE]\n\n", "").as_bytes(),
+            false,
             &mut send
         ),
         Response::Billed {
