@@ -77,7 +77,7 @@ impl Repl {
         )
     }
 
-    pub fn select(&mut self, agent: &str, alias: &str, routes: &[RouteInfo]) -> Result<()> {
+    fn catalog(routes: &[RouteInfo]) -> Val {
         let routes = routes
             .iter()
             .map(|route| {
@@ -91,12 +91,33 @@ impl Repl {
                 )
             })
             .collect();
+        V2_ListOf(&routes)
+    }
+    pub fn aliases(&self, agent: &str, routes: &[RouteInfo]) -> Result<Vec<String>> {
+        let reply = live_Repl_Call(
+            &self.state,
+            &key("aliases"),
+            &Map_::default(),
+            args(&[("agent", text(agent)), ("routes", Self::catalog(routes))]),
+            &Map_::default(),
+            &Val::default(),
+            &self.world,
+            &self.handle,
+        );
+        decode(
+            reply
+                .after
+                .get(b"returns".as_slice())
+                .ok_or("missing-aliases")?,
+        )
+    }
+    pub fn select(&mut self, agent: &str, alias: &str, routes: &[RouteInfo]) -> Result<()> {
         self.fire(
             "select",
             &[
                 ("agent", text(agent)),
                 ("alias", text(alias)),
-                ("routes", V2_ListOf(&routes)),
+                ("routes", Self::catalog(routes)),
             ],
         )
     }

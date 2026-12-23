@@ -520,7 +520,7 @@ fn main() -> ExitCode {
     let options = Options::parse();
     #[cfg(feature = "native")]
     if options.native.native {
-        return match native::run(options.native) {
+        return match native::run(options.native, options.print) {
             Ok(()) => ExitCode::SUCCESS,
             Err(reason) => {
                 eprintln!("{reason}");

@@ -14,6 +14,10 @@ struct RouteInfo {
     claude: Bool;
 }
 
+fn compatible(agent: String, route: RouteInfo) -> Bool {
+    agent == "native" || agent == "codex" && route.codex || agent == "claude" && route.claude
+}
+
 struct Scratch {
     draft: String;
     cursor: Int;
@@ -74,8 +78,12 @@ system Repl {
     invariant state.spent >= 0;
 
     query menu() -> List<String> {
-        let commands: List<String> = ["/agent", "/model", "/usage", "/reset", "/help", "/quit", "/exit"];
+        let commands: List<String> = ["/agent", "/model", "/usage", "/reset", "/help", "/quit"];
         if startswith(state.draft, "/") { filter(commands, |command| startswith(command, state.draft)) } else { [] }
+    }
+
+    query aliases(agent: String, routes: List<RouteInfo>) -> List<String> {
+        map(filter(routes, |r| compatible(agent, r)), |r| r.alias)
     }
 
     /// Validate the requested pair as a unit. A different pair starts a
@@ -88,8 +96,7 @@ system Repl {
         let choices = filter(routes, |r| r.alias == alias);
         require len(choices) == 1 else model-unknown;
         let selected = if agent == "native" { Engine.native } else if agent == "codex" { Engine.codex } else { Engine.claude };
-        require selected == Engine.native || selected == Engine.codex && choices[0].codex
-            || selected == Engine.claude && choices[0].claude else incompatible-model;
+        require compatible(agent, choices[0]) else incompatible-model;
         let changed = selected != state.agent || alias != state.alias;
         update {
             agent: selected, alias: alias, intent: Intent.idle, argument: "",

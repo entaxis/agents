@@ -1,5 +1,8 @@
 # Local coding run
 
+For free-form conversations, see [Terminal chat](chat.md).
+The following instructions cover the separate recorded example.
+
 [Build the SDK](../README.md#try-it) · [Run model](model/run.spec) · [Host tests](tests/cli.rs) · [Support inbox](inbox.md)
 
 Use Linux with `/proc` mounted and an owner-only directory outside the checkout.

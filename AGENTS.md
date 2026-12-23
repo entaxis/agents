@@ -67,6 +67,11 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   `editor.spec` and follow-up answers in `chat.spec`. Bind Linux keys and
   rendering here until Host can supply the terminal. Use the same generated
   commands and durable writer for standalone and connected clients. Test both clients on one host and run.
+- Free-form terminal chat uses `tui/native/` for the generated conversation,
+  menus and layout. The recorded terminal stays separate. Keep provider
+  configuration in the gateway. A model selection is a public alias.
+  Exercise the real terminal with a synthetic upstream before a live test.
+  See [Terminal chat](runtime/chat.md) for the build inputs and controls.
 - Use a managed worktree based on `origin/main` and the Entaxis bot for
   GitHub. Keep private records and credentials out of the checkout.
 - Document plain Task commands. Keep machine-specific build settings

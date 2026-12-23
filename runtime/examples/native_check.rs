@@ -30,6 +30,7 @@ const MODELS: &[&str] = &[
     "hold",
     "again",
     "usage",
+    "preview",
 ];
 
 struct Service(Child);
@@ -133,10 +134,14 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
     let finish = |args| tool("finish_98", "finish", args);
     let mut text = "observed";
     let call = match model {
-        "chat" | "messages" | "responses" | "fallback" => {
+        "chat" | "messages" | "responses" | "fallback" | "preview" => {
             if let Some(result) = result {
                 assert!(result.contains(SAMPLE), "{result}");
-                text = SAMPLE;
+                text = if model == "preview" {
+                    "The first line of `sample.txt` is **blue-sand-947**.\n\n### Read it in Rust\n```rust\nlet text = std::fs::read_to_string(\"sample.txt\")?;\nprintln!(\"{}\", text.lines().next().unwrap_or_default());\n```"
+                } else {
+                    SAMPLE
+                };
                 None
             } else {
                 assert_eq!(names, ["list_files", "read_file", "search"]);
@@ -324,7 +329,7 @@ impl Fixture {
 
 // Drive the full-screen client on a private pseudo-terminal. Each write
 // follows an observed frame so fast input cannot race the previous reply.
-fn terminal(f: &Fixture) {
+fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>) {
     use rustix::{
         pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
         termios::{Winsize, tcsetwinsize},
@@ -341,8 +346,8 @@ fn terminal(f: &Fixture) {
     tcsetwinsize(
         &slave,
         Winsize {
-            ws_row: 20,
-            ws_col: 88,
+            ws_row: 24,
+            ws_col: 80,
             ws_xpixel: 0,
             ws_ypixel: 0,
         },
@@ -386,21 +391,44 @@ fn terminal(f: &Fixture) {
     };
     frame("Enter sends");
     writer.write_all(b"first\r").unwrap();
-    frame("Agent  observed");
+    frame("observed");
     writer.write_all(b"seconX\x7fd\r").unwrap();
-    frame("Agent  remembered");
+    frame("remembered");
     writer.write_all(b"/reset\r").unwrap();
     frame("0 exchanges in context");
+    writer.write_all(b"/model hold\r").unwrap();
+    frame("New conversation");
+    writer.write_all(b"wait\r").unwrap();
+    arrived.recv_timeout(Duration::from_secs(8)).unwrap();
+    writer.write_all(b"\x1b").unwrap();
+    frame("Cancelling");
+    resume.send(()).unwrap();
+    frame("Cancelled");
+    writer.write_all(b"/usage\r").unwrap();
+    frame("0.000033 spent");
+    writer.write_all(b"/agent\r").unwrap();
+    frame("Claude Code");
+    writer.write_all(b"\x1b[B\r").unwrap();
+    frame("Codex · choose a route");
+    writer.write_all(b"\r").unwrap();
+    frame("New conversation");
+    writer.write_all(b"/agent claude\r").unwrap();
+    frame("Claude Code · choose a route");
+    writer.write_all(b"\r").unwrap();
+    frame("New conversation");
+    writer.write_all(b"/model history\r").unwrap();
+    frame("Select a compatible route");
     writer.write_all(b"\x04").unwrap();
     assert!(client.0.wait().unwrap().success());
-    println!("interactive REPL on a pseudo-terminal");
+    println!("terminal context, editing, cancellation, usage and route selection");
 }
 
 fn main() {
     let args: Vec<_> = env::args_os().skip(1).map(PathBuf::from).collect();
     let [bin, roles] = args.as_slice() else {
-        panic!("native_check BIN_DIR WORKER_ROLES")
+        panic!("native_check BIN_DIR WORKER_ROLES|--preview")
     };
+    let preview = roles == "--preview";
     let temp = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(PathBuf::from(env::var_os("HOME").unwrap()).join(".cache"))
@@ -420,7 +448,14 @@ fn main() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let config = base.join("fixture.json");
-    fs::write(&config, table(addr.port()).to_string()).unwrap();
+    let mut routes = table(addr.port());
+    if preview {
+        routes["routes"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|route| route["alias"] == "preview");
+    }
+    fs::write(&config, routes.to_string()).unwrap();
     let (held, arrived) = mpsc::channel();
     let (resume, release) = mpsc::channel();
     let fixture = thread::spawn(move || {
@@ -444,12 +479,18 @@ fn main() {
             }
             send(&mut stream, "200 OK", answer(model, &path, &body));
         }
-        assert_eq!(busy, 2);
+        if !preview {
+            assert_eq!(busy, 2);
+        }
     });
     let mut f = Fixture {
         bin: bin.canonicalize().unwrap(),
         base: base.into(),
-        roles: roles.canonicalize().unwrap(),
+        roles: if preview {
+            PathBuf::new()
+        } else {
+            roles.canonicalize().unwrap()
+        },
         workspace,
         socket,
     };
@@ -466,6 +507,16 @@ fn main() {
         .read_line(&mut ready)
         .unwrap();
     assert!(ready.starts_with("ready "), "{ready}");
+    if preview {
+        let result = f
+            .program("entaxis-chat", "preview")
+            .args(["--native", "--workspace"])
+            .arg(&f.workspace)
+            .status()
+            .unwrap();
+        assert!(result.success());
+        return;
+    }
     let probe = f
         .program("agents-worker", "chat")
         .env_remove("WORKER_STATE")
@@ -511,7 +562,7 @@ fn main() {
         "{result}"
     );
     println!("REPL context, reset and spend");
-    terminal(&f);
+    terminal(&f, &arrived, &resume);
     let result = f
         .program("coding-agent", "usage")
         .args(["--native", "-p", "accounting"])

@@ -71,12 +71,9 @@ fn layout(cols: usize, rows: usize, menu: usize) -> io::Result<Option<Layout>> {
     if &*response.outcome == b"refused" && &*response.refusal == b"too-small" {
         return Ok(None);
     }
-    response
-        .after
-        .get(b"returns".as_slice())
-        .and_then(|v| decode(v).ok())
+    decode_record("live::ChatLayout", response.after)
         .map(Some)
-        .ok_or_else(|| io::Error::other("invalid terminal layout"))
+        .map_err(|_| io::Error::other("invalid terminal layout"))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -99,12 +96,13 @@ impl Ink {
         queue!(out, SetAttribute(Attribute::Reset))?;
         let color = match self {
             Body | Strong => Color::Reset,
-            Quiet => Color::DarkGrey,
-            Accent | Literal => Color::Green,
-            Muted => Color::Cyan,
-            Warning | Number => Color::Yellow,
-            Error => Color::Red,
-            Keyword => Color::Magenta,
+            Quiet => Color::AnsiValue(245),
+            Accent => Color::AnsiValue(79),
+            Literal => Color::AnsiValue(150),
+            Muted => Color::AnsiValue(110),
+            Warning | Number => Color::AnsiValue(221),
+            Error => Color::AnsiValue(210),
+            Keyword => Color::AnsiValue(177),
         };
         if colors && color != Color::Reset {
             queue!(out, SetForegroundColor(color))?;

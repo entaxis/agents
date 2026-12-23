@@ -1,7 +1,7 @@
 # Entaxis Agents
 
-Entaxis Agents is an SDK for AI agent sessions, for developers who build
-agents in Go or Rust.
+Entaxis Agents provides a [terminal for coding conversations](runtime/chat.md)
+and an SDK for developers who build agents in Go or Rust.
 
 A session tells your program which model or tool to call next. Your program
 makes the call and reports the result. A result for the wrong run, turn or
@@ -67,9 +67,19 @@ order status.
 You need [Task](https://taskfile.dev), `jq`, Go, Rust with Cargo and access
 to the private Entaxis repositories. Run the commands from the repository
 root. The first one also installs the [pinned Spec compiler](Taskfile.yml)
-in the checkout's build cache. You need no provider credentials.
+in the checkout's build cache. The recorded examples need no provider credentials.
 
-Run the order example:
+For an interactive conversation on Linux, [build the terminal and connect
+the gateway](runtime/chat.md). Then open it from this checkout.
+
+```sh
+task tui
+```
+
+Use `/agent` to choose Native, Codex or Claude Code. Use `/model` to
+choose a model route. The gateway owns the provider configuration.
+
+Run the recorded order example:
 
 ```sh
 task demo
@@ -105,13 +115,17 @@ command again to return to the same run.
 - [Model charges](sdk/README.md), [Slack mentions](runtime/inbox.md),
   [Jira drafts and thread replies](sdk/support.md), [agent teams](sdk/teams.md)
   and [resident agents](sdk/fleet.md).
-- The coding agent has no filesystem tool, provider call or credential
-  access. It changes no files.
+- The recorded coding example has no filesystem tool, provider call or
+  credential access. It changes no files.
+
+**Requires a configured gateway**
+
+- [Terminal chat](runtime/chat.md) sends prompts to the selected model
+  route. The recorded example above remains available without a gateway.
 
 **Only proposed**
 
-- Live integrations with outside services. A live model or connector call
-  needs a trusted provider. The demos have none.
+- Live integrations with outside services such as Slack and Jira.
 - The [sandbox](design/isolation.md) every live agent has to run in.
 - [Deployment](design/deployment.md) and [automatic tuning](design/evaluation.md).
 
@@ -209,6 +223,7 @@ your program must own, saved state and the `task step` command line.
 - [Drive a session](sdk/session.md): operations, tools, retry checks, CLI
 - [Native sessions](sdk/README.md): model routes, budgets and tool grants
 - [Coding agent and local host](runtime/README.md): chat, reattach, recovery
+- [Terminal chat](runtime/chat.md) with Native, Codex and Claude Code
 - [Support inbox](runtime/inbox.md) and [private bindings](runtime/authority.md)
 - [Recorded examples](examples/README.md): every demo command
 - [Checks and conformance cases](cases/README.md): `task test` and its parts

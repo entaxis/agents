@@ -305,9 +305,49 @@ tasks:
   native:compile:
     desc: Compile the generated Linux clients, gateway, worker and host check
     cmds:
-      - cargo build --locked --manifest-path runtime/Cargo.toml --release --features gateway,worker --bins --example native_check
+      - cargo build --locked --manifest-path runtime/Cargo.toml --release --features gateway,worker --bins --example native_check --example vendor_check
       - mkdir -p build/bin
-      - cp runtime/target/release/agents-gateway runtime/target/release/agents-tool runtime/target/release/agents-worker runtime/target/release/coding-agent runtime/target/release/examples/native_check build/bin/
+      - cp runtime/target/release/agents-gateway runtime/target/release/agents-tool runtime/target/release/agents-worker runtime/target/release/agents-vendor-bridge runtime/target/release/coding-agent runtime/target/release/examples/native_check runtime/target/release/examples/vendor_check build/bin/
+      - cp build/bin/coding-agent build/bin/entaxis-chat
+
+  tui:
+    desc: Chat through the model gateway in a read-only workspace
+    interactive: true
+    silent: true
+    cmds:
+      - task: tui:prepare
+      - build/bin/entaxis-chat --native --workspace {{.WORKSPACE | default "." | shellQuote}} {{.CLI_ARGS}}
+
+  tui:prepare:
+    internal: true
+    status: ['test -x build/bin/entaxis-chat', 'test -x build/bin/agents-vendor-bridge', 'test -x build/bin/agents-tool', 'test -x build/bin/agents-gateway']
+    vars:
+      COMMON_DIR:
+        sh: git rev-parse --path-format=absolute --git-common-dir
+      COLLECTION: '{{.ROOT | default (dir (dir .COMMON_DIR))}}'
+      INPUTS: '{{.TASKFILE_DIR}}/build/chat-inputs'
+    cmds:
+      - mkdir -p build/chat-inputs
+      - git -C {{.SYSTEMS_REPO | default (joinPath .COLLECTION "systems") | shellQuote}} archive --output={{.INPUTS | shellQuote}}/systems.tar 58e39445d19ae1dd8090dfac1c151a09e5f95430 specs/domains/agentic/agentic-dev/routing.spec
+      - git -C {{.WORK_REPO | default (joinPath .COLLECTION "work") | shellQuote}} archive --output={{.INPUTS | shellQuote}}/work.tar 770c9320aff8f017bedf3ff0f604e4e423de1dcb worker/native.spec worker/task.spec worker/sandbox.spec worker/native-roles.json
+      - tar -xf build/chat-inputs/systems.tar -C build/chat-inputs
+      - tar -xf build/chat-inputs/work.tar -C build/chat-inputs
+      - task: native:generate
+        vars: {SYSTEMS_REPO: '{{.INPUTS}}', WORK_REPO: '{{.INPUTS}}'}
+      - task: native:compile
+
+  tui:preview:
+    desc: Try the terminal with a sample file and a scripted local model
+    interactive: true
+    silent: true
+    cmds:
+      - task: tui:prepare
+      - build/bin/native_check build/bin --preview
+
+  tui:vendors:
+    desc: Run installed Codex and Claude Code against an isolated loopback provider
+    cmds:
+      - timeout 90 build/bin/vendor_check
 
   native:build:
     desc: Build the native Linux tools from the two caller-supplied checkouts
