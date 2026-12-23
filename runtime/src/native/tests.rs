@@ -628,3 +628,58 @@ fn an_uncertain_charge_ends_the_run_without_another_request() {
     assert!(charged.is_empty());
     assert_eq!(asked.len(), 1);
 }
+
+#[derive(Debug)]
+struct Decision(Result<bool>);
+
+impl sandbox::Approval for Decision {
+    fn confirm(&self, _: &Action) -> Result<bool> {
+        self.0.clone()
+    }
+}
+
+/// No tool can start in this workspace.
+fn deciding(decision: Result<bool>) -> Run {
+    let workspace = sandbox::Workspace::without_tools(std::path::Path::new("/nowhere"));
+    Run {
+        workspace: Some(workspace.with_approval(Decision(decision)).unwrap()),
+        ..coder()
+    }
+}
+
+fn call(id: &str, action: Action) -> Response {
+    let id = id.into();
+    billed(Content::Call(Call { id, action }))
+}
+
+fn write() -> Action {
+    Action::WriteFile {
+        path: "file".into(),
+        content: "value".into(),
+    }
+}
+
+/// The write may have happened. The run ends and nothing repeats it.
+#[test]
+fn a_write_without_a_result_ends_the_run() {
+    let run = deciding(Err("lost".into()));
+    let (end, charged, asked) = converse(run, vec![call("c1", write())]);
+    assert_eq!(end.unwrap_err(), "lost");
+    assert_eq!((charged, asked.len()), (vec![30], 1));
+}
+
+#[test]
+fn a_tool_result_has_exactly_two_fields() {
+    let read = serde_json::from_str::<Observation>;
+    assert!(read(r#"{"ok":true,"output":"text"}"#).is_ok());
+    for reply in [
+        r#"{"ok":true,"output":"text","path":"file"}"#,
+        r#"{"ok":true}"#,
+        r#"{"output":"text"}"#,
+        r#"{"ok":"true","output":"text"}"#,
+        r#"{"ok":true,"output":["text"]}"#,
+        r#"{"ok":true,"output":"text"} more"#,
+    ] {
+        assert!(read(reply).is_err(), "{reply}");
+    }
+}

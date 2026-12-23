@@ -395,6 +395,30 @@ extend system NativeSession {
         expect { state.workspacePending == null; state.stoppedWorkspace.call.id == "c1"; phase == agents::Phase.cancelled; }
     }
 
+    /// A write without a receipt may have changed the file. Nothing repeats
+    /// it, and only its own result lets the run go on.
+    scenario workspace-lost-write {
+        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.write, maxTurns: 2, repairs: 1} }
+        step start("r", "Write a file.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 2));
+        step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.write_file(agents::WriteFile {path: "file", content: "value"})), 7, 4);
+        step sendWorkspace(attempt(1, 1), "c1", 7, 5);
+        step missingWorkspace(attempt(1, 1), "c1");
+        step sendWorkspace(attempt(1, 1), "c1", 7, 6) refused(not-prepared);
+        step receiveWorkspace(workspaceReply(1, "c2", agents::WorkspaceAction.write_file(agents::WriteFile {path: "file", content: "value"})), 7, 6) refused(not-settled);
+        step discard(attempt(1, 1), 7, 6) refused(not-settled);
+        step reserve("r", 1, workspaceOffers(Role.coder), 6) refused(not-waiting);
+        step reserve("r", 2, workspaceOffers(Role.coder), 6) refused(not-waiting);
+        step expect { phase == agents::Phase.waitingTool; state.workspacePending.stage == ToolStage.uncertain; };
+        step observeWorkspace(attempt(1, 1), "c2", agents::Tool.write_file, resultOf("written"), 7, 7) refused(wrong-call);
+        step observeWorkspace(attempt(1, 1), "c1", agents::Tool.read_file, resultOf("value"), 7, 7) refused(wrong-tool);
+        step observeWorkspace(attempt(1, 1), "c1", agents::Tool.write_file, resultOf("written"), 7, 7);
+        step reserve("r", 2, workspaceOffers(Role.coder), 8);
+        expect { state.workspacePending == null; turn == 2; state.spent == 2; }
+    }
+
     scenario workspace-counts {
         given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read, maxTurns: 3} }
         step start("r", "Count files.", 1);
