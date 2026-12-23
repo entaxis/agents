@@ -537,6 +537,23 @@ extend system Crew {
         step start("k1", asked("reviewer", 499, 98), 1);
     }
 
+    /// The service has a longest deadline of its own. A role that allows more changes nothing.
+    #[cases([{name: "default", params: {total: 100000, limits: [Limit {role: "implementer", tools: [], ceiling: 500, duration: 9000, writes: true}]}}])]
+    scenario longestTask {
+        step start("k1", asked("implementer", 500, 3001), 1) refused(over-duration);
+        step start("k1", asked("implementer", 500, 9000), 1) refused(over-duration);
+        step start("k1", asked("implementer", 500, 3000), 1) expect { state.workers[0].due == 3001; };
+        step start("k1", asked("implementer", 500, 3000), 2);
+        step start("k1", asked("implementer", 500, 3001), 2) refused(conflict);
+        expect { len(filter(events, |e| e.event == "Started")) == 1; }
+    }
+
+    #[cases([{name: "other", params: {total: 100000, longestTask: 60}}])]
+    scenario anotherLongestTask {
+        step start("k1", asked("implementer", 500, 61), 1) refused(over-duration);
+        step start("k1", asked("implementer", 500, 60), 1);
+    }
+
     /// An order names its tools. One that the role does not have is refused before anything starts, also beside tools that it has.
     #[cases([{name: "two", params: {total: 100000, limits: [Limit {role: "implementer", tools: ["read_file", "edit_file"], ceiling: 500, duration: 99, writes: true}, Limit {role: "reviewer", tools: ["read_file"], ceiling: 500, duration: 99, writes: false}]}}])]
     scenario toolsOfTheRole {

@@ -5,9 +5,9 @@ package workforce;
 /// One question to an entry of the program, and the line that has to come back.
 struct Question { caller: Bool; request: String; answer: String; }
 
-fn starting(key: String) -> String {
+fn starting(key: String, duration: Int) -> String {
     "{\"start\":{\"key\":\"" + key + "\",\"task\":{\"role\":\"implementer\",\"goal\":\"Fix the retry rule.\",\"workspace\":\"copy-1\","
-        + "\"tools\":[],\"fields\":[{\"name\":\"summary\",\"kind\":\"text\",\"required\":true}],\"ceiling\":500,\"duration\":3600}}}"
+        + "\"tools\":[],\"fields\":[{\"name\":\"summary\",\"kind\":\"text\",\"required\":true}],\"ceiling\":500,\"duration\":" + str(duration) + "}}}"
 }
 
 /// The order of members has no meaning, so two lines are compared by what they say.
@@ -21,7 +21,7 @@ fn sameJson(left: String, right: String) -> Bool {
 /// The sixth reads what the process before it stored: a value with content, one without a change, and a text that is not ASCII.
 fn questions() -> List<Question> {
     [
-        Question {caller: true, request: starting("k1"), answer: "\"done\""},
+        Question {caller: true, request: starting("k1", 3000), answer: "\"done\""},
         Question {caller: true, request: "{\"running\":{}}", answer: "{\"running\":[\"k1\"]}"},
         Question {caller: false, request: "{\"spent\":{\"key\":\"k1\",\"used\":200}}", answer: "\"done\""},
         Question {
@@ -29,14 +29,14 @@ fn questions() -> List<Question> {
             request: "{\"finished\":{\"key\":\"k1\",\"reply\":{\"answered\":{\"fields\":[{\"name\":\"summary\",\"value\":{\"text\":\"Zwei Dateien geändert.\"}}]}},\"used\":300}}",
             answer: "\"done\"",
         },
-        Question {caller: true, request: starting("k2"), answer: "\"done\""},
+        Question {caller: true, request: starting("k2", 3000), answer: "\"done\""},
         Question {
             caller: true,
             request: "{\"result\":{\"key\":\"k1\"}}",
             answer: "{\"status\":{\"key\":\"k1\",\"goal\":\"7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d\",\"model\":null,\"used\":300,\"measured\":true,\"stopping\":false,\"end\":{\"completed\":{\"fields\":[{\"name\":\"summary\",\"value\":{\"text\":\"Zwei Dateien geändert.\"}}],\"change\":null}},\"late\":null}}",
         },
         Question {caller: true, request: "{\"running\":{}}", answer: "{\"running\":[\"k2\"]}"},
-        Question {caller: true, request: starting("k2"), answer: "\"done\""},
+        Question {caller: true, request: starting("k2", 3000), answer: "\"done\""},
         Question {caller: false, request: "{\"finished\":{\"key\":\"k2\",\"reply\":{\"exited\":true},\"used\":10}}", answer: "\"done\""},
         Question {
             caller: true,
@@ -51,7 +51,8 @@ fn questions() -> List<Question> {
             request: "{\"result\":{\"key\":\"k1\"}}",
             answer: "{\"status\":{\"key\":\"k1\",\"goal\":\"7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d\",\"model\":null,\"used\":300,\"measured\":true,\"stopping\":false,\"end\":{\"released\":\"completed\"},\"late\":null}}",
         },
-        Question {caller: true, request: starting("k1"), answer: "\"done\""},
+        Question {caller: true, request: starting("k1", 3000), answer: "\"done\""},
+        Question {caller: true, request: starting("k3", 3001), answer: "{\"refused\":\"over-duration\"}"},
     ]
 }
 
@@ -123,7 +124,8 @@ system SupervisorWire {
 
 /// The program and its two users in one process, over real connections. It runs twice on one store.
 system Rehearsal {
-    part service: Service { total: 5000000 };
+    /// The role allows more than the longest task of the service, so the last question reads which one the store keeps.
+    part service: Service { total: 5000000, limits: [Limit {role: "implementer", tools: [], ceiling: 1000000, duration: 9000, writes: true}] };
     part caller: CallerWire {};
     part supervisor: SupervisorWire {};
 

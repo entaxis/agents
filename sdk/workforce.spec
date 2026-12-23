@@ -385,7 +385,9 @@ system Crew {
 
     params {
         mode: harness::Mode = harness::Mode.recorded;
-        limits: List<Limit> = [Limit {role: "implementer", tools: [], ceiling: 1000000, duration: 3600, writes: true}];
+        limits: List<Limit> = [Limit {role: "implementer", tools: [], ceiling: 1000000, duration: 3000, writes: true}];
+        /// The longest deadline of any task, whatever its role allows.
+        longestTask: Tick = 3000;
         /// The most that all runs together may cost, also those that ended long ago. Null means that nobody has set it. Then no worker starts.
         total: Cost? = null;
         capacity: Int = 1;
@@ -438,7 +440,7 @@ system Crew {
         _ => true,
     });
     invariant all(state.workers, |worker| valid(worker.task) && worker.used >= 0 && any(params.limits, |limit| limit.role == worker.task.role
-        && all(worker.task.tools, |tool| contains(limit.tools, tool)) && worker.task.ceiling <= limit.ceiling && worker.task.duration <= limit.duration));
+        && all(worker.task.tools, |tool| contains(limit.tools, tool)) && worker.task.ceiling <= limit.ceiling && worker.task.duration <= min([limit.duration, params.longestTask])));
     invariant all(state.workers, |worker| (worker.end == null || unseen(worker.end)) == (worker.reply == null));
     invariant all(state.workers, |worker| match worker.end {
         End.completed(result) => accepted(result, worker.task.fields, worker.writes) && worker.measured && worker.used <= worker.task.ceiling && worker.cause == null,
@@ -462,7 +464,7 @@ system Crew {
         require repeat || limit != null else unknown-role;
         require repeat || all(task.tools, |tool| contains(limit.tools, tool)) else tool-not-allowed;
         require repeat || task.ceiling <= limit.ceiling else over-ceiling;
-        require repeat || task.duration <= limit.duration else over-duration;
+        require repeat || task.duration <= min([limit.duration, params.longestTask]) else over-duration;
         require repeat || charged + task.ceiling <= total else over-total;
         require repeat || len(state.workers) < held else unreleased;
         require repeat || len(active) < params.capacity else busy;

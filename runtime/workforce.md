@@ -42,6 +42,12 @@ task names the tools that it needs, `[]` for none. One that its role does not
 have is refused as `tool-not-allowed`, and nothing starts. The tools belong to
 the content of the order: the same key with other tools is a `conflict`.
 
+`longestTask` is the longest `duration` of a task, 3000 seconds, whatever its role
+allows. A longer one is refused as `over-duration`, and nothing starts. The bound
+is there because the lease of a tree ends 3600 seconds after its last heartbeat
+and a unit may run 60 seconds past its deadline; it goes away together with that
+gap, once a worker holds its tree as long as it runs.
+
 A start reserves its whole ceiling. When a run ends with a known cost, that cost
 counts instead. Without one, as after a kill, the ceiling stays counted, or the
 last reported cost if that is higher. A release changes nothing. A start that

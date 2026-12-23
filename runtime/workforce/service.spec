@@ -319,14 +319,15 @@ system Service {
     params {
         /// The most that all runs of the caller may cost together. Null means that nobody has set it. Then the entry `caller` stays closed.
         total: Cost? = null;
-        limits: List<Limit> = [Limit {role: "implementer", tools: [], ceiling: 1000000, duration: 3600, writes: true}];
+        limits: List<Limit> = [Limit {role: "implementer", tools: [], ceiling: 1000000, duration: 3000, writes: true}];
+        longestTask: Tick = 3000;
         capacity: Int = 1; held: Int? = null;
         mode: harness::Mode = harness::Mode.recorded;
         hazards: List<Hazard> = [];
         bounds: List<Bound> = [];
     }
 
-    part crew: AnsweringCrew { total: params.total, limits: params.limits, capacity: params.capacity, held: params.held, mode: params.mode, hazards: params.hazards, bounds: params.bounds };
+    part crew: AnsweringCrew { total: params.total, limits: params.limits, longestTask: params.longestTask, capacity: params.capacity, held: params.held, mode: params.mode, hazards: params.hazards, bounds: params.bounds };
     part caller: CallerDoor { total: params.total };
     part supervisor: SupervisorDoor { longest: 262144 };
 

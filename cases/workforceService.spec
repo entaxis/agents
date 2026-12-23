@@ -345,6 +345,19 @@ extend system Service {
     }
 }
 
+/// The user of the program can set the longest task. The caller reads the refusal by its name.
+system LongestTask {
+    params { longest: Int = 99; answer: String = "\"done\""; }
+    part service: Service { total: 100000, longestTask: params.longest };
+
+    #[cases([{name: "at", params: {longest: 99}}, {name: "over", params: {longest: 98, answer: "{\"refused\":\"over-duration\"}"}}])]
+    scenario longestTask {
+        step service.caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
+        step service.caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step service.caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "") expect { parts.service.parts.caller.output == line(params.answer); };
+    }
+}
+
 /// More places than the memory has room for are refused at the first start and not by the end of the program.
 system WideLimits {
     params { held: Int = 40; answer: String = "\"done\""; }
