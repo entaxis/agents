@@ -78,9 +78,21 @@ fn rejection(status: u16, body: &[u8]) -> String {
 }
 
 enum Attempt {
-    Unavailable,
+    /// Nothing was billed, for this reason.
+    Unavailable(&'static str),
     Done(Response),
 }
+
+/// Only a connect that was refused surely sent nothing. A name that is not found,
+/// a time limit and every error of an open connection can hide a charge.
+fn unsent(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::ConnectionFailed => true,
+        ureq::Error::Io(e) => e.kind() == std::io::ErrorKind::ConnectionRefused,
+        _ => false,
+    }
+}
+
 enum Inquiry {
     Native(Request),
     Supervised(RelayRequest),
@@ -146,15 +158,13 @@ impl Gateway {
         }
         let mut reply = match req.send(body) {
             Ok(reply) => reply,
-            Err(ureq::Error::ConnectionFailed | ureq::Error::HostNotFound) => {
-                return Attempt::Unavailable;
-            }
+            Err(e) if unsent(&e) => return Attempt::Unavailable("provider-offline"),
             Err(_) => return Attempt::Done(Response::Uncertain("provider-transport".into())),
         };
         let status = reply.status().as_u16();
         match status {
             200 => {}
-            429 => return Attempt::Unavailable,
+            429 => return Attempt::Unavailable("provider-busy"),
             400..=499 => {
                 let body = Zeroizing::new(
                     reply
@@ -242,11 +252,15 @@ impl Gateway {
             }
             Inquiry::Supervised(s) => relay::incompatible(&self.config, &s.path)?,
         };
+        let mut first = None;
         loop {
             let (route, upstream) = {
                 let mut window = self.tokens.lock().map_err(|_| "accounting-unavailable")?;
                 let used = window.entry(alias.clone()).or_default();
-                let (route, upstream) = self.config.select(alias, &down, *used, quote.context)?;
+                let (route, upstream) = self
+                    .config
+                    .select(alias, &down, *used, quote.context)
+                    .map_err(|reason| first.take().unwrap_or(reason))?;
                 *used = used.checked_add(quote.context).ok_or("over-limit")?;
                 (route, upstream)
             };
@@ -261,7 +275,7 @@ impl Gateway {
                 Err(reason) => Attempt::Done(Response::Refused(reason)),
             };
             let actual = match &attempt {
-                Attempt::Unavailable | Attempt::Done(Response::Refused(_)) => 0,
+                Attempt::Unavailable(_) | Attempt::Done(Response::Refused(_)) => 0,
                 Attempt::Done(Response::Billed { bill, .. } | Response::Relayed { bill, .. }) => {
                     bill.input + bill.output
                 }
@@ -273,7 +287,10 @@ impl Gateway {
             *window.entry(alias.clone()).or_default() -= quote.context - actual;
             drop(window);
             match attempt {
-                Attempt::Unavailable => down.push(upstream.name.clone()),
+                Attempt::Unavailable(why) => {
+                    first.get_or_insert_with(|| format!("{why}-{}", upstream.name));
+                    down.push(upstream.name.clone());
+                }
                 Attempt::Done(response) => return Ok(response),
             }
         }

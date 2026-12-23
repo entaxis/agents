@@ -1147,9 +1147,16 @@ fn plain(quote: Quote) -> Request {
     }
 }
 
-/// Answer one loopback request and return its head and its body.
-fn provide(http: &TcpListener, status: &str, reply: &str) -> (String, String) {
-    let (mut upstream, _) = http.accept().unwrap();
+/// A request that never comes fails the test and does not hold it for ever.
+fn accept(http: &TcpListener) -> std::net::TcpStream {
+    use rustix::net::sockopt::{Timeout, set_socket_timeout};
+    set_socket_timeout(http, Timeout::Recv, Some(Duration::from_secs(30))).unwrap();
+    http.accept().expect("no request came").0
+}
+
+/// Take one loopback request: its connection, its head and its body.
+fn receive(http: &TcpListener) -> (std::net::TcpStream, String, String) {
+    let upstream = accept(http);
     let mut reader = BufReader::new(&upstream);
     let mut head = String::new();
     while !head.ends_with("\r\n\r\n") {
@@ -1163,13 +1170,23 @@ fn provide(http: &TcpListener, status: &str, reply: &str) -> (String, String) {
         .unwrap();
     let mut body = String::new();
     reader.take(size).read_to_string(&mut body).unwrap();
+    (upstream, head, body)
+}
+
+/// Answer one loopback request and return its head and its body.
+fn provide(http: &TcpListener, status: &str, reply: &str) -> (String, String) {
+    let (upstream, head, body) = receive(http);
+    answer(upstream, status, reply);
+    (head, body)
+}
+
+fn answer(mut upstream: std::net::TcpStream, status: &str, reply: &str) {
     write!(
         upstream,
         "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}",
         reply.len()
     )
     .unwrap();
-    (head, body)
 }
 
 /// Send one request to a provider that holds this credential.
@@ -1674,21 +1691,106 @@ fn a_route_has_one_kind_of_upstream_and_room_for_one_reservation() {
 
 /// Nothing was sent to a provider that is switched off, so nothing is uncertain.
 #[test]
-#[ignore = "known defect: a refused connection counts as an uncertain charge"]
 fn upstreams_that_refuse_the_connection_hold_no_tokens() {
     let mut cfg = routes();
     let closed = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
     for (upstream, http) in cfg.upstreams.iter_mut().zip(closed) {
         upstream.base_url = format!("http://{}/v1", http.local_addr().unwrap());
     }
+    // This one would answer, but the route does not list it.
+    let unlisted = TcpListener::bind("127.0.0.1:0").unwrap();
+    unlisted.set_nonblocking(true).unwrap();
+    let mut other = routes().upstreams.remove(1);
+    other.name = "z".into();
+    other.base_url = format!("http://{}/v1", unlisted.local_addr().unwrap());
+    cfg.upstreams.push(other);
     let request = plain(cfg.quote("a").unwrap());
     let gateway = Gateway::new(cfg);
     let response = gateway.exchange(Inquiry::Native(request), None);
     assert!(
-        matches!(&response, Err(s) if s == "no-upstream"),
+        matches!(&response, Err(s) if s == "provider-offline-x"),
         "{response:?}"
     );
     assert_eq!(gateway.tokens.lock().unwrap()["a"], 0);
+    assert!(unlisted.accept().is_err());
+}
+
+#[test]
+fn a_refused_connection_asks_the_next_upstream_under_a_new_reservation() {
+    let [closed, http] = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+    let mut cfg = routes();
+    cfg.upstreams[1].base_url = format!("http://{}/v1", closed.local_addr().unwrap());
+    cfg.upstreams[0].base_url = format!("http://{}/v1", http.local_addr().unwrap());
+    drop(closed);
+    let request = plain(cfg.quote("a").unwrap());
+    let gateway = Gateway::new(cfg);
+    let (response, held) = std::thread::scope(|scope| {
+        let provider = scope.spawn(|| {
+            let (upstream, ..) = receive(&http);
+            let held = gateway.tokens.lock().unwrap()["a"];
+            answer(upstream, "200 OK", &said(Wire::Messages, "Hello"));
+            held
+        });
+        let response = gateway.exchange(Inquiry::Native(request), None).unwrap();
+        (response, provider.join().unwrap())
+    });
+    assert!(matches!(response,
+        Response::Billed{content:Content::Answer(s),..} if s=="Hello"));
+    assert_eq!(held, 4096);
+    assert_eq!(gateway.tokens.lock().unwrap()["a"], 15);
+}
+
+/// Once a connection is open the request may have arrived, whatever breaks.
+#[test]
+fn a_connection_that_breaks_keeps_its_tokens() {
+    // The provider closes after the request, before it, or in the TLS handshake.
+    for (scheme, read) in [("http", true), ("http", false), ("https", false)] {
+        let [http, closed] = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+        let mut cfg = routes();
+        cfg.upstreams[1].base_url = format!("{scheme}://{}/v1", http.local_addr().unwrap());
+        cfg.upstreams[0].base_url = format!("http://{}/v1", closed.local_addr().unwrap());
+        drop(closed);
+        let request = plain(cfg.quote("a").unwrap());
+        let gateway = Gateway::new(cfg);
+        let response = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                if read {
+                    receive(&http);
+                } else {
+                    accept(&http);
+                }
+            });
+            gateway.exchange(Inquiry::Native(request), None)
+        });
+        assert!(
+            matches!(&response, Ok(Response::Uncertain(s)) if s == "provider-transport"),
+            "{scheme} {read}: {response:?}"
+        );
+        assert_eq!(gateway.tokens.lock().unwrap()["a"], 4096);
+    }
+}
+
+#[test]
+fn only_a_refused_connect_is_free_of_charge() {
+    use std::io::ErrorKind::*;
+    let io = |kind: std::io::ErrorKind| ureq::Error::Io(kind.into());
+    assert!(unsent(&io(ConnectionRefused)));
+    assert!(unsent(&ureq::Error::ConnectionFailed));
+    for error in [
+        ureq::Error::HostNotFound,
+        ureq::Error::Timeout(ureq::Timeout::Resolve),
+        ureq::Error::Timeout(ureq::Timeout::Connect),
+        ureq::Error::Timeout(ureq::Timeout::Global),
+        io(ConnectionReset),
+        io(ConnectionAborted),
+        io(BrokenPipe),
+        io(TimedOut),
+        io(UnexpectedEof),
+        io(HostUnreachable),
+        io(Other),
+    ] {
+        assert!(!unsent(&error), "{error:?}");
+    }
 }
 
 #[test]
