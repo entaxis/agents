@@ -1,4 +1,4 @@
-//! Terminal-only summaries. Nothing drawn here enters a model prompt.
+//! Local session summaries. Nothing drawn here enters a model prompt.
 use super::super::{activity::duration, dollars};
 use super::{Activity, Frame, Ink::*, Layout, Line, View, line};
 
@@ -26,7 +26,7 @@ fn phase(a: &Activity) -> Line {
     line(&format!("{mark} {}", a.label()), tone)
 }
 
-fn tokens(a: &Activity) -> String {
+pub(super) fn tokens(a: &Activity) -> String {
     if a.usage.turns == 0 && !a.running() {
         "—".into()
     } else if a.usage.turns == 0 {
@@ -34,6 +34,38 @@ fn tokens(a: &Activity) -> String {
     } else {
         format!("{} in  {} out", a.usage.input, a.usage.output)
     }
+}
+
+pub(super) fn metrics(a: &Activity) -> Vec<(&'static str, String)> {
+    let mut values = vec![
+        (
+            "First text",
+            a.first.map(duration).unwrap_or_else(|| "—".into()),
+        ),
+        ("Model calls", a.calls.to_string()),
+        ("Tools", format!("{} · {} failed", a.tools, a.failed)),
+    ];
+    if a.peak_reads > 1 {
+        values.push(("Peak parallel reads", a.peak_reads.to_string()));
+    }
+    values.push(("Tokens", tokens(a)));
+    values
+}
+
+impl SessionRow<'_> {
+    pub(super) fn title(&self) -> &str {
+        if self.activity.title.is_empty() {
+            "New chat"
+        } else {
+            &self.activity.title
+        }
+    }
+}
+
+pub(super) fn counts(sessions: &[SessionRow<'_>]) -> String {
+    let running = sessions.iter().filter(|s| s.activity.running()).count();
+    let unread = sessions.iter().filter(|s| s.unread).count();
+    format!("{running} running  ·  {unread} new")
 }
 
 fn pair(label: &str, value: &str, width: usize) -> Line {
@@ -115,19 +147,9 @@ pub(super) fn sidebar(view: &View<'_>, lines: &mut [Line], width: usize, side: u
         ),
         Line::default(),
         phase(a).right(line(&duration(a.elapsed()), Muted), n),
-        pair(
-            "First text",
-            &a.first.map(duration).unwrap_or_else(|| "—".into()),
-            n,
-        ),
-        pair("Model calls", &a.calls.to_string(), n),
-        pair("Tools", &format!("{} · {} failed", a.tools, a.failed), n),
     ];
-    if a.peak_reads > 1 {
-        panel.push(pair("Peak parallel reads", &a.peak_reads.to_string(), n));
-    }
+    panel.extend(metrics(a).iter().map(|(name, value)| pair(name, value, n)));
     panel.extend([
-        pair("Tokens", &tokens(a), n),
         Line::default(),
         line("Session budget", Strong),
         budget(view, n),
@@ -179,14 +201,9 @@ pub(super) fn board(
     let width = layout.width;
     let compact = layout.compact;
     let mut lines = vec![Line::default(); rows];
-    let running = sessions.iter().filter(|s| s.activity.running()).count();
-    let unread = sessions.iter().filter(|s| s.unread).count();
     let mut heading = line("[•] ", Accent);
-    heading.add("Agents", Strong);
-    lines[0] = heading.right(
-        line(&format!("{running} running  ·  {unread} new"), Muted),
-        width,
-    );
+    heading.add(&layout.title, Strong);
+    lines[0] = heading.right(line(&counts(sessions), Muted), width);
     let mut summary = line(
         &format!(
             "{} session{}",
@@ -221,12 +238,7 @@ pub(super) fn board(
             name.add("● ", Accent);
         }
         let status = phase(a);
-        let title = if a.title.is_empty() {
-            "New chat"
-        } else {
-            &a.title
-        };
-        name.add(title, if chosen { Strong } else { Body });
+        name.add(session.title(), if chosen { Strong } else { Body });
         let name = name.clipped(width.saturating_sub(status.width() + 2));
         lines[y] = name.right(status, width);
         let mut route = line(
@@ -255,15 +267,7 @@ pub(super) fn board(
     } else {
         line(&"─".repeat(width), Quiet)
     };
-    lines[rows - 1] = line(
-        if compact {
-            "↑↓  Enter open  n new  x stop  Esc"
-        } else {
-            "↑↓ choose   Enter open   n new chat   x cancel turn   Esc back"
-        },
-        Muted,
-    )
-    .clipped(width);
+    lines[rows - 1] = line(&layout.hints, Muted).clipped(width);
     Frame {
         lines,
         inset: layout.inset,

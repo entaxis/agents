@@ -1,5 +1,5 @@
-//! Cell drawing for the interactive client. Repl.layout apportions the terminal.
-//! All text, including paths and tool names, passes through the same cell writer.
+//! The live display binds a View and the generated Repl.layout page.
+//! Terminal cells and window shapes are separate projections of those inputs.
 mod markdown;
 mod overview;
 mod scroll;
@@ -55,9 +55,90 @@ pub(super) struct View<'a> {
     pub ghost: &'a str,
 }
 
+impl View<'_> {
+    fn access(&self) -> String {
+        match self.workspace {
+            Some(path) => {
+                let mode = if self.read_only {
+                    "read only"
+                } else {
+                    "ask before changes"
+                };
+                format!("{} · {mode}", path.rsplit('/').next().unwrap_or(path))
+            }
+            None => "Chat only".to_owned(),
+        }
+    }
+
+    fn transcript(&self) -> &[Message] {
+        if self.details && matches!(self.messages.last(), Some(Message::Summary(_))) {
+            &self.messages[..self.messages.len() - 1]
+        } else {
+            self.messages
+        }
+    }
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum LivePage {
+    Chat,
+    Agents,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum PageFocus {
+    Editor,
+    Choices,
+    Sessions,
+    Palette,
+    Waiting,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum ScreenAction {
+    Agents,
+    Stats,
+    Theme,
+    Back,
+    Create,
+    Cancel,
+    Send,
+    Select,
+    Save,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+struct Button {
+    action: ScreenAction,
+    label: String,
+    shortcut: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Suggestion {
+    command: String,
+    label: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Layout {
+    page: LivePage,
+    focus: PageFocus,
+    title: String,
+    greeting: String,
+    placeholder: String,
+    welcome: Vec<Suggestion>,
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    toolbar: Vec<Button>,
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    primary: Button,
     width: usize,
     sidebar: usize,
     stats: usize,
@@ -70,7 +151,7 @@ struct Layout {
     hints: String,
 }
 
-fn layout(cols: usize, rows: usize, menu: usize, details: bool) -> io::Result<Option<Layout>> {
+fn layout(view: &View<'_>, cols: usize, rows: usize) -> io::Result<Option<Layout>> {
     let (world, handle) = (V2_World(), V2_None());
     let repl = live_Repl_New(&Map_::default(), &Map_::default(), &world, &handle);
     let response = live_Repl_Call(
@@ -80,8 +161,11 @@ fn layout(cols: usize, rows: usize, menu: usize, details: bool) -> io::Result<Op
         args(&[
             ("cols", V2_Int(cols as i64)),
             ("rows", V2_Int(rows as i64)),
-            ("menu", V2_Int(menu as i64)),
-            ("details", ValBool(details)),
+            ("menu", V2_Int(view.menu.len() as i64)),
+            ("details", ValBool(view.details)),
+            ("browsing", ValBool(view.sessions.is_some())),
+            ("busy", ValBool(view.busy)),
+            ("palette", ValBool(view.theme_picker.is_some())),
         ]),
         &Map_::default(),
         &Val::default(),
@@ -299,13 +383,9 @@ fn editor(draft: &str, cursor: usize, width: usize) -> (Vec<Line>, (usize, usize
     (lines, cursor)
 }
 
-fn welcome(area: &mut [Line], width: usize, compact: bool) {
-    let entries = [
-        ("/agent", "Choose an agent"),
-        ("/model", "Select a route"),
-        ("/agents", "Browse sessions"),
-    ];
-    let greeting = "What should we work on?";
+fn welcome(area: &mut [Line], layout: &Layout) {
+    let width = layout.width;
+    let greeting = &layout.greeting;
     if area.len() < 5 {
         if let Some(row) = area.first_mut() {
             *row = line(greeting, Strong).clipped(width);
@@ -313,7 +393,7 @@ fn welcome(area: &mut [Line], width: usize, compact: bool) {
         return;
     }
     let top = (area.len() - 5) / 2;
-    let (left, mark) = if compact {
+    let (left, mark) = if layout.compact {
         (width.saturating_sub(25) / 2, ["", "", ""])
     } else {
         (
@@ -326,12 +406,15 @@ fn welcome(area: &mut [Line], width: usize, compact: bool) {
     title.add(&" ".repeat(mark[0].chars().count()), Body);
     title.add(greeting, Strong);
     area[top] = title.clipped(width);
-    for (n, (cmd, label)) in entries.iter().enumerate() {
+    for (n, entry) in layout.welcome.iter().enumerate().take(mark.len()) {
         let mut row = line(&indent, Body);
         row.add(mark[n], Accent);
-        row.add(cmd, Muted);
-        row.add(&" ".repeat(9 - cmd.len()), Body);
-        row.add(label, Body);
+        row.add(&entry.command, Muted);
+        row.add(
+            &" ".repeat(9usize.saturating_sub(entry.command.len())),
+            Body,
+        );
+        row.add(&entry.label, Body);
         area[top + 2 + n] = row.clipped(width);
     }
 }
@@ -364,7 +447,15 @@ fn menu_rows(view: &View<'_>, layout: &Layout) -> Vec<Line> {
         .collect()
 }
 
-const THEME_HINTS: &str = "↑↓ preview   Enter save   Esc cancel";
+fn anchor(scroll: &mut usize, prior: usize, overflow: usize) -> usize {
+    if *scroll != 0 {
+        *scroll = scroll
+            .saturating_add(overflow)
+            .saturating_sub(prior)
+            .min(overflow);
+    }
+    overflow - *scroll
+}
 
 fn compose(
     view: &View<'_>,
@@ -373,13 +464,7 @@ fn compose(
     scroll: &mut usize,
     prior: usize,
 ) -> io::Result<Frame> {
-    let Some(layout) = layout(
-        cols,
-        rows,
-        view.menu.len(),
-        view.details || view.sessions.is_some(),
-    )?
-    else {
+    let Some(layout) = layout(view, cols, rows)? else {
         let mut frame = Frame::default();
         frame.lines.resize(rows, Line::default());
         if let Some(row) = frame.lines.first_mut() {
@@ -387,18 +472,20 @@ fn compose(
         }
         return Ok(frame);
     };
-    if let Some(sessions) = view.sessions {
+    if layout.page == LivePage::Agents {
+        let sessions = view
+            .sessions
+            .ok_or_else(|| io::Error::other("missing sessions"))?;
         let mut frame = overview::board(sessions, view, &layout, rows);
-        if view.theme_picker.is_some() {
+        if layout.focus == PageFocus::Palette {
             let top = rows - layout.menu_rows - 2;
-            frame.lines[top] = line("Choose a theme", Strong).clipped(layout.width);
+            frame.lines[top] = line(&layout.greeting, Strong).clipped(layout.width);
             for (row, item) in frame.lines[top + 1..]
                 .iter_mut()
                 .zip(menu_rows(view, &layout))
             {
                 *row = item;
             }
-            frame.lines[rows - 1] = line(THEME_HINTS, Muted).clipped(layout.width);
         }
         if layout.sidebar > 0 {
             overview::sidebar(view, &mut frame.lines, layout.width, layout.sidebar);
@@ -411,7 +498,7 @@ fn compose(
     route.add(" · ", Quiet);
     route.add(view.model, Muted);
     if width >= route.width() + 14 {
-        header.add(" Entaxis", Strong);
+        header.add(&format!(" {}", layout.title), Strong);
     }
     if !view.background.is_empty()
         && width >= header.width() + view.background.chars().count() + route.width() + 5
@@ -426,14 +513,7 @@ fn compose(
     let (mut draft, (x, y)) = editor(view.draft, view.cursor, width);
     if view.draft.is_empty() {
         let mut placeholder = line("› ", Accent);
-        placeholder.add(
-            if view.busy {
-                "Waiting for reply…"
-            } else {
-                "Ask anything…"
-            },
-            Quiet,
-        );
+        placeholder.add(&layout.placeholder, Quiet);
         draft[0] = placeholder.clipped(width);
     } else if !view.ghost.is_empty() && view.cursor == view.draft.chars().count() && x < width {
         let suffix = line(view.ghost, Ghost).clipped(width - x);
@@ -442,31 +522,20 @@ fn compose(
     let top = (y + 1).saturating_sub(layout.draft_limit);
     let draft = &draft[top..draft.len().min(top + layout.draft_limit)];
     let height = layout.pane - draft.len();
-    let messages = if view.details && matches!(view.messages.last(), Some(Message::Summary(_))) {
-        &view.messages[..view.messages.len() - 1]
-    } else {
-        view.messages
-    };
-    let log = transcript(messages, width);
+    let log = transcript(view.transcript(), width);
     let overflow = log.len().saturating_sub(height);
-    if *scroll != 0 {
-        *scroll = scroll
-            .saturating_add(overflow)
-            .saturating_sub(prior)
-            .min(overflow);
-    }
-    let start = overflow - *scroll;
+    let start = anchor(scroll, prior, overflow);
     let offset = lines.len();
     lines.extend(log.into_iter().skip(start).take(height));
     lines.resize(offset + height, Line::default());
     if view.messages.is_empty() && view.menu.is_empty() {
-        welcome(&mut lines[offset..], width, layout.compact);
+        welcome(&mut lines[offset..], &layout);
     }
     if layout.stats > 0 {
         lines.extend(overview::strip(view, width, layout.stats));
     }
-    let mut status = if view.theme_picker.is_some() {
-        line("Choose a theme", Strong)
+    let mut status = if layout.focus == PageFocus::Palette {
+        line(&layout.greeting, Strong)
     } else if *scroll != 0 {
         line(&format!("↑ {} rows above latest", *scroll), Muted)
     } else if view.busy {
@@ -488,29 +557,15 @@ fn compose(
         }
         status.add(view.status, if view.busy { Warning } else { Quiet });
     }
-    let access = match view.workspace {
-        Some(path) => {
-            let mode = if view.read_only { "read only" } else { "write" };
-            format!("{} · {mode}", path.rsplit('/').next().unwrap_or(path))
-        }
-        None => "Chat only".to_owned(),
-    };
-    lines.push(status.right(line(&access, Quiet), width));
+    lines.push(status.right(line(&view.access(), Quiet), width));
     lines.extend(menu_rows(view, &layout));
     let rule = line(&"─".repeat(width), Quiet);
     lines.push(rule.clone());
-    let cursor = (!view.busy && view.theme_picker.is_none())
+    let cursor = matches!(layout.focus, PageFocus::Editor | PageFocus::Choices)
         .then_some((x + layout.inset, lines.len() + y - top));
     lines.extend_from_slice(draft);
     lines.push(rule);
-    let hints = if view.theme_picker.is_some() {
-        THEME_HINTS
-    } else if view.busy {
-        "Esc cancels   ^O agents   ^T stats"
-    } else {
-        &layout.hints
-    };
-    lines.push(line(hints, Quiet).right(line(view.usage, Quiet), width));
+    lines.push(line(&layout.hints, Quiet).right(line(view.usage, Quiet), width));
     if layout.sidebar > 0 {
         overview::sidebar(view, &mut lines, width, layout.sidebar);
     }
