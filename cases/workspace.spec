@@ -69,6 +69,9 @@ extend system NativeSession {
         step receiveReads(parallelReply(append(parallelCalls(), agents::WorkspaceCall {
             id: "change", action: agents::WorkspaceAction.write_file(agents::WriteFile {path: "new", content: "x"}),
         })), 7, 4) refused(invalid-batch);
+        step receiveReads(parallelReply(append(parallelCalls(), agents::WorkspaceCall {
+            id: "check", action: agents::WorkspaceAction.run_check(agents::RunCheck {task: agents::CheckTask.test}),
+        })), 7, 4) refused(invalid-batch);
         step receiveReads(parallelReply(parallelCalls()), 7, 4);
         step measurements() expect { result.waitingTools == 2; result.modelTurns == 1; };
         step observeReads(attempt(1, 1), parallelResults(), 7, 5) refused(not-sent);

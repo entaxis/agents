@@ -683,3 +683,66 @@ fn a_tool_result_has_exactly_two_fields() {
         assert!(read(reply).is_err(), "{reply}");
     }
 }
+
+/// Every result comes back under the ID of its own call, then the turn ends.
+#[test]
+fn results_return_under_the_id_of_their_call() {
+    let delete = Action::DeleteFile {
+        path: "other".into(),
+    };
+    let replies = vec![
+        call("c7", delete),
+        call("c3", write()),
+        billed(Content::Answer("Done".into())),
+    ];
+    let (end, charged, asked) = converse(deciding(Ok(false)), replies);
+    assert_eq!(end.unwrap(), "Done");
+    assert_eq!(charged, [30, 60, 90]);
+    let returned = |request: &Request| -> Vec<(String, Tool, bool, String)> {
+        let entries = request.history.iter().flat_map(ToolRound::entries);
+        entries
+            .map(|e| {
+                let result = e.result.clone();
+                let tool = e.call.action.tool();
+                (e.call.id.clone(), tool, result.ok, result.output)
+            })
+            .collect()
+    };
+    let foreign = "Not deleted: you can delete only a file that you created in this chat and that nobody else changed. Ask the user to delete it.";
+    let denied = "User denied this action. Do not retry it.";
+    let first = ("c7".into(), Tool::DeleteFile, false, foreign.into());
+    let second = ("c3".into(), Tool::WriteFile, false, denied.into());
+    let expected = [vec![], vec![first.clone()], vec![first, second]];
+    assert_eq!(asked.iter().map(returned).collect::<Vec<_>>(), expected);
+}
+
+/// A task asks for one call at a time, so a group gets no part of it done.
+#[cfg(feature = "worker")]
+#[test]
+fn a_task_refuses_a_group_of_reads() {
+    let list = |id: &str| Call {
+        id: id.into(),
+        action: Action::ListFiles { path: ".".into() },
+    };
+    let task = work::Task {
+        key: "k".into(),
+        role: "coder".into(),
+        goal: "List the files".into(),
+        directory: "/nowhere".into(),
+        returns: vec![work::Field {
+            name: "passed".into(),
+            kind: work::Kind::Flag,
+            required: true,
+        }],
+        ceiling: 50000,
+        deadline: 30,
+    };
+    let run = Run {
+        task: Some(task),
+        ..deciding(Ok(false))
+    };
+    let group = billed(Content::reads(vec![list("c1"), list("c2")]).unwrap());
+    let (end, charged, asked) = converse(run, vec![group]);
+    assert_eq!(end.unwrap_err(), "tool-denied");
+    assert_eq!((charged, asked.len()), (vec![30], 1));
+}

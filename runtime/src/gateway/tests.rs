@@ -841,6 +841,11 @@ fn decode_all_reads_or_none_in_both_chat_formats() {
     let mut write = list(1, "c1");
     write["function"] =
         json!({"name":"write_file","arguments":"{\"path\":\"new\",\"content\":\"text\"}"});
+    let beside = |name: &str, args: &str| {
+        let mut other = list(2, "c2");
+        other["function"] = json!({"name":name,"arguments":args});
+        vec![list(0, "c0"), list(1, "c1"), other]
+    };
     let mut partial = list(1, "c1");
     partial["function"]["arguments"] = json!("{\"path\":");
     for calls in [
@@ -849,6 +854,8 @@ fn decode_all_reads_or_none_in_both_chat_formats() {
         vec![list(0, "c0"), list(0, "c1")],
         vec![list(0, "c0"), list(2, "c1")],
         vec![list(0, "c0"), write],
+        beside("run_check", "{\"task\":\"test\"}"),
+        beside("finish", "{\"passed\":true}"),
         vec![list(0, "c0"), partial],
     ] {
         for reply in decode(&calls) {
@@ -1682,4 +1689,119 @@ fn upstreams_that_refuse_the_connection_hold_no_tokens() {
         "{response:?}"
     );
     assert_eq!(gateway.tokens.lock().unwrap()["a"], 0);
+}
+
+#[test]
+fn every_wire_returns_a_result_under_the_id_of_its_call() {
+    let exchange = |id: &str, output: &str| Exchange {
+        call: Call {
+            id: id.into(),
+            action: Action::ListFiles { path: ".".into() },
+        },
+        result: Observation {
+            ok: true,
+            output: output.into(),
+        },
+    };
+    let cfg = routes();
+    let request = Request {
+        version: 2,
+        tools: vec![Tool::ListFiles],
+        history: vec![
+            ToolRound::Single(exchange("c9", "one")),
+            ToolRound::Batch(vec![exchange("c4", "two"), exchange("c1", "three")]),
+        ],
+        ..plain(cfg.quote("a").unwrap())
+    };
+    for upstream in &cfg.upstreams {
+        let data = wire::encode(&cfg.routes[0], upstream, &request, false).unwrap();
+        let body: Value = serde_json::from_slice(&data).unwrap();
+        // List every call and every result in the order the provider reads them.
+        let (items, call, result, text) = match upstream.wire {
+            Wire::Responses => {
+                let items = body["input"].as_array().unwrap().clone();
+                (items, "call_id", "call_id", "output")
+            }
+            _ => {
+                let messages = body["messages"].as_array().unwrap().iter();
+                let blocks = messages.filter_map(|m| m["content"].as_array()).flatten();
+                (blocks.cloned().collect(), "id", "tool_use_id", "content")
+            }
+        };
+        let seen: Vec<_> = items
+            .iter()
+            .filter_map(|item| match item[text].as_str() {
+                Some(output) if item[result].is_string() => {
+                    let output: Observation = serde_json::from_str(output).unwrap();
+                    Some((item[result].as_str()?, output.output))
+                }
+                _ => Some((item[call].as_str()?, "call".into())),
+            })
+            .collect();
+        let expected = [
+            ("c9", "call"),
+            ("c9", "one"),
+            ("c4", "call"),
+            ("c1", "call"),
+            ("c4", "two"),
+            ("c1", "three"),
+        ];
+        assert_eq!(
+            seen,
+            expected.map(|(id, text)| (id, text.to_owned())),
+            "{:?}",
+            upstream.wire
+        );
+    }
+}
+
+#[test]
+fn a_partial_reply_or_a_change_beside_another_call_is_billed_and_refused() {
+    let cfg = routes();
+    let route = &cfg.routes[0];
+    let [y, x] = &cfg.upstreams[..] else {
+        panic!("two upstreams")
+    };
+    let content = |upstream: &Upstream, change: &dyn Fn(&mut Value)| {
+        let mut reply = serde_json::from_str(&called(upstream.wire, "c", "file")).unwrap();
+        change(&mut reply);
+        match wire::decode(route, upstream, reply.to_string().as_bytes(), true) {
+            Response::Billed { bill, content } if bill.input == 12 && bill.output == 3 => content,
+            other => panic!("not billed: {other:?}"),
+        }
+    };
+    let second = |reply: &mut Value, list: &str, args: &str, value: Value| {
+        let calls = reply[list].as_array_mut().unwrap();
+        let mut call = calls[0].clone();
+        call["name"] = json!("write_file");
+        call[args] = value;
+        calls.push(call);
+    };
+    let write = json!({"path":"file","content":"value"});
+    for upstream in [x, y] {
+        assert!(matches!(content(upstream, &|_| ()), Content::Call(call) if call.id == "c"));
+    }
+    let responses: [&dyn Fn(&mut Value); 5] = [
+        &|reply| reply["status"] = json!("in_progress"),
+        &|reply| reply["output"] = json!([]),
+        &|reply| reply["output"][0]["call_id"] = Value::Null,
+        &|reply| reply["output"][0]["arguments"] = json!("{\"path\":"),
+        &|reply| second(reply, "output", "arguments", json!(write.to_string())),
+    ];
+    let messages: [&dyn Fn(&mut Value); 4] = [
+        &|reply| reply["content"] = json!([]),
+        &|reply| reply["content"][0]["id"] = Value::Null,
+        &|reply| reply["content"][0]["input"] = Value::Null,
+        &|reply| second(reply, "content", "input", write.clone()),
+    ];
+    for (upstream, changes) in [(x, &responses[..]), (y, &messages[..])] {
+        for (i, change) in changes.iter().enumerate() {
+            let content = content(upstream, change);
+            assert!(
+                matches!(content, Content::Invalid),
+                "{:?} {i} {content:?}",
+                upstream.wire
+            );
+        }
+    }
 }
