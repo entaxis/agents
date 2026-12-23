@@ -767,6 +767,56 @@ fn approvals(f: &Fixture) {
     );
 }
 
+/// A delete in a project that is a real repository. The other projects of this
+/// check only look like one, so Git holds nothing of them.
+fn repository(f: &Fixture) {
+    let project = f.base.join("repository");
+    let (file, old) = (project.join("approval.txt"), project.join("old"));
+    fs::create_dir_all(old.join("deep")).unwrap();
+    fs::write(&file, "first").unwrap();
+    fs::write(old.join("deep/a.txt"), "a").unwrap();
+    symlink("../approval.txt", old.join("link")).unwrap();
+    let git = |words: &[&str]| {
+        let done = Command::new("/usr/bin/git")
+            .arg("-C")
+            .arg(&project)
+            .args(words)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{done:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    terminal::drive(
+        f.program("entaxis-chat", "approval")
+            .args(["--native", "--workspace"])
+            .arg(&project),
+        |writer, frame| {
+            frame("Enter sends");
+            writer.write_all(b"remove\r").unwrap();
+            frame("Git holds this content");
+            writer.write_all(b"\x19").unwrap();
+            frame("the file is gone");
+            assert!(!file.exists());
+            // Git holds the link, but an older text of the file beside it.
+            fs::write(old.join("deep/a.txt"), "changed").unwrap();
+            writer.write_all(b"clear\r").unwrap();
+            frame("Git does not hold 1 of 2 files");
+            writer.write_all(b"\x19").unwrap();
+            frame("old folder is gone");
+            assert!(!old.exists());
+            writer.write_all(b"\x04").unwrap();
+        },
+    );
+    // What the approval promised holds.
+    git(&["restore", "."]);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "first");
+    assert_eq!(fs::read_to_string(old.join("deep/a.txt")).unwrap(), "a");
+    println!("deletes in a real repository, one that Git can bring back and one that it cannot");
+}
+
 fn limits(f: &Fixture) {
     let last = f
         .program("coding-agent", "last")
@@ -1176,6 +1226,7 @@ fn main() {
     limits(&f);
     controls(&f);
     terminal(&f, &arrived, &resume);
+    repository(&f);
     let result = f
         .program("coding-agent", "usage")
         .args(["--native", "-p", "accounting"])
