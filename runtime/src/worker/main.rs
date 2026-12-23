@@ -66,6 +66,15 @@ enum Outcome {
     Unknown,
 }
 
+impl Outcome {
+    fn reason(&self) -> &str {
+        match self {
+            Self::Failed { reason, .. } => reason,
+            _ => "completed",
+        }
+    }
+}
+
 fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
     let file = File::open(path).map_err(|_| "missing-input")?;
     let meta = file.metadata().map_err(|_| "invalid-input")?;
@@ -380,8 +389,9 @@ fn supervise(place: &Place) -> Result<()> {
             }
         }
     };
+    let left = activity.leave(end.reason());
     save(&place.file("end"), &end, false)?;
-    activity.leave()
+    left
 }
 
 fn finalize(place: &Place) -> Result<()> {
@@ -411,12 +421,8 @@ fn finalize(place: &Place) -> Result<()> {
             meter: place.meter()?,
         },
     };
-    let reason = match &result {
-        Outcome::Failed { reason, .. } => reason.as_str(),
-        _ => "completed",
-    };
     // Who reads the outcome finds the end of the record too.
-    let noted = activity::finish(&place.record(), reason);
+    let noted = activity::finish(&place.record(), result.reason());
     save(&place.file("result"), &result, false)?;
     // The continuation comes only from work's launch environment.
     // Hand its argv directly to a new unit, never to the model.

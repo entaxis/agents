@@ -38,7 +38,8 @@ struct Answered {
 }
 
 /// `outside` leaves the project or enters `.git`. `unprintable` is too long
-/// for a line or holds a control character or a line break.
+/// for a line or holds a control character, a line break or a format character,
+/// which can turn the direction of the text.
 enum Target { path(String), outside, unprintable, check(agents::CheckTask) }
 
 struct Named {
@@ -59,12 +60,14 @@ struct Observed {
     exit: Int?;
 }
 
-/// A reply without a single call names no tool.
+/// A reply without a single call names no tool. `reason` tells a limit of the
+/// role, `tool-denied`, from a wrong call of the model.
 struct Denied {
     turn: Int;
     call: Int?;
     tool: agents::Tool?;
     target: Target?;
+    reason: String;
 }
 
 struct End {
@@ -80,7 +83,12 @@ struct Used {
 }
 
 fn printable(path: String) -> Bool {
-    len(path) <= 512 && matches_regex(path, "[^\\p{Cc}\\p{Zl}\\p{Zp}]*")
+    len(path) <= 512 && matches_regex(path, "[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]*")
+}
+
+/// A reason is a name. A record holds no other text of one.
+fn nameOr(reason: String, other: String) -> String {
+    if matches_regex(reason, "[a-z][a-z0-9-]{0,63}") { reason } else { other }
 }
 
 fn target(tool: agents::Tool, text: String) -> Target {
@@ -172,13 +180,14 @@ system Activity {
     }
 
     /// The session refused the reply, so no tool ran and none failed.
-    operation deny(tool: agents::Tool?, text: String?, at: Int) {
+    operation deny(tool: agents::Tool?, text: String?, reason: String, at: Int) {
         require !state.waiting else waiting;
         require (tool == null) == (text == null) else incomplete-call;
         let named = tool != null;
         let event = Event.tool_denied(Denied {
             turn: state.turn, call: if named { state.calls + 1 } else { null }, tool: tool,
             target: if tool != null && text != null { target(tool, text) } else { null },
+            reason: nameOr(reason, "refused"),
         });
         let added = fitting(state.lines, at, [event]);
         update { calls: if named { state.calls + 1 } else { state.calls }, added: added, lines: state.lines + len(added) };
@@ -193,11 +202,10 @@ system Activity {
     }
 
     /// The process that saw the run may be gone, so its supervisor counts the
-    /// lines. A reason is a name. Any other text stays in the outcome.
+    /// lines.
     operation finish(lines: Int, reason: String, at: Int) {
         require lines >= state.lines, lines <= 999 else invalid-count;
-        let name = if matches_regex(reason, "[a-z][a-z0-9-]{0,63}") { reason } else { "worker-failed" };
-        update { lines: lines + 1, added: [Line {at: at, event: Event.run_ended(End {reason: name})}] };
+        update { lines: lines + 1, added: [Line {at: at, event: Event.run_ended(End {reason: nameOr(reason, "worker-failed")})}] };
     }
 
     scenario read-failed-edit-and-finish {
@@ -225,10 +233,11 @@ system Activity {
     scenario refused-replies {
         step ask(1, 10);
         step answer(Used {turns: 1, units: 11, input: 91, output: 9}, 20);
-        step deny(agents::Tool.write_file, "/etc/planted", 30)
-            expect { added == [Line {at: 30, event: Event.tool_denied(Denied {turn: 1, call: 1, tool: agents::Tool.write_file, target: Target.outside})}]; };
-        step deny(null, null, 40) expect { added == [Line {at: 40, event: Event.tool_denied(Denied {turn: 1})}]; state.calls == 1; };
-        step deny(agents::Tool.write_file, null, 50) refused(incomplete-call);
+        step deny(agents::Tool.write_file, "/etc/planted", "tool-denied", 30)
+            expect { added == [Line {at: 30, event: Event.tool_denied(Denied {turn: 1, call: 1, tool: agents::Tool.write_file, target: Target.outside, reason: "tool-denied"})}]; };
+        step deny(null, null, "the path is not valid", 40)
+            expect { added == [Line {at: 40, event: Event.tool_denied(Denied {turn: 1, reason: "refused"})}]; state.calls == 1; };
+        step deny(agents::Tool.write_file, null, "invalid-call", 50) refused(incomplete-call);
         step call(agents::Tool.list_files, ".", 60)
             expect { added == [Line {at: 60, event: Event.tool_begun(Named {turn: 1, call: 2, tool: agents::Tool.list_files, target: Target.path(".")})}]; };
     }
@@ -295,11 +304,12 @@ system Activity {
         step call(agents::Tool.read_file, "docs/Überblick \"2\".md", 10) expect { state.open[8].target == Target.path("docs/Überblick \"2\".md"); };
         step call(agents::Tool.read_file, "outside", 10) expect { state.open[9].target == Target.path("outside"); };
         step call(agents::Tool.run_check, "planted text", 10) expect { state.open[10].target == Target.unprintable; };
+        step call(agents::Tool.read_file, "a\u{202e}txt.rs", 10) expect { state.open[11].target == Target.unprintable; };
     }
 
     scenario full-record {
         step start("code", Limits {turns: 64, cents: 100, deadline: 1800}, 10);
-        step deny(null, null, 20) * 996 expect { state.lines == 997; };
+        step deny(null, null, "invalid-batch", 20) * 996 expect { state.lines == 997; };
         step call(agents::Tool.read_file, "a", 30) expect { state.lines == 998; len(added) == 1; };
         step observe(true, null, 40) expect { added == [Line {at: 40, event: Event.full}]; state.lines == 999; };
         step ask(1, 50) expect { added == []; state.lines == 999; };
@@ -310,7 +320,7 @@ system Activity {
     scenario last-room {
         step call(agents::Tool.read_file, "a", 10);
         step call(agents::Tool.read_file, "b", 10);
-        step deny(null, null, 20) * 995 expect { state.lines == 997; };
+        step deny(null, null, "invalid-batch", 20) * 995 expect { state.lines == 997; };
         step leave(30) expect { len(added) == 2; added[1] == Line {at: 30, event: Event.full}; state.lines == 999; };
     }
 }

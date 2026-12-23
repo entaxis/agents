@@ -414,7 +414,7 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
             "write_file",
             json!({"path":"forbidden.txt","content":"bad"}),
         )),
-        // One call that fails in the tool and one check that fails, then the end.
+        // A read, an edit that fails in the tool, a check and the end.
         "record" => Some(
             match result.map(|_| last["tool_call_id"].as_str().unwrap()) {
                 None => read(),
@@ -424,7 +424,12 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                     json!({"path":"sample.txt","before":PLANTED,"after":"new"}),
                 ),
                 Some("edit_52") => tool("test_61", "run_check", json!({"task":"test"})),
-                _ => finish(json!({"summary":PLANTED,"closing_test":"fixture"})),
+                Some("test_61") => {
+                    let observation: Value = serde_json::from_str(result.unwrap()).unwrap();
+                    assert_eq!(observation, handed_over("task test"));
+                    finish(json!({"summary":PLANTED,"closing_test":"fixture"}))
+                }
+                _ => panic!("unexpected call"),
             },
         ),
         "missing" => None,
@@ -771,7 +776,7 @@ fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>
     );
 }
 
-/// A read, an edit that fails, a check that fails and a finish.
+/// A read, an edit that fails, a check that the worker hands over and a finish.
 fn records(f: &Fixture) {
     assert_eq!(f.outcome("record", true)["is"], "completed");
     let asked = |turn: i64| {
@@ -780,7 +785,7 @@ fn records(f: &Fixture) {
             json!({"turn_ended":{"turn":turn,"input":91,"output":9,"cents":0.0011}}),
         ]
     };
-    // The engine reports no exit code of a check.
+    // The worker runs no check, so there is no exit code.
     let called = |turn: i64, tool: &str, target: Value, ok: bool| {
         [
             json!({"tool_begun":{"turn":turn,"call":turn,"tool":tool,"target":target}}),
@@ -802,7 +807,7 @@ fn records(f: &Fixture) {
         ]
         .concat()
     );
-    println!("activity of a read, a failed edit, a failed check and a finish");
+    println!("activity of a read, a failed edit, a check handed over and a finish");
 }
 
 fn main() {
@@ -1044,7 +1049,7 @@ fn main() {
     assert_eq!(f.outcome("deny", false)["reason"], "tool-denied");
     assert_eq!(
         f.activity("deny")[3],
-        json!({"tool_denied":{"turn":1,"call":1,"tool":"write_file","target":{"path":"forbidden.txt"}}})
+        json!({"tool_denied":{"turn":1,"call":1,"tool":"write_file","target":{"path":"forbidden.txt"},"reason":"tool-denied"}})
     );
     assert!(!f.workspace.join("forbidden.txt").exists());
     assert_eq!(f.outcome("invalid", false)["reason"], "bad-answer");

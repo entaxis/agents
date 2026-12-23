@@ -13,6 +13,9 @@ use std::{
 pub struct Activity {
     file: File,
     state: live_Activity,
+    /// The call of a refused reply. The engine reports it without the name of
+    /// the reason and then returns that name, because a task repairs nothing.
+    refused: Option<[(&'static str, Val); 2]>,
     world: V2_W,
     handle: V2_H,
 }
@@ -34,6 +37,7 @@ impl Activity {
         Self {
             file,
             state,
+            refused: None,
             world,
             handle,
         }
@@ -60,6 +64,8 @@ impl Activity {
     }
 
     pub fn note(&mut self, event: &Progress) -> Result<()> {
+        // The run went on after a refusal, so its name is not known.
+        self.deny("refused")?;
         match event {
             Progress::Reserved { turn, .. } => self.fire("ask", &[("turn", V2_Int(*turn))]),
             Progress::Charged(usage) => {
@@ -78,8 +84,8 @@ impl Activity {
                 "call",
                 &[("tool", tool_value(*tool)), ("text", text(target))],
             ),
-            // The engine reports no exit code of a check.
-            Progress::Observed { ok } => {
+            // No check runs here, so there is no exit code.
+            Progress::Observed { ok, .. } => {
                 self.fire("observe", &[("ok", ValBool(*ok)), ("exit", none())])
             }
             Progress::Refused { call, .. } => {
@@ -87,15 +93,24 @@ impl Activity {
                     Some((tool, target)) => (tool_value(*tool), text(target)),
                     None => (none(), none()),
                 };
-                self.fire("deny", &[("tool", tool), ("text", target)])
+                self.refused = Some([("tool", tool), ("text", target)]);
+                Ok(())
             }
             Progress::Delta(_) | Progress::Completed(_) => Ok(()),
         }
     }
 
-    /// End what the engine left open when it returned.
-    pub fn leave(&mut self) -> Result<()> {
+    /// End what the engine left open when it returned with this reason.
+    pub fn leave(&mut self, reason: &str) -> Result<()> {
+        self.deny(reason)?;
         self.fire("leave", &[])
+    }
+
+    fn deny(&mut self, reason: &str) -> Result<()> {
+        let Some([tool, target]) = self.refused.take() else {
+            return Ok(());
+        };
+        self.fire("deny", &[tool, target, ("reason", text(reason))])
     }
 
     fn fire(&mut self, op: &str, fields: &[(&str, Val)]) -> Result<()> {
@@ -236,6 +251,10 @@ mod tests {
             });
         }
 
+        fn observe(&mut self, ok: bool) {
+            self.note(Progress::Observed { ok });
+        }
+
         fn text(&self) -> String {
             String::from_utf8(read(&self.path).unwrap()).unwrap()
         }
@@ -271,17 +290,17 @@ mod tests {
         log.turn(1, 11, 91, 9);
         log.call(read_file("src/main.rs"));
         assert_eq!(log.events().len(), 4);
-        log.note(Progress::Observed { ok: true });
+        log.observe(true);
         log.turn(2, 36, 210, 25);
         log.call(Action::EditFile {
             path: "src/main.rs".into(),
             before: PLANTED.into(),
             after: "b".into(),
         });
-        log.note(Progress::Observed { ok: false });
+        log.observe(false);
         log.turn(3, 40, 300, 30);
         log.note(Progress::Completed(Fields::new()));
-        log.activity.leave().unwrap();
+        log.activity.leave("completed").unwrap();
         finish(&log.path, "completed").unwrap();
         let (read, edit) = ("read_file", "edit_file");
         let target = json!({"path":"src/main.rs"});
@@ -311,7 +330,7 @@ mod tests {
         let mut log = Log::new();
         log.turn(1, 11, 91, 9);
         log.call(read_file("a"));
-        log.note(Progress::Observed { ok: true });
+        log.observe(true);
         log.note(Progress::Reserved {
             turn: 2,
             ceiling: 50,
@@ -336,9 +355,9 @@ mod tests {
         for turn in 1..=300 {
             log.turn(turn, turn * 11, turn * 91, turn * 9);
             log.call(read_file("a"));
-            log.note(Progress::Observed { ok: true });
+            log.observe(true);
         }
-        log.activity.leave().unwrap();
+        log.activity.leave("turn-limit").unwrap();
         assert_eq!(log.events().len(), 999);
         assert_eq!(log.events()[998], json!("full"));
         finish(&log.path, "turn-limit").unwrap();
@@ -372,10 +391,15 @@ mod tests {
             read_file(&format!("/etc/{PLANTED}")),
             read_file(&format!("a\n{PLANTED}")),
             read_file(&PLANTED.repeat(60_000)),
+            read_file(&format!("a\u{202e}{PLANTED}")),
         ] {
             log.call(action);
-            log.note(Progress::Observed { ok: true });
+            log.observe(true);
         }
+        log.note(Progress::Completed(Fields::from([(
+            planted(),
+            Given::Text(planted()),
+        )])));
         log.note(Progress::Refused {
             call: Some((Tool::WriteFile, format!("../{PLANTED}"))),
             why: PLANTED,
@@ -384,17 +408,15 @@ mod tests {
             call: None,
             why: PLANTED,
         });
-        log.note(Progress::Completed(Fields::from([(
-            planted(),
-            Given::Text(planted()),
-        )])));
-        finish(&log.path, &format!("{PLANTED} is no name")).unwrap();
+        let sentence = format!("{PLANTED} is no name");
+        log.activity.leave(&sentence).unwrap();
+        finish(&log.path, &sentence).unwrap();
         assert!(!log.text().contains(PLANTED));
         let events = log.events();
-        assert_eq!(events.len(), 18);
+        assert_eq!(events.len(), 20);
         let target = |i: usize| events[i]["tool_begun"]["target"].clone();
         assert_eq!(
-            [3, 5, 7, 9, 11, 13].map(target),
+            [3, 5, 7, 9, 11, 13, 15].map(target),
             [
                 json!({"path":"src"}),
                 json!({"path":"a"}),
@@ -402,16 +424,38 @@ mod tests {
                 json!("outside"),
                 json!("unprintable"),
                 json!("unprintable"),
+                json!("unprintable"),
             ]
         );
         assert_eq!(
-            events[15..],
+            events[17..],
             [
-                json!({"tool_denied":{"turn":1,"call":7,"tool":"write_file","target":"outside"}}),
-                json!({"tool_denied":{"turn":1,"call":null,"tool":null,"target":null}}),
+                json!({"tool_denied":{"turn":1,"call":8,"tool":"write_file","target":"outside","reason":"refused"}}),
+                json!({"tool_denied":{"turn":1,"call":null,"tool":null,"target":null,"reason":"refused"}}),
                 json!({"run_ended":{"reason":"worker-failed"}}),
             ]
         );
+    }
+
+    #[test]
+    fn a_refused_call_has_the_name_of_its_reason() {
+        for reason in ["tool-denied", "invalid-call"] {
+            let mut log = Log::new();
+            log.turn(1, 11, 91, 9);
+            log.note(Progress::Refused {
+                call: Some((Tool::WriteFile, "b".into())),
+                why: "this tool is not offered",
+            });
+            log.activity.leave(reason).unwrap();
+            finish(&log.path, reason).unwrap();
+            assert_eq!(
+                log.events()[3..],
+                [
+                    json!({"tool_denied":{"turn":1,"call":1,"tool":"write_file","target":{"path":"b"},"reason":reason}}),
+                    json!({"run_ended":{"reason":reason}}),
+                ]
+            );
+        }
     }
 
     #[test]
@@ -422,12 +466,12 @@ mod tests {
             tool: Tool::RunCheck,
             target: "test".into(),
         });
-        log.note(Progress::Observed { ok: false });
+        log.observe(false);
         log.note(Progress::Reserved {
             turn: 2,
             ceiling: 50,
         });
-        log.activity.leave().unwrap();
+        log.activity.leave("charge-unknown").unwrap();
         assert_eq!(
             log.events()[4..],
             [

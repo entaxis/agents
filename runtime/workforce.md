@@ -233,7 +233,7 @@ time in milliseconds since 1970.
 {"at":1766480002310,"event":{"turn_ended":{"cents":0.0011,"input":91,"output":9,"turn":1}}}
 {"at":1766480002320,"event":{"tool_begun":{"call":1,"target":{"path":"src/main.rs"},"tool":"read_file","turn":1}}}
 {"at":1766480002480,"event":{"tool_ended":{"call":1,"exit":null,"ok":true,"target":{"path":"src/main.rs"},"tool":"read_file","turn":1}}}
-{"at":1766480004100,"event":{"tool_denied":{"call":2,"target":"outside","tool":"write_file","turn":2}}}
+{"at":1766480004100,"event":{"tool_denied":{"call":2,"reason":"invalid-call","target":"outside","tool":"write_file","turn":2}}}
 {"at":1766480004200,"event":"full"}
 {"at":1766480004300,"event":{"run_ended":{"reason":"completed"}}}
 ```
@@ -254,13 +254,17 @@ time in milliseconds since 1970.
 - `tool_denied` is a call that the session refused: a tool the role does not
   have, a path outside the project or an invalid call. No tool ran, so none
   failed. A reply without a single call has `null` as `call`, `tool` and `target`.
+  Its `reason` is a name: `tool-denied` is a limit of the role, and any other,
+  such as `invalid-call`, is a wrong call of the model. A reason that is no name
+  becomes `refused`.
 - `target` is `{"path":"…"}`, for a search the folder. It is `"outside"` for a
-  path that leaves the project or enters `.git`, and `"unprintable"` for one with
-  more than 512 characters, a control character or a line break. A check has its
-  name: `{"check":"test"}`.
-- `exit` is the exit code of a check. For now it is always `null`, because the
-  tool program does not report the code.
-- `reason` is `completed` or the `reason` of `outcome`.
+  path that leaves the project or enters `.git`. It is `"unprintable"` for a path
+  with more than 512 characters, a control character, a line break or an invisible
+  format character. A format character can turn the direction of the text, so a
+  page would show another name. A check has its name: `{"check":"test"}`.
+- `exit` is the exit code of a check. The worker runs no checks and hands the
+  command to the person, so `ok` is `false` and `exit` is `null`.
+- The `reason` of `run_ended` is `completed` or the `reason` of `outcome`.
 
 A line holds no text of the task, a reply or a file, no search text and no other
 argument of a call.
