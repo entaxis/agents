@@ -261,11 +261,13 @@ After 32 MiB of text it stops counting lines and says so.
 ```
 
 `outline` shows the structure of one file without its text. Each row gives the
-first and last line of an item, counted from 0 like the offset of `read_file`:
+lines of an item in the words of a read, then the offset and the limit that
+read them with `read_file`:
 
 ```text
-0-68   # Start
-12-40    ## Install
+[69 lines, 2.4 KiB, 2 items. Each row: lines, offset, limit, item. Give offset and limit to read_file as they are]
+1 to 69    0  69  # Start
+13 to 41  12  29    ## Install
 ```
 
 It knows Markdown, Spec, Rust, Go, TypeScript and JavaScript, Python, YAML,

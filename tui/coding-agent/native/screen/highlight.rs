@@ -310,20 +310,32 @@ pub(super) fn lines<'a>(code: &'a str, language: &str) -> Vec<Vec<(&'a str, Ink)
         .collect()
 }
 
+/// The size of the numbers before an item: its lines, its offset, its limit.
+fn numbers(row: &str) -> Option<usize> {
+    let mut rest = row;
+    for n in 0..5 {
+        let (word, more) = rest.trim_start_matches(' ').split_once(' ')?;
+        let digits = !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit());
+        if !(digits || n == 1 && word == "to") {
+            return None;
+        }
+        rest = more;
+    }
+    Some(row.len() - rest.len())
+}
+
 /// The rows of an outline, or None when `call` is the row of another call. The
-/// line numbers stay quiet and an item has the colors of its file.
+/// numbers stay quiet and an item has the colors of its file.
 pub(super) fn outline<'a>(call: &str, text: &'a str) -> Option<Vec<Vec<(&'a str, Ink)>>> {
     let (head, _) = call.rsplit_once("  ✓  ")?;
     let path = head.strip_prefix("outline  ")?;
     let language = path.rsplit_once('.').map_or("", |(_, end)| end);
     let rows = text.split('\n').map(|row| {
-        let size = row.find(|c: char| !c.is_ascii_digit() && c != '-');
-        let (range, item) = row.split_at(size.unwrap_or(row.len()));
-        if range.is_empty() {
+        let Some(size) = numbers(row) else {
             return vec![(row, Muted)];
-        }
-        let item = lines(item, language).into_iter().flatten();
-        std::iter::once((range, Quiet)).chain(item).collect()
+        };
+        let item = lines(&row[size..], language).into_iter().flatten();
+        std::iter::once((&row[..size], Quiet)).chain(item).collect()
     });
     Some(rows.collect())
 }
@@ -454,11 +466,11 @@ mod tests {
 
     #[test]
     fn an_outline_tells_its_line_numbers_from_its_items() {
-        let text = "0-3    pub fn a(\n[the output is full]";
+        let text = "1 to 4   0  4  pub fn a(\n10 to 9";
         let rows = outline("outline  src/a.rs  ✓  2 items  4ms", text).unwrap();
-        assert!(rows[0][0] == ("0-3", Quiet));
+        assert!(rows[0][0] == ("1 to 4   0  4 ", Quiet));
         assert!(rows[0].contains(&("fn", Keyword)) || rows[0].contains(&("pub", Keyword)));
-        assert!(rows[1] == [("[the output is full]", Muted)]);
+        assert!(rows[1] == [("10 to 9", Muted)]);
         assert!(outline("outline  src/a.rs  failed  4ms", text).is_none());
         assert!(outline("read_file  src/a.rs  ✓  4ms", text).is_none());
     }

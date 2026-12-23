@@ -400,10 +400,10 @@ system Person {
         step presses("Enter");
         step sees(Sign.answered);
         step sees(Sign.text("outline  guide.md  ✓  2 items"));
-        step sees(Sign.lacks("2-3    ## Install"));
+        step sees(Sign.lacks("3 to 4  2  2    ## Install"));
         step clicks("Output 2");
-        step sees(Sign.text("0-3  # Guide"));
-        step sees(Sign.text("2-3    ## Install"));
+        step sees(Sign.text("1 to 4  0  4  # Guide"));
+        step sees(Sign.text("3 to 4  2  2    ## Install"));
     }
 
     scenario chat-that-needs-you {

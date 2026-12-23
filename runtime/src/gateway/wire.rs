@@ -45,7 +45,7 @@ fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
             json!({"path":path}),
         ),
         Tool::Outline => (
-            "Show the structure of one file without its text: the headings, functions, types or keys, each with its first and last line. Use it before you read a large file. It knows Markdown, Spec, Rust, Go, TypeScript, JavaScript, Python, YAML, JSON and TOML.",
+            "Show the structure of one file without its text: the headings, functions, types or keys, each with its lines and with the offset and limit that read them. Use it before you read a large file. It knows Markdown, Spec, Rust, Go, TypeScript, JavaScript, Python, YAML, JSON and TOML.",
             json!({"path":path}),
         ),
     };

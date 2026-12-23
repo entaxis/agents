@@ -445,7 +445,8 @@ fn a_chat_reads_the_limits_of_its_tools_before_the_first_call() {
     let outline = tool("outline");
     let words = outline["description"].to_string();
     assert!(
-        words.contains("first and last line") && words.contains("before you read a large file")
+        words.contains("offset and limit that read them")
+            && words.contains("before you read a large file")
     );
     assert_eq!(outline["parameters"]["required"], json!(["path"]));
     let list = tool("list_files")["description"].to_string();

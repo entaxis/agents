@@ -619,7 +619,7 @@ fn the_first_line_tells_the_size_and_how_to_go_on() {
     let (line, _) = output.split_once('\n').unwrap();
     assert_eq!(
         line,
-        "[43 lines, 852 B, 15 items. A row starts with its first and last line. To read it, call read_file with offset = first and limit = last - first + 1]"
+        "[43 lines, 852 B, 15 items. Each row: lines, offset, limit, item. Give offset and limit to read_file as they are]"
     );
     assert_eq!(
         outline("Makefile", "all:\n\ttrue\n").unwrap(),
@@ -631,6 +631,39 @@ fn the_first_line_tells_the_size_and_how_to_go_on() {
             output, "[0 lines, 0 B, 0 items. Read the file with read_file]",
             "{name}"
         );
+    }
+}
+
+/// The offset and limit of a row go into a read as they are, and the read names
+/// the same lines as the row.
+#[test]
+fn a_row_reads_its_item() {
+    let long = format!(
+        "mod a {{\n{}}}\nfn after() {{}}\n",
+        "    // x\n".repeat(1200)
+    );
+    let files = FIXTURES.iter().map(|(name, text, _)| (*name, *text));
+    for (name, text) in files.chain([("long.rs", long.as_str())]) {
+        let items = items(format(name, text).unwrap(), text);
+        let output = outline(name, text).unwrap();
+        assert_eq!(output.lines().count(), items.len() + 1, "{name}");
+        for (row, item) in output.lines().skip(1).zip(&items) {
+            let numbers: Vec<_> = row.split_whitespace().take(5).collect();
+            let [first, "to", last, offset, limit] = numbers[..] else {
+                panic!("{name}: {row}")
+            };
+            let read = crate::passage(text, offset.parse().unwrap(), limit.parse().unwrap());
+            let read = read.unwrap();
+            let (head, body) = read.split_once('\n').unwrap();
+            // One read takes 1000 lines and names the offset of the rest.
+            let whole = item.last - item.first < 1000;
+            let last = if whole { last } else { "1000" };
+            assert!(
+                head.starts_with(&format!("[lines {first} to {last} of ")),
+                "{row} {head}"
+            );
+            assert_eq!(body.lines().next(), text.lines().nth(item.first), "{name}");
+        }
     }
 }
 
@@ -655,8 +688,9 @@ fn an_outline_stays_inside_the_output_limit() {
     let (rows, last) = output.rsplit_once('\n').unwrap();
     let shown = rows.lines().count() - 1;
     let next = format!(
-        "[the output is full: {} more items, the next one at line {shown}]",
-        2000 - shown
+        "[the output is full: {} more items, the next one at line {}]",
+        2000 - shown,
+        shown + 1
     );
     assert_eq!(last, next);
     assert!(rows.ends_with(')'), "{rows}");
@@ -664,7 +698,7 @@ fn an_outline_stays_inside_the_output_limit() {
     // Signatures get shorter before a level goes.
     let long = |n: usize| format!("fn f{n:03}(a: [u8; {}]) {{}}\n", "1 + ".repeat(60));
     let output = outline("a.rs", &(0..150).map(long).collect::<String>()).unwrap();
-    assert!(output.contains(", 150 items. A row"), "{output}");
+    assert!(output.contains(", 150 items. Each row"), "{output}");
     assert!(output.lines().skip(1).all(|row| row.ends_with('…')));
 }
 

@@ -4,7 +4,7 @@
 //! start of a statement and pairs brackets. In a file whose brackets do not
 //! match, the indentation says where an item ends.
 use super::{MAX_OUTPUT, Result, list};
-use agents_runtime::native::protocol::outlined;
+use agents_runtime::native::protocol::{READ_LINES, outlined};
 use std::ops::Range;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -23,7 +23,8 @@ enum Format {
 }
 use Format::*;
 
-/// Lines count from zero, like the offset of a read. `last` belongs to the item.
+/// Lines count from zero here. A row counts them from 1, like the first line of
+/// a read. `last` belongs to the item.
 struct Item {
     first: usize,
     last: usize,
@@ -73,15 +74,22 @@ pub(super) fn outline(name: &str, text: &str) -> Result<String> {
         return head(None, 0);
     };
     let items = items(format, text);
-    let label = |item: &Item| format!("{}-{}", item.first, item.last);
-    let column = items.iter().map(|item| label(item).len()).max();
+    let numbers = |item: &Item| {
+        let limit = (item.last - item.first + 1).min(READ_LINES as usize);
+        [
+            format!("{} to {}", item.first + 1, item.last + 1),
+            item.first.to_string(),
+            limit.to_string(),
+        ]
+    };
+    let widest = |n: usize| items.iter().map(|item| numbers(item)[n].len()).max();
+    let [a, b, c] = [0, 1, 2].map(|n| widest(n).unwrap_or(0));
     let row = |item: &Item, width| {
+        let [lines, offset, limit] = numbers(item);
         format!(
-            "\n{:<column$}  {:indent$}{}",
-            label(item),
+            "\n{lines:<a$}  {offset:>b$}  {limit:>c$}  {:indent$}{}",
             "",
             cut(&item.text, width),
-            column = column.unwrap_or(0),
             indent = 2 * item.depth,
         )
     };
@@ -103,7 +111,7 @@ pub(super) fn outline(name: &str, text: &str) -> Result<String> {
     for (n, item) in shown.iter().enumerate() {
         let row = row(item, width);
         if output.len() - start + row.len() > room {
-            let (more, line) = (shown.len() - n, item.first);
+            let (more, line) = (shown.len() - n, item.first + 1);
             output.push_str(&format!(
                 "\n[the output is full: {more} more items, the next one at line {line}]"
             ));

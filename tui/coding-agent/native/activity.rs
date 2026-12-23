@@ -605,7 +605,7 @@ fn an_outline_shows_its_number_of_items_and_opens_like_a_read() {
     let mut activity = Activity::default();
     let mut log = Vec::new();
     activity.start("What is in a.rs?");
-    let output = "[9 lines, 1.2 KiB, 2 items. A row starts with its first and last line]\n0-3  fn a()\n5-8  fn b()";
+    let output = "[9 lines, 1.2 KiB, 2 items. Each row: lines, offset, limit, item]\n1 to 4  0  4  fn a()\n6 to 9  5  4  fn b()";
     let none = "[9 lines, 80 B. There is no outline for this type of file. Read it with read_file]";
     for (native, tool, ok, output) in [
         (true, Tool::Outline, true, output),
@@ -630,7 +630,10 @@ fn an_outline_shows_its_number_of_items_and_opens_like_a_read() {
     assert_eq!(
         rows,
         [
-            ("outline  a.rs  ✓  2 items  0ms", "0-3  fn a()\n5-8  fn b()"),
+            (
+                "outline  a.rs  ✓  2 items  0ms",
+                "1 to 4  0  4  fn a()\n6 to 9  5  4  fn b()"
+            ),
             ("outline  a.rs  ✓  0ms", none),
             ("outline  a.rs  failed  0ms", "not-accessible"),
             ("read_file  a.rs  ✓  0ms", output),

@@ -234,7 +234,7 @@ fn listing(stream: &mut TcpStream, body: &Value) {
         );
         assert!(!output.contains(".git"));
         let outline = history[4]["content"].as_str().unwrap();
-        assert!(outline.contains("1 item. ") && outline.contains("0-0  version: '3'"));
+        assert!(outline.contains("1 item. ") && outline.contains("1 to 1  0  1  version: '3'"));
         for result in &history[2..4] {
             assert!(
                 result["content"].as_str().unwrap().contains(SAMPLE),
