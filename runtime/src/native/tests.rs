@@ -82,6 +82,103 @@ fn local_native_round() {
     assert_eq!(total, 30);
 }
 
+/// The gateway answers with calls the session refuses. Each one is paid,
+/// runs nothing, and the next request says why it was refused.
+#[test]
+fn a_refused_reply_is_asked_again_with_the_reason() {
+    let call = |action| {
+        Content::Call(Call {
+            id: "c1".into(),
+            action,
+        })
+    };
+    let same = || Action::EditFile {
+        path: "README.md".into(),
+        before: "a".into(),
+        after: "a".into(),
+    };
+    let outside = || Action::WriteFile {
+        path: "/tmp/foo".into(),
+        content: "a".into(),
+    };
+    let ask = |replies: Vec<Content>| {
+        let dir = tempfile::Builder::new()
+            .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .tempdir_in(std::env::current_dir().unwrap())
+            .unwrap();
+        let socket = dir.path().join("model.sock");
+        let listener = listen(&socket).unwrap();
+        let service = std::thread::spawn(move || {
+            let (mut client, _) = listener.listener.accept().unwrap();
+            read_frame::<Command>(&mut client).unwrap();
+            write_frame(&mut client, &Response::Quote(quote())).unwrap();
+            let mut prompts = Vec::new();
+            for content in replies {
+                let (mut client, _) = listener.listener.accept().unwrap();
+                let Command::Infer(body) = read_frame(&mut client).unwrap() else {
+                    panic!("no request")
+                };
+                body.admit(&quote()).unwrap();
+                assert!(body.history.is_empty());
+                prompts.push(body.prompt);
+                let bill = Bill {
+                    input: 20,
+                    output: 4,
+                    units: 30,
+                };
+                write_frame(&mut client, &Response::Billed { bill, content }).unwrap();
+            }
+            prompts
+        });
+        let run = Run {
+            gateway: socket,
+            model: "code".into(),
+            instructions: "Edit files.".into(),
+            workspace: Some(sandbox::Workspace::without_tools(dir.path())),
+            #[cfg(feature = "worker")]
+            task: None,
+            allowed: None,
+            reviewer: false,
+            max_turns: 4,
+            budget: 50000,
+            timeout: std::time::Duration::from_secs(30),
+        };
+        let (mut spent, mut refused) = (0, Vec::new());
+        let answer = run.perform("Shorten it", &[], &AtomicBool::new(false), |e| {
+            match e {
+                Progress::Charged(usage) => spent = usage.units,
+                Progress::Refused { call, why } => refused.push((call, why)),
+                Progress::Tool { .. } => panic!("a refused call ran"),
+                _ => {}
+            }
+            Ok(())
+        });
+        (answer, spent, refused, service.join().unwrap())
+    };
+
+    let done = Content::Answer("Done".into());
+    let (answer, spent, refused, prompts) =
+        ask(vec![call(same()), call(outside()), Content::Invalid, done]);
+    assert_eq!(answer.unwrap(), "Done");
+    assert_eq!(spent, 120);
+    assert_eq!(refused[0].0, Some((Tool::EditFile, "README.md".into())));
+    assert_eq!(refused[2].0, None);
+    assert_eq!(prompts[0], "Shorten it");
+    for (prompt, reason) in prompts[1..].iter().zip([
+        "edit_file README.md: the old and the new text are the same",
+        "write_file /tmp/foo: the path must be relative to the project",
+        "a change or check must be the only call in a reply",
+    ]) {
+        assert!(prompt.starts_with("Shorten it\n\n["));
+        assert!(prompt.contains(reason), "{prompt}");
+        assert_eq!(prompt.matches("refused").count(), 1);
+    }
+
+    let (answer, spent, refused, _) = ask((0..4).map(|_| call(same())).collect());
+    assert_eq!(answer.unwrap_err(), "invalid-call");
+    assert_eq!((spent, refused.len()), (120, 4));
+}
+
 #[test]
 fn charge_and_repl() {
     assert_eq!(price(100, 8, 400000, 1600000).unwrap(), 53);

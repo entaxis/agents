@@ -191,6 +191,13 @@ impl Repl {
             ],
         )
     }
+    /// End the turn without an answer and keep the reason for the next prompt.
+    pub fn fail(&mut self, problem: &str, units: i64) -> Result<()> {
+        self.fire(
+            "fail",
+            &[("problem", text(problem)), ("units", V2_Int(units))],
+        )
+    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -64,7 +64,10 @@ different enums. Neither accepts a URL or a credential reference.
    frame, check the exact wire schema, remove private material and attest
    the projection. Submit one answer or one typed call with its original ID.
    Reject partial frames, mixed output, unknown fields, wrong types,
-   multiple calls and reused IDs before dispatch. Cancel on unusable output.
+   multiple calls and reused IDs before dispatch. Cancel on unusable output,
+   or call `discard` when the policy sets `repairs`. The reply stays paid,
+   runs nothing and enters no history. Then reserve a new attempt of the
+   same turn and tell the model why its reply was refused.
 5. Persist the prepared intent. Re-read the scoped grant before `sendRead`
    and again before `observe`. Deliver `ReadSent` only to the private
    broker. Use a separate connector identity for its projected request. A receipt must match the attempt, call, resource, grant and

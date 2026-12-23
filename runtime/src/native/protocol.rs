@@ -157,6 +157,35 @@ impl Action {
         }
     }
 
+    /// Why the session refuses this action. The rule itself is
+    /// `validWorkspaceCall` in the Spec. This text only explains it.
+    pub fn objection(&self) -> &'static str {
+        let outside = |path: &str| {
+            path.trim().is_empty()
+                || path
+                    .split('/')
+                    .any(|part| matches!(part, "" | ".." | ".git"))
+        };
+        match self {
+            Self::ListFiles { path }
+            | Self::ReadFile { path, .. }
+            | Self::Search { path, .. }
+            | Self::EditFile { path, .. }
+            | Self::WriteFile { path, .. }
+                if outside(path) =>
+            {
+                "the path must be relative to the project, without `..`, `.git` or a slash at its start or end"
+            }
+            Self::ReadFile { .. } => "a read takes 1 to 1000 lines from line 0 on",
+            Self::Search { .. } => "the search text is empty",
+            Self::EditFile { before, .. } if before.is_empty() => "the text to replace is empty",
+            Self::EditFile { before, after, .. } if before == after => {
+                "the old and the new text are the same"
+            }
+            _ => "its arguments are not valid",
+        }
+    }
+
     fn value(&self) -> Val {
         let data = match self {
             Self::ListFiles { path } => record("agents::ListFiles", &[("path", text(path))]),

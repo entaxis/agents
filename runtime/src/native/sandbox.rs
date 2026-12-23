@@ -116,6 +116,18 @@ impl Workspace {
         Ok(workspace)
     }
 
+    /// A workspace for a test that runs no tool, so none has to be installed.
+    #[cfg(test)]
+    pub(super) fn without_tools(root: &Path) -> Self {
+        Self {
+            directory: root.into(),
+            metadata_dir: true,
+            program: PathBuf::new(),
+            writes: true,
+            approval: None,
+        }
+    }
+
     pub fn can_write(&self) -> bool {
         !self.program.starts_with(&self.directory)
     }

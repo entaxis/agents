@@ -64,8 +64,15 @@ fn completions(draft: String, models: List<String>, themes: List<String>) -> Lis
     else { matches }
 }
 
+/// The oldest exchange leaves a full context.
+fn kept(previous: List<Round>) -> List<Round> {
+    if len(previous) == 32 { slice(previous, 1, 32) } else { previous }
+}
+
 /// The conversation is local to one terminal. Reset clears context, never
-/// the amount already spent. Failed or cancelled turns add no context.
+/// the amount already spent. A failed turn keeps its prompt and its error in
+/// the context, so the next prompt can ask about them. A cancelled turn adds
+/// nothing.
 system Repl {
     state {
         details: Bool = false;
@@ -198,11 +205,21 @@ system Repl {
         require state.pending != null else idle;
         require reply == null || trim(reply) != "" else empty;
         require units >= 0 else bad-charge;
-        let prior = if len(state.previous) == 32 { slice(state.previous, 1, 32) } else { state.previous };
         update {
             intent: Intent.idle, pending: null, spent: state.spent + units,
             previous: if reply == null { state.previous }
-                else { append(prior, Round {prompt: state.pending, answer: reply}) },
+                else { append(kept(state.previous), Round {prompt: state.pending, answer: reply}) },
+        };
+    }
+
+    operation fail(problem: String, units: Int) {
+        require state.pending != null else idle;
+        require trim(problem) != "" else empty;
+        require units >= 0 else bad-charge;
+        let note = "[This turn stopped with an error before an answer. " + problem + "]";
+        update {
+            intent: Intent.idle, pending: null, spent: state.spent + units,
+            previous: append(kept(state.previous), Round {prompt: state.pending, answer: note}),
         };
     }
 
@@ -243,6 +260,19 @@ system Repl {
         step enter();
         step finish(null, 3);
         expect { state.spent == 3; len(state.previous) == 0; }
+    }
+
+    scenario failure-stays-in-context {
+        step fail("Error: x", 1) refused(idle);
+        step insert("Shorten the README");
+        step enter();
+        step fail(" ", 1) refused(empty);
+        step fail("Error: invalid-call", 9) expect {
+            view.pending == null; view.spent == 9; len(view.previous) == 1;
+            view.previous[0].prompt == "Shorten the README";
+            view.previous[0].answer == "[This turn stopped with an error before an answer. Error: invalid-call]";
+        };
+        step edit(Key.older) expect { view.draft == "Shorten the README"; };
     }
 
     scenario inspect-while-running {

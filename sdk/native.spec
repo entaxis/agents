@@ -59,6 +59,8 @@ system NativeSession {
         grants: List<Grant> = [];
         workspace: WorkspaceAccess = WorkspaceAccess.disabled;
         allowedWorkspace: agents::ToolGrants? = null;
+        /// How often one run may ask again after a reply it cannot use.
+        repairs: Int = 0;
     }
 
     part agent: agents::AgentSession {
@@ -86,6 +88,7 @@ system NativeSession {
         stoppedWorkspace: WorkspaceIntent? = null;
         readsPending: ReadsIntent? = null;
         stoppedReads: ReadsIntent? = null;
+        discarded: Int = 0;
     }
 
     let phase: agents::Phase = parts.agent.phase;
@@ -114,7 +117,9 @@ system NativeSession {
     invariant state.spent == sum(map(state.charges, |c| c.units));
     invariant all(state.charges, |c| c.units >= 0 && c.id.run == state.run && c.id.number <= state.attempts && c.id.number > 0);
     invariant len(state.charges) <= state.attempts;
-    invariant len(set(map(state.charges, |c| c.id.turn))) == len(state.charges);
+    /// One charge for each turn, and one more for each discarded reply.
+    invariant len(state.charges) - len(set(map(state.charges, |c| c.id.turn))) <= state.discarded;
+    invariant state.discarded == 0 || state.discarded > 0 && state.discarded <= params.repairs;
     invariant state.pending == null || state.pending.id.run == state.run && state.pending.id.turn == turn
         && state.pending.grant.resource == state.pending.call.read && state.pending.grant.actor == params.needs.actor
         && state.pending.grant.revision == params.needs.revision;
@@ -370,6 +375,21 @@ system NativeSession {
         update {
             stage: ModelStage.idle, reservation: null, clock: at,
             readsPending: ReadsIntent {id: reply.id, calls: reply.calls, stage: ToolStage.prepared},
+        };
+    }
+
+    /// Give up a billed reply that no receive operation accepts. It runs
+    /// nothing and leaves no trace in the history. The same turn may reserve
+    /// a new attempt, inside the same budget. The host tells the model why.
+    operation discard(id: AttemptId, revision: Revision, at: Instant) {
+        require phase == agents::Phase.waitingModel, state.stage == ModelStage.settled else not-settled;
+        require state.reservation.id == id else wrong-attempt;
+        require revision == params.needs.revision else revoked;
+        require at >= state.clock, at < params.needs.expires else expired;
+        require state.discarded < params.repairs else repair-limit;
+        update {
+            stage: ModelStage.idle, reservation: null, tried: [], clock: at,
+            discarded: state.discarded + 1,
         };
     }
 

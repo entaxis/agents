@@ -140,6 +140,19 @@ impl Activity {
                     if *ok { "Tool completed" } else { "Tool failed" }.into(),
                 );
             }
+            Progress::Refused { call, why } => {
+                let label = match call {
+                    Some((tool, target)) => {
+                        self.tools += 1;
+                        self.failed += 1;
+                        tool_label(*tool, target)
+                    }
+                    None => "reply  no valid call".into(),
+                };
+                log.push(Message::Tool(format!("{label}  failed  not run")));
+                log.push(Message::Note(format!("Refused: {why}")));
+                self.record("Processing", "Reply refused".into());
+            }
             Progress::Delta(_) | Progress::Completed(_) => {}
         }
     }

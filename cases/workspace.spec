@@ -260,6 +260,43 @@ extend system NativeSession {
         expect { state.spent == 3; state.workspacePending == null; phase == agents::Phase.waitingModel; turn == 2; }
     }
 
+    /// A refused call never runs. The same turn asks again and pays again.
+    scenario workspace-repair {
+        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.write, maxTurns: 2, repairs: 1} }
+        step start("r", "Shorten a file.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step discard(attempt(1, 1), 7, 4) refused(not-settled);
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.edit_file(agents::EditFile {path: "file", before: "a", after: "a"})), 7, 4) refused(invalid-call);
+        step discard(attempt(1, 2), 7, 4) refused(wrong-attempt);
+        step discard(attempt(1, 1), 8, 4) refused(revoked);
+        step discard(attempt(1, 1), 7, 60) refused(expired);
+        step discard(attempt(1, 1), 7, 4) expect {
+            phase == agents::Phase.waitingModel; turn == 1; reserved == 0;
+            state.spent == 1; state.workspacePending == null;
+        };
+        step receiveWorkspace(workspaceReply(1, "c1", listRoot()), 7, 4) refused(not-settled);
+        step reserve("r", 1, workspaceOffers(Role.coder), 5);
+        step sendModel(attempt(1, 2), 7, 6);
+        step expect { modelRequest.turn == 1; modelRequest.history == []; };
+        step settle(charge(attempt(1, 2), Route.primary, 2));
+        step discard(attempt(1, 2), 7, 7) refused(repair-limit);
+        step receive(answer(attempt(1, 2), "Nothing to shorten."), 7, 7);
+        step discard(attempt(1, 2), 7, 8) refused(not-settled);
+        expect { phase == agents::Phase.completed; state.spent == 3; state.discarded == 1; }
+    }
+
+    scenario workspace-no-repair {
+        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read, maxTurns: 2} }
+        step start("r", "Find files.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step discard(attempt(1, 1), 7, 4) refused(repair-limit);
+        expect { state.stage == ModelStage.settled; state.discarded == 0; }
+    }
+
     scenario workspace-stop {
         given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.write, maxTurns: 2} }
         step start("r", "Write a file.", 1);

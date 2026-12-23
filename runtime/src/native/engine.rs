@@ -8,6 +8,8 @@ use std::{
 };
 
 const SESSION: &str = "live::codingSession";
+/// How often a conversation asks again after a reply it cannot use.
+const REPAIRS: i64 = 3;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Usage {
@@ -32,6 +34,12 @@ pub enum Progress {
     },
     Observed {
         ok: bool,
+    },
+    /// The session refused this reply, so nothing ran. `call` is absent when
+    /// the reply holds no single call.
+    Refused {
+        call: Option<(Tool, String)>,
+        why: &'static str,
     },
     Completed(super::work::Fields),
 }
@@ -157,6 +165,7 @@ impl Engine {
             ("workspace", workspace),
             ("instructions", text(&options.instructions)),
             ("maxTurns", V2_Int(options.max_turns)),
+            ("repairs", V2_Int(options.repairs())),
         ]);
         world.i0 = native_NativeSession_New(&params, &Map_::default(), &world, &V2_None());
         world.made = 1;
@@ -365,6 +374,22 @@ impl Engine {
         decode(&self.field("answer"))
     }
 
+    /// Give up a settled reply. False when the run may not ask again.
+    fn discard(&mut self, id: &Val) -> Result<bool> {
+        let given_up = self.step(
+            "discard",
+            &[
+                ("id", id.clone()),
+                ("revision", self.revision.clone()),
+                ("at", self.at()),
+            ],
+        );
+        match given_up {
+            Err(reason) if reason == "repair-limit" => Ok(false),
+            other => other.map(|()| true),
+        }
+    }
+
     fn reads(
         &mut self,
         id: Val,
@@ -494,7 +519,31 @@ fn reads_overlap_and_report_in_call_order() {
     assert_eq!(output[1].result.output, "second");
 }
 
+/// Why a reply cannot be used, for the refusals that a new reply can avoid.
+fn objection(reason: &str, action: Option<&Action>, tools: bool) -> Option<&'static str> {
+    Some(match (reason, action) {
+        ("invalid-call", Some(action)) => action.objection(),
+        ("invalid-provider-result", _) => {
+            "a change or check must be the only call in a reply, without text and with valid arguments"
+        }
+        ("invalid-batch", _) => "a group takes 2 to 8 valid reads and nothing else",
+        ("reused-id", _) => "the call repeats the ID of an earlier call",
+        ("tool-denied", _) if tools => "this tool is not offered",
+        ("tool-denied", _) => "no tool is offered for the last reply of a turn",
+        _ => return None,
+    })
+}
+
 impl Run {
+    /// A task ends at its first refused reply. Its caller judges the reason.
+    fn repairs(&self) -> i64 {
+        #[cfg(feature = "worker")]
+        if self.task.is_some() {
+            return 0;
+        }
+        REPAIRS
+    }
+
     pub fn perform(
         &self,
         prompt: &str,
@@ -546,6 +595,7 @@ impl Run {
             ],
         )?;
         let mut usage = Usage::default();
+        let mut refusal: Option<String> = None;
         loop {
             if cancel.load(Ordering::Acquire) {
                 engine.cancel()?;
@@ -556,7 +606,12 @@ impl Run {
                 self.task.as_ref().map_or(&[], |t| t.returns.as_slice());
             #[cfg(not(feature = "worker"))]
             let fields = &[];
-            let body = Request::project(engine.field("modelRequest"), &quote, prior, fields)?;
+            let mut body = Request::project(engine.field("modelRequest"), &quote, prior, fields)?;
+            // The refused reply is not in the history. Only the attempt that
+            // replaces it carries the reason.
+            if let Some(refusal) = refusal.take() {
+                body.prompt.push_str(&refusal);
+            }
             emit(Progress::Reserved {
                 turn,
                 ceiling: quote.ceiling,
@@ -600,7 +655,12 @@ impl Run {
             if cancel.load(Ordering::Acquire) {
                 engine.cancel()?;
             }
-            match content {
+            let action = match &content {
+                Content::Call(call) => Some(call.action.clone()),
+                _ => None,
+            };
+            let grouped = matches!(content, Content::Reads(_));
+            let received = match content {
                 #[cfg(not(feature = "worker"))]
                 Content::Finish { .. } => return Err("tool-denied".into()),
                 #[cfg(feature = "worker")]
@@ -619,22 +679,37 @@ impl Run {
                 #[cfg(feature = "worker")]
                 Content::Answer(_) if self.task.is_some() => return Err("missing-finish".into()),
                 Content::Call(ref call) if !body.allows_program(&call.action) => {
-                    return Err("tool-denied".into());
+                    Err("tool-denied".into())
                 }
-                reads @ Content::Reads(_) => {
-                    if !body.parallel() {
-                        return Err("tool-denied".into());
+                Content::Reads(_) if !body.parallel() => Err("tool-denied".into()),
+                other => engine.receive(&id, other),
+            };
+            match received {
+                Ok(Some(answer)) => return Ok(answer),
+                Ok(None) => {}
+                Err(reason) => {
+                    let tools = !body.tools.is_empty();
+                    let Some(why) = objection(&reason, action.as_ref(), tools) else {
+                        return Err(reason);
+                    };
+                    let call = action.map(|action| (action.tool(), action.target().to_owned()));
+                    let subject = call.as_ref().map_or(String::new(), |(tool, target)| {
+                        format!(" {} {target}:", tool.name())
+                    });
+                    refusal = Some(format!(
+                        "\n\n[Your last reply was refused and nothing ran.{subject} {why}. Continue with a valid tool call or with the answer.]"
+                    ));
+                    emit(Progress::Refused { call, why })?;
+                    if engine.discard(&id)? {
+                        continue;
                     }
-                    engine.receive(&id, reads)?;
-                    let workspace = self.workspace.as_ref().ok_or("no-workspace")?;
-                    engine.reads(id, workspace, cancel, &mut emit)?;
-                    continue;
+                    return Err(reason);
                 }
-                other => {
-                    if let Some(answer) = engine.receive(&id, other)? {
-                        return Ok(answer);
-                    }
-                }
+            }
+            if grouped {
+                let workspace = self.workspace.as_ref().ok_or("no-workspace")?;
+                engine.reads(id, workspace, cancel, &mut emit)?;
+                continue;
             }
             let pending = &engine.world.i0.s_workspacePending;
             let call: Call = decode(&V2_MemberOf(pending, &key("call")))?;

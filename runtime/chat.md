@@ -33,6 +33,12 @@ The terminal wraps text in cells. Both use the same local conversation
 controller and gateway. The recorded examples under `tui/screen` are
 separate from these live pages.
 
+A turn that ends with an error stays in the conversation: the next prompt
+carries the error and the tools that ran, so you can ask what went wrong. A
+refused tool call shows its target and the reason. Nothing runs, and the
+agent gets the reason and tries again, up to three times in a turn. Each try
+is charged. A cancelled turn adds nothing.
+
 From a checkout, the workspace defaults to that checkout. A prebuilt
 copy outside a checkout opens without workspace tools. Set
 `WORKSPACE=/path/to/git-worktree` to choose a project. To build explicitly
