@@ -524,9 +524,14 @@ fn transcript(messages: &[Message], width: usize, opened: Option<usize>) -> Log 
                     if open {
                         let (size, text) = excerpt(output, 40);
                         lines.push(line(&format!("    {size}"), Quiet).clipped(width));
-                        for part in text.lines() {
+                        let rows = highlight::outline(&call.text, text).unwrap_or_else(|| {
+                            text.lines().map(|part| vec![(part, Body)]).collect()
+                        });
+                        for parts in rows {
                             let mut row = line("    │ ", Quiet);
-                            row.add(part, Body);
+                            for (part, ink) in parts {
+                                row.add(part, ink);
+                            }
                             lines.push(row.clipped(width));
                         }
                     }

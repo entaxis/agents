@@ -3,7 +3,7 @@
 use super::{Duration, Instant, LIMIT, Message, Progress, Result, dollars, permission, visible};
 use agents_runtime::native::{
     Usage,
-    protocol::{Tool, held},
+    protocol::{Tool, held, structure},
 };
 use std::collections::VecDeque;
 
@@ -245,7 +245,12 @@ impl Activity {
                     self.settle(false);
                 }
                 self.pending.push_back((log.len(), self.steps.len()));
-                if native && matches!(tool, Tool::ListFiles | Tool::ReadFile | Tool::Search) {
+                if native
+                    && matches!(
+                        tool,
+                        Tool::ListFiles | Tool::ReadFile | Tool::Search | Tool::Outline
+                    )
+                {
                     self.peak_reads = self.peak_reads.max(self.pending.len());
                 }
                 let label = tool_label(*tool, target);
@@ -273,7 +278,9 @@ impl Activity {
                     }
                     let mark = if *ok { "✓" } else { "failed" };
                     let elapsed = duration(step.time(self.observed));
-                    let read = held(output).filter(|_| *ok && native);
+                    let outline = call.text.starts_with("outline  ");
+                    let read = if outline { structure } else { held };
+                    let read = read(output).filter(|_| *ok && native);
                     let (lines, text) = read.unwrap_or(("", output));
                     let gap = if lines.is_empty() { "" } else { "  " };
                     call.text
@@ -589,6 +596,45 @@ fn a_read_shows_its_lines_in_its_row_and_only_the_text_below() {
                 "read_file  a.md  ✓  0ms",
                 "[lines 1 to 1 of 1]\na vendor wrote this"
             ),
+        ]
+    );
+}
+
+#[test]
+fn an_outline_shows_its_number_of_items_and_opens_like_a_read() {
+    let mut activity = Activity::default();
+    let mut log = Vec::new();
+    activity.start("What is in a.rs?");
+    let output = "[9 lines, 1.2 KiB, 2 items. A row starts with its first and last line]\n0-3  fn a()\n5-8  fn b()";
+    let none = "[9 lines, 80 B. There is no outline for this type of file. Read it with read_file]";
+    for (native, tool, ok, output) in [
+        (true, Tool::Outline, true, output),
+        (true, Tool::Outline, true, none),
+        (true, Tool::Outline, false, "not-accessible"),
+        // Only an outline speaks about items.
+        (true, Tool::ReadFile, true, output),
+        (false, Tool::Outline, true, output),
+    ] {
+        let target = "a.rs".into();
+        activity.observe(&Progress::Tool { tool, target }, native, &mut log);
+        let output = output.into();
+        activity.observe(&Progress::Observed { ok, output }, native, &mut log);
+    }
+    let rows: Vec<_> = log
+        .iter()
+        .map(|message| match message {
+            Message::Tool(call) => (call.text.as_str(), call.output.as_deref().unwrap()),
+            _ => panic!("not a tool"),
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("outline  a.rs  ✓  2 items  0ms", "0-3  fn a()\n5-8  fn b()"),
+            ("outline  a.rs  ✓  0ms", none),
+            ("outline  a.rs  failed  0ms", "not-accessible"),
+            ("read_file  a.rs  ✓  0ms", output),
+            ("outline  a.rs  ✓  0ms", output),
         ]
     );
 }
