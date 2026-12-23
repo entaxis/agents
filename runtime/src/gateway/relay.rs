@@ -2,8 +2,9 @@
 //! API, without forwarding a URL, authentication, or a routing override.
 use super::{Config, Route, Upstream, Wire, stream, wire};
 use agents_runtime::native::{Result, protocol::*};
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 pub(super) fn routes(config: &Config) -> Vec<RouteInfo> {
     config
@@ -150,6 +151,9 @@ pub(super) fn decode(
     let mut final_usage = false;
     let mut decoded = String::new();
     let mut parts = String::new();
+    // Tool arguments are JSON in a string: whole ones, and pieces by call.
+    let mut whole = Vec::new();
+    let mut pieces = BTreeMap::<_, String>::new();
     let mut preview = stream::Preview::default();
     if streaming {
         stream::events(reader, |data| {
@@ -185,6 +189,9 @@ pub(super) fn decode(
                         parts.push_str(delta);
                         if ty == "response.output_text.delta" {
                             preview.push(delta, upstream, &mut send)?;
+                        } else if ty == "response.function_call_arguments.delta" {
+                            let call = item["output_index"].as_u64();
+                            pieces.entry(call).or_default().push_str(delta);
                         }
                     }
                 }
@@ -213,6 +220,10 @@ pub(super) fn decode(
                             parts.push_str(delta);
                         }
                     }
+                    if let Some(delta) = item["delta"]["partial_json"].as_str() {
+                        let call = item["index"].as_u64();
+                        pieces.entry(call).or_default().push_str(delta);
+                    }
                     if ty == "content_block_delta"
                         && item["delta"]["type"] == "text_delta"
                         && let Some(delta) = item["delta"]["text"].as_str()
@@ -223,6 +234,7 @@ pub(super) fn decode(
                 _ => return Err("unsupported-event".into()),
             }
             collect_strings(&item, &mut decoded);
+            whole.extend(arguments(&item).map(str::to_owned));
             body.push_str(&format!("event: {ty}\ndata: {item}\n\n"));
             Ok(())
         })?;
@@ -235,7 +247,16 @@ pub(super) fn decode(
         item["model"] = json!(route.alias);
         usage = item["usage"].clone();
         collect_strings(&item, &mut decoded);
+        whole.extend(arguments(&item).map(str::to_owned));
         body = item.to_string();
+    }
+    // An empty text belongs to a call that takes nothing or has only begun.
+    for text in whole
+        .iter()
+        .chain(pieces.values())
+        .filter(|s| !s.is_empty())
+    {
+        decoded.push_str(&strings(text).ok_or("invalid-arguments")?);
     }
     if [&parts, &decoded, &body]
         .iter()
@@ -254,6 +275,37 @@ pub(super) fn decode(
         body,
         streaming,
     })
+}
+
+/// The arguments of each complete function call in an event or a reply. A
+/// custom call holds plain text instead.
+fn arguments(item: &Value) -> impl Iterator<Item = &str> {
+    let output = [&item["output"], &item["response"]["output"]];
+    let calls = output.into_iter().filter_map(Value::as_array).flatten();
+    calls
+        .chain([item, &item["item"]])
+        .filter(|call| {
+            matches!(
+                call["type"].as_str(),
+                Some("function_call" | "response.function_call_arguments.done")
+            )
+        })
+        .filter_map(|call| call["arguments"].as_str())
+}
+
+/// Every name and string of a JSON text as its reader decodes them, also
+/// under a repeated name.
+fn strings(mut text: &str) -> Option<String> {
+    serde_json::from_str::<IgnoredAny>(text).ok()?;
+    let mut out = String::new();
+    while let Some(start) = text.find('"') {
+        text = &text[start..];
+        let mut next = serde_json::Deserializer::from_str(text).into_iter::<String>();
+        out.push_str(&next.next()?.ok()?);
+        out.push('\n');
+        text = &text[next.byte_offset()..];
+    }
+    Some(out)
 }
 
 fn collect_strings(item: &Value, out: &mut String) {

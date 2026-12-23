@@ -80,6 +80,11 @@ The check validates configuration without loading credentials. Only the
 gateway opens provider credentials. Keep its file and the credentials
 outside any workspace the agents can read.
 
+A credential goes only into the header that signs in at its provider, never
+into the body of a request. As a second check the gateway searches each reply
+for it before the reply leaves. That search does not find a credential that a
+model writes in another code, such as base64, or splits over two arguments.
+
 ## Review edits and run checks yourself
 
 Open the installed client with a Git worktree. The footer shows

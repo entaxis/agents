@@ -1395,3 +1395,206 @@ fn the_private_socket_names_neither_the_credential_nor_its_file() {
         assert!(frames.iter().all(|f| !f.contains(private)), "{frames:?}");
     }
 }
+
+/// Ask for this call with its arguments exactly as written.
+fn calling(wire: Wire, args: &str) -> String {
+    let [old, new] = [r#"{"path":"@"}"#, args].map(|text| match wire {
+        Wire::Messages => text.to_owned(),
+        _ => {
+            let quoted = json!(text).to_string();
+            quoted[1..quoted.len() - 1].to_owned()
+        }
+    });
+    let reply = called(wire, "c", "@");
+    assert!(reply.contains(&old));
+    reply.replace(&old, &new)
+}
+
+/// The ways on which a call with these arguments leaves the gateway.
+fn released(key: &str, args: &str) -> Vec<String> {
+    let mut cfg = routes();
+    for upstream in &mut cfg.upstreams {
+        upstream.secret = Some(Zeroizing::new(key.into()));
+    }
+    let hidden = |_: String| -> Result<()> { panic!("arguments reached preview") };
+    // Cut an escape in two. A second call arrives between the pieces.
+    let (first, rest) = args.split_at(args.rfind("\\u").map_or(args.len() / 2, |at| at + 3));
+    let pieces = [(0, first), (1, "{"), (0, rest), (1, "}")];
+    let mut ways = Vec::new();
+    for wire in WIRES {
+        if let Response::Billed { content, .. } = ask(wire, key, &calling(wire, args)).0
+            && !matches!(content, Content::Invalid)
+        {
+            ways.push(format!("{wire:?} whole"));
+        }
+    }
+
+    let start =
+        json!({"type":"message_start","message":{"model":"thing","usage":{"input_tokens":12}}});
+    let messages = pieces.map(|(index, text)| {
+        json!({"type":"content_block_delta","index":index,
+            "delta":{"type":"input_json_delta","partial_json":text}})
+    });
+    let end = [
+        json!({"type":"message_delta","usage":{"output_tokens":3}}),
+        json!({"type":"message_stop"}),
+    ];
+    let messages = events(&[&[start][..], &messages, &end].concat());
+    let done = |output: Value| {
+        json!({"type":"response.completed","response":{"model":"thing","output":output,
+            "usage":{"input_tokens":12,"output_tokens":3}}})
+    };
+    let responses = pieces.map(|(index, text)| {
+        json!({"type":"response.function_call_arguments.delta","output_index":index,"delta":text})
+    });
+    let responses = events(&[&responses[..], &[done(json!([]))]].concat());
+    let call = json!({"type":"function_call","call_id":"c","name":"list_files","arguments":args});
+    let last = events(&[done(json!([call]))]);
+    let item = events(&[
+        json!({"type":"response.output_item.done","item":call}),
+        done(json!([])),
+    ]);
+    let event = events(&[
+        json!({"type":"response.function_call_arguments.done","arguments":args}),
+        done(json!([])),
+    ]);
+    let [y, x] = &cfg.upstreams[..] else {
+        panic!("two upstreams")
+    };
+    for (name, upstream, data, streaming) in [
+        ("Messages", y, calling(Wire::Messages, args), false),
+        ("Messages pieces", y, messages, true),
+        ("Responses", x, calling(Wire::Responses, args), false),
+        ("Responses pieces", x, responses, true),
+        ("Responses last event", x, last, true),
+        ("Responses item", x, item, true),
+        ("Responses arguments", x, event, true),
+    ] {
+        if relay::decode(&cfg.routes[0], upstream, data.as_bytes(), streaming, hidden).is_ok() {
+            ways.push(format!("{name} relayed"));
+        }
+    }
+
+    let upstream = &mut cfg.upstreams[1];
+    upstream.wire = Wire::ChatCompletions;
+    let data = chat_chunks(
+        &[
+            json!({"tool_calls":[{"id":"c","index":0,"type":"function","function":{"name":"list_files","arguments":first}}]}),
+            json!({"tool_calls":[{"index":0,"function":{"arguments":rest}}]}),
+        ],
+        "tool_calls",
+    );
+    if let Response::Billed { content, .. } =
+        stream::chat(&cfg.routes[0], upstream, data.as_bytes(), false, hidden)
+        && !matches!(content, Content::Invalid)
+    {
+        ways.push("ChatCompletions pieces".into());
+    }
+    ways
+}
+
+#[test]
+fn escaped_letters_in_arguments_never_hide_the_credential() {
+    let key = credential();
+    let escaped = |text: &str| -> String { text.bytes().map(|c| format!("\\u{c:04x}")).collect() };
+    let args = |path: &str| format!(r#"{{"path":"{}"}}"#, escaped(path));
+    assert_eq!(released(&key, &args("file")).len(), 11);
+    // A name counts like a value, and so does a value that a later one replaces.
+    let name = format!(r#"{{"path":"file","{}":1}}"#, escaped(&key));
+    let twice = format!(r#"{{"path":"{}","path":"file"}}"#, escaped(&key));
+    let ways = [args(&key), name, twice].map(|args| released(&key, &args));
+    // The relay sends a Messages reply as it read it, without the first value.
+    assert_eq!(ways, [vec![], vec![], vec!["Messages relayed".to_owned()]]);
+}
+
+#[test]
+fn arguments_that_are_no_json_never_leave() {
+    let key = credential();
+    let broken = [
+        r#"{"path":"file""#,
+        r#"{"path":"\u00zz"}"#,
+        r#"{"path":"file"} more"#,
+    ];
+    assert_eq!(
+        broken.map(|args| released(&key, args)),
+        [const { Vec::<String>::new() }; 3]
+    );
+}
+
+#[test]
+fn a_supervised_call_that_cannot_be_read_keeps_its_tokens() {
+    let http = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut cfg = routes();
+    cfg.upstreams[1].base_url = format!("http://{}/v1", http.local_addr().unwrap());
+    let request = RelayRequest {
+        alias: "a".into(),
+        path: "/v1/responses".into(),
+        body: serde_json::from_str(r#"{"model":"a","input":"Greet"}"#).unwrap(),
+        budget: cfg.quote("a").unwrap().ceiling,
+    };
+    let gateway = Gateway::new(cfg);
+    let response = std::thread::scope(|scope| {
+        let reply = calling(Wire::Responses, r#"{"path":"synthetic""#);
+        scope.spawn(move || provide(&http, "200 OK", &reply));
+        gateway.exchange(Inquiry::Supervised(request), None)
+    });
+    assert!(matches!(response.unwrap(), Response::Uncertain(s) if s=="invalid-arguments"));
+    assert_eq!(gateway.tokens.lock().unwrap()["a"], 4096);
+}
+
+#[test]
+fn plain_tool_text_and_empty_arguments_pass_the_relay() {
+    let key = credential();
+    let mut cfg = routes();
+    for upstream in &mut cfg.upstreams {
+        upstream.secret = Some(Zeroizing::new(key.clone()));
+    }
+    let relayed = |upstream: usize, items: &[Value]| {
+        let ends = [
+            json!([{"type":"message_delta","usage":{"output_tokens":3}},{"type":"message_stop"}]),
+            json!([{"type":"response.completed","response":{"model":"thing","output":[],
+                "usage":{"input_tokens":12,"output_tokens":3}}}]),
+        ];
+        let end = ends[upstream].as_array().unwrap();
+        let data = events(&[items, end].concat());
+        let upstream = &cfg.upstreams[upstream];
+        relay::decode(&cfg.routes[0], upstream, data.as_bytes(), true, |_| Ok(())).map(|_| ())
+    };
+
+    // A custom tool takes plain text, for example a patch.
+    let custom = |text: &str| {
+        let (first, rest) = text.split_at(text.len() / 2);
+        let delta = |text| json!({"type":"response.custom_tool_call_input.delta","output_index":0,"delta":text});
+        let call =
+            json!({"type":"custom_tool_call","call_id":"c","name":"apply_patch","input":text});
+        let done = json!({"type":"response.output_item.done","item":call});
+        [
+            relayed(1, &[delta(first), delta(rest)]),
+            relayed(1, &[done]),
+        ]
+    };
+    assert_eq!(
+        custom("*** Begin Patch\n+say \"\\u0041\" {"),
+        [Ok(()), Ok(())]
+    );
+    let private = || Err("private-provider-reply".to_owned());
+    assert_eq!(custom(&format!("+say {key}")), [private(), private()]);
+
+    // Some providers send no text at all for a call without arguments.
+    let start =
+        json!({"type":"message_start","message":{"model":"thing","usage":{"input_tokens":12}}});
+    let block = json!({"type":"content_block_start","index":0,
+        "content_block":{"type":"tool_use","id":"c","name":"list","input":{}}});
+    let piece = json!({"type":"content_block_delta","index":0,
+        "delta":{"type":"input_json_delta","partial_json":""}});
+    assert_eq!(relayed(0, &[start, block, piece]), Ok(()));
+    let call = json!({"type":"function_call","call_id":"c","name":"list","arguments":""});
+    for item in [
+        json!({"type":"response.output_item.added","output_index":0,"item":call}),
+        json!({"type":"response.function_call_arguments.delta","output_index":0,"delta":""}),
+        json!({"type":"response.function_call_arguments.done","output_index":0,"arguments":""}),
+        json!({"type":"response.output_item.done","output_index":0,"item":call}),
+    ] {
+        assert_eq!(relayed(1, &[item]), Ok(()));
+    }
+}
