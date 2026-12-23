@@ -39,9 +39,10 @@ extend system Repl {
             menuRows: options,
             headerGap: gap,
             compact: compact,
-            hints: if menu > 0 { "↑↓ choose   Enter select   Esc close" }
+            hints: if menu > 0 && compact { "↑↓  Tab fill  Enter select  Esc close" }
+                else if menu > 0 { "↑↓ choose   Tab complete   Enter select   Esc close" }
                 else if compact { "Enter sends   / menu" }
-                else { "Enter sends   / menu   ^O agents   ^T stats" },
+                else { "Enter sends   / menu   ^O agents   ^T stats   F4 theme" },
         }
     }
 
