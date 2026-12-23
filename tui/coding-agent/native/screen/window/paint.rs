@@ -2,6 +2,7 @@
 mod chat;
 mod document;
 mod sessions;
+mod sound;
 mod transcript;
 
 use super::super::super::{
@@ -622,6 +623,7 @@ impl Page<'_> {
             self.sessions(body);
         } else {
             let back = self.composer(&mut body, *scroll > 0);
+            self.sound(&mut body);
             if self.layout.focus != PageFocus::Palette && !self.view.menu.is_empty() {
                 self.menu(&mut body);
             }

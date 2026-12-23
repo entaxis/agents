@@ -3,7 +3,7 @@ systems 2
 package live;
 
 /// Prompts are inert until Enter. No slash command may reach a model.
-enum Intent { idle, submit, help, usage, clear, quit, agent, model, agents, create, stats, theme, unknown }
+enum Intent { idle, submit, help, usage, clear, quit, agent, model, agents, create, stats, theme, audio, unknown }
 enum Key { left, right, home, end, backspace, delete, clear, older, newer }
 enum Engine { native, codex, claude }
 
@@ -45,6 +45,7 @@ fn interpret(text: String) -> Intent {
     else if text == "/agents" { Intent.agents }
     else if text == "/new" { Intent.create }
     else if text == "/stats" { Intent.stats }
+    else if text == "/audio" { Intent.audio }
     else if text == "/reset" { Intent.clear }
     else if text == "/quit" || text == "/exit" { Intent.quit }
     else if text == "/agent" || startswith(text, "/agent ") { Intent.agent }
@@ -59,7 +60,7 @@ fn completions(draft: String, models: List<String>, themes: List<String>) -> Lis
     let options: List<String> = if startswith(draft, "/model ") { map(models, |name| "/model " + name) }
         else if startswith(draft, "/theme ") { map(themes, |name| "/theme " + name) }
         else if startswith(draft, "/agent ") { ["/agent native", "/agent codex", "/agent claude"] }
-        else { ["/agent", "/model", "/agents", "/new", "/stats", "/theme", "/usage", "/reset", "/help", "/quit"] };
+        else { ["/agent", "/model", "/agents", "/new", "/stats", "/theme", "/audio", "/usage", "/reset", "/help", "/quit"] };
     let matches = filter(options, |item| startswith(item, draft));
     if !startswith(draft, "/") { [] }
     else if contains(matches, draft) { [draft] + filter(matches, |item| item != draft) }
