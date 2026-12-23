@@ -545,6 +545,11 @@ pub fn spoken(prompt: &str) -> Result<Vec<String>> {
     decode(&ingress("spoken", &[("prompt", text(prompt))])?)
 }
 
+/// The line that stands for the oldest rounds when they are gone.
+pub fn removed(rounds: usize) -> Result<String> {
+    decode(&ingress("removed", &[("rounds", V2_Int(rounds as i64))])?)
+}
+
 pub fn price(input: i64, output: i64, prompt_rate: i64, completion_rate: i64) -> Result<i64> {
     decode(&ingress(
         "price",

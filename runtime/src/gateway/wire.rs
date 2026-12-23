@@ -120,13 +120,6 @@ fn calls(wire: Wire, round: &ToolRound) -> Result<usize> {
     Ok(size)
 }
 
-/// The line that stands for the oldest rounds when they are left out.
-fn removed(rounds: usize) -> Value {
-    user(format!(
-        "[Removed to save room: the oldest rounds of tool calls for this prompt. Rounds removed: {rounds}.]"
-    ))
-}
-
 fn history(
     items: &mut Vec<Value>,
     wire: Wire,
@@ -206,7 +199,7 @@ pub fn encode(r: &Route, u: &Upstream, request: &Request, streaming: bool) -> Re
         shown: vec![],
     };
     let note = if rounds > 0 {
-        cost(&removed(rounds))?
+        cost(&user(removed(rounds)?))?
     } else {
         0
     };
@@ -248,7 +241,7 @@ fn render(
     let mut said = spoken(&request.prompt)?.into_iter();
     items.extend(said.next().map(user));
     if fit.rounds > 0 {
-        items.push(removed(fit.rounds));
+        items.push(user(removed(fit.rounds)?));
     }
     let mut shown = fit.shown.iter().copied();
     for round in &request.history[fit.rounds..] {

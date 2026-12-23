@@ -274,8 +274,9 @@ and says why the text is gone. It is never cut in the middle. The rule is
    a smaller part.
 4. The oldest prompt and answer pairs go when they leave less than half
    of the room for the results of this prompt.
-5. If the calls and the lines alone have no room, the oldest rounds go as
-   a whole. One line says how many. A call never loses its result.
+5. If the calls and the lines leave no room for the newest round, the
+   oldest rounds go as a whole. One line says how many. A call never loses
+   its result, and no prompt or answer goes for that round.
 
 A chat also applies this rule when a request is larger than one message
 to the gateway, 2 MiB. A worker does not: a task that has no room ends
