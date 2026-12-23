@@ -339,7 +339,7 @@ fn one_question_is_open_at_a_time_and_the_others_go_on() {
             says("I may not write.")
         }
     });
-    assert_eq!(seen.answer.unwrap(), "Nothing is written.");
+    assert_eq!(seen.answer.as_ref().unwrap(), "Nothing is written.");
     let mut asked = person.asked.lock().unwrap().clone();
     asked.sort();
     assert_eq!(asked, ["1 Guide Guide.md", "2 Usage Usage.md"]);
@@ -375,7 +375,7 @@ fn the_time_ends_a_question_and_the_finished_answers_still_arrive() {
         }
         Some(title) => writes(title),
     });
-    assert_eq!(seen.answer.unwrap(), "One part is read.");
+    assert_eq!(seen.answer.as_ref().unwrap(), "One part is read.");
     assert_eq!(seen.states(), ["stopped", "done"]);
 }
 
@@ -398,7 +398,7 @@ fn a_cancelled_prompt_stops_all_and_counts_what_they_cost() {
             says("Too late.")
         }
     });
-    assert_eq!(seen.answer.unwrap_err(), "cancelled");
+    assert_eq!(seen.answer.as_ref().unwrap_err(), "cancelled");
     assert_eq!(seen.states(), ["cancelled"; 4]);
     assert_eq!(seen.units, 4 * 30);
 }
@@ -425,7 +425,7 @@ fn the_budget_ends_for_a_sub_agent_and_not_for_its_chat() {
             billed(4000, Content::Answer("Read.".into()))
         }
     });
-    assert_eq!(seen.answer.unwrap(), "Half of it is read.");
+    assert_eq!(seen.answer.as_ref().unwrap(), "Half of it is read.");
     assert_eq!(*asked.0.lock().unwrap(), 1);
     let mut states = seen.states();
     states.sort();
