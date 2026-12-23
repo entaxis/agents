@@ -60,11 +60,11 @@ extend system Repl {
             else if busy { PageFocus.waiting }
             else if menu > 0 { PageFocus.choices }
             else { PageFocus.editor };
-        let theme = Button { action: ScreenAction.theme, label: "Theme", shortcut: "F4" };
-        let back = Button { action: ScreenAction.back, label: "Back", shortcut: "Esc" };
-        let create = Button { action: ScreenAction.create, label: "New chat", shortcut: "Ctrl+N" };
-        let agents = Button { action: ScreenAction.agents, label: "Agents", shortcut: "Ctrl+O" };
-        let inspect = Button { action: ScreenAction.stats, label: "Activity", shortcut: "Ctrl+T" };
+        let theme = Button {action: ScreenAction.theme, label: "Theme", shortcut: "F4"};
+        let back = Button {action: ScreenAction.back, label: "Back", shortcut: "Esc"};
+        let create = Button {action: ScreenAction.create, label: "New chat", shortcut: "Ctrl+N"};
+        let agents = Button {action: ScreenAction.agents, label: "Agents", shortcut: "Ctrl+O"};
+        let inspect = Button {action: ScreenAction.stats, label: "Activity", shortcut: "Ctrl+T"};
         ChatLayout {
             page: if browsing { LivePage.agents } else { LivePage.chat },
             focus: focus,
@@ -72,16 +72,16 @@ extend system Repl {
             greeting: if palette { "Choose a theme" } else { "What should we work on?" },
             placeholder: if busy { "Waiting for reply…" } else { "Ask anything…" },
             welcome: [
-                Suggestion { command: "/agent", label: "Choose an agent" },
-                Suggestion { command: "/model", label: "Select a route" },
-                Suggestion { command: "/agents", label: "Browse sessions" },
+                Suggestion {command: "/agent", label: "Choose an agent"},
+                Suggestion {command: "/model", label: "Select a route"},
+                Suggestion {command: "/agents", label: "Browse sessions"},
             ],
             toolbar: if palette { [back] } else if browsing { [back, create, theme] } else { [agents, inspect, theme] },
-            primary: if palette { Button { action: ScreenAction.save, label: "Save", shortcut: "Enter" } }
-                else if browsing { Button { action: ScreenAction.select, label: "Open", shortcut: "Enter" } }
-                else if busy { Button { action: ScreenAction.cancel, label: "Cancel", shortcut: "Esc" } }
-                else if menu > 0 { Button { action: ScreenAction.select, label: "Select", shortcut: "Enter" } }
-                else { Button { action: ScreenAction.send, label: "Send", shortcut: "Enter" } },
+            primary: if palette { Button {action: ScreenAction.save, label: "Save", shortcut: "Enter"} }
+                else if browsing { Button {action: ScreenAction.select, label: "Open", shortcut: "Enter"} }
+                else if busy { Button {action: ScreenAction.cancel, label: "Cancel", shortcut: "Esc"} }
+                else if menu > 0 { Button {action: ScreenAction.select, label: "Select", shortcut: "Enter"} }
+                else { Button {action: ScreenAction.send, label: "Send", shortcut: "Enter"} },
             width: width, sidebar: sidebar, stats: stats,
             inset: inset,
             pane: pane,
