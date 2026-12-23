@@ -231,6 +231,45 @@ pub struct Exchange {
     pub result: Observation,
 }
 
+impl Exchange {
+    pub(crate) fn value(&self) -> Val {
+        record(
+            "agents::WorkspaceObservation",
+            &[("call", self.call.value()), ("result", self.result.value())],
+        )
+    }
+}
+
+// Keep the original single-exchange shape on the socket. Only a v2
+// client can receive a group and send it back as one ordered array.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum ToolRound {
+    Single(Exchange),
+    Batch(Vec<Exchange>),
+}
+
+impl ToolRound {
+    pub fn entries(&self) -> &[Exchange] {
+        match self {
+            Self::Single(entry) => std::slice::from_ref(entry),
+            Self::Batch(entries) => entries,
+        }
+    }
+}
+
+impl Serialize for ToolRound {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        match self.entries() {
+            [entry] => entry.serialize(serializer),
+            entries => entries.serialize(serializer),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
@@ -241,7 +280,7 @@ pub struct Request {
     pub instructions: String,
     pub prompt: String,
     pub tools: Vec<Tool>,
-    pub history: Vec<Exchange>,
+    pub history: Vec<ToolRound>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -303,8 +342,18 @@ pub struct Bill {
 pub enum Content {
     Answer(String),
     Call(Call),
+    Reads(Vec<Call>),
     Finish { id: String, fields: Fields },
     Invalid,
+}
+
+impl Content {
+    pub fn reads(calls: Vec<Call>) -> Option<Self> {
+        let values = V2_ListOf(&calls.iter().map(Call::value).collect());
+        decode::<bool>(&ingress("reads", &[("calls", values)]).ok()?)
+            .ok()?
+            .then_some(Self::Reads(calls))
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -398,6 +447,10 @@ fn schema(fields: &[Field]) -> Val {
 }
 
 impl Request {
+    pub fn parallel(&self) -> bool {
+        self.version == 2 && !self.tools.is_empty() && self.fields.is_empty()
+    }
+
     pub(crate) fn project(
         request: Val,
         quote: &Quote,
@@ -437,12 +490,7 @@ impl Request {
             &self
                 .history
                 .iter()
-                .map(|e| {
-                    record(
-                        "live::Exchange",
-                        &[("call", e.call.value()), ("result", e.result.value())],
-                    )
-                })
+                .map(|round| V2_ListOf(&round.entries().iter().map(Exchange::value).collect()))
                 .collect(),
         )
     }

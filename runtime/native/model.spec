@@ -31,11 +31,6 @@ struct Profile {
     offer: native::Offer;
 }
 
-struct Exchange {
-    call: agents::WorkspaceCall;
-    result: agents::WorkspaceResult;
-}
-
 enum Kind { text, number, flag }
 
 /// The runner supplies the declaration of a terminal tool. It is absent
@@ -54,7 +49,7 @@ struct Request {
     instructions: String;
     prompt: String;
     tools: agents::ToolGrants;
-    history: List<Exchange>;
+    history: List<List<agents::WorkspaceObservation>>;
 }
 
 fn validQuote(q: Quote) -> Bool {
@@ -63,21 +58,29 @@ fn validQuote(q: Quote) -> Bool {
         && q.ceiling >= 0 && q.revision > 0
 }
 
-fn resultOf(entry: agents::Exchange) -> agents::WorkspaceResult? {
-    match entry.reply { agents::ToolReply.workspace(report) => report.result, _ => null }
+fn observations(entry: agents::Exchange) -> List<agents::WorkspaceObservation> {
+    let call = agents::workspaceCall(entry.call);
+    match entry.reply {
+        agents::ToolReply.workspace(report) => if call != null && agents::workspaceTool(call.action) == report.tool {
+            [agents::WorkspaceObservation {call: call, result: report.result}]
+        } else { [] },
+        agents::ToolReply.reads(items) => if entry.call == agents::Call.reads(map(items, |item| item.call)) { items } else { [] },
+        _ => [],
+    }
 }
 
 fn admissible(body: Request) -> Bool {
-    let ids = map(body.history, |e| e.call.id);
+    let ids = map(flatten(body.history), |e| e.call.id);
     let allowed = native::workspaceTools(native::WorkspaceAccess.write, native::Role.coder);
-    body.version == 1 && validQuote(body.quote)
+    (body.version == 1 || body.version == 2 && len(body.fields) == 0) && validQuote(body.quote)
         && len(body.fields) <= 64 && len(set(map(body.fields, |f| f.name))) == len(body.fields)
         && all(body.fields, |f| trim(f.name) != "")
         && trim(body.prompt) != "" && len(body.previous) <= 32
         && all(body.previous, |r| trim(r.prompt) != "" && trim(r.answer) != "")
         && len(set(body.tools)) == len(body.tools) && all(body.tools, |t| contains(allowed, t))
         && len(body.history) < 128 && len(set(ids)) == len(ids)
-        && all(body.history, |e| agents::validWorkspaceCall(e.call))
+        && all(body.history, |items| if len(items) == 1 { agents::validWorkspaceCall(items[0].call) }
+            else { body.version == 2 && agents::readBatch(map(items, |e| e.call)) })
 }
 
 /// Resolve the local role and budget independently of the provider. A
@@ -105,12 +108,13 @@ system ModelClient {
     /// Keep ownership, attempt numbers and policy outside the dialogue.
     query project(request: agents::ModelRequest, quote: Quote, previous: List<Round>, fields: List<Field>) -> Request {
         require request.model == quote.alias, validQuote(quote) else bad-quote;
-        require all(request.history, |e| agents::workspaceCall(e.call) != null && resultOf(e) != null) else wrong-history;
+        let history = map(request.history, |e| observations(e));
+        require all(history, |items| len(items) > 0) else wrong-history;
+        let reads = any(request.tools, |t| contains(agents::readTools(), t)) || any(history, |items| len(items) > 1);
         let body = Request {
-            version: 1, quote: quote, previous: previous, fields: fields, instructions: request.instructions, prompt: request.prompt,
-            tools: request.tools, history: map(request.history, |e| Exchange {
-                call: agents::workspaceCall(e.call), result: resultOf(e),
-            }),
+            version: if len(fields) == 0 && reads { 2 } else { 1 },
+            quote: quote, previous: previous, fields: fields, instructions: request.instructions, prompt: request.prompt,
+            tools: request.tools, history: history,
         };
         require admissible(body) else bad-request;
         body
@@ -120,16 +124,20 @@ system ModelClient {
 /// One local, owner-authenticated ingress. Admission uses a freshly
 /// resolved quote. A restarted gateway cannot inherit a pending call.
 system ModelIngress {
+    query reads(calls: List<agents::WorkspaceCall>) -> Bool {
+        agents::readBatch(calls)
+    }
+
     query admit(body: Request, current: Quote) -> Bool {
         require admissible(body) else bad-request;
         require body.quote == current else stale-quote;
         true
     }
 
-    query finish(fields: List<Field>, history: List<Exchange>, id: String) -> Bool {
+    query finish(fields: List<Field>, history: List<List<agents::WorkspaceObservation>>, id: String) -> Bool {
         require len(fields) > 0 else tool-denied;
         require matches_regex(id, "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$") else invalid-id;
-        require !any(history, |e| e.call.id == id) else reused-id;
+        require !any(flatten(history), |e| e.call.id == id) else reused-id;
         true
     }
 
