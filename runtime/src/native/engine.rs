@@ -533,14 +533,21 @@ fn reads_overlap_and_report_in_call_order() {
 /// Why a reply cannot be used, for the refusals that a new reply can avoid.
 fn objection(reason: &str, action: Option<&Action>, tools: bool) -> Option<&'static str> {
     Some(match (reason, action) {
+        (
+            "invalid-call"
+            | "invalid-provider-result"
+            | "invalid-batch"
+            | "reused-id"
+            | "tool-denied",
+            _,
+        ) if !tools => "this request offered no tool, so only an answer in text counts",
         ("invalid-call", Some(action)) => action.objection(),
         ("invalid-provider-result", _) => {
             "a change or check must be the only call in a reply, without text and with valid arguments"
         }
         ("invalid-batch", _) => "a group takes 2 to 8 valid reads and nothing else",
         ("reused-id", _) => "the call repeats the ID of an earlier call",
-        ("tool-denied", _) if tools => "this tool is not offered",
-        ("tool-denied", _) => "no tool is offered for the last reply of a turn",
+        ("tool-denied", _) => "this tool is not offered",
         _ => return None,
     })
 }
@@ -553,6 +560,15 @@ impl Run {
             return 0;
         }
         REPAIRS
+    }
+
+    /// The rest of the budget of a chat does not cover another call.
+    fn spent_up(&self, engine: &Engine, quote: &Quote) -> bool {
+        #[cfg(feature = "worker")]
+        if self.task.is_some() {
+            return false;
+        }
+        self.budget - engine.world.i0.s_spent.n < quote.ceiling
     }
 
     /// The tools that the gateway knows. Only a session that can offer
@@ -625,23 +641,27 @@ impl Run {
             ],
         )?;
         let mut usage = Usage::default();
-        let mut refusal: Option<String> = None;
+        // Why the last reply was refused. The history does not hold that
+        // reply, so only the attempt that replaces it carries the reason.
+        let mut refusal = String::new();
         loop {
             if cancel.load(Ordering::Acquire) {
                 engine.cancel()?;
             }
-            let (id, turn) = engine.reserve()?;
+            let (id, turn) = match engine.reserve() {
+                Err(reason) if reason == "no-route" && self.spent_up(&engine, &quote) => {
+                    return Err("over-budget".into());
+                }
+                reserved => reserved?,
+            };
             #[cfg(feature = "worker")]
             let fields: &[super::work::Field] =
                 self.task.as_ref().map_or(&[], |t| t.returns.as_slice());
             #[cfg(not(feature = "worker"))]
             let fields = &[];
-            let mut body = Request::project(engine.field("modelRequest"), &quote, prior, fields)?;
-            // The refused reply is not in the history. Only the attempt that
-            // replaces it carries the reason.
-            if let Some(refusal) = refusal.take() {
-                body.prompt.push_str(&refusal);
-            }
+            let asked = engine.field("modelRequest");
+            let body = Request::project(asked, &quote, prior, fields, self.max_turns, &refusal)?;
+            refusal.clear();
             emit(Progress::Reserved {
                 turn,
                 ceiling: quote.ceiling,
@@ -726,9 +746,14 @@ impl Run {
                     let subject = call.as_ref().map_or(String::new(), |(tool, target)| {
                         format!(" {} {target}:", tool.name())
                     });
-                    refusal = Some(format!(
-                        "\n\n[Your last reply was refused and nothing ran.{subject} {why}. Continue with a valid tool call or with the answer.]"
-                    ));
+                    let next = if tools {
+                        "a valid tool call or with "
+                    } else {
+                        ""
+                    };
+                    refusal = format!(
+                        "Your last reply was refused and nothing ran.{subject} {why}. Continue with {next}the answer."
+                    );
                     emit(Progress::Refused {
                         call,
                         reason: reason.clone(),
@@ -737,7 +762,13 @@ impl Run {
                     if engine.discard(&id)? {
                         continue;
                     }
-                    return Err(reason);
+                    #[cfg(feature = "worker")]
+                    if self.task.is_some() {
+                        return Err(reason);
+                    }
+                    // The prompt is out of calls. That is no fault of its reply.
+                    let ended = !tools && !body.history.is_empty();
+                    return Err(if ended { "turn-limit".into() } else { reason });
                 }
             }
             if grouped {

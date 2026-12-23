@@ -492,6 +492,11 @@ pub fn prior_start(budget: usize, preview: usize, pairs: &[usize]) -> Result<usi
     )?)
 }
 
+/// The prompt, then the note to the model when the prompt has one.
+pub fn spoken(prompt: &str) -> Result<Vec<String>> {
+    decode(&ingress("spoken", &[("prompt", text(prompt))])?)
+}
+
 pub fn price(input: i64, output: i64, prompt_rate: i64, completion_rate: i64) -> Result<i64> {
     decode(&ingress(
         "price",
@@ -548,6 +553,8 @@ impl Request {
         quote: &Quote,
         prior: &[Round],
         fields: &[Field],
+        limit: i64,
+        refusal: &str,
     ) -> Result<Self> {
         let mut fields = client(
             "project",
@@ -556,6 +563,8 @@ impl Request {
                 ("quote", quote.value()),
                 ("previous", previous(prior)),
                 ("fields", schema(fields)),
+                ("limit", V2_Int(limit)),
+                ("refusal", text(refusal)),
             ],
         )?;
         let names = [

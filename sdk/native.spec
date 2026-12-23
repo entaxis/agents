@@ -42,6 +42,13 @@ fn countedReads(intent: ReadsIntent?, tool: agents::Tool) -> Int {
     } else { 0 }
 }
 
+/// A grant that names its tools belongs to a task. Each of its calls offers
+/// them, also the last one: a request with nothing but the finish would force
+/// a premature result. The turn after the last call is refused unsent.
+fn dialogueTurns(limit: agents::Turn, workspace: WorkspaceAccess, allowed: agents::ToolGrants?) -> agents::Turn {
+    if workspace != WorkspaceAccess.disabled && allowed != null { limit + 1 } else { limit }
+}
+
 struct TokenUsage {
     input: Tokens;
     output: Tokens;
@@ -70,7 +77,7 @@ system NativeSession {
         instructions: params.instructions,
         tools: offered(params.grants)
             + servedTools(selectedTools(params.workspace, params.needs.actor.role, params.allowedWorkspace), params.served),
-        maxTurns: params.maxTurns,
+        maxTurns: dialogueTurns(params.maxTurns, params.workspace, params.allowedWorkspace),
     };
 
     state {
@@ -99,7 +106,8 @@ system NativeSession {
     let turn: agents::Turn = len(parts.agent.history) + 1;
     let selected: agents::ToolGrants = servedTools(selectedTools(params.workspace, params.needs.actor.role, params.allowedWorkspace), params.served);
     let workspaceEnabled: Bool = params.workspace != WorkspaceAccess.disabled;
-    let offering: Bool = turn < params.maxTurns && (len(params.grants) > 0 || len(selected) > 0);
+    let offering: Bool = turn < dialogueTurns(params.maxTurns, params.workspace, params.allowedWorkspace)
+        && (len(params.grants) > 0 || len(selected) > 0);
     let modelRequest: agents::ModelRequest? = if state.stage == ModelStage.sent {
         match parts.agent.let.nextRequest { agents::Dispatch.model(input) => input, _ => null }
     } else { null };
@@ -222,7 +230,7 @@ system NativeSession {
         require !offering || all(params.grants, |g| validGrant(g, params.needs, at)) else expired;
         require reusable(parts.agent.history, params.grants, params.needs, selected, at) else expired;
         require len(set(map(offers, |o| o.route))) == len(offers) else conflicting-offer;
-        require !(workspaceEnabled && params.allowedWorkspace != null) || turn < params.maxTurns else turn-limit;
+        require turn <= params.maxTurns else turn-limit;
         let choice = selectRoute(params.needs, offers, state.tried, offering, params.needs.budget - state.spent, at);
         require choice != null else no-route;
         update {

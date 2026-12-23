@@ -494,11 +494,36 @@ extend system NativeSession {
         step sendWorkspace(attempt(1, 1), "c1", 7, 5);
         step observeWorkspace(attempt(1, 1), "c1", agents::Tool.read_file, resultOf("ok"), 7, 6);
         step expect { turn == 2; phase == agents::Phase.waitingModel; reserved == 0; };
-        step reserve("r", 2, workspaceOffers(Role.coder), 7) refused(turn-limit);
+        step reserve("r", 2, workspaceOffers(Role.coder), 7);
+        step sendModel(attempt(2, 2), 7, 8) expect { modelRequest.tools == [agents::Tool.read_file]; };
+        step settle(charge(attempt(2, 2), Route.primary, 1));
+        step receiveWorkspace(workspaceReply(2, "c2", agents::WorkspaceAction.read_file(agents::ReadFile {path: "file", offset: 1, limit: 1})), 7, 9);
+        step sendWorkspace(attempt(2, 2), "c2", 7, 10);
+        step observeWorkspace(attempt(2, 2), "c2", agents::Tool.read_file, resultOf("ok"), 7, 11);
+        step reserve("r", 3, workspaceOffers(Role.coder), 12) refused(turn-limit);
         expect {
-            state.reservation == null; reserved == 0; state.attempts == 1; state.spent == 1;
-            modelRequest == null; phase == agents::Phase.waitingModel; turn == 2;
+            state.reservation == null; reserved == 0; state.attempts == 2; state.spent == 2;
+            modelRequest == null; phase == agents::Phase.waitingModel; turn == 3;
         }
+    }
+
+    scenario worker-finishes-in-its-last-turn {
+        given { params: {
+            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read,
+            allowedWorkspace: [agents::Tool.read_file], maxTurns: 2,
+        } }
+        step start("r", "Read then stop.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.read_file(agents::ReadFile {path: "file", offset: 0, limit: 1})), 7, 4);
+        step sendWorkspace(attempt(1, 1), "c1", 7, 5);
+        step observeWorkspace(attempt(1, 1), "c1", agents::Tool.read_file, resultOf("ok"), 7, 6);
+        step reserve("r", 2, workspaceOffers(Role.coder), 7);
+        step sendModel(attempt(2, 2), 7, 8);
+        step settle(charge(attempt(2, 2), Route.primary, 1));
+        step receive(answer(attempt(2, 2), "Task completed"), 7, 9);
+        expect { phase == agents::Phase.completed; turn == 2; state.spent == 2; reserved == 0; }
     }
 
     scenario worker-empty-first-turn {

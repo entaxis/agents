@@ -157,6 +157,10 @@ fn history(items: &mut Vec<Value>, wire: Wire, round: &ToolRound, limit: usize) 
     Ok(())
 }
 
+fn user(content: String) -> Value {
+    json!({"role":"user","content":content})
+}
+
 fn conversation(round: &Round) -> [Value; 2] {
     [
         json!({"role":"user","content":round.prompt}),
@@ -244,10 +248,14 @@ fn render(
     for round in &request.previous[skip..] {
         items.extend(conversation(round));
     }
-    items.push(json!({"role":"user","content":request.prompt}));
+    // A note stands behind the tool results. A model reads it last, and the
+    // text before it stays the same from call to call.
+    let mut said = spoken(&request.prompt)?.into_iter();
+    items.extend(said.next().map(user));
     for entry in &request.history {
         history(&mut items, u.wire, entry, limit)?;
     }
+    items.extend(said.map(user));
     let work = !request.fields.is_empty();
     let mut tools = request.tools.clone();
     // In a chat the terminal turn disables tool choice entirely. Some

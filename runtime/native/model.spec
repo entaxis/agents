@@ -58,6 +58,32 @@ fn validQuote(q: Quote) -> Bool {
         && q.ceiling >= 0 && q.revision > 0
 }
 
+/// The model reads that the end is near while a quarter of its calls is left,
+/// at most 8. A model that only sees its tools gone calls one anyway.
+fn ending(left: Int, limit: Int, task: Bool) -> String {
+    if left == 1 && task { "This is the last model call for this task. The result of any other tool can no longer be used, so only finish ends the task. Call finish now, and report what is done and what is not." }
+    else if left == 1 { "This is the last model call for this prompt, and it offers no tool. Answer now, as text: what you found, what you changed and what is left to do." }
+    else if left > min(8, floor(limit / 4)) { "" }
+    else { str(left) + " model calls are left, this one included. " + (if task { "Only finish counts in the last one." } else { "The last one offers no tool." }) }
+}
+
+/// A note to the model follows the prompt. The wire moves it behind the tool
+/// results, where a model reads it last.
+fn noteMark() -> String { "\n\n[Note: " }
+
+fn noted(prompt: String, texts: List<String>) -> String {
+    let said = filter(texts, |t| t != "");
+    if len(said) == 0 { prompt } else { prompt + noteMark() + fold(said, "", |all, t| if all == "" { t } else { all + " " + t }) + "]" }
+}
+
+/// An earlier answer takes at most a quarter of the context, so that the
+/// newest one fits beside the next request. Its start holds what matters.
+fn earlier(round: Round, quote: Quote) -> Round {
+    let room: Int = floor((quote.context - quote.output) / 4);
+    if len(round.answer) <= room { round }
+    else { Round {prompt: round.prompt, answer: slice(round.answer, 0, room) + " [shortened to fit context]"} }
+}
+
 fn observations(entry: agents::Exchange) -> List<agents::WorkspaceObservation> {
     let call = agents::workspaceCall(entry.call);
     match entry.reply {
@@ -105,15 +131,21 @@ system ModelClient {
         }
     }
 
-    /// Keep ownership, attempt numbers and policy outside the dialogue.
-    query project(request: agents::ModelRequest, quote: Quote, previous: List<Round>, fields: List<Field>) -> Request {
+    /// Keep ownership, attempt numbers and policy outside the dialogue. The
+    /// refusal says why the last reply was refused.
+    query project(request: agents::ModelRequest, quote: Quote, previous: List<Round>, fields: List<Field>, limit: Int, refusal: String) -> Request {
         require request.model == quote.alias, validQuote(quote) else bad-quote;
         let history: List<List<agents::WorkspaceObservation>> = map(request.history, |e| observations(e));
         require all(history, |items| len(items) > 0) else wrong-history;
         let reads = any(request.tools, |t| contains(agents::readTools(), t)) || any(history, |items| len(items) > 1);
+        let task = len(fields) > 0;
+        let left: Int = limit - request.turn + 1;
+        // A chat without a project never had a tool to lose.
+        let end = if left < 1 || !task && len(history) == 0 { "" } else { ending(left, limit, task) };
         let body = Request {
             version: if len(fields) == 0 && reads { 2 } else { 1 },
-            quote: quote, previous: previous, fields: fields, instructions: request.instructions, prompt: request.prompt,
+            quote: quote, previous: map(previous, |r| earlier(r, quote)), fields: fields,
+            instructions: request.instructions, prompt: noted(request.prompt, [refusal, end]),
             tools: request.tools, history: history,
         };
         require admissible(body) else bad-request;
@@ -171,5 +203,20 @@ system ModelIngress {
         step price(0, 0, 400000, 1600000) expect { result == 0; };
         step price(-1, 0, 0, 0) refused(invalid-usage);
         step price(1, 0, -1, 0) refused(invalid-price);
+    }
+
+    /// The prompt and its note, or the prompt alone.
+    query spoken(prompt: String) -> List<String> {
+        let parts = split(prompt, noteMark());
+        let last = len(parts) - 1;
+        if last < 1 { [prompt] }
+        else { [fold(slice(parts, 1, last), parts[0], |all, t| all + noteMark() + t), trim(noteMark()) + " " + parts[last]] }
+    }
+
+    scenario note-stands-alone {
+        step spoken("Look") expect { result == ["Look"]; };
+        step spoken(noted("Look", ["", ""])) expect { result == ["Look"]; };
+        step spoken(noted("Look", ["No.", "Now."])) expect { result == ["Look", "[Note: No. Now.]"]; };
+        step spoken(noted("Look\n\n[Note: mine]", ["No."])) expect { result == ["Look\n\n[Note: mine]", "[Note: No.]"]; };
     }
 }
