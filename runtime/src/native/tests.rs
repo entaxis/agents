@@ -540,3 +540,31 @@ fn a_chat_larger_than_one_frame_gives_up_its_oldest_results() {
     let full = request.clone().framed(500).unwrap();
     assert_eq!(size(&full), size(&request));
 }
+
+#[test]
+fn a_removed_outline_or_listing_says_what_it_held() {
+    use super::context::Shown;
+    let line = |shown: Shown, action, output: &str| {
+        let result = Observation {
+            ok: true,
+            output: output.into(),
+        };
+        let id = "c1".into();
+        let call = Call { id, action };
+        shown.result(&Exchange { call, result }).output
+    };
+    let outline = Action::Outline {
+        path: "a.rs".into(),
+    };
+    let text = "[9 lines, 1.2 KiB, 2 items. Each row: lines]\n1 to 4  0  4  fn a()";
+    assert_eq!(
+        line(Shown::Changed, outline, text),
+        "[Removed to save room: outline a.rs, 2 items. A later call changed this file. Call it again if you need the new text.]"
+    );
+    let list = Action::ListFiles { path: "src".into() };
+    let text = "[1 entry: size, lines, path]\n2 B  1 line  src/a.rs";
+    assert_eq!(
+        line(Shown::Changed, list, text),
+        "[Removed to save room: list_files src, 1 entry. A later call created or deleted a file below it. Call it again if you need the new list.]"
+    );
+}

@@ -4,7 +4,7 @@
 use super::{
     Result,
     live::*,
-    protocol::{Action, Exchange, Observation, ToolRound, answer, held},
+    protocol::{Action, Exchange, Observation, ToolRound, answer, held, structure},
 };
 use serde::{Deserialize, Serialize};
 
@@ -40,15 +40,29 @@ impl Shown {
             return entry.result.clone();
         }
         let (action, output) = (&entry.call.action, &entry.result.output);
-        let lines = match (held(output), action) {
-            (Some((lines, _)), _) => lines.to_owned(),
+        let facts = match action {
+            Action::Outline { .. } => structure(output).map(|(items, _)| items),
+            Action::ListFiles { .. } => output
+                .strip_prefix('[')
+                .and_then(|line| line.split([':', '.', ']']).next())
+                .filter(|count| count.ends_with(" entry") || count.ends_with(" entries")),
+            _ => held(output).map(|(lines, _)| lines),
+        };
+        let lines = match (facts, action) {
+            (Some(facts), _) => facts.to_owned(),
             // The tool of an older client does not say what it read.
             (None, Action::ReadFile { offset, .. }) => {
                 format!("{} lines from offset {offset}", output.lines().count())
             }
             _ => format!("{} lines", output.lines().count()),
         };
-        let (tool, target, why) = (action.tool().name(), action.target(), self.reason());
+        let why = match (self, action) {
+            (Self::Changed, Action::ListFiles { .. }) => {
+                "A later call created or deleted a file below it. Call it again if you need the new list"
+            }
+            _ => self.reason(),
+        };
+        let (tool, target) = (action.tool().name(), action.target());
         Observation {
             ok: true,
             output: format!("{REMOVED}{tool} {target}, {lines}. {why}.]"),
