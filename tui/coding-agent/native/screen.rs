@@ -12,8 +12,8 @@ mod theme;
 #[cfg(feature = "gpu")]
 pub(super) mod window;
 
-use super::activity::Activity;
-use agents_runtime::native::{live::*, settings::Page as SettingsPage};
+use super::{activity::Activity, audio::Sound};
+use agents_runtime::native::{audio::Phase, live::*, settings::Page as SettingsPage};
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
     queue,
@@ -102,6 +102,7 @@ impl Message {
 
 pub(super) struct View<'a> {
     pub activity: Option<&'a Activity>,
+    pub audio: Option<&'a Sound>,
     pub details: bool,
     pub spent: i64,
     pub budget: i64,
@@ -199,6 +200,7 @@ enum ScreenAction {
     Deny,
     Attend,
     Reset,
+    Record,
 }
 
 #[derive(Deserialize)]
@@ -672,6 +674,25 @@ fn menu_rows(view: &View<'_>, layout: &Layout) -> Vec<Line> {
         .collect()
 }
 
+/// The recorder in one row: its state and, while it records, the level.
+fn recorder(sound: &Sound) -> Line {
+    let page = &sound.page;
+    let (mark, ink) = match page.phase {
+        Phase::Recording => ("● ", Error),
+        Phase::Failed => ("! ", Error),
+        _ => ("· ", Accent),
+    };
+    let mut row = line(mark, ink);
+    if page.phase == Phase::Recording {
+        let loud = (page.level as usize).div_ceil(10);
+        row.add(&"▮".repeat(loud), Accent);
+        row.add(&"▯".repeat(10 - loud), Quiet);
+        row.add(" ", Body);
+    }
+    row.add(&page.line, if ink == Error { Strong } else { Quiet });
+    row
+}
+
 fn anchor(scroll: &mut usize, prior: usize, overflow: usize) -> usize {
     if *scroll != 0 {
         *scroll = scroll
@@ -697,11 +718,21 @@ fn compose(
     scroll: &mut usize,
     prior: usize,
 ) -> io::Result<Frame> {
-    let Some(layout) = layout(view, cols, rows)? else {
+    let sound = view.audio.filter(|sound| !sound.page.line.is_empty());
+    let Some(layout) = layout(
+        view,
+        cols,
+        rows.saturating_sub(usize::from(sound.is_some())),
+    )?
+    else {
         let mut frame = Frame::default();
         frame.lines.resize(rows, Line::default());
         if let Some(row) = frame.lines.first_mut() {
-            *row = line("Enlarge terminal", Warning).clipped(cols.saturating_sub(1));
+            *row = match sound {
+                Some(sound) => recorder(sound),
+                None => line("Enlarge terminal", Warning),
+            }
+            .clipped(cols.saturating_sub(1));
         }
         return Ok(frame);
     };
@@ -827,6 +858,7 @@ fn compose(
         }
         status.add(view.status, if view.busy { Warning } else { Quiet });
     }
+    lines.extend(sound.map(|sound| recorder(sound).clipped(width)));
     lines.push(status.right(line(&view.access(), Quiet), width));
     lines.extend(menu_rows(view, &layout));
     let rule = line(&"─".repeat(width), Quiet);
