@@ -656,7 +656,10 @@ fn a_read_shows_its_lines_in_its_row_and_only_the_text_below() {
     let rows: Vec<_> = log
         .iter()
         .map(|message| match message {
-            Message::Tool(call) => (call.text.as_str(), call.output.as_deref().unwrap()),
+            Message::Tool(call) => {
+                let shown = call.output.as_deref().or(call.reason.as_deref());
+                (call.text.as_str(), shown.unwrap())
+            }
             _ => panic!("not a tool"),
         })
         .collect();
@@ -697,7 +700,10 @@ fn an_outline_shows_its_number_of_items_and_opens_like_a_read() {
     let rows: Vec<_> = log
         .iter()
         .map(|message| match message {
-            Message::Tool(call) => (call.text.as_str(), call.output.as_deref().unwrap()),
+            Message::Tool(call) => {
+                let shown = call.output.as_deref().or(call.reason.as_deref());
+                (call.text.as_str(), shown.unwrap())
+            }
             _ => panic!("not a tool"),
         })
         .collect();
