@@ -35,7 +35,7 @@ impl Page<'_> {
                 c.error.gamma_multiply(0.55),
             );
         }
-        if self.button(rect, &button, false) {
+        if self.button(rect, &button) {
             self.canvas.action(button.action);
         }
     }
