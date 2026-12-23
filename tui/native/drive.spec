@@ -205,6 +205,14 @@ system Person {
         update { held: match script { Script.held(answer) => true, _ => state.held } };
     }
 
+    /// Send this many prompts, each after the answer to the one before. The
+    /// model service has a short answer for each, and each one must show.
+    operation prompts(count: Int) {
+        require count > 0 else nothing-to-send;
+        require !state.held else answer-is-held;
+        update {};
+    }
+
     /// The model service sends the rest of a held answer.
     operation resumes() {
         require state.held else nothing-held;
@@ -620,6 +628,13 @@ system Person {
         step presses("PageUp");
         step sees(Sign.earlier);
         step presses("Ctrl+End");
+        step sees(Sign.latest);
+    }
+
+    /// A chat goes on after its prompts are more than one request takes.
+    scenario many-prompts {
+        step prompts(36);
+        step sees(Sign.text("Answer 1."));
         step sees(Sign.latest);
     }
 
