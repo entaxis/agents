@@ -1,7 +1,7 @@
 //! A program's hand on the window. Its input enters as events of egui, one
 //! step per frame, and its pictures are the frames that the GPU drew.
 use super::super::{Landmark, sight};
-use super::Canvas;
+use super::{Canvas, paint};
 use crate::native::drive::{self, Input, Step, Stroke};
 use agents_runtime::native::{
     Result,
@@ -237,7 +237,7 @@ impl Canvas {
 }
 
 /// A frame and a label over every page while a program can use the window.
-/// The label stands in the corner above the header.
+/// The label stands in the corner, off the logo.
 pub(super) fn sign(ctx: &Context) {
     let Some(text) = drive::sign() else {
         return;
@@ -249,7 +249,8 @@ pub(super) fn sign(ctx: &Context) {
     let ink = Color32::from_rgb(0x1b, 0x12, 0x0c);
     p.rect_stroke(bounds, 0, Edge::new(2_f32, tint), StrokeKind::Inside);
     let label = p.layout_no_wrap(text.into(), FontId::proportional(11.), ink);
-    let tab = Rect::from_min_size(bounds.min, label.size() + vec2(20., 0.));
+    let corner = pos2(bounds.left(), paint::sign_top(bounds));
+    let tab = Rect::from_min_size(corner, label.size() + vec2(20., 0.));
     p.rect_filled(tab, 3, tint);
     p.galley(tab.min + vec2(10., 0.), label, ink);
 }

@@ -407,6 +407,55 @@ fn a_click_on_the_settings_page_becomes_the_keys_of_a_person() {
     assert_eq!(click(row), [KeyCode::Down, KeyCode::Enter]);
 }
 
+#[test]
+fn the_settings_page_shows_its_end_and_comes_back_to_the_chosen_row() {
+    let mut page = settings(false);
+    let ctx = Context::default();
+    let mut canvas = Canvas {
+        hand: remote::Hand::new(true),
+        still: true,
+        ..Canvas::default()
+    };
+    let view = View {
+        settings: Some(&page),
+        ..sample()
+    };
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: Vec2::new(0., -200.),
+        modifiers: Modifiers::NONE,
+    };
+    texts(&ctx, &mut canvas, &view, &mut 0, None);
+    assert!(canvas.drawn().iter().any(|(name, _)| name == "scrollbar"));
+    texts(&ctx, &mut canvas, &view, &mut 0, Some(wheel));
+    assert!(canvas.settings.unwrap().1 > 0.);
+    let key = egui::Event::Key {
+        key: egui::Key::ArrowRight,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    texts(&ctx, &mut canvas, &view, &mut 0, Some(key));
+    assert_eq!(canvas.settings.unwrap().1, 0.);
+
+    page.asks = true;
+    page.notice = "Reset all settings?".into();
+    let view = View {
+        settings: Some(&page),
+        status: &page.notice,
+        ..sample()
+    };
+    let shown = texts(&ctx, &mut canvas, &view, &mut 0, None);
+    let places = |text: &str| -> Vec<_> {
+        let found = shown.iter().filter(|(shown, _)| shown == text);
+        found.map(|(_, at)| at.y).collect()
+    };
+    let asked = places("Reset all settings?");
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0] < places("You can change")[0]);
+}
+
 /// Frames until the page asks for no further one.
 fn frames(ctx: &Context, canvas: &mut Canvas, view: &View<'_>) -> usize {
     let start = canvas.now;
@@ -467,7 +516,7 @@ fn a_page_at_rest_asks_for_no_frames() {
                 ..sample()
             };
             frames(&ctx, &mut canvas, &view);
-            let (row, goal) = canvas.settings.unwrap();
+            let (row, goal, _) = canvas.settings.unwrap();
             assert_eq!((row, goal > 0.), (selected, selected > 0));
         }
     }
