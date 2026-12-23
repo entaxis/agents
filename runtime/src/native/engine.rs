@@ -51,10 +51,41 @@ pub struct Run {
     pub timeout: Duration,
 }
 
+fn send_command(
+    connection: &mut std::os::unix::net::UnixStream,
+    command: &Command,
+) -> Result<Option<Response>> {
+    // Only the encoder can establish that no bytes left this process.
+    // Once a write started, the charge can already be uncertain.
+    match write_frame(connection, command) {
+        Err(reason) if reason == "gateway-frame-too-large" => {
+            Ok(Some(Response::Refused("context-full".into())))
+        }
+        other => other.map(|()| None),
+    }
+}
+
 fn request(path: &std::path::Path, command: Command) -> Result<Response> {
     let mut connection = connect(path)?;
-    write_frame(&mut connection, &command)?;
+    if let Some(refusal) = send_command(&mut connection, &command)? {
+        return Ok(refusal);
+    }
     read_frame(&mut connection)
+}
+
+#[test]
+fn oversized_local_frame_is_refused_before_any_bytes_are_sent() {
+    use std::{io::Read, os::unix::net::UnixStream};
+    let (mut client, mut peer) = UnixStream::pair().unwrap();
+    let command = Command::Quote {
+        alias: "x".repeat(2 * 1024 * 1024),
+    };
+    assert!(matches!(
+        send_command(&mut client, &command),
+        Ok(Some(Response::Refused(reason))) if reason == "context-full"
+    ));
+    drop(client);
+    assert_eq!(peer.read(&mut [0]).unwrap(), 0);
 }
 
 fn checked(result: V2_Ck) -> Result<()> {
@@ -651,7 +682,9 @@ impl Run {
         emit: &mut impl FnMut(Progress) -> Result<()>,
     ) -> Result<Response> {
         let mut connection = connect(&self.gateway)?;
-        write_frame(&mut connection, &Command::Stream(request.clone()))?;
+        if let Some(refusal) = send_command(&mut connection, &Command::Stream(request.clone()))? {
+            return Ok(refusal);
+        }
         let mut remaining = 2 * 1024 * 1024;
         loop {
             match read_frame::<Response>(&mut connection)? {

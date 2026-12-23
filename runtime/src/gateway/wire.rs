@@ -85,7 +85,9 @@ fn function_schema(wire: Wire, name: &str, description: &str, parameters: Value)
     }
 }
 
-const SHORTENED: &str = "\n[output truncated to fit context]";
+// Do not introduce any escapes. Even after two JSON encodings the marker
+// must never cost more than the tail it replaces at the cutoff.
+const SHORTENED: &str = " [output truncated to fit context]";
 
 fn observation(entry: &Exchange, limit: usize) -> Result<String> {
     let result = &entry.result;

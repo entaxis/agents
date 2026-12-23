@@ -162,7 +162,7 @@ fn context_fits_the_encoded_packet_without_changing_the_request() {
                 _ => {
                     let prefix = reply
                         .output
-                        .strip_suffix("\n[output truncated to fit context]")
+                        .strip_suffix(" [output truncated to fit context]")
                         .unwrap();
                     assert!(prefix.starts_with(&format!("file-{i} 🦀")));
                     assert!(
