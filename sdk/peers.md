@@ -237,6 +237,10 @@ The service can be killed between any two steps while its workers run on. The
 begins, that a stop also holds for a start still on its way, and that a worker
 without a recorded end is `unknown`.
 
+With the rule of the [places](../runtime/workforce.md#places) the service orders a
+worker with files alone and needs no right on the process manager. The served
+program does not use it yet.
+
 A worker can write in its workspace until its end is seen. A start in the same
 workspace is refused as `occupied`, also after a stop that was only asked for.
 A caller that cannot wait names another workspace.

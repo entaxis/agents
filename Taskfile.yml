@@ -17,7 +17,7 @@ vars:
     agents::AgentSession inbound::MentionInbox outboxSearch::OutboxSearch outboxSearch::OutboxPairSearch
     deskSearch::DeskSearch deskSearch::HandoverSearch native::NativeSearch native::BrokerSearch native::RouterSearch
     team::ReviewedSearch team::GrowingSearch team::SlowSearch fleet::WorkSearch fleet::ReleaseSearch
-    harness::SessionSearch workforce::CrewSearch workforce::ConfinedSearch workforce::Outage workforce::Shift runtime::RecordedRun
+    harness::SessionSearch workforce::CrewSearch workforce::ConfinedSearch workforce::Outage workforce::Shift workforce::PlacedStart workforce::PlacedStop workforce::PlacedLate runtime::RecordedRun
     coding::Terminal limits::Coder limits::Reviewer limits::LimitHost
   WORKER: '{{.PROVIDER}} sdk/inbox.spec sdk/responder.spec cases/mentions.spec cases/responses.spec cases/triage.spec cases/prior.spec'
 

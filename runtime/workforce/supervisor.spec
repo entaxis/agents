@@ -12,13 +12,13 @@ enum Sight { absent, runs, ended(Reply), unknown }
 enum Move { wait, confine, send, halt, miss, close(Reply) }
 
 /// A stop is also sent for a key that nothing has used: a start that was sent before can still arrive.
-/// A worker that was reported as lost never starts again, also when nothing of it is left.
+/// A worker that was reported as lost never starts again, also when nothing of it is left. Its stop is still asked: the answer can settle the end.
 fn moveFor(one: Open, sight: Sight, sandbox: Confinement) -> Move {
     match sight {
         Sight.absent => if one.stop != null { Move.halt } else if one.lost { Move.wait } else { opening(one, sandbox) },
         Sight.runs => if one.stop == null { Move.wait } else { Move.halt },
         Sight.ended(reply) => Move.close(reply),
-        Sight.unknown => if one.lost { Move.wait } else { Move.miss },
+        Sight.unknown => if !one.lost { Move.miss } else if one.stop == null { Move.wait } else { Move.halt },
     }
 }
 
@@ -48,8 +48,8 @@ system Supervisor {
     /// What the sandbox of a unit stops and which limits it sets.
     params { stops: List<Hazard> = []; sets: List<Bound> = []; }
 
-    event Send { key: Key; task: Task; }
-    event Halt { key: Key; task: Task; }
+    event Send { key: Key; task: Task; at: Tick; }
+    event Halt { key: Key; task: Task; at: Tick; }
     event Confined { key: Key; confinement: Confinement; }
     event Routed { key: Key; model: RouteName; }
     event Spent { key: Key; used: Cost; at: Tick; }
@@ -58,6 +58,7 @@ system Supervisor {
 
     /// `model` is the route that the record names at the start of the run, null while there is none.
     /// `used` is the cost on record. Null means that nobody knows it. A worker that never began has cost nothing.
+    #[on([{system: Places, event: Shown}])]
     operation compare(one: Open, sight: Sight, model: RouteName?, used: Cost?, at: Tick) {
         let sandbox = Confinement {stops: params.stops, sets: params.sets};
         let move = moveFor(one, sight, sandbox);
@@ -65,8 +66,8 @@ system Supervisor {
         emit Routed {key: one.key, model: model} when one.model == null && model != null;
         emit Spent {key: one.key, used: used, at: at} when sight == Sight.runs && used != null && used > one.used;
         emit Confined {key: one.key, confinement: sandbox} when move == Move.confine;
-        emit Send {key: one.key, task: one.task} when move == Move.send;
-        emit Halt {key: one.key, task: one.task} when move == Move.halt;
+        emit Send {key: one.key, task: one.task, at: at} when move == Move.send;
+        emit Halt {key: one.key, task: one.task, at: at} when move == Move.halt;
         emit Lost {key: one.key} when move == Move.miss;
         emit Finished {key: one.key, reply: reply, used: if sight == Sight.absent { 0 } else { used }, at: at} when reply != null;
         update {};

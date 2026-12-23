@@ -148,14 +148,15 @@ with `finished`.
 
 [`Supervisor`](workforce/supervisor.spec) is the rule for each entry of the list. It
 compares the entry with what can be seen of the worker's unit and keeps nothing
-itself, so a lost message or a restart costs nothing. It starts no unit yet.
+itself, so a lost message or a restart costs nothing. [Places](#places) says how a
+unit gets its orders.
 
 | Seen | Without `stop` | With `stop` |
 |---|---|---|
 | nothing has used the key | report the sandbox if the entry asks for one, then start | stop the key, so that a start on its way begins nothing |
 | the unit runs | wait, and send `spent` when the cost has grown | stop the unit |
 | the end is on record | send `finished` | send `finished` |
-| the key is used, no process and no end | send `lost` | send `lost` |
+| no end, and nobody knows whether a process is left | send `lost` | send `lost`, then stop the key |
 
 An entry with `lost` is never started again, also when nothing of its unit is
 left. A key begins at most once. An end goes on record only after every process of
@@ -187,6 +188,88 @@ one decides: neither the end nor the cost changes.
 What a unit leaves has to outlive the program. `Crew` does not know
 whether a worker was started. When a stop and an answer cross, send what you saw:
 `Crew` decides by the stop, and the answer is no result.
+
+## Places
+
+A worker runs in a place that the owner installs beforehand. The program has no
+right on the process manager: it orders a worker with files alone.
+[`Places`](workforce/places.spec) is the rule. It keeps which run has which place,
+names the next file to write and compares each place with its run.
+
+**Not done:** the served program does not use this rule yet, so it still starts no
+worker. It can neither read nor write a file until the compiler is a newer one. No
+place is installed anywhere.
+
+`count` is the number of places. It has no default, and without it no worker
+starts. Set `capacity` to the same number: when all places are taken, a start is
+refused as `busy`. A place that is not installed gets no run. When none can be used,
+a run ends as `unavailable` with the cost 0.
+
+The files of the place 1:
+
+| File | Written by | Content |
+|---|---|---|
+| `may/start-1` | program | the permit: `KEY=` and `TREE=`, one line each |
+| `ask/start-1` | program, after the permit is saved | `KEY=` |
+| `ask/stop-1` | program | `KEY=` |
+| `done/ready-1` | unit | another text at each start of the process manager |
+| `done/start-1` | unit | the permit of the run that began |
+| `done/ended-1` | unit | `KEY=`, `RESULT=` and `CODE=`, the words of the process manager |
+| `done/stop-1` | unit | the stop that was carried out |
+| `done/gone-1` | unit | the permit of a run that had no end when the process manager started |
+
+A file holds the name of a run and of its workspace, never a path and never a
+credential. A run that needs the gateway gets the gateway's ticket for that run,
+never the key of the provider. Only the user of the program can read the folders.
+
+The units of a place:
+
+| Unit | Begins | Does |
+|---|---|---|
+| open | once, with the process manager | moves `done/start` to `done/gone`, writes `done/ready` |
+| worker | when `ask/start` appears | takes `ask/start` away, moves `may/start` to `done/start`, runs the worker |
+| ended | after every end of the worker's unit | writes `done/ended`, then removes `done/start` |
+| halt | when `ask/stop` appears | removes `ask/start` and `may/start`, stops the worker's unit, moves `ask/stop` to `done/stop` |
+
+- **The claim.** Without a permit the worker's unit begins nothing, and it takes the
+  permit away first. A program that was killed can write the request twice, and the
+  second one finds no permit. The worker itself refuses a key that was used.
+- **The lock.** The process manager runs the worker's unit once at a time. The unit
+  begins only after the unit `ended` is through, so an end never gets the name of
+  the next run.
+- **The mark.** A restart of the unit `open` has to stop the worker first. Otherwise
+  it would call a running worker gone.
+- **The end.** It comes from the unit `ended`. The last command of the worker's own
+  unit (`ExecStopPost=`) does not run after a kill of the whole unit.
+- **The limit of starts.** 20 in 60 seconds for each unit, never none. One worker
+  needs two starts at most, the second for a request that was written twice, so
+  ten workers can follow each other in a minute. The five quick starts of the trial
+  pass, which the default of 5 in 10 seconds refused. A place whose files cannot be
+  moved stops after 20 starts and answers no more.
+- **The longest run.** `longestTask` and 60 seconds.
+
+A place that gives no answer for `patience`, 30 seconds, is `silent`. Its run reads
+`unknown`, the request is not written again, and the workspace stays taken. A late
+answer settles both, and so does the answer to a `stop`. This is also the end when the
+process manager dies after it took the request and before it took the permit. A place where the program cannot write is `unwritable`. A
+place with a file that no run of the program has is `foreign`, until that file is gone.
+Both get no other run. A start of the units takes both faults away. `broken` lists
+each of these places by its name, also one that is not installed.
+
+A kill of the worker's unit from outside reads `stopped`, also with `KILL`: the unit
+`ended` saw the end. A worker that was killed together with the process manager reads
+`lost` after the next start.
+
+Tried with real units and a harmless program in place of the worker: ten requests at
+once began one worker, ten times out of ten. A unit after the end ran after each of
+twenty kills of a whole unit. Each of twelve stops was answered and left nothing
+running, also when a start came in the same moment. A process manager that was
+killed left the mark at its next start.
+
+Not tried: a reboot of the machine, the limit of 20 starts, a folder that cannot be
+written, how `done/ended` is written, and the real worker in a place. The
+[scenarios and the search](../cases/workforcePlaces.spec) put a kill of the program
+between any two steps.
 
 ## Supervised workers
 
