@@ -145,7 +145,10 @@ fn large_reads(messages: &[Value]) -> (&'static str, Value, &'static str) {
     assert!(!line.contains("sample-line"));
     assert_eq!(
         outputs[2],
-        format!("[lines 1 to 400 of 400]\n{}", LARGE_LINE.repeat(400))
+        format!(
+            "[lines 1 to 400 of 400]\n{}",
+            LARGE_LINE.repeat(400).trim_end()
+        )
     );
     assert!(outputs[3].contains("spec/file.spec"));
     ("reply", json!({"content":"Four results received"}), "stop")
@@ -172,7 +175,7 @@ fn reader(body: &Value) -> Value {
         })
         .collect::<Vec<_>>();
     let read = results.len();
-    let text = |i: usize| format!("[lines 1 to 256 of 256]\n{}", numbered(i));
+    let text = |i: usize| format!("[lines 1 to 256 of 256]\n{}", numbered(i).trim_end());
     let whole = (0..read)
         .rev()
         .take_while(|i| results[*i] == text(*i))
@@ -1085,6 +1088,7 @@ fn main() {
     }
     let many = f.base.join("many");
     fs::create_dir(&many).unwrap();
+    fs::write(many.join(".git"), "unavailable metadata").unwrap();
     for i in 0..FILES {
         fs::write(many.join(format!("{i}.txt")), numbered(i)).unwrap();
     }
