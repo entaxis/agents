@@ -1,6 +1,6 @@
 # Entaxis Agents
 
-Entaxis Agents provides a [terminal for coding conversations](runtime/chat.md)
+Entaxis Agents provides [terminal and GPU views for coding conversations](runtime/chat.md)
 and an SDK for developers who build agents in Go or Rust.
 
 A session tells your program which model or tool to call next. Your program
@@ -69,11 +69,12 @@ to the private Entaxis repositories. Run the commands from the repository
 root. The first one also installs the [pinned Spec compiler](Taskfile.yml)
 in the checkout's build cache. The recorded examples need no provider credentials.
 
-For an interactive conversation on Linux, [build the terminal and connect
-the gateway](runtime/chat.md). Then open it from this checkout.
+For an interactive conversation on Linux, [connect the gateway](runtime/chat.md).
+Open the terminal with `task tui` or the native window with `task gpu`.
+Select a project to let Native propose edits and run named checks.
 
 ```sh
-task tui
+task gpu WORKSPACE=/path/to/project
 ```
 
 Use `/agent` to choose Native, Codex or Claude Code. Use `/model` to

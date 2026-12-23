@@ -120,7 +120,7 @@ impl Page<'_> {
             }
             let mut x = rect.left() + 16.;
             if palette && let Some(theme) = Theme::parse(item) {
-                let swatch = Palette::new(theme.effective(std::env::var_os("NO_COLOR").is_some()));
+                let swatch = Palette::new(theme);
                 self.p
                     .circle_filled(pos2(x, rect.center().y), 6., swatch.accent);
                 x += 22.;

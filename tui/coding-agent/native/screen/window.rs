@@ -11,6 +11,29 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use eframe::egui::{self, Context, Key, ViewportCommand};
 use std::{collections::VecDeque, io, time::Duration};
 
+fn install_symbols(ctx: &Context) {
+    // Keep the built-in fonts for text. Add a system fallback for the shared
+    // screen's tool status marks, arrows and keyboard hints.
+    let mut fonts = egui::FontDefinitions::default();
+    for path in [
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+    ] {
+        let Ok(data) = std::fs::read(path) else {
+            continue;
+        };
+        fonts
+            .font_data
+            .insert("symbols".into(), egui::FontData::from_owned(data).into());
+        for family in fonts.families.values_mut() {
+            family.push("symbols".into());
+        }
+        ctx.set_fonts(fonts);
+        break;
+    }
+}
+
 pub(in crate::native) fn open(controller: Controller) -> Result<()> {
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
@@ -34,6 +57,7 @@ pub(in crate::native) fn open(controller: Controller) -> Result<()> {
                 "wgpu {:?} · {} ({:?})",
                 adapter.backend, adapter.name, adapter.device_type
             );
+            install_symbols(&cc.egui_ctx);
             Ok(Box::new(Window {
                 controller,
                 canvas: Canvas::default(),
@@ -216,7 +240,6 @@ impl Canvas {
         prior: usize,
         theme: Theme,
     ) -> io::Result<usize> {
-        let theme = theme.effective(std::env::var_os("NO_COLOR").is_some());
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| paint::draw(ui, self, view, theme, scroll, prior))

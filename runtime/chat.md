@@ -1,12 +1,12 @@
-# Terminal chat
+# Live chat in a terminal or a GPU window
 
-The Linux terminal keeps several conversations open. Native runs the Entaxis
+The Linux client keeps several conversations open. Native runs the Entaxis
 session. Codex and Claude Code use their installed programs. Each needs
 a compatible route in the model gateway. Changing the agent or route
 starts a fresh conversation so a different model never gets the previous
 conversation by accident.
 
-## Open the terminal
+## Open the client
 
 Run from the Agents repository. On first launch the task reads the
 routing contract from Systems `58e39445` and the sandbox contract
@@ -20,16 +20,29 @@ pass `ROOT=/path/to/collection` or specify `SYSTEMS_REPO` and
 task tui
 ```
 
-By default the terminal can read the Agents checkout. A prebuilt copy
-outside a checkout opens without workspace tools. Set
-`WORKSPACE=/path/to/git-worktree` to choose a workspace. To build explicitly
+Use `task gpu` for a native window, or `task agents:gpu` to start on the
+agent overview. The GPU build adds the optional Cargo feature `gpu`.
+It needs a graphical session and a wgpu adapter. The terminal build
+works without display libraries.
+
+Both use [the same generated screen](../tui/native/screen.spec),
+[conversation](../tui/native/repl.spec) and [session navigation](../tui/native/sessions.spec).
+The screen resolves the page, focus, actions, labels and layout for
+the current size. The window measures text and draws shapes in pixels.
+The terminal wraps text in cells. Both use the same local conversation
+controller and gateway. The recorded examples under `tui/screen` are
+separate from these live pages.
+
+From a checkout, the workspace defaults to that checkout. A prebuilt
+copy outside a checkout opens without workspace tools. Set
+`WORKSPACE=/path/to/git-worktree` to choose a project. To build explicitly
 from checked out contracts use `task native:build SYSTEMS_REPO=/path/to/systems WORK_REPO=/path/to/work`.
 Use `task tui -- --print` to inspect the initial screen without sending
 a prompt. `task tui:vendors` tests installed Codex and Claude Code clients
 against a temporary loopback server without a provider account.
 
 To try the editor, rendering and a sandboxed file read offline, run
-`task tui:preview`. It opens a temporary sample workspace. Ask what is
+`task tui:preview` or `task gpu:preview`. It opens a temporary sample workspace. Ask what is
 in `sample.txt`. The `preview` model returns a fixed example for any prompt.
 This mode exposes just the sample route.
 
@@ -45,6 +58,48 @@ build/bin/agents-gateway --config /path/to/routes.json
 The check validates configuration without loading credentials. Only the
 gateway opens provider credentials. Keep its file and the credentials
 outside any workspace the agents can read.
+
+## Review edits and run programs
+
+Open the installed client with a Git worktree. The footer shows
+`ask before changes` when Native can propose edits. A checkout containing
+the running tool stays read-only. This keeps edits from replacing the tool
+that carries them out. Use an installed copy outside the target or select a
+different worktree.
+
+```sh
+task tui WORKSPACE=/path/to/project
+task gpu WORKSPACE=/path/to/project -- --read-only
+```
+
+Reads run without a prompt. Native can propose creating a file or replacing
+one exact match. Scroll to review the quoted lines. Ctrl+Y allows only that
+action. Ctrl+X denies it and tells the model. Esc cancels the turn. Opening
+another conversation leaves the decision with its original chat.
+
+Each program also needs approval. The gateway offers four names to Native.
+
+- `validate` runs `spec check`.
+- `check` runs `task check`.
+- `test` runs `task test`.
+- `build` runs `task build` on a disposable source copy.
+
+These commands use the slot gate inside the networkless workspace
+sandbox. Their output goes back to the model. A Task can run project
+code, including steps in an edited Taskfile. Review that code before
+approving. The model cannot supply an executable, shell text or extra
+arguments. Programs see the original workspace read-only.
+
+The build copy excludes Git data, symlinks, hard links and common build
+caches. It allows up to 4,096 directory entries, 1 MiB per file and
+32 MiB in total. Build artifacts disappear on exit. Projects requiring
+downloads or private dependencies can fail here. A successful build
+does not replace the running installation.
+
+Use `--read-only` to offer just the read tools. Piped input and one-shot
+`-p` requests default to read-only. In those two modes `--write` grants
+Native the change and program tools without an interactive approval.
+Vendor agents stay read-only.
 
 ## Choose an agent and model
 
@@ -88,6 +143,10 @@ and `/theme mono` to turn colors off. The saved choice lives in
 `$XDG_STATE_HOME/entaxis/agents/theme`, normally
 `~/.local/state/entaxis/agents/theme`.
 
+The window uses a dark blue background for `terminal`. The terminal
+honors `NO_COLOR`. Select `mono` for a monochrome window. Use Ctrl+wheel
+or Ctrl+plus and Ctrl+minus to zoom. Ctrl+0 restores the default size.
+
 ## Work with several agents
 
 Start with `task agents` or press Ctrl+O in a chat. The overview lists
@@ -98,7 +157,7 @@ agent and model, or `x` to cancel its current turn.
 
 Ctrl+N opens a new chat even while a reply is streaming. Choose
 `/agent` or `/model` there to use a different backend. A new chat
-shares the read-only workspace. Each chat has its own history, draft,
+shares the selected workspace. Each chat has its own history, draft,
 scroll position and budget. The overview adds the charges across
 sessions. An unread marker indicates a reply finished in the background.
 Exit with `q` in the overview after running requests have settled.

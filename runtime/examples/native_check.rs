@@ -523,6 +523,27 @@ impl Fixture {
 mod terminal;
 
 fn approvals(f: &Fixture) {
+    // Work clears the inherited environment before invoking slot. If the
+    // gate cannot admit a job, the same runner must refuse project code.
+    let mut unadmitted = f
+        .program("agents-tool", "approval")
+        .env_clear()
+        .current_dir(&f.workspace)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    unadmitted
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"run_check":{"task":"check"}}"#)
+        .unwrap();
+    let denied = unadmitted.wait_with_output().unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&denied.stdout).unwrap(),
+        json!({"ok":false, "output":"slot-admission-required"})
+    );
     let path = f.workspace.join("approval.txt");
     fs::write(
         f.workspace.join(".spec"),
