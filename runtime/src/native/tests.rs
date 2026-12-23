@@ -1,4 +1,4 @@
-use super::{protocol::*, *};
+use super::{context::Shown, protocol::*, *};
 use std::sync::atomic::AtomicBool;
 
 fn quote() -> Quote {
@@ -507,10 +507,9 @@ fn charge_and_repl() {
     assert!(view.previous.is_empty());
 }
 
-/// One frame to the gateway holds 2 MiB. A long chat outgrows it before the
-/// gateway can make room on the route.
+/// The client makes room itself. A gateway without the rule cuts each result.
 #[test]
-fn a_chat_larger_than_one_frame_gives_up_its_oldest_results() {
+fn a_chat_larger_than_its_route_gives_up_its_oldest_results() {
     let read = |i: usize| {
         ToolRound::Single(Exchange {
             call: Call {
@@ -548,27 +547,71 @@ fn a_chat_larger_than_one_frame_gives_up_its_oldest_results() {
             .collect::<Vec<_>>()
     };
 
-    let same = request.clone().framed(20_000).unwrap();
-    assert_eq!(size(&same), size(&request));
-    let less = request.clone().framed(6000).unwrap();
-    assert!(size(&less) <= 6000);
+    // The reply, the reserve and the definitions of the tools take the rest.
+    let within = |request: &Request, room: i64| {
+        let mut request = request.clone();
+        request.quote.context = room + 512 + 1024 + 1024 + 512;
+        request.framed().unwrap()
+    };
+
+    let same = within(&request, 20_000);
+    assert_eq!(outputs(&same), outputs(&request));
+    assert_eq!(same.previous.len(), 1);
+    let less = within(&request, 8000);
+    assert!(size(&less) <= 8000);
     let (before, after) = (outputs(&request), outputs(&less));
     assert_eq!(before[8], after[8]);
     let line = "[Removed to save room: read_file 0.txt, lines 1 to 9 of 9. Call it again if you still need it.]";
     assert_eq!(after[0], line);
 
     // The gateway removes more by the same rule. A line stays as it is.
-    let again = less.framed(4500).unwrap();
-    assert!(size(&again) <= 4500);
+    let again = within(&less, 6000);
+    assert!(size(&again) <= 6000);
     assert_eq!(outputs(&again)[0], line);
-    // Without room for the calls the frame is refused as it is.
-    let full = request.clone().framed(500).unwrap();
-    assert_eq!(size(&full), size(&request));
+    let reasons = [Shown::Newer, Shown::Changed, Shown::Room, Shown::Large];
+    for client in reasons {
+        let mut entry = request.history[0].entries()[0].clone();
+        entry.result = client.result(&entry);
+        for gateway in reasons {
+            assert_eq!(gateway.result(&entry).output, entry.result.output);
+        }
+    }
+    // Without room for the calls the oldest rounds go. The prompt says so,
+    // before the note of the client.
+    let mut noted = request.clone();
+    noted.prompt = "Go on\n\n[Note: Now.]".into();
+    let few = within(&noted, 2500);
+    assert!(size(&few) <= 2500);
+    assert_eq!(outputs(&few).last(), before.last());
+    assert_eq!(
+        few.prompt,
+        format!(
+            "Go on\n\n[Removed to save room: the oldest rounds of tool calls for this prompt. Rounds removed: {}.]\n\n[Note: Now.]",
+            9 - few.history.len()
+        )
+    );
+    // Without room for the prompt the gateway refuses the request, and so it
+    // does for a worker, which has no such rule.
+    assert_eq!(outputs(&within(&request, 100)), before);
+    let mut worker = request.clone();
+    worker.fields = vec![work::Field {
+        name: "done".into(),
+        kind: work::Kind::Flag,
+        required: true,
+    }];
+    assert_eq!(outputs(&within(&worker, 8000)), before);
+
+    // One frame to the gateway holds 2 MiB, whatever the route allows.
+    let mut long = request.clone();
+    long.history = (0..1800).map(read).collect();
+    assert!(size(&long) > 2 * 1024 * 1024);
+    let long = within(&long, 9_000_000);
+    assert!(size(&long) <= 2 * 1024 * 1024 - 1024 - 512);
+    assert_eq!(outputs(&long)[1799], before[8]);
 }
 
 #[test]
 fn a_removed_outline_or_listing_says_what_it_held() {
-    use super::context::Shown;
     let line = |shown: Shown, action, output: &str| {
         let result = Observation {
             ok: true,
@@ -592,4 +635,119 @@ fn a_removed_outline_or_listing_says_what_it_held() {
         line(Shown::Changed, list, text),
         "[Removed to save room: list_files src, 1 entry. A later call created or deleted a file below it. Call it again if you need the new list.]"
     );
+}
+
+/// How a history of calls is shown when `less` bytes of it have no room.
+fn fitted(calls: &[(Action, bool)], less: usize) -> Vec<Shown> {
+    let entry = |(action, ok): &(Action, bool)| {
+        ToolRound::Single(Exchange {
+            call: Call {
+                id: "call".into(),
+                action: action.clone(),
+            },
+            result: Observation {
+                ok: *ok,
+                output: "text\n".repeat(200),
+            },
+        })
+    };
+    let history: Vec<_> = calls.iter().map(entry).collect();
+    let all = history
+        .iter()
+        .map(|round| context::cost(round).unwrap())
+        .sum::<usize>();
+    let room = context::Room {
+        budget: all - less,
+        base: 0,
+        note: 0,
+        earlier: vec![],
+    };
+    let calls = |round: &ToolRound| {
+        let own = context::cost(&round.entries()[0].result)?;
+        Ok(context::cost(round)? - own)
+    };
+    room.fit(&history, calls, context::cost).unwrap().shown
+}
+
+/// The program tells the rule what came after each result. `told` in
+/// `cases/context.spec` says what the two facts mean.
+#[test]
+fn a_later_read_replaces_the_same_call_and_a_change_the_reads_of_its_file() {
+    let read = |path: &str, offset| Action::ReadFile {
+        path: path.into(),
+        offset,
+        limit: 9,
+    };
+    let edit = |path: &str| Action::EditFile {
+        path: path.into(),
+        before: "x".into(),
+        after: "y".into(),
+    };
+    let calls = [
+        (read("a", 0), true),
+        (read("b", 0), true),
+        (read("c", 0), true),
+        (read("d", 0), true),
+        (edit("a"), true),
+        (edit("b"), false),
+        (read("c", 9), true),
+        (read("c", 0), true),
+        (read("d", 0), false),
+        (read("a", 9), true),
+    ];
+    let shown = |less| fitted(&calls, less);
+    let mut expected = [Shown::Whole; 10];
+    // The other range of `c` and the failed read of `d` replace nothing.
+    expected[2] = Shown::Newer;
+    assert_eq!(shown(1), expected);
+    // The refused change of `b` changed nothing. The oldest read is that of
+    // `a`, and the reason names the change.
+    expected[0] = Shown::Changed;
+    assert_eq!(shown(1500), expected);
+    expected[1] = Shown::Room;
+    assert_eq!(shown(2400), expected);
+}
+
+#[test]
+fn a_change_makes_an_outline_old_and_a_moved_file_the_listings_above_it() {
+    use Shown::{Changed, Whole};
+    let list = |path: &str| (Action::ListFiles { path: path.into() }, true);
+    let outline = |path: &str| (Action::Outline { path: path.into() }, true);
+    let edit = |path: &str| Action::EditFile {
+        path: path.into(),
+        before: "x".into(),
+        after: "y".into(),
+    };
+    let write = |path: &str| Action::WriteFile {
+        path: path.into(),
+        content: "x".into(),
+    };
+    let delete = |path: &str| Action::DeleteFile { path: path.into() };
+    // Each history has one byte too many.
+    for (calls, expected) in [
+        (vec![outline("a"), (edit("a"), true)], vec![Changed, Whole]),
+        (
+            vec![list("src"), (write("src/deep/new"), true)],
+            vec![Changed, Whole],
+        ),
+        (
+            vec![list("."), (delete("src/old"), true)],
+            vec![Changed, Whole],
+        ),
+        (
+            vec![list("./src"), (delete("src/old"), true)],
+            vec![Changed, Whole],
+        ),
+    ] {
+        assert_eq!(fitted(&calls, 1), expected, "{calls:?}");
+    }
+    // Another folder, an edit and a refused call leave the listing: the
+    // room decides, and the reason does not speak of a change.
+    for calls in [
+        vec![list("src"), (write("srcs/new"), true)],
+        vec![list("src"), (edit("src/a"), true)],
+        vec![list("src"), (write("src/new"), false)],
+    ] {
+        assert_eq!(fitted(&calls, 1), [Shown::Room, Whole], "{calls:?}");
+    }
 }

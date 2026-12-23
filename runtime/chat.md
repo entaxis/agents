@@ -355,12 +355,24 @@ and says why the text is gone. It is never cut in the middle. The rule is
    a smaller part.
 4. The oldest prompt and answer pairs go when they leave less than half
    of the room for the results of this prompt.
-5. If the calls and the lines alone have no room, the oldest rounds go as
-   a whole. One line says how many. A call never loses its result.
+5. If the calls and the lines leave no room for the newest round, the
+   oldest rounds go as a whole. One line says how many. A call never loses
+   its result, and no prompt or answer goes for that round.
 
-A chat also applies this rule when a request is larger than one message
-to the gateway, 2 MiB. A worker does not: a task that has no room ends
-with `context-full`.
+The client and the gateway both apply this rule:
+
+| Part | What it knows | Protects a chat against |
+|---|---|---|
+| Client, before each call | The context and the reply of the route. It leaves room for the definitions of the tools and never sends more than 2 MiB, one message to the gateway | A gateway from before this rule. It cuts all results of a long chat to one short length |
+| Gateway, before it sends the packet | The exact size on the wire of the route | A client from before this rule |
+
+So a new client works with a gateway that still runs an older version. It
+keeps the newest round whole as well. It does not know the wire of the
+route, so it can remove one more of the older results, and at most two more
+of the oldest rounds, than the gateway would.
+
+A worker does not apply the rule: a task that has no room ends with
+`context-full`.
 
 The gateway checks the serialized request size, including JSON escaping,
 after reserving room for the reply. The activity panel totals tokens
