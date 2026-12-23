@@ -142,20 +142,56 @@ const CHANGED: &str =
     "Not deleted: the file changed after you last wrote it. Ask the user to delete it.";
 
 /// Delete a file that still has the version that the trusted parent named.
-fn delete(path: &Path, version: &str) -> Result<String> {
+fn delete(path: &Path, version: &str) -> Result<Observation> {
     let (content, _) = read(path)?;
     if rules::version(&content) != version {
         return Err(CHANGED);
     }
-    let name = path.file_name().ok_or("missing-file-name")?;
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let dir = open(parent, true)?;
-    fs::unlinkat(&dir, name, AtFlags::empty()).map_err(|_| "cannot-delete")?;
-    dir.sync_all().map_err(|_| "directory-sync-failed")?;
-    Ok("deleted".into())
+    let aside = set_aside(&dir, path)?;
+    settle(&dir, path, &aside, version)
+}
+
+/// Whoever writes under the name from now on writes another file. After a crash the text is still
+/// there, and the hidden name says whose file it was.
+fn set_aside(dir: &File, path: &Path) -> Result<PathBuf> {
+    let name = path.file_name().ok_or("missing-file-name")?;
+    let mut id = [0; 4];
+    getrandom::getrandom(&mut id).map_err(|_| "no-stage")?;
+    let mut aside = format!(".deleted-by-agent-{:08x}-", u32::from_be_bytes(id));
+    aside.push_str(name.to_str().ok_or("path-denied")?);
+    fs::renameat_with(dir, name, dir, &aside, RenameFlags::NOREPLACE)
+        .map_err(|_| "cannot-delete")?;
+    Ok(path.with_file_name(aside))
+}
+
+/// Delete the file aside in the named version. Put any other one back, but never over a file.
+fn settle(dir: &File, path: &Path, aside: &Path, version: &str) -> Result<Observation> {
+    let known = read(aside).is_ok_and(|(content, _)| rules::version(&content) == version);
+    let name = path.file_name().ok_or("missing-file-name")?;
+    let hidden = aside.file_name().ok_or("missing-file-name")?;
+    if known && fs::unlinkat(dir, hidden, AtFlags::empty()).is_ok() {
+        dir.sync_all().map_err(|_| "directory-sync-failed")?;
+        return Ok(Observation {
+            ok: true,
+            output: "deleted".into(),
+        });
+    }
+    match fs::renameat_with(dir, hidden, dir, name, RenameFlags::NOREPLACE) {
+        Ok(()) if known => Err("cannot-delete"),
+        Ok(()) => Err(CHANGED),
+        Err(reason) => Ok(Observation {
+            ok: false,
+            output: format!(
+                "Not deleted, and the file could not get its name back ({reason}). Its text is now in {}. Nothing was overwritten. Tell the user about both names.",
+                aside.display()
+            ),
+        }),
+    }
 }
 
 fn entries(path: &Path) -> Result<Vec<(PathBuf, bool)>> {
@@ -269,7 +305,7 @@ fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
         Action::WriteFile { path, content } => save(Path::new(&path), &content, None)?,
         // The parent answers a check itself and starts no tool for it.
         Action::RunCheck { .. } => return Err("no-checks"),
-        Action::DeleteFile { path } => delete(Path::new(&path), version.ok_or(CHANGED)?)?,
+        Action::DeleteFile { path } => return delete(Path::new(&path), version.ok_or(CHANGED)?),
     };
     Ok(Observation {
         ok: true,
@@ -308,15 +344,70 @@ mod tests {
         symlink("new.toml", root.join("alias")).unwrap();
         fs::create_dir(root.join(".git")).unwrap();
         fs::write(root.join(".git/config"), "from the agent").unwrap();
-        for other in ["alias", ".git/config", ".git", "missing"] {
+        fs::write(root.join("one"), "from the agent").unwrap();
+        fs::hard_link(root.join("one"), root.join("two")).unwrap();
+        let before = names(root);
+        for other in ["alias", ".git/config", ".git", "missing", "two"] {
             assert!(delete(&root.join(other), &known).is_err(), "{other}");
         }
         assert!(delete(Path::new("/etc/hosts"), &known).is_err());
         fs::write(&file, "from the user").unwrap();
-        assert_eq!(delete(&file, &known), Err(CHANGED));
+        assert_eq!(delete(&file, &known).unwrap_err(), CHANGED);
         assert_eq!(fs::read_to_string(&file).unwrap(), "from the user");
+        assert_eq!(names(root), before);
         fs::write(&file, "from the agent").unwrap();
-        delete(&file, &known).unwrap();
-        assert!(!file.exists() && root.join(".git/config").exists());
+        assert!(delete(&file, &known).unwrap().ok);
+        assert_eq!(names(root), [".git", "alias", "one", "two"]);
+        assert!(root.join(".git/config").exists());
+    }
+
+    fn names(root: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    // The two tests below start where `delete` has read the agent's text already.
+    #[test]
+    fn a_file_changed_between_the_question_and_the_delete_keeps_its_name() {
+        let base = std::env::current_dir().unwrap();
+        let workspace = tempfile::tempdir_in(&base).unwrap();
+        let root = workspace.path().strip_prefix(&base).unwrap();
+        let (file, dir) = (root.join("new.toml"), open(root, true).unwrap());
+        fs::write(&file, "from the user").unwrap();
+        let aside = set_aside(&dir, &file).unwrap();
+        // What a crash leaves here.
+        let left = names(root);
+        assert!(left.len() == 1 && left[0].starts_with(".deleted-by-agent-"));
+        assert!(left[0].ends_with("-new.toml"));
+        let result = settle(&dir, &file, &aside, &rules::version("from the agent"));
+        assert_eq!(result.unwrap_err(), CHANGED);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "from the user");
+        assert_eq!(names(root), ["new.toml"]);
+    }
+
+    #[test]
+    fn a_name_that_is_taken_again_loses_no_text() {
+        let base = std::env::current_dir().unwrap();
+        let workspace = tempfile::tempdir_in(&base).unwrap();
+        let root = workspace.path().strip_prefix(&base).unwrap();
+        let (file, dir) = (root.join("new.toml"), open(root, true).unwrap());
+        for text in ["from the user", "from the agent"] {
+            fs::write(&file, text).unwrap();
+            let aside = set_aside(&dir, &file).unwrap();
+            fs::write(&file, "a second file").unwrap();
+            let result = settle(&dir, &file, &aside, &rules::version("from the agent")).unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), "a second file");
+            // The agent's own text goes, and the user's stays under the name that the answer gives.
+            assert_eq!(result.ok, text == "from the agent");
+            assert_eq!(aside.exists(), !result.ok);
+            if !result.ok {
+                assert_eq!(fs::read_to_string(&aside).unwrap(), text);
+                assert!(result.output.contains(aside.to_str().unwrap()));
+            }
+        }
     }
 }

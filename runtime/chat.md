@@ -94,10 +94,14 @@ original chat.
 
 Native can delete only a file that it created in the same conversation, and
 only while the file still has the text it last wrote. For any other file it
-gets a refusal and you get no question. `/new`, `/reset` and another agent
-or model start a new conversation, which has created no file yet. A gateway
-from before `delete_file` still works: the client then leaves the tool out.
-Restart the gateway to get it.
+gets a refusal and you get no question. A change that you save during the
+delete is kept. When the name is in use again by then, the changed text stays
+beside it as `.deleted-by-agent-…`, and the answer names that file. Such a file
+also stays when the app stops in the middle of a delete.
+
+`/new`, `/reset` and another agent or model start a new conversation, which
+has created no file yet. A gateway from before `delete_file` still works: the
+client then leaves the tool out. Restart the gateway to get it.
 
 The app runs no checks, tests or builds, and it offers Native no tool for
 them. Native reads the project, names the command, such as `task check`, and
