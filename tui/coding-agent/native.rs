@@ -385,6 +385,8 @@ struct Chat {
     selected: usize,
     scroll: usize,
     overflow: usize,
+    /// The scroll and overflow of the page before a tool output opened.
+    place: Option<(usize, usize)>,
     /// The next frame brings the open tool output into view.
     reveal: bool,
     turn: Turn,
@@ -411,6 +413,7 @@ impl Chat {
             selected: 0,
             scroll: 0,
             overflow: 0,
+            place: None,
             reveal: false,
             turn: Turn::default(),
             preview: None,
@@ -488,7 +491,7 @@ impl Chat {
         if changed {
             self.log.clear();
             self.activity.clear();
-            self.scroll = 0;
+            self.latest();
             self.status = "New conversation".into();
         }
         Ok(())
@@ -545,12 +548,31 @@ impl Chat {
         }
     }
 
+    /// The page goes to its end and follows it.
+    fn latest(&mut self) {
+        self.scroll = 0;
+        self.place = None;
+    }
+
     /// Open or close the output of a tool call, or step to the one before.
-    fn reveal(&mut self, call: Option<usize>) {
-        match self.ui.reveal(call, screen::outputs(&self.log).count()) {
-            Ok(()) => self.reveal = true,
-            Err(error) => self.status = problem(&error),
+    /// When none is open anymore, the page returns to where it was.
+    fn reveal(&mut self, call: Option<usize>) -> Result<()> {
+        let before = self.ui.screen()?.opened;
+        if let Err(error) = self.ui.reveal(call, screen::outputs(&self.log).count()) {
+            self.status = problem(&error);
+            return Ok(());
         }
+        self.reveal = true;
+        let closed = self.ui.screen()?.opened.is_none();
+        if before.is_none() {
+            self.place = Some((self.scroll, self.overflow));
+        } else if closed
+            && let Some(place) = self.place.take()
+            && self.scroll > 0
+        {
+            (self.scroll, self.overflow) = place;
+        }
+        Ok(())
     }
 
     fn status(&self, state: &Screen) -> String {
@@ -613,7 +635,7 @@ impl Chat {
                 if self.stop.load(Ordering::Acquire) {
                     return;
                 }
-                self.scroll = 0;
+                self.latest();
                 self.log.push(Message::Proposal(text));
                 self.activity.ask();
                 self.approval = Some(reply);
@@ -698,7 +720,7 @@ impl Chat {
             permission::Decision::Deny => "Action denied",
         };
         if reply.send(decision).is_ok() {
-            self.scroll = 0;
+            self.latest();
             self.activity.stamp(Instant::now());
             let mut note = label.to_owned();
             if let Some(wait) = self.activity.resume().filter(|wait| wait.as_secs() > 0) {
@@ -795,7 +817,7 @@ impl Chat {
         }
         let state = self.ui.enter()?;
         if state.intent != Intent::Theme {
-            self.scroll = 0;
+            self.latest();
         }
         match state.intent {
             Intent::Quit | Intent::Agents | Intent::Create | Intent::Theme | Intent::Settings => {
@@ -986,6 +1008,46 @@ fn the_next_prompt_carries_the_error_of_a_failed_turn() {
             error
         );
         assert_eq!(repl.screen().unwrap().previous.len(), 1);
+    }
+}
+
+#[test]
+fn a_page_returns_to_its_place_when_an_output_closes() {
+    let run = Run {
+        gateway: PathBuf::new(),
+        model: "code".into(),
+        instructions: String::new(),
+        workspace: None,
+        #[cfg(feature = "worker")]
+        task: None,
+        allowed: None,
+        reviewer: true,
+        max_turns: 1,
+        budget: 1,
+        timeout: Duration::ZERO,
+    };
+    let mut chat = Chat::new(run, "native".into());
+    let call = |n: usize| {
+        Message::Tool(screen::Call {
+            text: format!("read_file  {n}"),
+            output: Some("text".into()),
+            ..screen::Call::default()
+        })
+    };
+    chat.log = (0..2).map(call).collect();
+    // Where the page stood, where it stands at the end, and what it gets back.
+    for (before, last, wanted) in [
+        ((0, 100), 60, (0, 100)),
+        ((40, 100), 60, (40, 100)),
+        ((40, 100), 0, (0, 130)),
+    ] {
+        (chat.scroll, chat.overflow) = before;
+        for scroll in [90, last] {
+            chat.reveal(None).unwrap();
+            (chat.scroll, chat.overflow) = (scroll, 130);
+        }
+        chat.reveal(None).unwrap();
+        assert_eq!((chat.scroll, chat.overflow), wanted);
     }
 }
 
@@ -1199,7 +1261,7 @@ impl Controller {
             if !focus.browsing && !covered {
                 chats[focus.active].unread = false;
                 if let Some(call) = painter.chosen() {
-                    chats[focus.active].reveal(Some(call));
+                    chats[focus.active].reveal(Some(call))?;
                 }
             }
             let waiting: Vec<Need> = chats.iter().map(Chat::need).collect();
@@ -1436,7 +1498,7 @@ impl Controller {
                     continue;
                 }
                 if ctrl && key.code == KeyCode::Char('e') {
-                    chats[focus.active].reveal(None);
+                    chats[focus.active].reveal(None)?;
                     continue;
                 }
             }
@@ -1494,8 +1556,7 @@ impl Controller {
                                 && menu.is_empty()
                                 && state.draft.is_empty() =>
                         {
-                            chat.reveal(state.opened);
-                            Ok(())
+                            chat.reveal(state.opened)
                         }
                         KeyCode::Esc | KeyCode::Char('c') if ctrl || key.code == KeyCode::Esc => {
                             chat.reset_picker();

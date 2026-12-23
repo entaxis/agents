@@ -602,6 +602,28 @@ system Person {
         step finds("notes.txt", "first\n");
     }
 
+    /// A look at an output does not move the page.
+    scenario output-and-back {
+        step answers(Script.call(agents::WorkspaceAction.read_file(agents::ReadFile {path: "notes.txt", offset: 0, limit: 10})));
+        step answers(Script.lines(120));
+        step types("Read the note and count to 120");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.latest);
+        step presses("Ctrl+E");
+        step sees(Sign.text("\nfirst"));
+        step sees(Sign.earlier);
+        step presses("Esc");
+        step sees(Sign.lacks("\nfirst"));
+        step sees(Sign.latest);
+        step scrolls(5);
+        step sees(Sign.earlier);
+        step presses("Ctrl+E");
+        step presses("Esc");
+        step sees(Sign.lacks("\nfirst"));
+        step sees(Sign.earlier);
+    }
+
     scenario approval-stays-with-the-person {
         given { params: {trial: false} }
         step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));

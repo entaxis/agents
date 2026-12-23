@@ -122,7 +122,7 @@ impl Page<'_> {
         }
         let above = |n: usize| sizes[..n].iter().map(|(_, height, _)| height).sum::<f32>();
         if let Some((n, y)) = self.canvas.held.take().filter(|(n, _)| *n < sizes.len()) {
-            // A click opened or closed an output. Its row stays in place.
+            // A click opened an output. Its row stays in place.
             let start = (above(n) - (y - body.top())).round().max(0.) as usize;
             *scroll = max - start.min(max);
             direct = true;
@@ -384,7 +384,7 @@ impl Page<'_> {
                     let top = at.y - section.gap;
                     if self.toggle(p, rect, call, open) && !modal {
                         self.canvas.chosen = Some(call);
-                        self.canvas.held = Some((id.0, top));
+                        self.canvas.held = (!open).then_some((id.0, top));
                         self.ui.ctx().request_repaint();
                     }
                 }
