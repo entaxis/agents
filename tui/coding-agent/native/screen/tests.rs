@@ -21,6 +21,8 @@ fn sample() -> View<'static> {
         busy: false,
         menu: &[],
         selected: 0,
+        theme_picker: None,
+        ghost: "",
     }
 }
 
@@ -108,6 +110,129 @@ fn menu_follows_selection_and_never_covers_the_draft() {
     assert!(frame.contains("› /model"));
     assert!(!frame.contains("route-7"));
     assert!(frame.contains("Enter select"));
+}
+
+#[test]
+fn ghost_is_only_visible_at_the_end_and_keeps_the_cursor_before_the_suffix() {
+    let menu = ["/theme dark".into()];
+    let mut view = View {
+        menu: &menu,
+        draft: "/th",
+        cursor: 3,
+        ghost: "eme",
+        ..sample()
+    };
+    let frame = compose(&view, 40, 12, &mut 0, 0).unwrap();
+    assert_eq!(frame.cursor, Some((6, 9)));
+    assert!(matches!(frame.lines[9].0.last(), Some(('e', Ghost))));
+    assert!(plain(&view, 40, 12).contains("› /theme\n"));
+    view.cursor = 1;
+    assert!(plain(&view, 40, 12).contains("› /th\n"));
+}
+
+#[test]
+fn preview_covers_all_chats_without_consuming_the_draft() {
+    let names = Theme::ALL.map(|theme| theme.name().to_owned());
+    let view = View {
+        menu: &names,
+        theme_picker: Some(3),
+        draft: "unfinished",
+        ..sample()
+    };
+    let output = plain(&view, 40, 12);
+    for label in ["Choose a theme", "› warm", "unfinished", "Esc cancel"] {
+        assert!(output.contains(label), "{output}");
+    }
+    let activity = Activity::default();
+    let rows = [SessionRow {
+        agent: "Native",
+        model: "code",
+        activity: &activity,
+        last: String::new(),
+        spent: 0,
+        active: true,
+        unread: false,
+    }];
+    let board = View {
+        sessions: Some(&rows),
+        ..view
+    };
+    let output = plain(&board, 80, 24);
+    assert!(output.contains("Agents"));
+    assert!(output.contains("› warm"));
+    let mut painter = Painter::default();
+    let mut bytes = Vec::new();
+    for theme in [Theme::Light, Theme::Dark] {
+        let mut frame = compose(&board, 80, 24, &mut 0, 0).unwrap();
+        frame.theme = theme;
+        bytes.clear();
+        painter.paint(&mut bytes, (80, 24), frame).unwrap();
+        assert!(bytes.windows(6).any(|s| s == b"Agents"));
+    }
+}
+
+#[test]
+fn page_keys_wheel_and_drag_use_the_transcript_viewport() {
+    use MouseEventKind::*;
+    use crossterm::event::{
+        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
+    let messages = [Message::Agent(
+        (1..=90).map(|i| format!("sentence {i}\n")).collect(),
+    )];
+    for (width, height, details, page) in
+        [(40, 12, false, 6), (80, 24, false, 17), (80, 24, true, 12)]
+    {
+        let view = View {
+            messages: &messages,
+            details,
+            ..sample()
+        };
+        let frame = compose(&view, width, height, &mut 0, 0).unwrap();
+        let max = frame.overflow;
+        let mut painter = Painter {
+            frame,
+            ..Painter::default()
+        };
+        let mut scroll = 0;
+        let plain = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let ctrl = |code| KeyEvent::new(code, KeyModifiers::CONTROL);
+        assert!(!painter.navigate(plain(KeyCode::Home), &mut scroll));
+        assert!(painter.navigate(plain(KeyCode::PageUp), &mut scroll));
+        assert_eq!(scroll, page);
+        painter.navigate(plain(KeyCode::PageDown), &mut scroll);
+        assert_eq!(scroll, 0);
+        painter.navigate(ctrl(KeyCode::Home), &mut scroll);
+        assert_eq!(scroll, max);
+        painter.navigate(ctrl(KeyCode::End), &mut scroll);
+        assert_eq!(scroll, 0);
+        let column = if width == 80 { 77 } else { 39 };
+        let top = if width == 80 { 2 } else { 1 };
+        let bottom = top + page - 1;
+        let mouse = |kind, row| MouseEvent {
+            kind,
+            column,
+            row: row as u16,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(painter.mouse(mouse(ScrollUp, bottom), &mut scroll));
+        assert_eq!(scroll, 3);
+        assert!(painter.mouse(mouse(ScrollDown, bottom), &mut scroll));
+        assert_eq!(scroll, 0);
+        assert!(matches!(
+            painter.frame.bar.cell(bottom),
+            Some((_, '█', Accent))
+        ));
+        assert!(matches!(painter.frame.bar.cell(top), Some((_, '│', Quiet))));
+        painter.mouse(mouse(Down(MouseButton::Left), bottom), &mut scroll);
+        painter.mouse(mouse(Drag(MouseButton::Left), 0), &mut scroll);
+        assert_eq!(scroll, max);
+        painter.frame = compose(&view, width, height, &mut scroll, max).unwrap();
+        painter.mouse(mouse(Drag(MouseButton::Left), height), &mut scroll);
+        assert_eq!(scroll, 0);
+        painter.mouse(mouse(Up(MouseButton::Left), bottom), &mut scroll);
+        assert!(!painter.mouse(mouse(Drag(MouseButton::Left), 0), &mut scroll));
+    }
 }
 
 #[test]

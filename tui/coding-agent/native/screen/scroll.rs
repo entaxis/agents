@@ -1,0 +1,100 @@
+//! Map terminal cells back to positions in the wrapped transcript.
+use super::{Ink, Painter};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+
+#[derive(Default)]
+pub(super) struct Scrollbar {
+    column: usize,
+    top: usize,
+    height: usize,
+    thumb: usize,
+    travel: usize,
+}
+
+impl Scrollbar {
+    pub(super) fn new(
+        column: usize,
+        top: usize,
+        height: usize,
+        overflow: usize,
+        start: usize,
+    ) -> Self {
+        // A nonempty track always has at least one row of thumb and one of travel.
+        let travel = if overflow == 0 {
+            0
+        } else {
+            height - (height * height / (height + overflow)).max(1)
+        };
+        let thumb = (start * travel + overflow / 2)
+            .checked_div(overflow)
+            .unwrap_or(0);
+        Self {
+            column,
+            top,
+            height,
+            thumb,
+            travel,
+        }
+    }
+
+    pub(super) fn cell(&self, row: usize) -> Option<(usize, char, Ink)> {
+        let y = row.checked_sub(self.top)?;
+        if self.travel == 0 || y >= self.height {
+            return None;
+        }
+        let (mark, ink) = if (self.thumb..self.thumb + self.height - self.travel).contains(&y) {
+            ('█', Ink::Accent)
+        } else {
+            ('│', Ink::Quiet)
+        };
+        Some((self.column, mark, ink))
+    }
+}
+
+impl Painter {
+    pub(in crate::native) fn navigate(&mut self, key: KeyEvent, scroll: &mut usize) -> bool {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let page = self.frame.bar.height;
+        *scroll = match key.code {
+            KeyCode::PageUp => scroll.saturating_add(page).min(self.frame.overflow),
+            KeyCode::PageDown => scroll.saturating_sub(page),
+            KeyCode::Home if ctrl => self.frame.overflow,
+            KeyCode::End if ctrl => 0,
+            _ => return false,
+        };
+        self.grab = None;
+        true
+    }
+
+    pub(in crate::native) fn mouse(&mut self, event: MouseEvent, scroll: &mut usize) -> bool {
+        use MouseEventKind::*;
+        let bar = &self.frame.bar;
+        let x = usize::from(event.column);
+        let y = usize::from(event.row);
+        let max = self.frame.overflow;
+        let old = *scroll;
+        match event.kind {
+            ScrollUp => *scroll = scroll.saturating_add(3).min(max),
+            ScrollDown => *scroll = scroll.saturating_sub(3),
+            Down(MouseButton::Left) if bar.travel > 0 && x == bar.column => match bar.cell(y) {
+                Some((_, '█', _)) => self.grab = Some(y - bar.top - bar.thumb),
+                Some(_) if y < bar.top + bar.thumb => {
+                    *scroll = scroll.saturating_add(bar.height).min(max)
+                }
+                Some(_) => *scroll = scroll.saturating_sub(bar.height),
+                None => {}
+            },
+            Drag(MouseButton::Left) if bar.travel > 0 => {
+                if let Some(grab) = self.grab {
+                    let thumb = y.saturating_sub(bar.top + grab).min(bar.travel);
+                    if thumb != bar.thumb {
+                        *scroll = max - (thumb * max + bar.travel / 2) / bar.travel;
+                    }
+                }
+            }
+            Up(_) | Down(_) => self.grab = None,
+            _ => {}
+        }
+        *scroll != old
+    }
+}

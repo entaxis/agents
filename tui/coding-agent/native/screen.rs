@@ -2,20 +2,24 @@
 //! All text, including paths and tool names, passes through the same cell writer.
 mod markdown;
 mod overview;
+mod scroll;
 #[cfg(test)]
 mod tests;
+mod theme;
 
 use super::activity::Activity;
 use agents_runtime::native::live::*;
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
     queue,
-    style::{Attribute, Color, SetAttribute, SetForegroundColor},
+    style::{Attribute, SetAttribute},
     terminal::{self, Clear, ClearType},
 };
 pub(super) use overview::SessionRow;
+use scroll::Scrollbar;
 use serde::Deserialize;
 use std::io::{self, Write};
+pub(super) use theme::Theme;
 use unicode_width::UnicodeWidthChar;
 
 pub(super) enum Message {
@@ -47,6 +51,8 @@ pub(super) struct View<'a> {
     pub busy: bool,
     pub menu: &'a [String],
     pub selected: usize,
+    pub theme_picker: Option<usize>,
+    pub ghost: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -102,31 +108,10 @@ enum Ink {
     Keyword,
     Literal,
     Number,
+    Ghost,
+    Selected,
 }
 use Ink::*;
-
-impl Ink {
-    fn apply(self, out: &mut impl Write, colors: bool) -> io::Result<()> {
-        queue!(out, SetAttribute(Attribute::Reset))?;
-        let color = match self {
-            Body | Strong => Color::Reset,
-            Quiet => Color::AnsiValue(245),
-            Accent => Color::AnsiValue(79),
-            Literal => Color::AnsiValue(150),
-            Muted => Color::AnsiValue(110),
-            Warning | Number => Color::AnsiValue(221),
-            Error => Color::AnsiValue(210),
-            Keyword => Color::AnsiValue(177),
-        };
-        if colors && color != Color::Reset {
-            queue!(out, SetForegroundColor(color))?;
-        }
-        if matches!(self, Strong | Accent | Error) {
-            queue!(out, SetAttribute(Attribute::Bold))?;
-        }
-        Ok(())
-    }
-}
 
 fn printable(ch: char) -> char {
     if ch.is_control()
@@ -357,7 +342,29 @@ struct Frame {
     inset: usize,
     cursor: Option<(usize, usize)>,
     overflow: usize,
+    bar: Scrollbar,
+    theme: Theme,
 }
+
+fn menu_rows(view: &View<'_>, layout: &Layout) -> Vec<Line> {
+    let selected = view.theme_picker.unwrap_or(view.selected);
+    let first = (selected + 1).saturating_sub(layout.menu_rows);
+    view.menu
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(layout.menu_rows)
+        .map(|(i, item)| {
+            let chosen = selected == i;
+            let tone = if chosen { Selected } else { Quiet };
+            let mut row = line(if chosen { "› " } else { "  " }, tone);
+            row.add(&super::describe(item), tone);
+            row.clipped(layout.width)
+        })
+        .collect()
+}
+
+const THEME_HINTS: &str = "↑↓ preview   Enter save   Esc cancel";
 
 fn compose(
     view: &View<'_>,
@@ -382,6 +389,17 @@ fn compose(
     };
     if let Some(sessions) = view.sessions {
         let mut frame = overview::board(sessions, view, &layout, rows);
+        if view.theme_picker.is_some() {
+            let top = rows - layout.menu_rows - 2;
+            frame.lines[top] = line("Choose a theme", Strong).clipped(layout.width);
+            for (row, item) in frame.lines[top + 1..]
+                .iter_mut()
+                .zip(menu_rows(view, &layout))
+            {
+                *row = item;
+            }
+            frame.lines[rows - 1] = line(THEME_HINTS, Muted).clipped(layout.width);
+        }
         if layout.sidebar > 0 {
             overview::sidebar(view, &mut frame.lines, layout.width, layout.sidebar);
         }
@@ -417,6 +435,9 @@ fn compose(
             Quiet,
         );
         draft[0] = placeholder.clipped(width);
+    } else if !view.ghost.is_empty() && view.cursor == view.draft.chars().count() && x < width {
+        let suffix = line(view.ghost, Ghost).clipped(width - x);
+        draft[y].0.extend(suffix.0);
     }
     let top = (y + 1).saturating_sub(layout.draft_limit);
     let draft = &draft[top..draft.len().min(top + layout.draft_limit)];
@@ -444,7 +465,9 @@ fn compose(
     if layout.stats > 0 {
         lines.extend(overview::strip(view, width, layout.stats));
     }
-    let mut status = if *scroll != 0 {
+    let mut status = if view.theme_picker.is_some() {
+        line("Choose a theme", Strong)
+    } else if *scroll != 0 {
         line(&format!("↑ {} rows above latest", *scroll), Muted)
     } else if view.busy {
         line(
@@ -454,7 +477,7 @@ fn compose(
     } else {
         Line::default()
     };
-    if *scroll == 0 {
+    if *scroll == 0 && view.theme_picker.is_none() {
         if view.busy
             && let Some(activity) = view.activity
         {
@@ -473,28 +496,16 @@ fn compose(
         None => "Chat only".to_owned(),
     };
     lines.push(status.right(line(&access, Quiet), width));
-    let first = (view.selected + 1).saturating_sub(layout.menu_rows);
-    for (n, item) in view
-        .menu
-        .iter()
-        .enumerate()
-        .skip(first)
-        .take(layout.menu_rows)
-    {
-        let mut row = if n == view.selected {
-            line("› ", Accent)
-        } else {
-            line("  ", Body)
-        };
-        row.add(item, if n == view.selected { Strong } else { Quiet });
-        lines.push(row.clipped(width));
-    }
+    lines.extend(menu_rows(view, &layout));
     let rule = line(&"─".repeat(width), Quiet);
     lines.push(rule.clone());
-    let cursor = (!view.busy).then_some((x + layout.inset, lines.len() + y - top));
+    let cursor = (!view.busy && view.theme_picker.is_none())
+        .then_some((x + layout.inset, lines.len() + y - top));
     lines.extend_from_slice(draft);
     lines.push(rule);
-    let hints = if view.busy {
+    let hints = if view.theme_picker.is_some() {
+        THEME_HINTS
+    } else if view.busy {
         "Esc cancels   ^O agents   ^T stats"
     } else {
         &layout.hints
@@ -508,6 +519,14 @@ fn compose(
         inset: layout.inset,
         cursor,
         overflow,
+        bar: Scrollbar::new(
+            layout.inset + width + usize::from(layout.sidebar > 0),
+            offset,
+            height,
+            overflow,
+            start,
+        ),
+        theme: Theme::default(),
     })
 }
 
@@ -532,6 +551,7 @@ pub(super) fn plain(view: &View<'_>, cols: usize, rows: usize) -> String {
 pub(super) struct Painter {
     size: Option<(u16, u16)>,
     frame: Frame,
+    grab: Option<usize>,
 }
 
 impl Painter {
@@ -540,38 +560,50 @@ impl Painter {
         view: &View<'_>,
         scroll: &mut usize,
         prior: usize,
+        theme: Theme,
     ) -> io::Result<usize> {
         let size = terminal::size()?;
-        let frame = compose(view, size.0.into(), size.1.into(), scroll, prior)?;
+        let mut frame = compose(view, size.0.into(), size.1.into(), scroll, prior)?;
+        frame.theme = theme.effective(std::env::var_os("NO_COLOR").is_some());
         let mut out = io::BufWriter::new(io::stdout().lock());
         self.paint(&mut out, size, frame)?;
         Ok(self.frame.overflow)
     }
 
     fn paint(&mut self, out: &mut impl Write, size: (u16, u16), frame: Frame) -> io::Result<()> {
-        let colors = std::env::var_os("NO_COLOR").is_none();
-        let resized = self.size != Some(size);
+        let theme = frame.theme;
+        let resized = self.size != Some(size) || theme != self.frame.theme;
+        if resized || frame.overflow == 0 {
+            self.grab = None;
+        }
         let mut changed = false;
         for (index, row) in frame.lines.iter().enumerate() {
-            if !resized && self.frame.lines.get(index) == Some(row) {
+            let bar = frame.bar.cell(index);
+            if !resized
+                && self.frame.lines.get(index) == Some(row)
+                && self.frame.bar.cell(index) == bar
+            {
                 continue;
             }
             if !changed {
                 queue!(out, Hide)?;
                 changed = true;
             }
+            theme.apply(out, Body)?;
             queue!(out, MoveTo(0, index as u16), Clear(ClearType::CurrentLine))?;
-            if row.0.is_empty() {
-                continue;
-            }
             queue!(out, MoveTo(frame.inset as u16, index as u16))?;
-            let mut ink = None;
+            let mut ink = Body;
             for &(ch, tone) in &row.0 {
-                if ink != Some(tone) {
-                    tone.apply(out, colors)?;
-                    ink = Some(tone);
+                if ink != tone {
+                    theme.apply(out, tone)?;
+                    ink = tone;
                 }
                 write!(out, "{ch}")?;
+            }
+            if let Some((x, mark, tone)) = bar {
+                queue!(out, MoveTo(x as u16, index as u16))?;
+                theme.apply(out, tone)?;
+                write!(out, "{mark}")?;
             }
             queue!(out, SetAttribute(Attribute::Reset))?;
         }
