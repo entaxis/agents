@@ -114,6 +114,22 @@ fn keepNewest(newest: List<Trace>, room: Int) -> Kept {
         else { Kept {age: k.age, room: -1} })
 }
 
+extend system ModelClient {
+    /// The room that a chat fills on its route. The client applies `fit` with
+    /// it before each call, so that a gateway without that rule has nothing to
+    /// cut. One message to the gateway holds 2 MiB. Only the gateway knows the
+    /// definitions of the tools. They take less than what is left for them.
+    query room(quote: Quote, tools: Int) -> Int {
+        max(0, min(2 * 1024 * 1024, quote.context - quote.output - 1024) - 1024 - 512 * tools)
+    }
+
+    scenario a-chat-stays-below-the-bound-of-its-route {
+        step room(Quote {alias: "code", context: 262144, output: 8192, ceiling: 50, revision: 1}, 7) expect { result == 248320; };
+        step room(Quote {alias: "code", context: 4000000, output: 8192, ceiling: 50, revision: 1}, 7) expect { result == 2092544; };
+        step room(Quote {alias: "code", context: 4096, output: 1024, ceiling: 50, revision: 1}, 7) expect { result == 0; };
+    }
+}
+
 extend system ModelIngress {
     /// The line for the oldest rounds when they are gone. The client and the
     /// gateway both use it.

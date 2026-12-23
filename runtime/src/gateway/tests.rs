@@ -322,6 +322,7 @@ fn parallel_reads_keep_the_newest_round_whole_and_name_each_older_file() {
         cfg.upstreams[0].wire = wire;
         let mut request = begun(&mut cfg);
         cfg.routes[0].context = 262_144;
+        request.quote = cfg.quote("code").unwrap();
         for round in 0..45 {
             let reads = (8 * round..8 * round + 8).map(|i| Exchange {
                 call: Call {
@@ -348,6 +349,53 @@ fn parallel_reads_keep_the_newest_round_whole_and_name_each_older_file() {
             // that the oldest rounds go for the newest one.
             assert!(gone == 0 || round == 44 && gone <= 16, "{gone} of {read}");
             assert!(whole >= 8, "{whole} of {read}");
+
+            // The client makes room before, so a gateway has nothing to cut.
+            // It does not know the wire and leaves room for the largest one.
+            // So one more of the older results can go, and at most two more
+            // of the oldest rounds.
+            let sent = request.clone().framed().unwrap();
+            let after = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &sent, false).unwrap();
+            let (_, results) = dialogue(wire, &serde_json::from_slice(&after).unwrap());
+            let entries = sent.history.iter().flat_map(ToolRound::entries);
+            assert!(
+                entries
+                    .map(|e| &e.result.output)
+                    .eq(results.iter().map(|r| &r.1))
+            );
+            let (left, kept) = look(&after, read);
+            assert!(
+                (gone..=gone + 2 * 8).contains(&left),
+                "{left} for {gone}"
+            );
+            assert!(kept <= whole && kept + 1 >= whole, "{kept} for {whole}");
+            if packet.len() + 8192 < budget && whole == read {
+                assert_eq!(after, packet);
+            }
+        }
+    }
+}
+
+/// `room` in `runtime/native/context.spec` leaves this for what the gateway
+/// adds to a request.
+#[test]
+fn the_definitions_of_the_tools_take_no_more_than_a_client_leaves() {
+    for wire in WIRES {
+        let mut cfg = example();
+        cfg.upstreams[0].wire = wire;
+        let mut request = begun(&mut cfg);
+        let each = Tool::ALL.map(|tool| vec![tool]);
+        for tools in each.into_iter().chain([vec![], Tool::ALL.to_vec()]) {
+            request.tools = tools;
+            let packet = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &request, true).unwrap();
+            let known = serde_json::to_vec(&request).unwrap().len();
+            let left = 1024 + 512 * request.tools.len();
+            assert!(
+                packet.len() < known + left,
+                "{:?}: {} for {known}",
+                request.tools,
+                packet.len()
+            );
         }
     }
 }

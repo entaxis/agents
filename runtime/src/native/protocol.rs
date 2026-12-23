@@ -1,12 +1,12 @@
 //! The private protocol between trusted local processes, never the upstream wire.
 use super::{
     Result,
-    context::{Room, cost},
+    context::{EXCHANGE, Room, calls, cost, packed},
     live::*,
-    local::MAX,
     work::{Field, Fields},
 };
 use serde::{Deserialize, Serialize};
+use std::mem::take;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -636,45 +636,78 @@ impl Request {
             .iter()
             .map(|k| fields.remove(k).ok_or("missing-projection".into()))
             .collect::<Result<Vec<_>>>()?;
-        // The command around the request takes the other bytes of a frame.
-        decode::<Self>(&V2_RecOf(&key("live::Request"), &names, &values))?.framed(MAX - 16)
+        decode::<Self>(&V2_RecOf(&key("live::Request"), &names, &values))?.framed()
     }
 
-    /// A chat that has outgrown one frame to the gateway gives up its oldest
-    /// results here, by the rule that the gateway applies to its route.
-    pub(super) fn framed(mut self, budget: usize) -> Result<Self> {
-        if !self.fields.is_empty() || cost(&self)? <= budget {
+    /// The bytes that this request can fill on its route. The gateway defines
+    /// the tools on offer, and those of older calls when there are none.
+    fn room(&self) -> Result<usize> {
+        let called = |tool: &Tool| {
+            let mut entries = self.history.iter().flat_map(ToolRound::entries);
+            entries.any(|entry| entry.call.action.tool() == *tool)
+        };
+        let tools = Tool::ALL
+            .iter()
+            .filter(|tool| self.tools.contains(tool) || called(tool))
+            .count();
+        let mut answer = client(
+            "room",
+            &[
+                ("quote", self.quote.value()),
+                ("tools", V2_Int(tools as i64)),
+            ],
+        )?;
+        let size: i64 = decode(&answer.remove(b"returns".as_slice()).ok_or("missing-room")?)?;
+        usize::try_from(size).map_err(|_| "invalid-room".into())
+    }
+
+    /// A chat that has outgrown its route gives up its oldest results here, by
+    /// the rule that the gateway applies. A gateway from before that rule cuts
+    /// every result to one short length, so it must get a request that fits.
+    pub fn framed(mut self) -> Result<Self> {
+        if !self.fields.is_empty() {
             return Ok(self);
         }
-        let bare = Self {
-            previous: vec![],
-            history: vec![],
-            ..self.clone()
-        };
+        let budget = self.room()?;
+        let mut previous = take(&mut self.previous);
+        let mut history = take(&mut self.history);
         let room = Room {
             budget,
-            base: cost(&bare)?,
-            note: 0,
-            earlier: self.previous.iter().map(cost).collect::<Result<_>>()?,
+            base: cost(&self)?,
+            note: if history.is_empty() {
+                0
+            } else {
+                cost(&removed(history.len())?)?
+            },
+            earlier: previous
+                .iter()
+                .map(|round| Ok(cost(round)? + EXCHANGE))
+                .collect::<Result<_>>()?,
         };
-        let calls = |round: &ToolRound| -> Result<usize> {
-            let mut size = cost(round)?;
+        let mut size = room.base + room.earlier.iter().sum::<usize>();
+        for round in &history {
+            size += calls(round)?;
             for entry in round.entries() {
-                size -= cost(&entry.result)?;
+                size += packed(&entry.result)?;
             }
-            Ok(size)
-        };
-        // The gateway cannot learn that rounds are missing. When the calls
-        // alone are too large, the frame is refused before it costs anything.
-        if let Ok(fit) = room.fit(&self.history, calls, cost)
-            && fit.rounds == 0
+        }
+        // Without room even for the prompt, the gateway refuses the request.
+        if size > room.budget
+            && let Ok(fit) = room.fit(&history, calls, packed)
         {
-            self.previous.drain(..fit.earlier);
-            let entries = self.history.iter_mut().flat_map(ToolRound::entries_mut);
+            previous.drain(..fit.earlier);
+            history.drain(..fit.rounds);
+            if fit.rounds > 0 {
+                let said = spoken(&self.prompt)?[0].len();
+                let line = format!("\n\n{}", removed(fit.rounds)?);
+                self.prompt.insert_str(said, &line);
+            }
+            let entries = history.iter_mut().flat_map(ToolRound::entries_mut);
             for (entry, shown) in entries.zip(fit.shown) {
                 entry.result = shown.result(entry);
             }
         }
+        (self.previous, self.history) = (previous, history);
         Ok(self)
     }
 
