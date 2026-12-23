@@ -9,6 +9,32 @@ fn offered(grants: List<Grant>) -> agents::ToolGrants {
     filter([agents::Tool.lookup, agents::Tool.issueStatus], |t| contains(allowed, t))
 }
 
+struct WorkspaceToolCount {
+    tool: agents::Tool;
+    dispatched: Int;
+    failed: Int;
+}
+
+fn workspaceFailed(exchange: agents::Exchange) -> Bool {
+    match exchange.reply {
+        agents::ToolReply.workspace(report) => !report.result.ok,
+        _ => false,
+    }
+}
+
+fn countedDispatch(intent: WorkspaceIntent?, tool: agents::Tool) -> Int {
+    if intent != null && intent.stage != ToolStage.prepared
+        && agents::workspaceTool(intent.call.action) == tool { 1 } else { 0 }
+}
+
+struct TokenUsage {
+    input: Tokens;
+    output: Tokens;
+    settled: Int;
+    pending: Bool;
+    uncertain: Bool;
+}
+
 /// Host-side controller. A provider receives one outbound event. Only its trusted decoder reports results.
 system NativeSession {
     params {
@@ -171,6 +197,7 @@ system NativeSession {
         require !offering || all(params.grants, |g| validGrant(g, params.needs, at)) else expired;
         require reusable(parts.agent.history, params.grants, params.needs, selected, at) else expired;
         require len(set(map(offers, |o| o.route))) == len(offers) else conflicting-offer;
+        require !(workspaceEnabled && params.allowedWorkspace != null) || turn < params.maxTurns else turn-limit;
         let choice = selectRoute(params.needs, offers, state.tried, offering, params.needs.budget - state.spent, at);
         require choice != null else no-route;
         update {
@@ -403,12 +430,36 @@ system NativeSession {
         };
     }
 
+    query tokenUsage() -> TokenUsage {
+        TokenUsage {
+            input: sum(map(state.charges, |c| c.input)),
+            output: sum(map(state.charges, |c| c.output)),
+            settled: len(state.charges),
+            pending: state.stage == ModelStage.sent,
+            uncertain: state.stage == ModelStage.uncertain,
+        }
+    }
+
     query usage() -> Accounting {
         accounting
     }
 
     query measurements() -> agents::RunMetrics {
         parts.agent.let.metrics
+    }
+
+    query workspaceCounts() -> List<WorkspaceToolCount> {
+        map([agents::Tool.list_files, agents::Tool.read_file, agents::Tool.search,
+             agents::Tool.edit_file, agents::Tool.write_file, agents::Tool.run_check], |tool| WorkspaceToolCount {
+            tool: tool,
+            dispatched: len(filter(parts.agent.history, |e| agents::workspaceCall(e.call) != null
+                    && agents::workspaceTool(agents::workspaceCall(e.call).action) == tool))
+                + countedDispatch(state.workspacePending, tool)
+                + countedDispatch(state.stoppedWorkspace, tool),
+            failed: len(filter(parts.agent.history, |e| agents::workspaceCall(e.call) != null
+                    && agents::workspaceTool(agents::workspaceCall(e.call).action) == tool
+                    && workspaceFailed(e))),
+        })
     }
 
     scenario deny-by-default {

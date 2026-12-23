@@ -273,6 +273,93 @@ extend system NativeSession {
         expect { state.workspacePending == null; state.stoppedWorkspace.call.id == "c1"; phase == agents::Phase.cancelled; }
     }
 
+    scenario workspace-counts {
+        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read, maxTurns: 3} }
+        step start("r", "Count files.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 3));
+        step receiveWorkspace(workspaceReply(1, "c1", listRoot()), 7, 4);
+        step workspaceCounts() expect {
+            len(result) == 6; result[0].tool == agents::Tool.list_files;
+            result[0].dispatched == 0; result[0].failed == 0;
+        };
+        step sendWorkspace(attempt(1, 1), "c1", 7, 5);
+        step workspaceCounts() expect { result[0].dispatched == 1; result[0].failed == 0; };
+        step observeWorkspace(attempt(1, 1), "wrong", agents::Tool.list_files, resultOf("file"), 7, 6) refused(wrong-call);
+        step observeWorkspace(attempt(1, 1), "c1", agents::Tool.read_file, resultOf("file"), 7, 6) refused(wrong-tool);
+        step workspaceCounts() expect { result[0].dispatched == 1; result[0].failed == 0; };
+        step missingWorkspace(attempt(1, 1), "c1");
+        step workspaceCounts() expect { result[0].dispatched == 1; result[0].failed == 0; };
+        step observeWorkspace(attempt(1, 1), "c1", agents::Tool.list_files, resultOf("file"), 7, 7);
+        step observeWorkspace(attempt(1, 1), "c1", agents::Tool.list_files, resultOf("file"), 7, 7) refused(not-sent);
+        step workspaceCounts() expect { result[0].dispatched == 1; result[0].failed == 0; };
+        step reserve("r", 2, workspaceOffers(Role.coder), 8);
+        step sendModel(attempt(2, 2), 7, 9);
+        step settle(charge(attempt(2, 2), Route.primary, 3));
+        step receiveWorkspace(workspaceReply(2, "c2", listRoot()), 7, 10);
+        step sendWorkspace(attempt(2, 2), "c2", 7, 11);
+        step observeWorkspace(attempt(2, 2), "c2", agents::Tool.list_files,
+            agents::WorkspaceResult {ok: false, output: "no"}, 7, 12);
+        step observeWorkspace(attempt(2, 2), "c2", agents::Tool.list_files,
+            agents::WorkspaceResult {ok: false, output: "no"}, 7, 12) refused(not-sent);
+        step workspaceCounts() expect { result[0].dispatched == 2; result[0].failed == 1; };
+    }
+
+    scenario workspace-counts-cancelled {
+        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.write, maxTurns: 2} }
+        step start("r", "Write a file.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 2));
+        step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.write_file(agents::WriteFile {path: "file", content: "value"})), 7, 4);
+        step workspaceCounts() expect { result[4].tool == agents::Tool.write_file; result[4].dispatched == 0; result[4].failed == 0; };
+        step sendWorkspace(attempt(1, 1), "c1", 7, 5);
+        step workspaceCounts() expect { result[4].dispatched == 1; result[4].failed == 0; };
+        step cancel("r");
+        step workspaceCounts() expect { result[4].dispatched == 1; result[4].failed == 0; };
+    }
+
+    scenario worker-turn-limit {
+        given { params: {
+            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read,
+            allowedWorkspace: [agents::Tool.read_file], maxTurns: 2,
+        } }
+        step start("r", "Read then stop.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.read_file(agents::ReadFile {path: "file", offset: 0, limit: 1})), 7, 4);
+        step sendWorkspace(attempt(1, 1), "c1", 7, 5);
+        step observeWorkspace(attempt(1, 1), "c1", agents::Tool.read_file, resultOf("ok"), 7, 6);
+        step expect { turn == 2; phase == agents::Phase.waitingModel; reserved == 0; };
+        step reserve("r", 2, workspaceOffers(Role.coder), 7) refused(turn-limit);
+        expect {
+            state.reservation == null; reserved == 0; state.attempts == 1; state.spent == 1;
+            modelRequest == null; phase == agents::Phase.waitingModel; turn == 2;
+        }
+    }
+
+    scenario worker-empty-first-turn {
+        given { params: {
+            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read,
+            allowedWorkspace: [], maxTurns: 2,
+        } }
+        step start("r", "Answer with no tools.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        expect { reserved == 4; state.reservation != null; }
+    }
+
+    scenario finish-only-first-turn {
+        given { params: {needs: workspacePolicy(Role.coder), maxTurns: 1} }
+        step start("r", "Just answer.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step receive(answer(attempt(1, 1), "Done."), 7, 4);
+        expect { phase == agents::Phase.completed; answer == "Done."; state.spent == 1; reserved == 0; }
+    }
+
     scenario no-reviewer-write {
         given { params: {needs: workspacePolicy(Role.reviewer), workspace: WorkspaceAccess.write, maxTurns: 2} }
         step start("r", "Write a file.", 1) refused(invalid-grant);
@@ -307,5 +394,71 @@ extend system NativeSession {
         step receiveWorkspace(workspaceReply(1, "c1", listRoot()), 7, 4) refused(tool-denied);
         step receive(proposal(attempt(1, 1), "c1", Read.issue(42)), 7, 4);
         expect { state.workspacePending == null; state.pending.call.id == "c1"; phase == agents::Phase.waitingTool; }
+    }
+}
+
+extend system NativeSession {
+    scenario token-usage-settled {
+        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read, maxTurns: 4} }
+        step start("r", "Measure usage.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step tokenUsage() expect {
+            result.input == 0; result.output == 0; result.settled == 0;
+            result.pending == true; result.uncertain == false;
+            result.input >= 0; result.output >= 0; result.settled >= 0;
+        };
+        step settle(Charge {id: attempt(1, 1), route: Route.primary, input: -1, output: 100, units: 1}) refused(invalid-usage);
+        step tokenUsage() expect {
+            result.input == 0; result.output == 0; result.settled == 0;
+            result.pending == true; result.uncertain == false;
+        };
+        step settle(charge(attempt(1, 1), Route.primary, 0));
+        step tokenUsage() expect {
+            result.input == 700; result.output == 100; result.settled == 1;
+            result.pending == false; result.uncertain == false;
+            result.input >= 0; result.output >= 0; result.settled >= 0;
+        };
+        step expect { phase == agents::Phase.waitingModel; state.stage == ModelStage.settled; };
+    }
+
+    scenario token-usage-cancel {
+        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read, maxTurns: 2} }
+        step start("r", "Cancel after send.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step tokenUsage() expect {
+            result.input == 0; result.output == 0; result.settled == 0;
+            result.pending == true; result.uncertain == false;
+        };
+        step cancel("r");
+        step tokenUsage() expect {
+            result.input == 0; result.output == 0; result.settled == 0;
+            result.pending == false; result.uncertain == true;
+            result.input >= 0; result.output >= 0; result.settled >= 0;
+        };
+    }
+
+    scenario token-usage-totals {
+        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read, maxTurns: 3} }
+        step start("r", "Two measured turns.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 0));
+        step receiveWorkspace(workspaceReply(1, "c1", listRoot()), 7, 4);
+        step sendWorkspace(attempt(1, 1), "c1", 7, 5);
+        step observeWorkspace(attempt(1, 1), "c1", agents::Tool.list_files, resultOf("ok"), 7, 6);
+        step reserve("r", 2, workspaceOffers(Role.coder), 7);
+        step sendModel(attempt(2, 2), 7, 8);
+        step tokenUsage() expect {
+            result.input == 700; result.output == 100; result.settled == 1;
+            result.pending == true; result.uncertain == false;
+        };
+        step settle(charge(attempt(2, 2), Route.primary, 0));
+        step tokenUsage() expect {
+            result.input == 1400; result.output == 200; result.settled == 2;
+            result.pending == false; result.uncertain == false;
+            result.input >= 0; result.output >= 0; result.settled >= 0;
+        };
     }
 }
