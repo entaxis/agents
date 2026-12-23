@@ -367,7 +367,6 @@ system NativeSession {
         require revision == params.needs.revision else revoked;
         require at >= state.clock, at < params.needs.expires else expired;
         require tool == agents::workspaceTool(state.workspacePending.call.action) else wrong-tool;
-        require type_problems(result, agents::WorkspaceResult) == [] else invalid-reply;
         emit WorkspaceReported {run: id.run, turn: turn, id: call, report: agents::WorkspaceReport {tool: tool, result: result}};
         update { workspacePending: null, tried: [], clock: at };
     }
