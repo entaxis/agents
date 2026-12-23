@@ -150,7 +150,7 @@ system Drive {
         step shows(sample(false, []), Sign.lacks("Ready")) expect { !result; };
         step shows(sample(false, []), Sign.text("Enter sends")) expect { result; };
         step shows(sample(false, []), Sign.neutral) expect { !result; };
-        step shows(sample(false, []), Sign.part("Agents")) expect { result; };
+        step shows(sample(false, []), Sign.part("Chats")) expect { result; };
         step shows(sample(false, []), Sign.part("Latest")) expect { !result; };
         step shows(sample(false, [said(Voice.user, "Go"), said(Voice.proposal, "+ 1"), said(Voice.user, "On")]), Sign.unasked) expect { result; };
         step shows(sample(false, [said(Voice.user, "Go"), said(Voice.proposal, "+ 1")]), Sign.unasked) expect { !result; };
@@ -165,7 +165,7 @@ fn sample(busy: Bool, messages: List<Utterance>) -> Sight {
     Sight {
         page: LivePage.chat, focus: PageFocus.editor, theme: "terminal", draft: "", cursor: 0, status: "Ready",
         busy: busy, review: false, messages: messages, below: 0, menu: [], selected: 0, chats: [],
-        parts: [Part {name: "Agents", area: null, focus: null, press: "Ctrl+O"}],
+        parts: [Part {name: "Chats", area: null, focus: null, press: "Ctrl+O"}],
         labels: ["Enter sends"], lead: "Send",
     }
 }
@@ -349,7 +349,7 @@ system Person {
         step presses("Ctrl+N");
         step sees(Sign.chats(2));
         step types("A draft for later");
-        step clicks("Agents");
+        step clicks("Chats");
         step sees(Sign.page(LivePage.agents));
         step clicks("Chat 1");
         step sees(Sign.streams("The first part"));
@@ -357,7 +357,7 @@ system Person {
         step resumes();
         step sees(Sign.answered);
         step sees(Sign.text("The first part and the end."));
-        step clicks("Agents");
+        step clicks("Chats");
         step clicks("Chat 2");
         step sees(Sign.draft("A draft for later"));
     }
@@ -622,6 +622,32 @@ system Person {
         step presses("Esc");
         step sees(Sign.lacks("\nfirst"));
         step sees(Sign.earlier);
+    }
+
+    /// A chat is a chat on every page. The old commands still work.
+    scenario one-word-for-each-thing {
+        step sees(Sign.part("Chats"));
+        step sees(Sign.lacks("session"));
+        step types("/");
+        step sees(Sign.offers("/chats"));
+        step sees(Sign.offers("/activity"));
+        step presses("Esc");
+        step types("/agents");
+        step presses("Enter");
+        step sees(Sign.page(LivePage.agents));
+        step sees(Sign.text("1 chat"));
+        step sees(Sign.text("Chat budget"));
+        step sees(Sign.lacks("ession"));
+        step presses("Esc");
+        step types("/stats");
+        step presses("Enter");
+        step sees(Sign.text("Chat budget"));
+        step types("/activity");
+        step presses("Enter");
+        step sees(Sign.lacks("Chat budget"));
+        step types("/chats");
+        step presses("Enter");
+        step sees(Sign.page(LivePage.agents));
     }
 
     scenario approval-stays-with-the-person {

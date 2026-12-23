@@ -381,7 +381,7 @@ mod tests {
         let sight = page(&canvas);
         let part = |name: &str| sight.parts.iter().find(|p| p.name == name).unwrap();
         assert!(part("editor").area.is_some());
-        let area = part("Agents").area.unwrap();
+        let area = part("Chats").area.unwrap();
         let click = Input::Click {
             x: area.x + area.width / 2,
             y: area.y + area.height / 2,

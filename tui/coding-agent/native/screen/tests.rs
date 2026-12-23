@@ -190,7 +190,7 @@ fn activity_and_agent_list_fit_at_every_supported_size() {
                 "{output}"
             );
             if browsing {
-                assert!(output.contains("Agents"));
+                assert!(output.contains("Chats"));
                 assert!(!output.contains("Ask anything"));
             } else if height >= 12 {
                 assert!(output.contains("Activity"));
@@ -387,7 +387,7 @@ fn preview_covers_all_chats_without_consuming_the_draft() {
         ..view
     };
     let output = plain(&board, 80, 24);
-    assert!(output.contains("Agents"));
+    assert!(output.contains("Chats"));
     assert!(output.contains("› warm"));
     let mut painter = Painter::default();
     let mut bytes = Vec::new();
@@ -396,7 +396,7 @@ fn preview_covers_all_chats_without_consuming_the_draft() {
         frame.theme = theme;
         bytes.clear();
         painter.paint(&mut bytes, (80, 24), frame).unwrap();
-        assert!(bytes.windows(6).any(|s| s == b"Agents"));
+        assert!(bytes.windows(5).any(|s| s == b"Chats"));
     }
 }
 

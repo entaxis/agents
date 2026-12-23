@@ -297,7 +297,7 @@ mod tests {
         let theme = named(&page, "/theme").unwrap();
         assert_eq!(theme.focus.as_deref(), Some(&["Up".to_owned()][..]));
         assert_eq!(theme.press.as_deref(), Some("Enter"));
-        for (name, key) in [("Agents", "Ctrl+O"), ("Latest", "Ctrl+End")] {
+        for (name, key) in [("Chats", "Ctrl+O"), ("Latest", "Ctrl+End")] {
             let part = named(&page, name).unwrap();
             assert_eq!((&part.focus, part.press.as_deref()), (&None, Some(key)));
         }
@@ -397,7 +397,7 @@ mod tests {
         );
         assert_eq!(page.messages[2].part, None);
         assert_eq!(page.messages[4].part.as_deref(), Some("Output 2"));
-        assert!(named(&page, "Agents").is_some());
+        assert!(named(&page, "Chats").is_some());
 
         let mut press = |name: &str, scroll: &mut usize| {
             let area = named(&page, name).unwrap().area.unwrap();

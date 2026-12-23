@@ -72,7 +72,7 @@ extend system Repl {
         let theme = Button {action: ScreenAction.theme, label: "Theme", shortcut: "F4"};
         let back = Button {action: ScreenAction.back, label: "Back", shortcut: "Esc"};
         let create = Button {action: ScreenAction.create, label: "New chat", shortcut: "Ctrl+N"};
-        let agents = Button {action: ScreenAction.agents, label: "Agents", shortcut: "Ctrl+O"};
+        let chats = Button {action: ScreenAction.agents, label: "Chats", shortcut: "Ctrl+O"};
         let inspect = Button {action: ScreenAction.stats, label: "Activity", shortcut: "Ctrl+T"};
         let adjust = Button {action: ScreenAction.settings, label: "Settings", shortcut: "F5"};
         let reset = Button {action: ScreenAction.reset, label: "Reset all", shortcut: "Ctrl+R"};
@@ -88,16 +88,16 @@ extend system Repl {
         ChatLayout {
             page: if settings { LivePage.settings } else if browsing { LivePage.agents } else { LivePage.chat },
             focus: focus,
-            title: if settings { adjust.label } else if browsing { agents.label } else { "Entaxis" },
+            title: if settings { adjust.label } else if browsing { chats.label } else { "Entaxis" },
             greeting: if palette { "Choose a theme" } else { "What should we work on?" },
             placeholder: if approval { "Review this action" } else if busy { "Waiting for reply…" } else { "Ask anything…" },
             welcome: [
                 Suggestion {command: "/agent", label: "Choose an agent"},
-                Suggestion {command: "/model", label: "Select a route"},
-                Suggestion {command: "/agents", label: "Browse sessions"},
+                Suggestion {command: "/model", label: "Choose a route"},
+                Suggestion {command: "/chats", label: "Switch chats"},
             ],
             toolbar: if palette { [back] } else if settings { [back, reset] }
-                else if browsing { [back, create, adjust, theme] } else { [agents, inspect, adjust, theme] },
+                else if browsing { [back, create, adjust, theme] } else { [chats, inspect, adjust, theme] },
             attention: if needs == 0 || palette { null }
                 else { Button {action: ScreenAction.attend, label: str(needs) + (if needs == 1 { " needs you" } else { " need you" }), shortcut: "Ctrl+G"} },
             decisions: if focus == PageFocus.review { [allow, deny] } else { [] },
@@ -116,12 +116,12 @@ extend system Repl {
                 else if browsing && compact { "↑↓  Enter open  n new  x stop  Esc" }
                 else if browsing { "↑↓ choose   Enter open   n new chat   x cancel turn   Esc back" }
                 else if approval { allow.shortcut + " allow once   " + deny.shortcut + " deny   Esc cancel turn" }
-                else if busy && outputs && !compact { "Esc cancels   ^O agents   ^T stats   " + last }
-                else if busy { "Esc cancels   ^O agents   ^T stats" }
+                else if busy && outputs && !compact { "Esc cancels   ^O chats   ^T activity   " + last }
+                else if busy { "Esc cancels   ^O chats   ^T activity" }
                 else if menu > 0 && compact { "↑↓  Tab fill  Enter select  Esc close" }
                 else if menu > 0 { "↑↓ choose   Tab complete   Enter select   Esc close" }
                 else if compact { "Enter sends   / menu" }
-                else { "Enter sends   / menu   ^O agents   ^T stats   " + last },
+                else { "Enter sends   / menu   ^O chats   ^T activity   " + last },
         }
     }
 

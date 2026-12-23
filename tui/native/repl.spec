@@ -44,9 +44,9 @@ fn interpret(text: String) -> Intent {
     if text == "" { Intent.idle }
     else if text == "/help" { Intent.help }
     else if text == "/usage" { Intent.usage }
-    else if text == "/agents" { Intent.agents }
+    else if text == "/chats" || text == "/agents" { Intent.agents }
     else if text == "/new" { Intent.create }
-    else if text == "/stats" { Intent.stats }
+    else if text == "/activity" || text == "/stats" { Intent.stats }
     else if text == "/settings" { Intent.settings }
     else if text == "/reset" { Intent.clear }
     else if text == "/quit" || text == "/exit" { Intent.quit }
@@ -57,12 +57,13 @@ fn interpret(text: String) -> Intent {
     else { Intent.submit }
 }
 
-/// Public names only. A complete alias wins over a longer prefix match.
+/// Public names only. A complete alias wins over a longer prefix match. The
+/// old names `/agents` and `/stats` still work, and the menu leaves them out.
 fn completions(draft: String, models: List<String>, themes: List<String>) -> List<String> {
     let options: List<String> = if startswith(draft, "/model ") { map(models, |name| "/model " + name) }
         else if startswith(draft, "/theme ") { map(themes, |name| "/theme " + name) }
         else if startswith(draft, "/agent ") { ["/agent native", "/agent codex", "/agent claude"] }
-        else { ["/agent", "/model", "/agents", "/new", "/stats", "/settings", "/theme", "/usage", "/reset", "/help", "/quit"] };
+        else { ["/agent", "/model", "/chats", "/new", "/activity", "/settings", "/theme", "/usage", "/reset", "/help", "/quit"] };
     let matches = filter(options, |item| startswith(item, draft));
     if !startswith(draft, "/") { [] }
     else if contains(matches, draft) { [draft] + filter(matches, |item| item != draft) }
@@ -386,6 +387,8 @@ system Repl {
     }
 
     scenario inspect-while-running {
+        step insert("/chats");
+        step enter() expect { state.intent == Intent.agents; state.pending == null; };
         step insert("/agents");
         step enter() expect { state.intent == Intent.agents; state.pending == null; };
         step insert("/new");
@@ -396,8 +399,10 @@ system Repl {
         step enter();
         step inspect() expect { view.details; view.pending == "Read this"; };
         step finish("Done", 7);
-        step insert("/stats");
+        step insert("/activity");
         step enter() expect { !view.details; view.spent == 7; len(view.previous) == 1; };
+        step insert("/stats");
+        step enter() expect { view.details; };
     }
 
     scenario one-tool-output-at-a-time {
@@ -422,7 +427,7 @@ system Repl {
 
     scenario tab-completion {
         step insert("/ag");
-        step menu([], []) expect { result == ["/agent", "/agents"]; };
+        step menu([], []) expect { result == ["/agent"]; };
         step complete(2, [], []) refused(no-match);
         step complete(0, [], []) expect { view.draft == "/agent "; view.pending == null; };
         step insert("c");

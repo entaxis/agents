@@ -1,10 +1,10 @@
 # Live chat in a terminal or a GPU window
 
-The Linux client keeps several conversations open. Native runs the Entaxis
+The Linux client keeps several chats open. Native runs the Entaxis
 session. Codex and Claude Code use their installed programs. Each needs
 a compatible route in the model gateway. Changing the agent or route
-starts a fresh conversation so a different model never gets the previous
-conversation by accident.
+starts a new chat, so a different model never gets the previous one by
+accident.
 
 ## Open the client
 
@@ -98,17 +98,16 @@ one exact match or deleting a file. Scroll to review the quoted lines.
 Ctrl+Y allows only that action. Ctrl+X denies it and tells the model, and its
 row reads `denied by you`. A call that fails shows why below its row. The
 window also offers `Allow once` and `Deny` beside the editor. Esc cancels
-the turn. Opening another conversation leaves the decision with its
-original chat.
+the turn. Opening another chat leaves the decision with its original one.
 
-Native can delete only a file that it created in the same conversation, and
+Native can delete only a file that it created in the same chat, and
 only while the file still has the text it last wrote. For any other file it
 gets a refusal and you get no question. A change that you save during the
 delete is kept. When the name is in use again by then, the changed text stays
 beside it as `.deleted-by-agent-…`, and the answer names that file. Such a file
 also stays when the app stops in the middle of a delete.
 
-`/new`, `/reset` and another agent or model start a new conversation, which
+`/new`, `/reset` and another agent or model start a new chat, which
 has created no file yet. A gateway from before `delete_file` still works: the
 client then leaves the tool out. Restart the gateway to get it.
 
@@ -150,7 +149,7 @@ Type the start of an alias and press Tab again to finish the name.
 Enter applies the selection. Esc closes the menu. Outside menus, Up
 and Down recall prompts. Paste inserts text without sending it.
 
-`/usage` shows spending. `/reset` clears the conversation and keeps
+`/usage` shows spending. `/reset` clears the chat and keeps
 spending. `/quit` leaves the terminal. The chat history lasts for this
 process. For the persistent recorded run see [Local coding run](README.md).
 
@@ -238,19 +237,19 @@ until that gateway is restarted with a newer build.
 ## Work with several agents
 
 Start with `task agents` or press Ctrl+O in a chat. The overview lists
-each session's first prompt, agent, model, latest activity and cost.
+each chat's first prompt, agent, model, latest activity and cost.
 With few chats each card also shows text: the end of a reply that still
 runs, the start of a finished one, or the action that waits for you.
 Arrow keys move the selection. Enter opens it. Esc returns to the
-previous chat. Press `n` to create a conversation, or `x` to cancel the
+previous chat. Press `n` to create a chat, or `x` to cancel the
 current turn of the selected one.
 
 Ctrl+N opens a new chat even while a reply is streaming. It starts with the
 agent, model and access of the [settings](#settings). Choose
 `/agent` or `/model` there to use a different backend. A new chat
 shares the selected workspace. Each chat has its own history, draft,
-scroll position and budget. The overview adds the charges across
-sessions. Exit with `q` in the overview after running requests have settled.
+scroll position and budget. The overview adds the charges of all
+chats. Exit with `q` in the overview after running requests have settled.
 
 The header counts the chats that need you. Ctrl+G opens the most urgent
 one: first a chat that waits for your decision, then a failed turn, then
@@ -271,8 +270,9 @@ the last 20 prompts in this chat without that wait. The gateway reports token co
 when usage arrives. Time to first text is available for streamed
 responses. Timings use the local clock and include gateway latency.
 
-Use `/agents`, `/new` and `/stats` for the same controls while idle.
-F3 opens the overview and F2 toggles activity.
+Use `/chats`, `/new` and `/activity` for the same controls while idle.
+F3 opens the overview and F2 toggles activity. The old names `/agents` and
+`/stats` still work.
 
 ## Read a file
 

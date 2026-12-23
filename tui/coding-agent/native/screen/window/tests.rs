@@ -55,7 +55,7 @@ fn same_live_page_supplies_window_shapes_and_terminal_labels() {
             "What should we work on?",
             "/agent",
             "/model",
-            "/agents",
+            "/chats",
             "Ask anything…",
             "runpod-code",
             "agents · read only",
@@ -71,7 +71,7 @@ fn same_live_page_supplies_window_shapes_and_terminal_labels() {
             ..sample()
         };
         let (window, _) = paint(&board, width, height);
-        for label in ["Agents", "New chat", "Native", "1 session"] {
+        for label in ["Chats", "New chat", "Native", "1 chat"] {
             assert!(
                 window.contains(label) && plain(&board, 80, 24).contains(label),
                 "{window}"

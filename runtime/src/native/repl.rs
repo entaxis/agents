@@ -391,7 +391,7 @@ mod tests {
         assert_eq!(ui.enter().unwrap().pending.as_deref(), Some("One\ntwo"));
         ui.finish(Some("Reply"), 5).unwrap();
         ui.insert("/ag").unwrap();
-        assert_eq!(ui.menu(&[], &[]).unwrap(), ["/agent", "/agents"]);
+        assert_eq!(ui.menu(&[], &[]).unwrap(), ["/agent"]);
         ui.insert("ent codex").unwrap();
         let command = ui.enter().unwrap();
         assert_eq!(command.intent, Intent::Agent);

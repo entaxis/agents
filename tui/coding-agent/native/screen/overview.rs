@@ -167,7 +167,7 @@ impl SessionRow<'_> {
             rows.push((row, strength));
         }
         if rows.is_empty() {
-            rows.push((line("Enter to open this conversation", Quiet), 1.));
+            rows.push((line("Enter to open this chat", Quiet), 1.));
         }
         rows
     }
@@ -196,7 +196,7 @@ pub(super) fn counts(sessions: &[SessionRow<'_>]) -> String {
 
 pub(super) fn total(sessions: &[SessionRow<'_>]) -> String {
     let plural = if sessions.len() == 1 { "" } else { "s" };
-    format!("{} session{plural}", sessions.len())
+    format!("{} chat{plural}", sessions.len())
 }
 
 pub(super) fn spent(sessions: &[SessionRow<'_>]) -> String {
@@ -208,7 +208,7 @@ pub(super) fn heading(_: &View<'_>) -> String {
     "Activity".into()
 }
 
-pub(super) const BUDGET: &str = "Session budget";
+pub(super) const BUDGET: &str = "Chat budget";
 
 fn pair(label: &str, value: &str, width: usize) -> Line {
     line(label, Quiet).right(line(value, Body), width)
