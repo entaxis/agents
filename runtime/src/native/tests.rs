@@ -112,6 +112,9 @@ fn a_refused_reply_is_asked_again_with_the_reason() {
             let (mut client, _) = listener.listener.accept().unwrap();
             read_frame::<Command>(&mut client).unwrap();
             write_frame(&mut client, &Response::Quote(quote())).unwrap();
+            let (mut client, _) = listener.listener.accept().unwrap();
+            read_frame::<Command>(&mut client).unwrap();
+            write_frame(&mut client, &Response::Refused("invalid-request".into())).unwrap();
             let mut prompts = Vec::new();
             for content in replies {
                 let (mut client, _) = listener.listener.accept().unwrap();
@@ -380,10 +383,10 @@ fn a_task_can_finish_in_its_last_call() {
 }
 
 /// The running gateway can be older than the client. It refuses the question
-/// for its tools, and a request that named delete_file would be refused too.
+/// for its tools, and a request that named a later tool would be refused too.
 /// No chat offers run_check, because the app runs no checks.
 #[test]
-fn delete_is_offered_only_through_a_gateway_that_knows_it() {
+fn a_later_tool_is_offered_only_through_a_gateway_that_knows_it() {
     #[derive(Debug)]
     struct Person;
     impl sandbox::Approval for Person {
@@ -391,7 +394,7 @@ fn delete_is_offered_only_through_a_gateway_that_knows_it() {
             panic!("nothing to approve")
         }
     }
-    let offered = |answer: Response| {
+    let offered = |answer: Response, asks: bool| {
         let dir = tempfile::Builder::new()
             .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
             .tempdir_in(std::env::current_dir().unwrap())
@@ -418,9 +421,10 @@ fn delete_is_offered_only_through_a_gateway_that_knows_it() {
             write_frame(&mut client, &Response::Billed { bill, content }).unwrap();
             body.tools
         });
-        let workspace = sandbox::Workspace::without_tools(dir.path())
-            .with_approval(Person)
-            .unwrap();
+        let mut workspace = sandbox::Workspace::without_tools(dir.path());
+        if asks {
+            workspace = workspace.with_approval(Person).unwrap();
+        }
         let run = Run {
             gateway: socket,
             model: "code".into(),
@@ -438,19 +442,25 @@ fn delete_is_offered_only_through_a_gateway_that_knows_it() {
         assert_eq!(answer.unwrap(), "Done");
         service.join().unwrap()
     };
-    let mut newer: Vec<_> = Tool::ALL.map(|tool| tool.name().to_owned()).into();
+    let refused = || Response::Refused("invalid-request".into());
+    let names = |tools: &[Tool]| tools.iter().map(|tool| tool.name().to_owned()).collect();
+    let mut newer: Vec<_> = names(&Tool::ALL);
     newer.push("from_a_later_version".into());
-    let mut tools = vec![
-        Tool::ListFiles,
-        Tool::ReadFile,
-        Tool::Search,
-        Tool::EditFile,
-        Tool::WriteFile,
-    ];
-    let older = offered(Response::Refused("invalid-request".into()));
-    assert_eq!(older, tools);
-    tools.push(Tool::DeleteFile);
-    assert_eq!(offered(Response::Tools(newer)), tools);
+    let reads = [Tool::ListFiles, Tool::ReadFile, Tool::Search];
+    let changes = [Tool::EditFile, Tool::WriteFile];
+    let delete = [Tool::DeleteFile];
+    assert_eq!(offered(refused(), true), [&reads[..], &changes].concat());
+    // A gateway from between the two tools.
+    let between = names(&Tool::ALL[..7]);
+    let expected = [&reads[..], &changes, &delete].concat();
+    assert_eq!(offered(Response::Tools(between), true), expected);
+    let outline = [Tool::Outline];
+    let expected = [&reads[..], &outline, &changes, &delete].concat();
+    assert_eq!(offered(Response::Tools(newer.clone()), true), expected);
+    // A chat that only reads gets the outline too.
+    assert_eq!(offered(refused(), false), [&reads[..], &changes].concat());
+    let expected = [&reads[..], &outline, &changes].concat();
+    assert_eq!(offered(Response::Tools(newer), false), expected);
 }
 
 #[test]
