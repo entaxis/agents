@@ -1,4 +1,4 @@
-use super::{protocol::*, *};
+use super::{context::Shown, protocol::*, *};
 use std::sync::atomic::AtomicBool;
 
 fn quote() -> Quote {
@@ -526,6 +526,14 @@ fn a_chat_larger_than_one_frame_gives_up_its_oldest_results() {
     let again = less.framed(4500).unwrap();
     assert!(size(&again) <= 4500);
     assert_eq!(outputs(&again)[0], line);
+    let reasons = [Shown::Newer, Shown::Changed, Shown::Room, Shown::Large];
+    for client in reasons {
+        let mut entry = request.history[0].entries()[0].clone();
+        entry.result = client.result(&entry);
+        for gateway in reasons {
+            assert_eq!(gateway.result(&entry).output, entry.result.output);
+        }
+    }
     // Without room for the calls the frame is refused as it is.
     let full = request.clone().framed(500).unwrap();
     assert_eq!(size(&full), size(&request));
