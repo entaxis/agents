@@ -19,6 +19,14 @@ struct Suggestion {
     label: String;
 }
 
+/// The options that a menu shows, from `first` on.
+struct MenuPage {
+    first: Int;
+    shown: Int;
+    /// The last row when more options follow.
+    more: String?;
+}
+
 /// The editor and its status stay pinned. Only the transcript scrolls.
 /// Each renderer supplies a capacity from its own font and available area.
 struct ChatLayout {
@@ -119,6 +127,7 @@ extend system Repl {
             headerGap: gap,
             compact: compact,
             hints: if palette { ["↑↓ preview", "Enter save", "Esc cancel"] }
+                else if settings && resets { [confirm.shortcut + " reset now", "Esc keep"] }
                 else if settings && compact { ["↑↓", "←→ change", reset.shortcut + " reset", "Esc"] }
                 else if settings { ["↑↓ choose", "←→ change", reset.shortcut + " reset all", "Esc back"] }
                 else if browsing && compact { ["↑↓", "Enter open", "n new", "x stop", "Esc"] }
@@ -127,7 +136,6 @@ extend system Repl {
                 else if busy { ["Esc cancels"] }
                 else if menu > 0 && compact { ["↑↓", "Tab fill", "Enter select", "Esc close"] }
                 else if menu > 0 { ["↑↓ choose", "Tab complete", "Enter select", "Esc close"] }
-                else if settings && resets { [confirm.shortcut + " reset now", "Esc keep"] }
                 else { ["Enter sends", "/ menu"] },
             more: if focus == PageFocus.editor || focus == PageFocus.waiting { common } else { [] },
         }
@@ -153,6 +161,33 @@ extend system Repl {
         step layout(120, 40, 0, false, true, true, false, false, false, 0, false, false) expect { result.page == LivePage.agents; result.focus == PageFocus.sessions; result.toolbar[1].action == ScreenAction.create; };
         step layout(120, 40, 5, false, true, true, true, false, false, 0, false, false) expect { result.focus == PageFocus.palette; result.primary.action == ScreenAction.save; };
         step layout(15, 20, 1, false, false, false, false, false, false, 0, false, false) refused(too-small);
+    }
+
+    /// The options of a menu in its rows. When more than one follows below,
+    /// the last row says so. A palette is as high as its options.
+    query options(menu: Int, selected: Int, rows: Int, palette: Bool) -> MenuPage {
+        require menu >= 0, selected >= 0, rows >= 0 else bad-count;
+        let below: Int = menu - max(rows - 1, selected + 1);
+        if !palette && rows > 1 && menu > rows && below > 1 {
+            MenuPage {first: max(0, selected + 2 - rows), shown: rows - 1, more: str(below) + " more, keep typing or press ↓"}
+        }
+        else if below <= 1 { MenuPage {first: max(0, menu - rows), shown: min(menu, rows), more: null} }
+        else { MenuPage {first: max(0, selected + 1 - rows), shown: min(menu, rows), more: null} }
+    }
+
+    scenario a-menu-says-what-follows {
+        step options(12, 0, 7, false) expect { result.first == 0; result.shown == 6; result.more == "6 more, keep typing or press ↓"; };
+        step options(12, 5, 7, false) expect { result.first == 0; result.more == "6 more, keep typing or press ↓"; };
+        step options(12, 6, 7, false) expect { result.first == 1; result.shown == 6; result.more == "5 more, keep typing or press ↓"; };
+        step options(12, 9, 7, false) expect { result.first == 4; result.more == "2 more, keep typing or press ↓"; };
+        step options(12, 10, 7, false) expect { result.first == 5; result.shown == 7; result.more == null; };
+        step options(12, 11, 7, false) expect { result.first == 5; result.shown == 7; result.more == null; };
+        step options(8, 0, 7, false) expect { result.first == 0; result.shown == 6; result.more == "2 more, keep typing or press ↓"; };
+        step options(7, 3, 7, false) expect { result.first == 0; result.shown == 7; result.more == null; };
+        step options(12, 4, 1, false) expect { result.first == 4; result.shown == 1; result.more == null; };
+        step options(5, 0, 3, true) expect { result.first == 0; result.shown == 3; result.more == null; };
+        step options(5, 0, 0, true) expect { result.shown == 0; };
+        step options(5, 0, -1, false) refused(bad-count);
     }
 
     /// The text rows of each card in the overview, next to its fixed rows.

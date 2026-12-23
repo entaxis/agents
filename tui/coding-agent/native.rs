@@ -31,6 +31,9 @@ const INSTRUCTIONS: &str = "You are a coding assistant. Respond to the user's pr
 const OUTLINE: &str = " Only a file over 500 lines in list_files is different: call outline first if it is offered, then read just the part you need.";
 const CHANGES: &str = " Each change must be the ONLY call in its own response. Wait for its result before requesting the next one. Do not retry a denied action.";
 
+/// The status after a call that did not run.
+const GOES_ON: &str = "The agent goes on without it";
+
 #[derive(Args)]
 pub(super) struct NativeOptions {
     /// Run the native SDK through the shared gateway.
@@ -154,7 +157,9 @@ impl Turn {
                 let (end, label) = if let Some(command) = activity::handed(ok, &output) {
                     ("not run", format!("Run this yourself: {command}"))
                 } else if activity::denied(ok, &output) {
-                    ("denied by the user", "Action denied".into())
+                    ("denied by the user", GOES_ON.into())
+                } else if activity::refused(ok, &output) {
+                    ("refused", GOES_ON.into())
                 } else if ok {
                     ("done", "Tool completed".into())
                 } else {
@@ -602,7 +607,7 @@ impl Chat {
             self.status.clone()
         };
         if state.waits {
-            status.push_str("  ·  Draft kept, Enter sends it after this answer");
+            status.push_str("  ·  Draft kept. Send it when this answer is done.");
         }
         status
     }
@@ -735,15 +740,19 @@ impl Chat {
         let Some(reply) = self.approval.take() else {
             return;
         };
-        let label = match decision {
-            permission::Decision::Allow => "Approved once",
-            permission::Decision::Deny => "Action denied",
-        };
+        let denied = decision == permission::Decision::Deny;
         if reply.send(decision).is_ok() {
             self.latest();
             self.activity.stamp(Instant::now());
+            let wait = self.activity.resume();
+            // The row of a denied call says so itself.
+            if denied {
+                self.status = GOES_ON.into();
+                return;
+            }
+            let label = "Approved once";
             let mut note = label.to_owned();
-            if let Some(wait) = self.activity.resume().filter(|wait| wait.as_secs() > 0) {
+            if let Some(wait) = wait.filter(|wait| wait.as_secs() > 0) {
                 let wait = activity::duration(wait);
                 note.push_str(&format!("  ·  waited {wait} for you"));
             }

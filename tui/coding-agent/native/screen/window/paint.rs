@@ -11,7 +11,7 @@ use super::super::super::{
 };
 use super::super::{
     Activity, Button, Call, Ink, Landmark, Layout, LivePage, Message, PageFocus, ScreenAction,
-    Theme, View, anchor, chart, excerpt, highlight, layout, markdown, overview, printable,
+    Theme, View, anchor, chart, excerpt, highlight, layout, markdown, options, overview, printable,
     scroll::LATEST, sight,
 };
 use super::effects::{self, Light, Shapes};

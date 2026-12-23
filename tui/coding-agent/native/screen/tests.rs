@@ -376,6 +376,16 @@ fn menu_follows_selection_and_never_covers_the_draft() {
     assert!(frame.contains("› /model"));
     assert!(!frame.contains("route-7"));
     assert!(frame.contains("Enter select"));
+    assert!(!frame.contains(" more"), "{frame}");
+    let top = View {
+        selected: 0,
+        ..view
+    };
+    let frame = plain(&top, 40, 12);
+    for text in ["› route-0", "route-2", "  9 more, keep typing or press ↓"] {
+        assert!(frame.contains(text), "{frame}");
+    }
+    assert!(!frame.contains("route-3"));
 }
 
 #[test]

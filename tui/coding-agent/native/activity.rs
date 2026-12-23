@@ -27,6 +27,11 @@ pub(super) fn denied(ok: bool, output: &str) -> bool {
     !ok && output == "User denied this action. Do not retry it."
 }
 
+/// The tool said no, so nothing ran and nothing failed. The text says why.
+pub(super) fn refused(ok: bool, output: &str) -> bool {
+    !ok && (output.starts_with("Not deleted: ") || output == "path-denied")
+}
+
 /// The text of a tool result without the escape sequences of a program. A row
 /// that a program wrote again shows its last state. Empty results have none.
 fn printed(text: &str) -> Option<String> {
@@ -274,7 +279,8 @@ impl Activity {
                 self.phase = "Processing";
                 let command = handed(*ok, output);
                 let denied = denied(*ok, output);
-                let failed = !ok && command.is_none() && !denied;
+                let refused = refused(*ok, output);
+                let failed = !ok && command.is_none() && !denied && !refused;
                 self.failed += usize::from(failed);
                 if let Some((index, step)) = self.pending.pop_front()
                     && let Some(Message::Tool(call)) = log.get_mut(index)
@@ -291,7 +297,13 @@ impl Activity {
                         call.text.push_str(DENIED);
                         return;
                     }
-                    let mark = if *ok { "✓" } else { "failed" };
+                    let mark = if refused {
+                        "refused"
+                    } else if *ok {
+                        "✓"
+                    } else {
+                        "failed"
+                    };
                     let elapsed = duration(step.time(self.observed));
                     let outline = call.text.starts_with("outline  ");
                     let read = if outline { structure } else { held };
@@ -315,15 +327,14 @@ impl Activity {
                 let label = match call {
                     Some((tool, target)) => {
                         self.tools += 1;
-                        self.failed += 1;
                         tool_label(*tool, target)
                     }
                     None => "reply  no valid call".into(),
                 };
                 self.phase = "Processing";
                 self.open(Kind::Tool, label.replacen("  ", " ", 1));
-                self.settle(true);
-                let row = format!("{label}  failed  not run");
+                self.settle(false);
+                let row = format!("{label}  refused  not run");
                 let note = format!("Refused: {why}");
                 // The same refusal again counts up on its row.
                 if let [.., Message::Tool(call), Message::Note(last)] = &mut log[..]
@@ -423,12 +434,12 @@ fn the_same_refusal_again_is_one_row_with_a_count() {
     assert_eq!(
         rows,
         [
-            "read_file  a  failed  not run  ×3",
-            "read_file  b  failed  not run"
+            "read_file  a  refused  not run  ×3",
+            "read_file  b  refused  not run"
         ]
     );
     assert_eq!(log.len(), 4);
-    assert_eq!((activity.tools, activity.failed), (4, 4));
+    assert_eq!((activity.tools, activity.failed), (4, 0));
 }
 
 #[test]
@@ -614,13 +625,17 @@ fn a_denied_action_has_not_failed_and_a_refused_one_says_why() {
         rows,
         [
             ("edit_file  a.rs  denied by you", None, None),
-            (failed, Some("Not deleted: ask the user"), None),
+            (
+                "edit_file  a.rs  refused  0ms",
+                Some("Not deleted: ask the user"),
+                None,
+            ),
             (failed, Some("Not changed"), Some("Not changed\nline 2")),
         ]
     );
     let failures: Vec<_> = activity.steps.iter().map(|step| step.failed).collect();
-    assert_eq!(failures, [false, true, true]);
-    assert_eq!((activity.tools, activity.failed), (3, 2));
+    assert_eq!(failures, [false, false, true]);
+    assert_eq!((activity.tools, activity.failed), (3, 1));
 }
 
 #[test]

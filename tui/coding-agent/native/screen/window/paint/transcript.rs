@@ -421,10 +421,15 @@ impl Page<'_> {
                 let points = points.map(|(x, y)| at + vec2(x, y)).to_vec();
                 p.add(Shape::line(points, Stroke::new(1.7_f32, c.warning)));
             }
-            Some(End::Denied) => {
-                p.circle_filled(at, 8., c.muted.gamma_multiply(0.20));
+            Some(end @ (End::Denied | End::Refused)) => {
+                let tone = if end == End::Denied {
+                    c.muted
+                } else {
+                    c.warning
+                };
+                p.circle_filled(at, 8., tone.gamma_multiply(0.20));
                 let half = vec2(3.4, 0.);
-                p.line_segment([at - half, at + half], (1.6, c.muted));
+                p.line_segment([at - half, at + half], (1.6, tone));
             }
             Some(End::Failed) => {
                 p.circle_filled(at, 8., c.error.gamma_multiply(0.20));
