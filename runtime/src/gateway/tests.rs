@@ -1598,3 +1598,88 @@ fn plain_tool_text_and_empty_arguments_pass_the_relay() {
         assert_eq!(relayed(1, &[item]), Ok(()));
     }
 }
+
+#[test]
+fn an_uncertain_answer_keeps_its_tokens_and_asks_no_other_upstream() {
+    // Without a second reply nothing listens there, and asking would show it.
+    let send = |status: &str, reply: &str, second: Option<String>| {
+        let [first, other] = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+        let url = |http: &TcpListener| format!("http://{}/v1", http.local_addr().unwrap());
+        let mut cfg = routes();
+        cfg.upstreams[1].base_url = url(&first);
+        cfg.upstreams[0].base_url = url(&other);
+        let second = second.map(|reply| (other, reply));
+        let request = plain(cfg.quote("a").unwrap());
+        let gateway = Gateway::new(cfg);
+        let response = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                provide(&first, status, reply);
+                if let Some((http, reply)) = &second {
+                    provide(http, "200 OK", reply);
+                }
+            });
+            gateway.exchange(Inquiry::Native(request), None).unwrap()
+        });
+        (response, gateway.tokens.lock().unwrap()["a"])
+    };
+    for (status, reply, reason) in [
+        ("500 Internal Server Error", "", "provider-http-500"),
+        ("302 Found", "", "provider-http-302"),
+        ("200 OK", r#"{"model":"thing"}"#, "missing-usage"),
+        ("unreadable", "", "provider-transport"),
+    ] {
+        let (response, held) = send(status, reply, None);
+        assert!(
+            matches!(&response, Response::Uncertain(s) if s == reason),
+            "{response:?}"
+        );
+        assert_eq!(held, 4096, "{reason}");
+    }
+    // A busy upstream has billed nothing. Only then is the next one asked.
+    let (response, used) = send(
+        "429 Too Many Requests",
+        "",
+        Some(said(Wire::Messages, "Hello")),
+    );
+    assert!(matches!(response,
+        Response::Billed{content:Content::Answer(s),..} if s=="Hello"));
+    assert_eq!(used, 15);
+}
+
+#[test]
+fn a_route_has_one_kind_of_upstream_and_room_for_one_reservation() {
+    let mut cfg = example();
+    let mut local = routes().upstreams.remove(0);
+    local.name = "local".into();
+    cfg.upstreams.push(local);
+    cfg.validate().unwrap();
+    cfg.routes[0].upstreams.push("local".into());
+    assert_eq!(
+        cfg.validate().unwrap_err(),
+        "openrouter-requires-pinned-provider"
+    );
+    let mut cfg = routes();
+    cfg.routes[0].limit = 4096;
+    cfg.validate().unwrap();
+    cfg.routes[0].limit = 4095;
+    assert_eq!(cfg.validate().unwrap_err(), "route-limit-below-reservation");
+}
+
+/// Nothing was sent to a provider that is switched off, so nothing is uncertain.
+#[test]
+#[ignore = "known defect: a refused connection counts as an uncertain charge"]
+fn upstreams_that_refuse_the_connection_hold_no_tokens() {
+    let mut cfg = routes();
+    let closed = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+    for (upstream, http) in cfg.upstreams.iter_mut().zip(closed) {
+        upstream.base_url = format!("http://{}/v1", http.local_addr().unwrap());
+    }
+    let request = plain(cfg.quote("a").unwrap());
+    let gateway = Gateway::new(cfg);
+    let response = gateway.exchange(Inquiry::Native(request), None);
+    assert!(
+        matches!(&response, Err(s) if s == "no-upstream"),
+        "{response:?}"
+    );
+    assert_eq!(gateway.tokens.lock().unwrap()["a"], 0);
+}

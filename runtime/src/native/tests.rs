@@ -530,3 +530,101 @@ fn a_chat_larger_than_one_frame_gives_up_its_oldest_results() {
     let full = request.clone().framed(500).unwrap();
     assert_eq!(size(&full), size(&request));
 }
+
+fn coder() -> Run {
+    Run {
+        gateway: "".into(),
+        model: "code".into(),
+        instructions: "Edit files.".into(),
+        workspace: None,
+        #[cfg(feature = "worker")]
+        task: None,
+        allowed: None,
+        reviewer: false,
+        max_turns: 4,
+        budget: 50000,
+        timeout: std::time::Duration::from_secs(30),
+    }
+}
+
+/// Hold one conversation with a gateway that gives these replies in order and
+/// then closes. Return its end, the units it reported and what it asked.
+fn converse(run: Run, replies: Vec<Response>) -> (Result<String>, Vec<i64>, Vec<Request>) {
+    let dir = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir_in(std::env::current_dir().unwrap())
+        .unwrap();
+    let socket = dir.path().join("model.sock");
+    let listener = listen(&socket).unwrap();
+    // A request that never comes fails the test and does not hold it for ever.
+    let limit = Some(std::time::Duration::from_secs(30));
+    use rustix::net::sockopt::{Timeout, set_socket_timeout};
+    set_socket_timeout(&listener.listener, Timeout::Recv, limit).unwrap();
+    // A run that can ask a person first asks for the tools of the gateway.
+    let mut first = vec![Response::Quote(quote())];
+    if run.workspace.as_ref().is_some_and(|w| w.asks()) {
+        let names = Tool::ALL.map(|tool| tool.name().to_owned());
+        first.push(Response::Tools(names.into()));
+    }
+    let service = std::thread::spawn(move || {
+        for reply in first {
+            let (mut client, _) = listener.listener.accept().unwrap();
+            read_frame::<Command>(&mut client).unwrap();
+            write_frame(&mut client, &reply).unwrap();
+        }
+        let mut asked = Vec::new();
+        for reply in replies {
+            let (mut client, _) = listener.listener.accept().unwrap();
+            let Command::Infer(body) = read_frame(&mut client).unwrap() else {
+                panic!("no request")
+            };
+            body.admit(&quote()).unwrap();
+            asked.push(body);
+            write_frame(&mut client, &reply).unwrap();
+        }
+        asked
+    });
+    let run = Run {
+        gateway: socket,
+        ..run
+    };
+    let mut charged = Vec::new();
+    let end = run.perform("Greet", &[], &AtomicBool::new(false), |e| {
+        if let Progress::Charged(usage) = e {
+            charged.push(usage.units);
+        }
+        Ok(())
+    });
+    (end, charged, service.join().unwrap())
+}
+
+fn billed(content: Content) -> Response {
+    let bill = Bill {
+        input: 20,
+        output: 4,
+        units: 30,
+    };
+    Response::Billed { bill, content }
+}
+
+#[test]
+fn a_budget_below_the_ceiling_sends_no_request() {
+    let limited = |budget| Run { budget, ..coder() };
+    let (end, charged, asked) = converse(limited(4999), vec![]);
+    assert_eq!(end.unwrap_err(), "over-budget");
+    assert!(charged.is_empty() && asked.is_empty());
+    let hello = billed(Content::Answer("Hello".into()));
+    let (end, charged, asked) = converse(limited(5000), vec![hello]);
+    assert_eq!(end.unwrap(), "Hello");
+    assert_eq!((charged, asked.len()), (vec![30], 1));
+}
+
+/// The provider may have worked and billed. Asking again could pay twice.
+#[test]
+fn an_uncertain_charge_ends_the_run_without_another_request() {
+    let lost = Response::Uncertain("provider-transport".into());
+    let (end, charged, asked) = converse(coder(), vec![lost]);
+    assert_eq!(end.unwrap_err(), "provider-transport");
+    assert!(charged.is_empty());
+    assert_eq!(asked.len(), 1);
+}
