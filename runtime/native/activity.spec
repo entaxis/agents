@@ -305,6 +305,7 @@ system Activity {
         step call(agents::Tool.read_file, "outside", 10) expect { state.open[9].target == Target.path("outside"); };
         step call(agents::Tool.run_check, "planted text", 10) expect { state.open[10].target == Target.unprintable; };
         step call(agents::Tool.read_file, "a\u{202e}txt.rs", 10) expect { state.open[11].target == Target.unprintable; };
+        step call(agents::Tool.outline, "src/main.rs", 10) expect { state.open[12].target == Target.path("src/main.rs"); };
     }
 
     scenario full-record {

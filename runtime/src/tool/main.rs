@@ -11,6 +11,9 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
 };
+mod list;
+mod outline;
+
 type Result<T> = std::result::Result<T, &'static str>;
 const MAX_FILE: usize = 1024 * 1024;
 const MAX_OUTPUT: usize = 16 * 1024;
@@ -154,7 +157,10 @@ fn save(path: &Path, content: &str, replace: Option<u32>) -> Result<String> {
         fs::renameat_with(&dir, &stage, &dir, name, flags)
             .map_err(|_| "cannot-publish-or-already-exists")?;
         dir.sync_all().map_err(|_| "directory-sync-failed")?;
-        Ok(format!("{} bytes written", content.len()))
+        // In the words of a listing, whose row for this file is old now.
+        let size = list::size(content.len() as u64);
+        let lines = list::counted(content.lines().count(), "line", "lines");
+        Ok(format!("Written. The file has {size}, {lines} now"))
     })();
     if result.is_err() {
         let _ = fs::unlinkat(&dir, &stage, AtFlags::empty());
@@ -292,13 +298,8 @@ fn search(root: &Path, query: &str) -> Result<String> {
 
 fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
     let output = match action {
-        Action::ListFiles { path } => bounded(
-            entries(Path::new(&path))?
-                .into_iter()
-                .map(|(p, dir)| format!("{}{}", p.display(), if dir { "/" } else { "" }))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        ),
+        Action::ListFiles { path } => list::list(Path::new(&path), list::BUDGET)?,
+        Action::Outline { path } => outline::outline(&path, &read(Path::new(&path))?.0)?,
         Action::ReadFile {
             path,
             offset,

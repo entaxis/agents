@@ -217,22 +217,25 @@ fn listing(stream: &mut TcpStream, body: &Value) {
         assert!(body.to_string().len() <= 32768 - 1024 - 1024);
         large_reads(messages)
     } else if last["role"] == "tool" {
-        let history = &messages[messages.len() - 4..];
+        let history = &messages[messages.len() - 5..];
         assert_eq!(history[0]["role"], "assistant");
         let calls = history[0]["tool_calls"].as_array().unwrap();
-        assert_eq!(calls.len(), 3);
-        for (i, id) in ["list_1", "read_2", "search_3"].iter().enumerate() {
+        assert_eq!(calls.len(), 4);
+        let ids = ["list_1", "read_2", "search_3", "outline_4"];
+        for (i, id) in ids.iter().enumerate() {
             assert_eq!(calls[i]["id"], *id);
             assert_eq!(history[i + 1]["role"], "tool");
             assert_eq!(history[i + 1]["tool_call_id"], *id);
         }
         let output = history[1]["content"].as_str().unwrap();
         assert!(
-            output.contains("sample.txt") && output.contains("Taskfile.yml"),
+            output.contains("14 B  1 line  ./sample.txt") && output.contains("Taskfile.yml"),
             "{output}"
         );
         assert!(!output.contains(".git"));
-        for result in &history[2..] {
+        let outline = history[4]["content"].as_str().unwrap();
+        assert!(outline.contains("1 item. ") && outline.contains("1 to 1  0  1  version: '3'"));
+        for result in &history[2..4] {
             assert!(
                 result["content"].as_str().unwrap().contains(SAMPLE),
                 "{result}"
@@ -251,6 +254,7 @@ fn listing(stream: &mut TcpStream, body: &Value) {
                 tool("list_1", "list_files", json!({"path":"."})),
                 tool("read_2", "read_file", json!({"path":"sample.txt","offset":0,"limit":1})),
                 tool("search_3", "search", json!({"path":".","query":"blue-sand"})),
+                tool("outline_4", "outline", json!({"path":"Taskfile.yml"})),
             ]}),
             "tool_calls",
         )
@@ -353,13 +357,14 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                             "list_files",
                             "read_file",
                             "search",
+                            "outline",
                             "edit_file",
                             "write_file",
                             "delete_file"
                         ]
                     );
                 } else {
-                    assert_eq!(names, ["list_files", "read_file", "search"]);
+                    assert_eq!(names, ["list_files", "read_file", "search", "outline"]);
                 }
                 Some(read())
             }
@@ -1131,7 +1136,7 @@ fn main() {
             // Wait for settlement, not a preview that could vanish on failure.
             frame("182 in  18 out");
             writer.write_all(b"\x14").unwrap();
-            frame("3 parallel reads");
+            frame("4 parallel reads");
             writer.write_all(b"/usage\r").unwrap();
             frame("0.000022 spent");
             writer.write_all(b"\x04").unwrap();

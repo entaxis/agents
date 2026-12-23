@@ -572,10 +572,12 @@ impl Run {
     }
 
     /// The tools that the gateway knows. Only a session that can offer
-    /// delete_file has to ask. A gateway from before that tool refuses the
-    /// question, and the Spec then leaves the tool out.
+    /// delete_file or outline has to ask. A gateway from before both refuses
+    /// the question, and the Spec then leaves them out.
     fn served(&self) -> Result<Option<Vec<Tool>>> {
-        if !self.workspace.as_ref().is_some_and(Workspace::asks) {
+        let later = |tool: &Tool| matches!(tool, Tool::DeleteFile | Tool::Outline);
+        let named = self.allowed.as_ref();
+        if self.workspace.is_none() || named.is_some_and(|tools| !tools.iter().any(later)) {
             return Ok(None);
         }
         match request(&self.gateway, Command::Tools {})? {

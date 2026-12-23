@@ -180,6 +180,7 @@ system AgentSession {
             requestWriteFile: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{path: "file", content: "value"}]},
             requestRunCheck: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{task: "test"}]},
             requestDeleteFile: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{path: "file"}]},
+            requestOutline: {run: ["r", "other"], turn: [1, 2], id: ["c1"], details: [{path: "file"}]},
             reportWorkspace: {run: ["r", "other"], turn: [1, 2], id: ["c1", "other"], report: [{
                 tool: "list_files", result: {ok: true, output: "file"},
             }]},

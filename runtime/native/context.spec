@@ -24,8 +24,8 @@ struct Weight {
 
 /// How a request shows a result: `whole`, or as a line that gives the reason.
 /// `newer`: a later result of the same call replaces it. `changed`: a later
-/// call changed the file. `room`: newer results took the room. `large`: it
-/// has no room even alone.
+/// call changed the file, or what the folder holds. `room`: newer results took
+/// the room. `large`: it has no room even alone.
 enum Shown { whole, newer, changed, room, large }
 
 /// The earlier exchanges from `earlier` on, the rounds of this prompt from
@@ -37,13 +37,22 @@ struct Fit {
 }
 
 /// What a result saves as a line, and what a later call can replace: the same
-/// call, or the file that it read.
+/// call, the file that it read or the folder that it listed. `moved` is a file
+/// that came or went.
 struct Trace {
     saves: Int;
     large: Bool;
     asked: agents::WorkspaceAction?;
     read: String?;
+    listed: String?;
     changed: String?;
+    moved: String?;
+}
+
+/// A file that came or went with the result `at`.
+struct Move {
+    at: Int;
+    path: String?;
 }
 
 /// The first `count` of a list are taken, and `size` is what they lead to.
@@ -66,7 +75,12 @@ fn trace(entry: Piece, large: Bool) -> Trace {
     Trace {
         saves: saving(entry), large: large,
         asked: if isRead(entry) { entry.action } else { null },
-        read: match entry.action { agents::WorkspaceAction.read_file(details) => details.path, _ => null },
+        read: match entry.action {
+            agents::WorkspaceAction.read_file(details) => details.path,
+            agents::WorkspaceAction.outline(details) => details.path,
+            _ => null,
+        },
+        listed: match entry.action { agents::WorkspaceAction.list_files(details) => details.path, _ => null },
         changed: if !entry.ok { null } else {
             match entry.action {
                 agents::WorkspaceAction.edit_file(details) => details.path,
@@ -75,7 +89,21 @@ fn trace(entry: Piece, large: Bool) -> Trace {
                 _ => null,
             }
         },
+        moved: if !entry.ok { null } else {
+            match entry.action {
+                agents::WorkspaceAction.write_file(details) => details.path,
+                agents::WorkspaceAction.delete_file(details) => details.path,
+                _ => null,
+            }
+        },
     }
+}
+
+/// Whether a file is in a folder or deeper below it. A path can start with `.`.
+fn isBelow(path: String, folder: String) -> Bool {
+    let file = filter(split(path, "/"), |s| s != ".");
+    let place = filter(split(folder, "/"), |s| s != ".");
+    len(file) > len(place) && slice(file, 0, len(place)) == place
 }
 
 /// A round whose results are all lines, where a line is shorter.
@@ -121,12 +149,14 @@ extend system ModelIngress {
         let changed: List<String?> = map(traces, |t| t.changed);
         let savings: List<Int> = map(traces, |t| t.saves);
         let count = len(traces);
+        let moves: List<Move> = filter(map(range(count), |i| Move {at: i, path: traces[i].moved}), |m| m.path != null);
         let lines: List<Shown> = map(range(count), |i| {
             let own = traces[i];
             if own.saves == 0 { Shown.whole }
             else if contains(slice(asked, i + 1, count), own.asked) { Shown.newer }
             else if own.large { Shown.large }
             else if own.read != null && contains(slice(changed, i + 1, count), own.read) { Shown.changed }
+            else if own.listed != null && any(moves, |m| m.at > i && m.path != null && isBelow(m.path, own.listed)) { Shown.changed }
             else { Shown.room }
         });
 

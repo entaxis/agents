@@ -618,7 +618,8 @@ impl Page<'_> {
             }
             _ => "",
         };
-        let lines = highlight::lines(text, language);
+        let lines = highlight::outline(&call.text, text)
+            .unwrap_or_else(|| highlight::lines(text, language));
         let mut section = self.code(GUTTER + 4., &size, output, lines, width);
         section.gap = 4.;
         Some(section)

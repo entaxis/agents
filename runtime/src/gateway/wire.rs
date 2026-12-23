@@ -14,7 +14,10 @@ fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
     let path = json!({"type":"string","description":"Path relative to the project root. Use . for the root."});
     let string = json!({"type":"string"});
     let (description, properties) = match tool {
-        Tool::ListFiles => ("List the entries of a directory.", json!({"path":path})),
+        Tool::ListFiles => (
+            "List the entries of a directory: the size and lines of each file, the number of entries in each folder.",
+            json!({"path":path}),
+        ),
         Tool::ReadFile => (
             "Read a UTF-8 file. Give only the path: one call returns the whole file, up to 1000 lines or 32 KiB. The first line of the result is not file text. It says which lines follow and how many the file has. Give an offset only when that line names where the rest starts.",
             json!({"path":path,
@@ -39,6 +42,10 @@ fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
         ),
         Tool::DeleteFile => (
             "Delete one file that you created in this chat with write_file. Refused for every other file, and when someone else changed the file since your last change.",
+            json!({"path":path}),
+        ),
+        Tool::Outline => (
+            "Show the structure of one file without its text: the headings, functions, types or keys, each with its lines and with the offset and limit that read them. Use it before you read a large file. It knows Markdown, Spec, Rust, Go, TypeScript, JavaScript, Python, YAML, JSON and TOML.",
             json!({"path":path}),
         ),
     };
@@ -472,7 +479,7 @@ pub(super) fn functions(
         let content = function(id, name, &args)?;
         if preamble
             && !matches!(&content, Content::Call(call)
-            if matches!(call.action.tool(), Tool::ListFiles | Tool::ReadFile | Tool::Search))
+            if matches!(call.action.tool(), Tool::ListFiles | Tool::ReadFile | Tool::Search | Tool::Outline))
         {
             return None;
         }

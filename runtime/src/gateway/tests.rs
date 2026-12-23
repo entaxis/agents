@@ -468,6 +468,16 @@ fn a_chat_reads_the_limits_of_its_tools_before_the_first_call() {
     assert_eq!(call.action.target(), "new.toml");
     // The model cannot name the version that the host compares.
     assert!(decode(r#"{"path":"new.toml","version":"0"}"#).is_none());
+
+    let outline = tool("outline");
+    let words = outline["description"].to_string();
+    assert!(
+        words.contains("offset and limit that read them")
+            && words.contains("before you read a large file")
+    );
+    assert_eq!(outline["parameters"]["required"], json!(["path"]));
+    let list = tool("list_files")["description"].to_string();
+    assert!(list.contains("size and lines of each file"));
 }
 
 /// The model reads a note last. The text before it stays the same from call

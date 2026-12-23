@@ -36,9 +36,10 @@ fn selectedTools(access: WorkspaceAccess, role: Role, allowed: agents::ToolGrant
 }
 
 /// The tools that the gateway can describe to a model. A gateway that cannot
-/// name its tools is older than delete_file and serves all the others.
+/// name its tools is older than delete_file and outline and serves the others.
 fn servedTools(tools: agents::ToolGrants, served: agents::ToolGrants?) -> agents::ToolGrants {
-    filter(tools, |t| if served == null { t != agents::Tool.delete_file } else { contains(served, t) })
+    let later = [agents::Tool.delete_file, agents::Tool.outline];
+    filter(tools, |t| if served == null { !contains(later, t) } else { contains(served, t) })
 }
 
 struct Grant {

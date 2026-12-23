@@ -35,6 +35,10 @@ fn listRoot() -> agents::WorkspaceAction {
     agents::WorkspaceAction.list_files(agents::ListFiles {path: "."})
 }
 
+fn outlineOf(path: String) -> agents::WorkspaceAction {
+    agents::WorkspaceAction.outline(agents::Outline {path: path})
+}
+
 fn parallelCalls() -> List<agents::WorkspaceCall> {
     [
         agents::WorkspaceCall {id: "list", action: listRoot()},
@@ -230,7 +234,7 @@ extend system NativeSession {
     }
 
     scenario workspace-correlation {
-        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read, maxTurns: 2} }
+        given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read, maxTurns: 2, served: agents::readTools()} }
         step start("r", "Find files.", 1);
         step reserve("r", 1, workspaceOffers(Role.coder), 2);
         step sendModel(attempt(1, 1), 7, 3);
@@ -309,7 +313,7 @@ extend system NativeSession {
         step start("r", "Undo the new file.", 1);
         step reserve("r", 1, workspaceOffers(Role.coder), 2);
         step sendModel(attempt(1, 1), 7, 3);
-        step expect { contains(modelRequest.tools, agents::Tool.delete_file); len(modelRequest.tools) == 6; };
+        step expect { contains(modelRequest.tools, agents::Tool.delete_file); len(modelRequest.tools) == 7; };
         step settle(charge(attempt(1, 1), Route.primary, 1));
         step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "../new.toml"})), 7, 4) refused(invalid-call);
         step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "new.toml"})), 7, 4);
@@ -370,16 +374,70 @@ extend system NativeSession {
         expect { state.workspacePending == null; }
     }
 
-    /// A gateway from before delete_file refuses a request that names it.
+    /// A gateway from before delete_file and outline refuses a request that
+    /// names one of them.
     scenario older-gateway {
         given { params: {needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.ask, maxTurns: 3} }
         step start("r", "Undo the new file.", 1);
         step reserve("r", 1, workspaceOffers(Role.coder), 2);
         step sendModel(attempt(1, 1), 7, 3);
-        step expect { modelRequest.tools == agents::readTools() + [agents::Tool.edit_file, agents::Tool.write_file]; };
+        step expect {
+            modelRequest.tools == [
+                agents::Tool.list_files, agents::Tool.read_file, agents::Tool.search, agents::Tool.edit_file, agents::Tool.write_file,
+            ];
+        };
         step settle(charge(attempt(1, 1), Route.primary, 1));
         step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "new.toml"})), 7, 4) refused(tool-denied);
         expect { state.workspacePending == null; }
+    }
+
+    /// A gateway that knows delete_file is not new enough for outline.
+    scenario gateway-without-outline {
+        given { params: {
+            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.ask, maxTurns: 3,
+            served: [
+                agents::Tool.list_files, agents::Tool.read_file, agents::Tool.search, agents::Tool.edit_file,
+                agents::Tool.write_file, agents::Tool.run_check, agents::Tool.delete_file,
+            ],
+        } }
+        step start("r", "What is in the file?", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step expect { !contains(modelRequest.tools, agents::Tool.outline); contains(modelRequest.tools, agents::Tool.delete_file); };
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step receiveWorkspace(workspaceReply(1, "c1", outlineOf("src/main.rs")), 7, 4) refused(tool-denied);
+        expect { state.workspacePending == null; }
+    }
+
+    /// Every role that may read gets the outline of a file.
+    scenario outline-in-review {
+        given { params: {
+            needs: workspacePolicy(Role.reviewer), workspace: WorkspaceAccess.read, maxTurns: 3, served: agents::readTools(),
+        } }
+        step start("r", "What is in the file?", 1);
+        step reserve("r", 1, workspaceOffers(Role.reviewer), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step expect { modelRequest.tools == agents::readTools(); contains(modelRequest.tools, agents::Tool.outline); };
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step receiveWorkspace(workspaceReply(1, "c1", outlineOf("../main.rs")), 7, 4) refused(invalid-call);
+        step receiveWorkspace(workspaceReply(1, "c1", outlineOf("src/main.rs")), 7, 4);
+        step sendWorkspace(attempt(1, 1), "c1", 7, 5);
+        step observeWorkspace(attempt(1, 1), "c1", agents::Tool.outline, resultOf("0-3  fn main()"), 7, 6);
+        step workspaceCounts() expect { result[7].tool == agents::Tool.outline; result[7].dispatched == 1; result[7].failed == 0; };
+        expect { phase == agents::Phase.waitingModel; agents::workspaceIds(parts.agent.history) == ["c1"]; }
+    }
+
+    scenario outline-beside-reads {
+        given { params: {
+            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read, maxTurns: 3, served: agents::readTools(),
+        } }
+        step start("r", "Compare the files.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step receiveReads(parallelReply(append(parallelCalls(), agents::WorkspaceCall {id: "outline", action: outlineOf("a/../b")})), 7, 4) refused(invalid-batch);
+        step receiveReads(parallelReply(append(parallelCalls(), agents::WorkspaceCall {id: "outline", action: outlineOf("b")})), 7, 4);
+        step measurements() expect { result.waitingTools == 3; };
     }
 
     scenario workspace-stop {
@@ -403,7 +461,7 @@ extend system NativeSession {
         step settle(charge(attempt(1, 1), Route.primary, 3));
         step receiveWorkspace(workspaceReply(1, "c1", listRoot()), 7, 4);
         step workspaceCounts() expect {
-            len(result) == 7; result[0].tool == agents::Tool.list_files;
+            len(result) == 8; result[0].tool == agents::Tool.list_files;
             result[0].dispatched == 0; result[0].failed == 0;
         };
         step sendWorkspace(attempt(1, 1), "c1", 7, 5);
