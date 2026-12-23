@@ -362,6 +362,21 @@ extend system Crew {
         step start("k2", placed("copy-1"), 3);
     }
 
+    /// The caller can follow the record while the worker runs and after its end, until it releases the worker.
+    scenario recordOfAWorker {
+        step record("k1", 0) refused(unknown-key);
+        step start("k1", job("Fix the retry rule."), 1);
+        step record("k1", 0) expect { map(filter(events, |e| e.event == "Wanted"), |e| e.data.from) == [0]; };
+        step record("k1", -1) refused(invalid);
+        step lost("k1");
+        step record("k1", 100);
+        step finished("k1", Reply.answered(done()), 300, 9);
+        step record("k1", 200);
+        step release("k1");
+        step record("k1", 200) refused(released);
+        expect { len(filter(events, |e| e.event == "Wanted")) == 3; }
+    }
+
     scenario refusedStarts {
         step start("", job("Fix the retry rule."), 1) refused(invalid);
         step start("k1", job(" "), 1) refused(invalid);

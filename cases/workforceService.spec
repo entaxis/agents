@@ -174,6 +174,19 @@ extend system Service {
         step supervisor.receive(data: line("{\"spent\":{\"key\":\"k9\",\"used\":1}}"), closed: false, failure: "") expect { parts.supervisor.output == line("{\"refused\":\"unknown-key\"}"); };
     }
 
+    /// The program reads no file yet. It says so, and only for a worker that it knows.
+    scenario recordIsUnavailable {
+        step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
+        step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.receive(data: line("{\"record\":{\"key\":\"k1\",\"from\":0}}"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"unknown-key\"}"); };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: line("{\"record\":{\"key\":\"k1\",\"from\":0}}"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"unavailable\"}"); };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: line("{\"record\":{\"key\":\"k1\",\"from\":-1}}"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"invalid\"}"); };
+    }
+
     /// Two requests in three pieces. The second waits until the first answer has left, also when it leaves in two pieces.
     scenario pieces {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
@@ -269,6 +282,7 @@ system ForeignRequests {
         {name: "running", params: {text: "{\"running\":{}}"}},
         {name: "result", params: {text: "{\"result\":{\"key\":\"k1\"}}"}},
         {name: "release", params: {text: "{\"release\":{\"key\":\"k1\"}}"}},
+        {name: "record", params: {text: "{\"record\":{\"key\":\"k1\",\"from\":0}}"}},
     ])]
     scenario callerOnly {
         step service.supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");

@@ -211,6 +211,11 @@ none. At that number a new start is refused as `unreleased` until the caller
 releases one. A worker whose end nobody saw counts too, until the supervisor
 reports its end.
 
+With `record` the caller follows what a worker did, while it runs and after its
+end, in pages of 100 lines. A run has 1000 lines at most. The record stays with
+the supervisor, and the [lines](../runtime/native/activity.spec) hold no text of
+the task, a reply or a file. After the release `record` answers `released`.
+
 The supervisor asks with `open` which workers have no seen end, with their
 tasks and with the cause of a stop. It compares that list with its processes.
 The [supervisor of the scenarios](../cases/workforceSupervisor.spec) shows the

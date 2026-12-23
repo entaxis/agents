@@ -126,6 +126,14 @@ struct Status {
     end: End?;
 }
 
+/// A part of the record of a run. Each line is the text that the worker wrote, one event as JSON.
+/// `next` is the number of lines that the caller has read. It is the next `from`. After `ended` no line follows.
+struct Page {
+    lines: List<String>;
+    next: Int;
+    ended: Bool;
+}
+
 /// A worker whose end nobody saw, as its supervisor needs it. With `stop` it has to stop, and the first cause stays.
 /// With `lost` the supervisor already said that it did not see the end. Such a worker is never started again.
 struct Open {
@@ -161,6 +169,17 @@ fn fits(entries: List<Entry>, fields: List<Field>) -> Bool {
     let names = map(entries, |entry| entry.name);
     len(set(names)) == len(names) && all(fields, |field| !field.required || contains(names, field.name))
         && all(entries, |entry| any(fields, |field| field.name == entry.name && field.kind == kindOf(entry.value)))
+}
+
+/// The record of a run has 1000 lines at most, and a page 100. Without its line feed a line is still being written.
+/// A quote inside a value is escaped, so the text of the last test stands in no value.
+fn page(text: String, from: Int) -> Page {
+    let parts = split(text, "\n");
+    let whole = slice(parts, 0, min([len(parts) - 1, 1000]));
+    let begin = min([from, len(whole)]);
+    let lines = slice(whole, begin, min([begin + 100, len(whole)]));
+    let next = begin + len(lines);
+    Page {lines: lines, next: next, ended: next == len(whole) && len(whole) > 0 && matches_regex(whole[len(whole) - 1], ".*\"event\":\\{\"run_ended\":.*")}
 }
 
 fn unseen(end: End?) -> Bool {
@@ -258,14 +277,16 @@ fn ended(task: Task, writes: Bool, reply: Reply) -> End {
     }
 }
 
-#[operations([start, stop, release, running, result])]
+#[operations([start, stop, release, record, running, result])]
 #[signatures({
     start: {input: {key: Key, task: Task, at: Tick}, refuses: [invalid-limit, invalid, conflict, unavailable, unknown-role, over-ceiling, over-duration, unreleased, busy, occupied, stale]},
     stop: {input: {key: Key}, refuses: [unknown-key, ended]},
     release: {input: {key: Key}, refuses: [unknown-key, unfinished]},
+    record: {input: {key: Key, from: Int}, refuses: [invalid, unknown-key, released]},
     running: {kind: query, input: {}, returns: List<Key>},
     result: {kind: query, input: {key: Key}, returns: Status, refuses: [unknown-key]},
 })]
+/// `record` asks for the lines after the first `from`, while the worker runs and after its end. The answer is a `Page`.
 /// A caller releases a worker after it has read the end. Then the goal and the result are gone, and the key, the kind of the end and the cost stay.
 /// After a restart of an implementation every key, every end and every worker that runs is still there.
 contract Workforce {
@@ -310,6 +331,8 @@ system Crew {
     event Halted { keys: List<Key>; }
     event Ended { key: Key; end: End; }
     event Released { key: Key; }
+    /// The binding that holds the records answers it with a `Page`.
+    event Wanted { key: Key; from: Int; }
 
     state {
         workers: List<Worker> = [];
@@ -472,6 +495,15 @@ system Crew {
             workers: filter(state.workers, |worker| worker.key != key),
             past: if known == null { state.past } else { state.past + [Past {key: key, task: taskDigest(known.task), end: ending, used: known.used, measured: known.measured}] },
         };
+    }
+
+    /// The record stays with the supervisor. It can be long, so `Crew` keeps none of it.
+    operation record(key: Key, from: Int) {
+        require from >= 0 else invalid;
+        require any(state.workers, |worker| worker.key == key) || contains(gone, key) else unknown-key;
+        require !contains(gone, key) else released;
+        emit Wanted {key: key, from: from};
+        update {};
     }
 
     operation tick(at: Tick) {

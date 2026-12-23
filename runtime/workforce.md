@@ -56,6 +56,7 @@ connection at a time, and other connections wait.
 | `caller` | `{"running":{}}` | `{"running":["k1"]}` |
 | `caller` | `{"result":{"key":"k1"}}` | `{"status":{…}}` |
 | `caller` | `{"release":{"key":"k1"}}` | `"done"` |
+| `caller` | `{"record":{"key":"k1","from":0}}` | `{"refused":"unavailable"}` |
 | `supervisor` | `{"confined":{"key":"k1","confinement":{…}}}` | `"done"` |
 | `supervisor` | `{"spent":{"key":"k1","used":200}}` | `"done"` |
 | `supervisor` | `{"finished":{"key":"k1","reply":{…},"used":300}}` | `"done"` |
@@ -67,6 +68,13 @@ the contract. A request of the other entry answers `supervisor-only` or
 `caller-only`. A line that is not one of these requests answers
 `{"refused":"unreadable"}` and changes nothing. That includes a request with an
 unknown member, a wrong type or a missing member.
+
+`record` asks for what a worker did so far, in the lines of the [native
+worker](#the-native-worker). `from` is the number of lines that the caller has.
+A page has 100 lines at most, the count to send next and whether the run has
+ended. A line that is still being written is left out. After a release the
+answer is `released`. The program cannot read a file yet, so it answers
+`unavailable` for every other worker that it knows.
 
 ## Time
 

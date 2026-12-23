@@ -25,13 +25,14 @@ struct ReplyForm { answered: ResultForm?; failed: harness::Failure?; exited: Boo
 struct Begin { key: Key; task: Task; }
 struct Named { key: Key; }
 struct Nothing {}
+struct Following { key: Key; from: Int; }
 struct Spending { key: Key; used: Cost; }
 struct Confining { key: Key; confinement: Confinement; }
 struct Closing { key: Key; reply: ReplyForm; used: Cost?; }
 
 /// Both entries read every request, so each can refuse by name what belongs to the other one.
 struct Form {
-    start: Begin?; stop: Named?; running: Nothing?; result: Named?; release: Named?;
+    start: Begin?; stop: Named?; running: Nothing?; result: Named?; release: Named?; record: Following?;
     confined: Confining?; spent: Spending?; finished: Closing?; lost: Named?; open: Nothing?;
 }
 
@@ -52,7 +53,7 @@ fn formOf(text: String) -> Form? {
 }
 
 fn planned(form: Form) -> List<Bool> {
-    [form.start != null, form.stop != null, form.running != null, form.result != null, form.release != null]
+    [form.start != null, form.stop != null, form.running != null, form.result != null, form.release != null, form.record != null]
 }
 
 fn supervised(form: Form) -> List<Bool> {
@@ -109,6 +110,13 @@ system AnsweringCrew {
     #[on([{system: Service, event: Release, with: {key: event.key}, failure: PlanRefused}])]
     operation release(key: Key) {
         emit Planned {told: Told.done};
+    }
+
+    /// The program reads no file yet.
+    #[override]
+    #[on([{system: Service, event: Follow, with: {key: event.key, from: event.from}, failure: PlanRefused}])]
+    operation record(key: Key, from: Int) {
+        emit Planned {told: Told.refused("unavailable")};
     }
 
     #[on([{system: Service, event: Running}])]
@@ -316,6 +324,7 @@ system Service {
     event Running {}
     event Look { key: Key; }
     event Release { key: Key; }
+    event Follow { key: Key; from: Int; }
     event Confined { key: Key; confinement: Confinement; }
     event Spent { key: Key; used: Cost; at: Tick; }
     event Finished { key: Key; reply: Reply; used: Cost?; at: Tick; }
@@ -343,6 +352,7 @@ system Service {
         emit Running {} when form.running != null;
         emit Look {key: form.result.key} when form.result != null;
         emit Release {key: form.release.key} when form.release != null;
+        emit Follow {key: form.record.key, from: form.record.from} when form.record != null;
         emit SupervisorOnly {} when given(supervised(form));
     }
 
