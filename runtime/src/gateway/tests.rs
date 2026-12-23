@@ -1546,24 +1546,113 @@ fn arguments_that_are_no_json_never_leave() {
 }
 
 #[test]
-fn a_supervised_call_that_cannot_be_read_keeps_its_tokens() {
-    let http = TcpListener::bind("127.0.0.1:0").unwrap();
-    let mut cfg = routes();
-    cfg.upstreams[1].base_url = format!("http://{}/v1", http.local_addr().unwrap());
-    let request = RelayRequest {
-        alias: "a".into(),
-        path: "/v1/responses".into(),
-        body: serde_json::from_str(r#"{"model":"a","input":"Greet"}"#).unwrap(),
-        budget: cfg.quote("a").unwrap().ceiling,
+fn a_supervised_call_settles_when_it_is_cut_and_keeps_its_tokens_when_it_is_broken() {
+    let send = |reply: String| {
+        let http = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut cfg = routes();
+        cfg.upstreams[1].base_url = format!("http://{}/v1", http.local_addr().unwrap());
+        let request = RelayRequest {
+            alias: "a".into(),
+            path: "/v1/responses".into(),
+            body: serde_json::from_str(r#"{"model":"a","input":"Greet"}"#).unwrap(),
+            budget: cfg.quote("a").unwrap().ceiling,
+        };
+        let gateway = Gateway::new(cfg);
+        let response = std::thread::scope(|scope| {
+            scope.spawn(move || provide(&http, "200 OK", &reply));
+            gateway.exchange(Inquiry::Supervised(request), None)
+        });
+        (response.unwrap(), gateway.tokens.lock().unwrap()["a"])
     };
-    let gateway = Gateway::new(cfg);
-    let response = std::thread::scope(|scope| {
-        let reply = calling(Wire::Responses, r#"{"path":"synthetic""#);
-        scope.spawn(move || provide(&http, "200 OK", &reply));
-        gateway.exchange(Inquiry::Supervised(request), None)
-    });
-    assert!(matches!(response.unwrap(), Response::Uncertain(s) if s=="invalid-arguments"));
-    assert_eq!(gateway.tokens.lock().unwrap()["a"], 4096);
+    let reply = calling(Wire::Responses, r#"{"path":"synthetic""#);
+    let mut cut: Value = serde_json::from_str(&reply).unwrap();
+    let (response, held) = send(reply);
+    assert!(matches!(response, Response::Uncertain(s) if s=="invalid-arguments"));
+    assert_eq!(held, 4096);
+    cut["incomplete_details"] = json!({"reason":"max_output_tokens"});
+    let (response, used) = send(cut.to_string());
+    assert!(matches!(response, Response::Relayed { .. }), "{response:?}");
+    assert_eq!(used, 15);
+}
+
+/// Relay a Messages stream that stops for this reason, with one call for each
+/// of these arguments.
+fn stopped(key: &str, reason: &str, calls: &[&str]) -> Result<Response> {
+    let mut cfg = routes();
+    cfg.upstreams[0].secret = Some(Zeroizing::new(key.into()));
+    let mut items = vec![
+        json!({"type":"message_start","message":{"model":"thing","usage":{"input_tokens":12}}}),
+    ];
+    for (index, args) in calls.iter().enumerate() {
+        items.extend([
+            json!({"type":"content_block_start","index":index,
+                "content_block":{"type":"tool_use","id":"c","name":"write_file","input":{}}}),
+            json!({"type":"content_block_delta","index":index,
+                "delta":{"type":"input_json_delta","partial_json":args}}),
+        ]);
+    }
+    items.extend([
+        json!({"type":"message_delta","delta":{"stop_reason":reason},"usage":{"output_tokens":3}}),
+        json!({"type":"message_stop"}),
+    ]);
+    let data = events(&items);
+    let upstream = &cfg.upstreams[0];
+    relay::decode(&cfg.routes[0], upstream, data.as_bytes(), true, |_| Ok(()))
+}
+
+#[test]
+fn a_call_cut_at_the_output_limit_passes_as_it_is() {
+    let key = credential();
+    let args = r#"{"path":"a\"\\\u0041\ud83d\ude00é","n":[-1.5e+3,true,null,{"old":""}]}"#;
+    let ends = args.char_indices().map(|(at, _)| at).chain([args.len()]);
+    for args in ends.map(|end| &args[..end]) {
+        let response = stopped(&key, "max_tokens", &["{}", args]);
+        let Ok(Response::Relayed { bill, body, .. }) = &response else {
+            panic!("{args}: {response:?}")
+        };
+        assert_eq!((bill.input, bill.output), (12, 3));
+        assert!(body.contains(&json!(args).to_string()));
+        assert!(body.contains(r#""stop_reason":"max_tokens""#));
+    }
+}
+
+#[test]
+fn a_cut_call_hides_neither_the_credential_nor_broken_text() {
+    let key = credential();
+    let hidden: String = key.bytes().map(|c| format!("\\u{c:04x}")).collect();
+    for args in [
+        format!(r#"{{"path":"{hidden}"#),
+        format!(r#"{{"path":"{hidden}\u00"#),
+        format!(r#"{{"path":"{hidden}\ud83d\ude0"#),
+        format!(r#"{{"path":"{hidden}","content":"x"#),
+        format!(r#"{{"{hidden}"#),
+        format!(r#"{{"{hidden}":-"#),
+    ] {
+        let response = stopped(&key, "max_tokens", &[&args]);
+        assert!(
+            matches!(&response, Err(s) if s == "private-provider-reply"),
+            "{response:?}"
+        );
+    }
+    let open = r#"{"path":"fi"#;
+    for (reason, calls) in [
+        // Only the limit excuses a missing end, and only that of the last call.
+        ("tool_use", &[open][..]),
+        ("max_tokens", &[open, "{}"][..]),
+        ("max_tokens", &[open, ""][..]),
+        ("max_tokens", &[r#"{"path":"\u00zz"#][..]),
+        ("max_tokens", &[r#"{"path":"\ud83dab"#][..]),
+        ("max_tokens", &[r#"{"path":"\ud83d","x"#][..]),
+        ("max_tokens", &[r#"{"path" "x"#][..]),
+        ("max_tokens", &[r#"{"path":--"#][..]),
+        ("max_tokens", &[r#"{"path":"file"} more"#][..]),
+    ] {
+        let response = stopped(&key, reason, calls);
+        assert!(
+            matches!(&response, Err(s) if s == "invalid-arguments"),
+            "{calls:?}: {response:?}"
+        );
+    }
 }
 
 #[test]
