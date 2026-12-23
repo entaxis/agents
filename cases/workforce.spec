@@ -209,6 +209,31 @@ extend system Crew {
         step result("k4") expect { result.end == End.failed(harness::Failure.invalidOutput); };
     }
 
+    /// Somebody stopped the unit from outside, and the caller asked for no stop. The task was interrupted: it is not done, and the worker made no mistake.
+    /// A cause that `Crew` has recorded before still decides.
+    #[cases([{name: "four", params: {held: 4}}])]
+    scenario stoppedFromOutside {
+        step start("k1", job("First goal."), 1);
+        step finished("k1", Reply.stopped, null, 2);
+        step finished("k1", Reply.stopped, null, 3);
+        step result("k1") expect { result == Status {key: "k1", used: 0, measured: false, stopping: false, end: End.stopped}; };
+        step start("k1", job("First goal."), 3);
+        step release("k1");
+        step result("k1") expect { result.end == End.released(Ending.stopped); };
+        step start("k2", job("Second goal."), 4);
+        step spent("k2", 501, 5);
+        step finished("k2", Reply.stopped, 501, 6);
+        step result("k2") expect { result.end == End.failed(harness::Failure.overBudget); };
+        step start("k3", job("Third goal."), 7);
+        step tick(106);
+        step finished("k3", Reply.stopped, null, 107);
+        step result("k3") expect { result.end == End.failed(harness::Failure.timeout); };
+        step start("k4", job("Fourth goal."), 108);
+        step finished("k4", Reply.exited, 100, 109);
+        step result("k4") expect { result.end == End.failed(harness::Failure.invalidOutput); };
+        expect { len(filter(events, |e| e.event == "Started")) == 4; len(filter(events, |e| e.event == "Halted")) == 2; }
+    }
+
     /// Nobody saw the end. The caller must not count the task as not done. The end can still arrive.
     scenario endUnknown {
         step start("k1", job("Fix the retry rule."), 1);

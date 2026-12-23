@@ -116,6 +116,9 @@ system Outage {
     let process: Bool = contains(parts.units.live, "k1");
     let noted: Bool = any(parts.units.used, |used| used.key == "k1" && used.end != null);
 
+    /// Somebody stopped the unit from outside.
+    let interrupted: Bool = any(parts.units.used, |used| used.key == "k1" && used.end == Reply.stopped);
+
     operation start(key: Key, second: Bool) {
         emit Asked {key: key, task: small(second)};
         update {};
@@ -144,7 +147,7 @@ system Outage {
         emit Sending {key: entry.key, task: taskDigest(entry.task)} when move == Move.send;
         emit Halting {key: entry.key, task: taskDigest(entry.task)} when move == Move.halt;
         emit Missed {key: entry.key} when move == Move.miss;
-        emit Closed {key: entry.key, reply: reply, used: if reply == Reply.exited { null } else { 1 }} when reply != null;
+        emit Closed {key: entry.key, reply: reply, used: if reply == Reply.exited || reply == Reply.stopped { null } else { 1 }} when reply != null;
         update { looked: null };
     }
 
@@ -161,7 +164,7 @@ system Outage {
             release: {key: ["k1"]},
             look: {key: ["k1"]},
             "units.fall": {key: ["k1"]},
-            "units.note": {key: ["k1"], what: ["fits", "exited"]},
+            "units.note": {key: ["k1"], what: ["fits", "exited", "stopped"]},
         };
     }
 
@@ -181,6 +184,10 @@ system Outage {
 
     property an-unseen-end-has-no-process {
         formula: "AG {!let.unseen || !let.process}";
+    }
+
+    property a-stop-from-outside-reads-as-stopped {
+        formula: "AG {!let.interrupted || !let.settled || let.released || let.one.end == End.stopped} && EF {let.interrupted && let.one != null && let.one.cause == null && let.one.end == End.stopped}";
     }
 
     property a-kill-of-the-unit-can-stay-unknown {
@@ -275,6 +282,22 @@ system Outage {
         step look(key: "k1") refused(not-listed);
         step units.arrive();
         expect { parts.units.begun == ["k1"]; !let.process; let.released; }
+    }
+
+    /// Somebody stops the unit from outside while the service is down. The caller asked for no stop and reads `stopped`.
+    scenario stoppedFromOutside {
+        step start(key: "k1", second: false);
+        step look(key: "k1");
+        step act();
+        step units.arrive();
+        step kill();
+        step units.fall(key: "k1");
+        step units.note(key: "k1", what: "stopped");
+        step look(key: "k1");
+        step act() expect { let.one.end == End.stopped; let.one.cause == null; !let.one.measured; };
+        step start(key: "k1", second: false);
+        step look(key: "k1") refused(not-listed);
+        expect { parts.units.begun == ["k1"]; }
     }
 
     /// The whole unit was killed and left no end. Nobody can know what the worker did, and it never starts again.

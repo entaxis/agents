@@ -192,6 +192,8 @@ result. An answer that arrives over the ceiling or after the deadline is
 not a result. An answer must have each required field in its type and no
 field that nobody asked for. A change comes back as the text of a patch
 against a full commit id. The tree of the worker stays with its supervisor.
+A worker that somebody stopped from outside reads `stopped`: it is not done and
+made no mistake.
 
 A worker ended by a kill or its deadline can report no cost. The status then
 says `measured: false` and gives the last reported cost. A total that

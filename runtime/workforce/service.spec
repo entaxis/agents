@@ -11,7 +11,7 @@ use harness;
 /// A tick is one second of the program's own clock, counted from 1970. No request carries a time.
 /// An answer is what `to_json_nulls` writes. An enum member without content is its name as text, as `"unknown"`.
 /// One with content is an object with one member, as `{"text":"Two files changed."}`. An absent value is `null`.
-/// A request is read in the same form, with one exception: the end `exited` is sent as `{"exited":true}`. The order of members has no meaning.
+/// A request is read in the same form, with one exception: the ends `exited` and `stopped` are sent as `{"exited":true}` and `{"stopped":true}`. The order of members has no meaning.
 ///
 /// An answer leaves in a later round than its change, so the store has the change before the caller has the answer.
 /// A caller that got no answer sends the same request again. The same key starts nothing twice.
@@ -20,7 +20,7 @@ use harness;
 struct AnswerForm { text: String?; number: Int?; flag: Bool?; texts: List<String>?; }
 struct EntryForm { name: FieldName; value: AnswerForm; }
 struct ResultForm { fields: List<EntryForm>; change: Change?; }
-struct ReplyForm { answered: ResultForm?; failed: harness::Failure?; exited: Bool?; limited: Bound?; }
+struct ReplyForm { answered: ResultForm?; failed: harness::Failure?; exited: Bool?; stopped: Bool?; limited: Bound?; }
 
 struct Begin { key: Key; task: Task; }
 struct Named { key: Key; }
@@ -68,10 +68,11 @@ fn answerOf(form: AnswerForm) -> Answer? {
 }
 
 fn replyOf(form: ReplyForm) -> Reply? {
-    if !given([form.answered != null, form.failed != null, form.exited != null, form.limited != null]) { null }
+    if !given([form.answered != null, form.failed != null, form.exited != null, form.stopped != null, form.limited != null]) { null }
     else if form.failed != null { Reply.failed(form.failed) }
     else if form.limited != null { Reply.limited(form.limited) }
     else if form.exited != null { if form.exited { Reply.exited } else { null } }
+    else if form.stopped != null { if form.stopped { Reply.stopped } else { null } }
     else if any(form.answered.fields, |entry| answerOf(entry.value) == null) { null }
     else {
         Reply.answered(Result {

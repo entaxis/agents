@@ -104,6 +104,15 @@ restart then costs nothing:
 4. A key that is written down, without a process: send `finished` if the end is
    known, else `lost`. Never start it a second time.
 
+When a worker ended without an answer, say how:
+
+- `{"exited":true}`: it ended by itself. The caller reads `{"failed":"invalidOutput"}`.
+- `{"stopped":true}`: somebody stopped its unit from outside. The caller reads
+  `stopped`, although it asked for no stop. A deadline or a ceiling that the
+  program recorded before still decides.
+- `lost`: its processes are gone and nothing says how, as after a kill of the
+  whole unit. The caller reads `unknown`.
+
 The notes have to outlive the process of the supervisor. `Crew` does not know
 whether a worker was started. When a stop and an answer cross, send what you saw:
 `Crew` decides by the stop, and the answer is no result.
@@ -186,8 +195,8 @@ still keeps a short entry for each key, without the goal and the result.
   `"value":{"text":"Two files changed."}`.
 - An absent value is `null` in an answer. In a request it can be `null` or left out.
 - The order of members has no meaning.
-- A request uses the same forms, with one exception. The reply `exited` is sent
-  as `{"exited":true}`.
+- A request uses the same forms, with one exception. The replies `exited` and
+  `stopped` are sent as `{"exited":true}` and `{"stopped":true}`.
 
 ## Restart
 

@@ -79,8 +79,9 @@ struct Confinement {
     sets: List<Bound>;
 }
 
-/// What the supervisor saw at the end of the worker. `limited` names the limit of the sandbox that ended it.
-enum Reply { answered(Result), failed(harness::Failure), exited, limited(Bound) }
+/// What the supervisor saw at the end of the worker. `exited` is a worker that ended by itself without an answer.
+/// `stopped` is one that somebody stopped from outside before it answered. `limited` names the limit of the sandbox that ended it.
+enum Reply { answered(Result), failed(harness::Failure), exited, stopped, limited(Bound) }
 
 /// `unknown` is a worker whose end nobody saw. It can still run and can have done its work.
 /// `abandoned` is such a worker after the caller asked to stop it. `stopped` means that the end was seen.
@@ -201,6 +202,7 @@ fn replyDigest(reply: Reply) -> ReplyDigest {
         Reply.answered(result) => sha256("answered\n" + to_json(result)),
         Reply.failed(reason) => sha256("failed\n" + to_json(reason)),
         Reply.exited => sha256("exited"),
+        Reply.stopped => sha256("stopped"),
         Reply.limited(bound) => sha256("limited\n" + bound),
     }
 }
@@ -232,7 +234,7 @@ fn covers(confined: Confinement?, hazards: List<Hazard>, bounds: List<Bound>) ->
     confined != null && all(hazards, |hazard| contains(confined.stops, hazard)) && all(bounds, |bound| contains(confined.sets, bound))
 }
 
-/// The cause of a stop decides before the reply does. A limit of the sandbox decides before the clock does, as long as no `tick` has recorded the deadline as the cause. A result over the ceiling or after the deadline is no result.
+/// The cause of a stop decides before the reply does. A limit of the sandbox and a stop from outside decide before the clock does, as long as no `tick` has recorded the deadline as the cause. A result over the ceiling or after the deadline is no result.
 fn judge(task: Task, writes: Bool, due: Tick, cause: Cause?, reply: Reply, used: Cost, at: Tick) -> End {
     if cause == Cause.caller { End.stopped }
     else if cause == Cause.ceiling || used > task.ceiling { End.failed(harness::Failure.overBudget) }
@@ -240,6 +242,7 @@ fn judge(task: Task, writes: Bool, due: Tick, cause: Cause?, reply: Reply, used:
     else {
         match reply {
             Reply.limited(bound) => End.limited(bound),
+            Reply.stopped => End.stopped,
             _ => if at >= due { End.failed(harness::Failure.timeout) } else { ended(task, writes, reply) },
         }
     }
@@ -250,6 +253,7 @@ fn ended(task: Task, writes: Bool, reply: Reply) -> End {
         Reply.answered(result) => if accepted(result, task.fields, writes) { End.completed(result) } else { End.failed(harness::Failure.invalidOutput) },
         Reply.failed(reason) => End.failed(reason),
         Reply.exited => End.failed(harness::Failure.invalidOutput),
+        Reply.stopped => End.stopped,
         Reply.limited(bound) => End.limited(bound),
     }
 }

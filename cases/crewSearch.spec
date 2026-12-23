@@ -4,7 +4,7 @@ package workforce;
 
 use harness;
 
-enum Seen { fits, misses, failed, exited }
+enum Seen { fits, misses, failed, exited, stopped }
 
 fn seen(what: Seen) -> Reply {
     match what {
@@ -12,6 +12,7 @@ fn seen(what: Seen) -> Reply {
         Seen.misses => Reply.answered(Result {fields: [], change: null}),
         Seen.failed => Reply.failed(harness::Failure.rateLimited),
         Seen.exited => Reply.exited,
+        Seen.stopped => Reply.stopped,
     }
 }
 
