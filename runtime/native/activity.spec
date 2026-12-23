@@ -1,0 +1,316 @@
+systems 2
+
+package live;
+
+/// What a worker did in one run, for a reader outside it. A line never holds
+/// the task, a reply, the content of a file or an argument that is no path.
+struct Line {
+    at: Int;
+    event: Event;
+}
+
+enum Event {
+    run_begun(Setup), turn_begun(Asked), turn_ended(Answered), tool_begun(Named), tool_ended(Observed), tool_denied(Denied), full, run_ended(End)
+}
+
+/// `cents` is the ceiling of the run and `deadline` a number of seconds.
+struct Limits {
+    turns: Int;
+    cents: Int;
+    deadline: Int;
+}
+
+struct Setup {
+    model: String;
+    limits: Limits;
+}
+
+struct Asked {
+    turn: Int;
+}
+
+/// Null is what nobody measured.
+struct Answered {
+    turn: Int;
+    input: Int?;
+    output: Int?;
+    cents: Number?;
+}
+
+/// `outside` leaves the project or enters `.git`. `unprintable` is too long
+/// for a line or holds a control character or a line break.
+enum Target { path(String), outside, unprintable, check(agents::CheckTask) }
+
+struct Named {
+    turn: Int;
+    call: Int;
+    tool: agents::Tool;
+    target: Target;
+}
+
+/// `ok` is null when the run ended before the worker saw the result. `exit`
+/// is the exit code of a check.
+struct Observed {
+    turn: Int;
+    call: Int;
+    tool: agents::Tool;
+    target: Target;
+    ok: Bool?;
+    exit: Int?;
+}
+
+/// A reply without a single call names no tool.
+struct Denied {
+    turn: Int;
+    call: Int?;
+    tool: agents::Tool?;
+    target: Target?;
+}
+
+struct End {
+    reason: String;
+}
+
+/// The engine counts over the whole run. A unit is a millionth of a dollar.
+struct Used {
+    turns: Int;
+    units: Int;
+    input: Int;
+    output: Int;
+}
+
+fn printable(path: String) -> Bool {
+    len(path) <= 512 && matches_regex(path, "[^\\p{Cc}\\p{Zl}\\p{Zp}]*")
+}
+
+fn target(tool: agents::Tool, text: String) -> Target {
+    if tool == agents::Tool.run_check {
+        if text == "check" { Target.check(agents::CheckTask.check) }
+        else if text == "test" { Target.check(agents::CheckTask.test) }
+        else if text == "build" { Target.check(agents::CheckTask.build) }
+        else if text == "validate" { Target.check(agents::CheckTask.validate) }
+        else { Target.unprintable }
+    }
+    else if !agents::workspacePath(text) { Target.outside }
+    else if printable(text) { Target.path(text) }
+    else { Target.unprintable }
+}
+
+fn observed(call: Named, ok: Bool?, exit: Int?) -> Event {
+    Event.tool_ended(Observed {turn: call.turn, call: call.call, tool: call.tool, target: call.target, ok: ok, exit: exit})
+}
+
+/// A run has 1000 lines at most. The last one is for its end, the one before
+/// it says that the record is full.
+fn fitting(lines: Int, at: Int, events: List<Event>) -> List<Line> {
+    let room = max(998 - lines, 0);
+    let written: List<Line> = map(slice(events, 0, room), |e| Line {at: at, event: e});
+    if len(events) <= room { written }
+    else if lines < 999 { append(written, Line {at: at, event: Event.full}) }
+    else { [] }
+}
+
+/// The worker passes each event of the engine on and appends `added` to the
+/// record. `at` counts milliseconds from 1970.
+system Activity {
+    state {
+        turn: Int = 0;
+        waiting: Bool = false;
+        used: Used = {turns: 0, units: 0, input: 0, output: 0};
+        calls: Int = 0;
+        open: List<Named> = [];
+        lines: Int = 0;
+        added: List<Line> = [];
+    }
+
+    let added = state.added;
+
+    invariant state.lines <= 1000 && len(state.added) <= state.lines;
+    invariant !state.waiting || state.open == [];
+    invariant len(state.open) <= state.calls;
+
+    operation start(model: String, limits: Limits, at: Int) {
+        require state.lines == 0 else started;
+        let added = fitting(0, at, [Event.run_begun(Setup {model: model, limits: limits})]);
+        update { added: added, lines: len(added) };
+    }
+
+    operation ask(turn: Int, at: Int) {
+        require !state.waiting, state.open == [], turn >= state.turn else wrong-turn;
+        let added = fitting(state.lines, at, [Event.turn_begun(Asked {turn: turn})]);
+        update { turn: turn, waiting: true, added: added, lines: state.lines + len(added) };
+    }
+
+    /// A request that got no reply and is not billed repeats the count before
+    /// it. It costs nothing, and nobody counted its tokens.
+    operation answer(used: Used, at: Int) {
+        require state.waiting else not-waiting;
+        require used.units >= state.used.units, used.input >= state.used.input, used.output >= state.used.output else invalid-usage;
+        let replied = used != state.used;
+        let event = Event.turn_ended(Answered {
+            turn: state.turn,
+            input: if replied { used.input - state.used.input } else { null },
+            output: if replied { used.output - state.used.output } else { null },
+            cents: (used.units - state.used.units) / 10000,
+        });
+        let added = fitting(state.lines, at, [event]);
+        update { waiting: false, used: used, added: added, lines: state.lines + len(added) };
+    }
+
+    operation call(tool: agents::Tool, text: String, at: Int) {
+        require !state.waiting else waiting;
+        let named = Named {turn: state.turn, call: state.calls + 1, tool: tool, target: target(tool, text)};
+        let added = fitting(state.lines, at, [Event.tool_begun(named)]);
+        update { calls: state.calls + 1, open: append(state.open, named), added: added, lines: state.lines + len(added) };
+    }
+
+    /// The results of grouped reads arrive in the order of their calls.
+    operation observe(ok: Bool, exit: Int?, at: Int) {
+        require len(state.open) > 0 else no-call;
+        let added = fitting(state.lines, at, [observed(state.open[0], ok, exit)]);
+        update { open: slice(state.open, 1, len(state.open)), added: added, lines: state.lines + len(added) };
+    }
+
+    /// The session refused the reply, so no tool ran and none failed.
+    operation deny(tool: agents::Tool?, text: String?, at: Int) {
+        require !state.waiting else waiting;
+        require (tool == null) == (text == null) else incomplete-call;
+        let named = tool != null;
+        let event = Event.tool_denied(Denied {
+            turn: state.turn, call: if named { state.calls + 1 } else { null }, tool: tool,
+            target: if tool != null && text != null { target(tool, text) } else { null },
+        });
+        let added = fitting(state.lines, at, [event]);
+        update { calls: if named { state.calls + 1 } else { state.calls }, added: added, lines: state.lines + len(added) };
+    }
+
+    /// The engine returned. What it left open has ended, and nobody measured how.
+    operation leave(at: Int) {
+        let asked: List<Event> = if state.waiting { [Event.turn_ended(Answered {turn: state.turn})] } else { [] };
+        let events: List<Event> = asked + map(state.open, |c| observed(c, null, null));
+        let added = fitting(state.lines, at, events);
+        update { waiting: false, open: [], added: added, lines: state.lines + len(added) };
+    }
+
+    /// The process that saw the run may be gone, so its supervisor counts the
+    /// lines. A reason is a name. Any other text stays in the outcome.
+    operation finish(lines: Int, reason: String, at: Int) {
+        require lines >= state.lines, lines <= 999 else invalid-count;
+        let name = if matches_regex(reason, "[a-z][a-z0-9-]{0,63}") { reason } else { "worker-failed" };
+        update { lines: lines + 1, added: [Line {at: at, event: Event.run_ended(End {reason: name})}] };
+    }
+
+    scenario read-failed-edit-and-finish {
+        step start("code", Limits {turns: 64, cents: 100, deadline: 1800}, 10)
+            expect { added == [Line {at: 10, event: Event.run_begun(Setup {model: "code", limits: Limits {turns: 64, cents: 100, deadline: 1800}})}]; };
+        step ask(1, 20) expect { added == [Line {at: 20, event: Event.turn_begun(Asked {turn: 1})}]; };
+        step answer(Used {turns: 1, units: 11, input: 91, output: 9}, 30)
+            expect { added == [Line {at: 30, event: Event.turn_ended(Answered {turn: 1, input: 91, output: 9, cents: 0.0011})}]; };
+        step call(agents::Tool.read_file, "src/main.rs", 40)
+            expect { added == [Line {at: 40, event: Event.tool_begun(Named {turn: 1, call: 1, tool: agents::Tool.read_file, target: Target.path("src/main.rs")})}]; };
+        step observe(true, null, 50)
+            expect { added == [Line {at: 50, event: Event.tool_ended(Observed {turn: 1, call: 1, tool: agents::Tool.read_file, target: Target.path("src/main.rs"), ok: true})}]; };
+        step ask(2, 60);
+        step answer(Used {turns: 2, units: 36, input: 210, output: 25}, 70)
+            expect { added == [Line {at: 70, event: Event.turn_ended(Answered {turn: 2, input: 119, output: 16, cents: 0.0025})}]; };
+        step call(agents::Tool.edit_file, "src/main.rs", 80);
+        step observe(false, null, 90)
+            expect { added == [Line {at: 90, event: Event.tool_ended(Observed {turn: 2, call: 2, tool: agents::Tool.edit_file, target: Target.path("src/main.rs"), ok: false})}]; };
+        step ask(3, 100);
+        step answer(Used {turns: 3, units: 40, input: 300, output: 30}, 110);
+        step leave(120) expect { added == []; state.lines == 11; };
+        step finish(11, "completed", 130) expect { added == [Line {at: 130, event: Event.run_ended(End {reason: "completed"})}]; state.lines == 12; };
+    }
+
+    scenario refused-replies {
+        step ask(1, 10);
+        step answer(Used {turns: 1, units: 11, input: 91, output: 9}, 20);
+        step deny(agents::Tool.write_file, "/etc/planted", 30)
+            expect { added == [Line {at: 30, event: Event.tool_denied(Denied {turn: 1, call: 1, tool: agents::Tool.write_file, target: Target.outside})}]; };
+        step deny(null, null, 40) expect { added == [Line {at: 40, event: Event.tool_denied(Denied {turn: 1})}]; state.calls == 1; };
+        step deny(agents::Tool.write_file, null, 50) refused(incomplete-call);
+        step call(agents::Tool.list_files, ".", 60)
+            expect { added == [Line {at: 60, event: Event.tool_begun(Named {turn: 1, call: 2, tool: agents::Tool.list_files, target: Target.path(".")})}]; };
+    }
+
+    scenario failed-check {
+        step ask(1, 10);
+        step answer(Used {turns: 1, units: 11, input: 91, output: 9}, 20);
+        step call(agents::Tool.run_check, "test", 30)
+            expect { added == [Line {at: 30, event: Event.tool_begun(Named {turn: 1, call: 1, tool: agents::Tool.run_check, target: Target.check(agents::CheckTask.test)})}]; };
+        step observe(false, 201, 40)
+            expect { added == [Line {at: 40, event: Event.tool_ended(Observed {turn: 1, call: 1, tool: agents::Tool.run_check, target: Target.check(agents::CheckTask.test), ok: false, exit: 201})}]; };
+    }
+
+    /// The first request is refused before it is billed. The charge of the
+    /// second one is lost, so its line holds null and no zero.
+    scenario cost-nobody-measured {
+        step ask(1, 10);
+        step answer(Used {turns: 0, units: 0, input: 0, output: 0}, 20)
+            expect { added == [Line {at: 20, event: Event.turn_ended(Answered {turn: 1, cents: 0})}]; };
+        step ask(1, 30);
+        step leave(40) expect { added == [Line {at: 40, event: Event.turn_ended(Answered {turn: 1})}]; !state.waiting; };
+        step leave(50) expect { added == []; };
+        step finish(4, "charge-unknown", 60) expect { state.lines == 5; };
+    }
+
+    scenario free-model {
+        step ask(1, 10);
+        step answer(Used {turns: 1, units: 0, input: 91, output: 9}, 20)
+            expect { added == [Line {at: 20, event: Event.turn_ended(Answered {turn: 1, input: 91, output: 9, cents: 0})}]; };
+    }
+
+    /// The process is gone after the last line. Its supervisor starts with an
+    /// empty state and the number of lines in the file.
+    scenario stopped-worker {
+        step finish(5, "stopped", 10) expect { added == [Line {at: 10, event: Event.run_ended(End {reason: "stopped"})}]; state.lines == 6; };
+        step finish(1000, "stopped", 20) refused(invalid-count);
+    }
+
+    scenario reason-that-is-no-name {
+        step finish(5, "planted text\n", 10) expect { added == [Line {at: 10, event: Event.run_ended(End {reason: "worker-failed"})}]; };
+    }
+
+    scenario grouped-reads {
+        step ask(1, 10);
+        step call(agents::Tool.read_file, "a", 20) refused(waiting);
+        step answer(Used {turns: 1, units: 11, input: 91, output: 9}, 20);
+        step call(agents::Tool.read_file, "a", 30);
+        step call(agents::Tool.search, "src", 30);
+        step observe(false, null, 40) expect { state.open == [Named {turn: 1, call: 2, tool: agents::Tool.search, target: Target.path("src")}]; };
+        step ask(2, 50) refused(wrong-turn);
+        step leave(60) expect { added == [Line {at: 60, event: Event.tool_ended(Observed {turn: 1, call: 2, tool: agents::Tool.search, target: Target.path("src")})}]; };
+        step observe(true, null, 70) refused(no-call);
+    }
+
+    scenario targets {
+        step call(agents::Tool.read_file, "../notes", 10) expect { state.open[0].target == Target.outside; };
+        step call(agents::Tool.read_file, "src/../../notes", 10) expect { state.open[1].target == Target.outside; };
+        step call(agents::Tool.read_file, ".git/config", 10) expect { state.open[2].target == Target.outside; };
+        step call(agents::Tool.read_file, "", 10) expect { state.open[3].target == Target.outside; };
+        step call(agents::Tool.read_file, "/a\nb", 10) expect { state.open[4].target == Target.outside; };
+        step call(agents::Tool.read_file, "a\nb", 10) expect { state.open[5].target == Target.unprintable; };
+        step call(agents::Tool.read_file, "a\u{2028}b", 10) expect { state.open[6].target == Target.unprintable; };
+        step call(agents::Tool.read_file, "a\u{1b}[2J", 10) expect { state.open[7].target == Target.unprintable; };
+        step call(agents::Tool.read_file, "docs/Überblick \"2\".md", 10) expect { state.open[8].target == Target.path("docs/Überblick \"2\".md"); };
+        step call(agents::Tool.read_file, "outside", 10) expect { state.open[9].target == Target.path("outside"); };
+        step call(agents::Tool.run_check, "planted text", 10) expect { state.open[10].target == Target.unprintable; };
+    }
+
+    scenario full-record {
+        step start("code", Limits {turns: 64, cents: 100, deadline: 1800}, 10);
+        step deny(null, null, 20) * 996 expect { state.lines == 997; };
+        step call(agents::Tool.read_file, "a", 30) expect { state.lines == 998; len(added) == 1; };
+        step observe(true, null, 40) expect { added == [Line {at: 40, event: Event.full}]; state.lines == 999; };
+        step ask(1, 50) expect { added == []; state.lines == 999; };
+        step leave(60) expect { added == []; state.lines == 999; };
+        step finish(999, "stopped", 70) expect { len(added) == 1; state.lines == 1000; };
+    }
+
+    scenario last-room {
+        step call(agents::Tool.read_file, "a", 10);
+        step call(agents::Tool.read_file, "b", 10);
+        step deny(null, null, 20) * 995 expect { state.lines == 997; };
+        step leave(30) expect { len(added) == 2; added[1] == Line {at: 30, event: Event.full}; state.lines == 999; };
+    }
+}
