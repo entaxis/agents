@@ -195,6 +195,37 @@ ENTAXIS_MOTION=off task gpu
 `task gpu:gallery` draws the pages as pictures into `build/gallery`
 without opening a window. It needs a GPU.
 
+## Record and play sound
+
+Press Ctrl+R, or `Record` beside `Send` in the window, to open the
+microphone. The same key or `Stop` closes it. A red mark, the length and a
+moving level stay on the page while it is open. The recording is kept as
+mono, 16 kHz, 16 bit. Nothing turns it into text yet.
+
+When a microphone is muted or turned down, the row says after three seconds
+that there is almost no sound. The client never changes a volume.
+
+`/audio` plays the recording or a short test tone, deletes the recording
+and lists the microphones and outputs. The system's default is used until
+you choose another. A chosen device that is not connected is named and
+never replaced by a different one.
+
+The microphone also closes after two minutes, when the device goes away,
+when you open the overview or the theme list, when the window is minimized
+and when the client ends. What was heard until then is kept in the memory of
+the client. It is not written to a file, not sent anywhere and not shown to
+the agent. The next recording replaces it, and the end of the client
+deletes it. No reply, tool or pasted text can start a recording. A client that
+was started with `--drive` does not record at all: the keys of a program look
+like those of a person.
+
+This needs PipeWire and its tools `pw-record`, `pw-play` and `pw-dump`.
+`task audio:test` starts a PipeWire of its own for each test and checks both
+directions with a tone there. It never connects to your sound service. It
+also checks that a program of the agent reaches no sound device. A tone with
+holes is reported as `device ran dry`: the computer gave the test too little
+CPU. [The plan for voice](../design/audio.md) names what comes next.
+
 ## Work with several agents
 
 Start with `task agents` or press Ctrl+O in a chat. The overview lists
