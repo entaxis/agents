@@ -91,18 +91,17 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   at O0 and O1. Run `task derive` for session or compiler changes and
   `task derive:run` for changes to the recorded run. Keep
   the suite generated and label hand-authored conformance cases as interim.
-- Before moving `SPEC_REV` past 02165911, change `occurrence` in
-  `sdk/fleet.spec` in the same commit. Its run ID contains `str(instant)`,
-  which is in milliseconds at this pin and in seconds later. Write
-  `str(round((instant - epoch) / unit))` with `epoch: Time = 0` and
-  `unit: Duration = 0.001`, which gives the same IDs in the simulator.
-  Compare Go and Rust on both pins. Add a case that expects
-  `occurrence(Identity {tenant: 8, name: "support"}, "periodic", 60)` to be
-  `5b9f7c6e0b6a49a65b94d910c8bd50d5424eeb21f66959cc8b386381e9aec966`.
-  Search all sources for other times turned into text. Later compilers also
-  hold a list as `Items` and a map as `Entries` in the Rust and Go values
-  (f83cbd21) and print a 0.3 dependency with a `digest` field (6696fbc8),
-  which changes `tui/screen/.spec`.
+- Never write a `Time` or a `Duration` as text with `str` or `to_json` in an
+  identity or a digest. The unit of that text belongs to the compiler: at
+  1442de23 a time is in milliseconds and a duration in seconds. Divide by a
+  named unit and round, as `occurrence` in `sdk/fleet.spec` does. The case
+  `occurrenceKeepsItsIdentity` holds the stored form of its run ID.
+- Before moving `SPEC_REV` past 8675fd76 of Spec, write in the commit message:
+  end all open workers before the update, or start the workforce program with
+  an empty store. From that revision `to_json` writes a number in an enum
+  member as `2` where it wrote `2.0`. `replyDigest` in `sdk/workforce.spec`
+  then differs for an answer sent as `2.0`, and the program refuses the same
+  result when it is sent again. Released workers are not affected.
 - Keep role assignments, correspondence and evaluation in `sdk/`.
   The observer owns metrics and evidence. Keep scenarios, seeds and
   synthetic safety observations in `cases/`. A selection or a review

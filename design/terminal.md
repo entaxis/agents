@@ -45,8 +45,10 @@ to draw. Only a small host part touches the terminal, or the window and the GPU.
 - **Screens.** `entaxis-ui/.model/ir.spec` holds the resolved elements, and
   `.model/interaction.spec` the actions, focus and menus. Neither has a
   terminal target. `entaxis-ui/.model/plan/roadmap.spec` reserves `2-tui/`.
-- **Layout.** `entaxis-ui/writers/layout` is a Rust library that cir reads
-  into cir/1 (adr-0040). `ui-terminal` calls it and adds no Rust of its own.
+- **Layout.** The layout of a terminal in cells, with its width rules, is
+  to be written in Spec (decided on 2026-12-22) and does not exist yet. The
+  layout of graphs stays in `entaxis-ui/writers/layout`, a Rust library that
+  cir reads into cir/1 (adr-0040). `ui-terminal` adds no Rust of its own.
 - **Go and Rust.** `cir-write-go` and `cir-write-rust` are in use. This
   repository already builds its SDK in both.
 - **WebAssembly.** `Cir/WasiWasm32` is written directly, with no compiler.

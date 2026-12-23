@@ -148,6 +148,11 @@ extend system Fleet {
         expect { metrics.started == 0; len(workerIds) == 0; }
     }
 
+    /// A stored assignment names its run by this identity, so another compiler must give the same one.
+    scenario occurrenceKeepsItsIdentity {
+        expect { occurrence(Identity {tenant: 8, name: "support"}, "periodic", 60) == "5b9f7c6e0b6a49a65b94d910c8bd50d5424eeb21f66959cc8b386381e9aec966"; }
+    }
+
     scenario periodAlignment {
         given { params: {periodic: true} }
         step stage(offGrid(0)) refused(invalid);

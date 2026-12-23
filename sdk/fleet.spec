@@ -152,8 +152,11 @@ fn restored(prior: Release, current: Release) -> Release {
 }
 
 /// Schedule identity is stable across owner, image, model and binding changes.
+/// The instant is written in whole milliseconds, so that the identity does not depend on how a compiler writes a time.
 fn occurrence(team: Identity, schedule: String, instant: Time) -> agents::RunId {
-    replace(sha256(to_json(team) + "\ntriage\n" + schedule + "\n" + str(instant)), "sha256:", "")
+    let epoch: Time = 0;
+    let unit: Duration = 0.001;
+    replace(sha256(to_json(team) + "\ntriage\n" + schedule + "\n" + str(round((instant - epoch) / unit))), "sha256:", "")
 }
 
 fn lookup(jobs: List<Assignment>, run: agents::RunId) -> Assignment? {
