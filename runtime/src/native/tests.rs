@@ -82,6 +82,31 @@ fn local_native_round() {
     assert_eq!(total, 30);
 }
 
+/// A gateway from before a command refuses it, and the rest still counts.
+#[test]
+fn an_older_gateway_reports_what_it_knows() {
+    let dir = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir_in(std::env::current_dir().unwrap())
+        .unwrap();
+    let socket = dir.path().join("model.sock");
+    let listener = listen(&socket).unwrap();
+    let service = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let (mut client, _) = listener.listener.accept().unwrap();
+            let reply = match read_frame::<Command>(&mut client).unwrap() {
+                Command::Quote { alias } if alias == "code" => Response::Quote(quote()),
+                _ => Response::Refused("invalid-request".into()),
+            };
+            write_frame(&mut client, &reply).unwrap();
+        }
+    });
+    let report = report(&socket, "code").unwrap();
+    service.join().unwrap();
+    assert_eq!(report.quote.unwrap().revision, 7);
+    assert!(report.tools.is_none() && report.detail.is_none());
+}
+
 /// The gateway answers with calls the session refuses. Each one is paid,
 /// runs nothing, and the next request says why it was refused.
 #[test]

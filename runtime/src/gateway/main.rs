@@ -283,6 +283,12 @@ impl Gateway {
         }
     }
 
+    fn detail(&self, alias: &str) -> Result<RouteDetail> {
+        let window = self.tokens.lock().map_err(|_| "accounting-unavailable")?;
+        let used = window.get(alias).copied().unwrap_or_default();
+        self.config.detail(alias, used)
+    }
+
     fn serve(&self, mut stream: UnixStream) -> Result<()> {
         peer(&stream)?;
         let reply = match read_frame::<Command>(&mut stream) {
@@ -291,6 +297,7 @@ impl Gateway {
             Ok(Command::Tools {}) => Ok(Response::Tools(
                 Tool::ALL.map(|tool| tool.name().to_owned()).into(),
             )),
+            Ok(Command::Detail { alias }) => self.detail(&alias).map(Response::Detail),
             Ok(Command::Infer(request)) => self.exchange(Inquiry::Native(request), None),
             Ok(Command::Stream(request)) => {
                 self.exchange(Inquiry::Native(request), Some(&mut stream))

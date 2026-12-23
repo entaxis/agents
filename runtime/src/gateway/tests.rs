@@ -88,6 +88,33 @@ fn keychain_is_never_sent_to_another_origin() {
     }
 }
 
+/// The answer goes to every client, so it holds nothing of a credential.
+#[test]
+fn the_detail_of_a_route_tells_no_credential_and_no_address() {
+    let detail = example().detail("code", 12).unwrap();
+    let text = serde_json::to_string(&detail).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap(),
+        json!({
+            "alias": "code", "model": "openai/gpt-4.1-mini", "upstreams": ["openrouter"],
+            "provider": "OpenAI", "prompt": 400_000, "completion": 1_600_000, "limit": 0, "used": 12,
+        })
+    );
+    for secret in [
+        "http",
+        "keychain",
+        "credential",
+        "account",
+        "service",
+        "header",
+        "/v1",
+    ] {
+        assert!(!text.contains(secret), "{secret} in {text}");
+    }
+    assert_eq!(routes().detail("a", 0).unwrap().limit, 8192);
+    assert_eq!(example().detail("b", 0).unwrap_err(), "model-unknown");
+}
+
 #[test]
 fn context_fits_the_encoded_packet_without_changing_the_request() {
     let mut cfg = example();

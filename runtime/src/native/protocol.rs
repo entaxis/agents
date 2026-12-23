@@ -382,6 +382,10 @@ pub enum Command {
     Routes {},
     /// Which tools the gateway can describe. An older gateway refuses this.
     Tools {},
+    /// What a person may know about a route. An older gateway refuses this.
+    Detail {
+        alias: String,
+    },
     Relay(RelayRequest),
 }
 
@@ -391,6 +395,22 @@ pub struct RouteInfo {
     pub alias: String,
     pub codex: bool,
     pub claude: bool,
+}
+
+/// A route without its credential, a header or the place of either. Prices
+/// are millionths of a dollar for a million tokens. The limit counts tokens
+/// since the start of the gateway, and 0 means that none is set.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteDetail {
+    pub alias: String,
+    pub model: String,
+    pub upstreams: Vec<String>,
+    pub provider: Option<String>,
+    pub prompt: i64,
+    pub completion: i64,
+    pub limit: i64,
+    pub used: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -455,6 +475,7 @@ pub enum Response {
     Routes(Vec<RouteInfo>),
     /// Names, so that a client can skip a tool it does not know.
     Tools(Vec<String>),
+    Detail(RouteDetail),
     Delta(String),
     Relayed {
         bill: Bill,
