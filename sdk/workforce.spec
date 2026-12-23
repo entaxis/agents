@@ -121,6 +121,7 @@ struct Past {
     end: Ending;
     used: Cost;
     measured: Bool;
+    ceiling: Cost;
 }
 
 struct Status {
@@ -218,6 +219,11 @@ fn lookup(workers: List<Worker>, past: List<Past>, key: Key) -> Status? {
     if known != null { statusOf(known) } else if gone != null { pastStatus(gone) } else { null }
 }
 
+/// What a worker counts toward the limit of all runs. Without a known cost its whole ceiling is reserved, so a sum never reads too small.
+fn charge(used: Cost, measured: Bool, ceiling: Cost) -> Cost {
+    if measured { used } else { max([used, ceiling]) }
+}
+
 fn taskDigest(task: Task) -> TaskDigest {
     sha256(to_json(task))
 }
@@ -285,7 +291,7 @@ fn ended(task: Task, writes: Bool, reply: Reply) -> End {
 
 #[operations([start, stop, release, record, running, result])]
 #[signatures({
-    start: {input: {key: Key, task: Task, at: Tick}, refuses: [invalid-limit, invalid, conflict, unavailable, unknown-role, tool-not-allowed, over-ceiling, over-duration, unreleased, busy, occupied, stale]},
+    start: {input: {key: Key, task: Task, at: Tick}, refuses: [invalid-limit, invalid, conflict, unavailable, unknown-role, tool-not-allowed, over-ceiling, over-duration, over-total, unreleased, busy, occupied, stale]},
     stop: {input: {key: Key}, refuses: [unknown-key, ended]},
     release: {input: {key: Key}, refuses: [unknown-key, unfinished]},
     record: {input: {key: Key, from: Int}, refuses: [invalid, unknown-key, released]},
@@ -324,6 +330,8 @@ system Crew {
     params {
         mode: harness::Mode = harness::Mode.recorded;
         limits: List<Limit> = [Limit {role: "implementer", tools: [], ceiling: 1000000, duration: 3600, writes: true}];
+        /// The most that all runs together may cost, also those that ended long ago. Null means that nobody has set it. Then no worker starts.
+        total: Cost? = null;
         capacity: Int = 1;
         /// The most workers whose goal and result are kept, also those that still run. Null means twice the capacity.
         /// It bounds the memory, because a caller can forget to release.
@@ -354,9 +362,15 @@ system Crew {
     let held: Int = if params.held == null { 2 * params.capacity } else { params.held };
     let supervised: Bool = params.mode == harness::Mode.supervised;
     let gone: List<Key> = map(state.past, |past| past.key);
+    let total: Cost = if params.total == null { 0 } else { params.total };
+    let charged: Cost = sum(map(state.workers, |worker| charge(worker.used, worker.measured, worker.task.ceiling)))
+        + sum(map(state.past, |past| charge(past.used, past.measured, past.ceiling)));
 
     invariant len(active) <= params.capacity;
     invariant len(state.workers) <= held;
+    /// Only the last turn of a run can cost more than was reserved for it.
+    invariant sum(map(state.workers, |worker| min([charge(worker.used, worker.measured, worker.task.ceiling), worker.task.ceiling])))
+        + sum(map(state.past, |past| min([charge(past.used, past.measured, past.ceiling), past.ceiling]))) <= total;
     invariant len(set(map(state.past, |past| past.key))) == len(state.past) && all(state.past, |past| past.used >= 0 && all(state.workers, |worker| worker.key != past.key));
     invariant len(set(map(writing, |worker| worker.task.workspace))) == len(writing);
     invariant all(state.workers, |worker| worker.confined == null || supervised && covers(worker.confined, params.hazards, params.bounds));
@@ -388,6 +402,7 @@ system Crew {
         require repeat || all(task.tools, |tool| contains(limit.tools, tool)) else tool-not-allowed;
         require repeat || task.ceiling <= limit.ceiling else over-ceiling;
         require repeat || task.duration <= limit.duration else over-duration;
+        require repeat || charged + task.ceiling <= total else over-total;
         require repeat || len(state.workers) < held else unreleased;
         require repeat || len(active) < params.capacity else busy;
         require repeat || all(writing, |worker| worker.task.workspace != task.workspace) else occupied;
@@ -500,7 +515,7 @@ system Crew {
         emit Released {key: key} when known != null;
         update {
             workers: filter(state.workers, |worker| worker.key != key),
-            past: if known == null { state.past } else { state.past + [Past {key: key, task: taskDigest(known.task), end: ending, used: known.used, measured: known.measured}] },
+            past: if known == null { state.past } else { state.past + [Past {key: key, task: taskDigest(known.task), end: ending, used: known.used, measured: known.measured, ceiling: known.task.ceiling}] },
         };
     }
 

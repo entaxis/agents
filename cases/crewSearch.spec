@@ -27,7 +27,7 @@ fn small(second: Bool) -> Task {
 /// The search cannot write a task or a reply as an input. So this owner builds them.
 system CrewSearch {
     params { held: Int? = null; }
-    part crew: Crew { limits: [Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 2, writes: true}], held: params.held };
+    part crew: Crew { total: 100, limits: [Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 2, writes: true}], held: params.held };
 
     event Asked { key: Key; task: Task; at: Tick; }
     event Stopped { key: Key; }

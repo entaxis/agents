@@ -265,10 +265,13 @@ system Door {
 
 #[extends(Door)]
 system CallerDoor {
+    params { total: Cost? = null; }
+
     #[auto(true)]
     operation listen() answers { listener: ListenerHandle?, bound: String, failure: String }
         via boundary::tcp_listen { name: "caller" }
     {
+        require params.total != null else no-total;
         require state.listener == null;
         require answer.failure == "";
         update { listener: answer.listener, bound: answer.bound };
@@ -304,8 +307,10 @@ system SupervisorDoor {
 system Service {
     effects clock;
 
-    /// The user of the program sets both in the instance. The defaults are those of `Crew`.
+    /// The user of the program sets these in the instance. The defaults are those of `Crew`.
     params {
+        /// The most that all runs of the caller may cost together. Null means that nobody has set it. Then the entry `caller` stays closed.
+        total: Cost? = null;
         limits: List<Limit> = [Limit {role: "implementer", tools: [], ceiling: 1000000, duration: 3600, writes: true}];
         capacity: Int = 1; held: Int? = null;
         mode: harness::Mode = harness::Mode.recorded;
@@ -313,8 +318,8 @@ system Service {
         bounds: List<Bound> = [];
     }
 
-    part crew: AnsweringCrew { limits: params.limits, capacity: params.capacity, held: params.held, mode: params.mode, hazards: params.hazards, bounds: params.bounds };
-    part caller: CallerDoor {};
+    part crew: AnsweringCrew { total: params.total, limits: params.limits, capacity: params.capacity, held: params.held, mode: params.mode, hazards: params.hazards, bounds: params.bounds };
+    part caller: CallerDoor { total: params.total };
     part supervisor: SupervisorDoor { longest: 262144 };
 
     event Asked { form: Form; }

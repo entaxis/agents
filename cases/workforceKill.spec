@@ -85,7 +85,7 @@ system Units {
 /// The service and the units of one machine. `crew` is what the service has saved, and `looked` is only in its memory.
 /// A kill comes between any two steps. The caller then sends its last order again.
 system Outage {
-    part crew: Crew { limits: [Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 2, writes: true}] };
+    part crew: Crew { total: 100, limits: [Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 2, writes: true}] };
     part units: Units {};
 
     event Asked { key: Key; task: Task; }

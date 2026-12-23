@@ -199,7 +199,9 @@ made no mistake.
 
 A worker ended by a kill or its deadline can report no cost. The status then
 says `measured: false` and gives the last reported cost. A total that
-contains it is a lower bound. `unknown` means that nobody saw the end.
+contains it is a lower bound. So `total`, the most that all runs may cost
+together, counts the whole ceiling of such a worker. It has no default: without
+it every start is refused as `over-total`. `unknown` means that nobody saw the end.
 The worker can still run and can have done its work, so the caller must not
 treat the task as not done. After a stop it is `abandoned` until its end is
 seen. Neither counts against the capacity.

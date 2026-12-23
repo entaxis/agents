@@ -20,8 +20,10 @@ listener may use its entry.
 
 ## Limits
 
-The defaults are those of `Crew`: one role `implementer`, one worker at a time.
-To set your own roles, limits and number of workers, replace
+`total` is the most that all runs of the caller may cost together, in
+millionths of a dollar. It has no default. Without it the entry `caller` does
+not open, and nothing starts. The other defaults are those of `Crew`: one role
+`implementer`, one worker at a time. To set your limits, replace
 [`program.spec`](workforce/program.spec) in your build with an instance of your own:
 
 ```
@@ -31,7 +33,7 @@ package workforce;
 
 instance service {
     system: Service;
-    params: {capacity: 2, limits: [{role: "implementer", tools: ["read_file", "edit_file"], ceiling: 500, duration: 60, writes: true}]};
+    params: {total: 2000, capacity: 2, limits: [{role: "implementer", tools: ["read_file", "edit_file"], ceiling: 500, duration: 60, writes: true}]};
 }
 ```
 
@@ -40,9 +42,18 @@ task names the tools that it needs, `[]` for none. One that its role does not
 have is refused as `tool-not-allowed`, and nothing starts. The tools belong to
 the content of the order: the same key with other tools is a `conflict`.
 
+A start reserves its whole ceiling. When a run ends with a known cost, that cost
+counts instead. Without one, as after a kill, the ceiling stays counted, or the
+last reported cost if that is higher. A release changes nothing. A start that
+would pass `total` is refused as `over-total`. Only the last turn of a run can
+cost more than was reserved. One program counts for one caller, so each caller
+needs a program and a store of its own.
+
 A store keeps the limits of its first start. A later build with other limits
 still uses the stored ones on that store. To change the
-limits, start with an empty store.
+limits, start with an empty store. It has forgotten the costs and the keys.
+A store that was written before tasks named their tools and `total` was there
+does not fit this program: start with an empty one.
 
 ## Requests
 

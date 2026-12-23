@@ -37,6 +37,7 @@ fn long(value: String) -> String {
 
 /// Both entries of the program with recorded lines. The scenario gives what the network would give.
 extend system Service {
+    #[cases([{name: "paid", params: {total: 100000}}])]
     scenario callerAndSupervisor {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
@@ -56,6 +57,7 @@ extend system Service {
     }
 
     /// The caller reads the result, then releases it. The answer after that has the cost and the kind of the end.
+    #[cases([{name: "paid", params: {total: 100000}}])]
     scenario releaseAfterReading {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
@@ -75,7 +77,7 @@ extend system Service {
     }
 
     /// The supervisor names the sandbox before it starts the worker. The caller reads which limit ended the worker.
-    #[cases([{name: "supervised", params: {mode: harness::Mode.supervised, hazards: ["write-outside-root"], bounds: ["memory"]}}])]
+    #[cases([{name: "supervised", params: {total: 100000, mode: harness::Mode.supervised, hazards: ["write-outside-root"], bounds: ["memory"]}}])]
     scenario sandboxOfAWorker {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
@@ -94,6 +96,7 @@ extend system Service {
     }
 
     /// Somebody stopped the unit from outside. The caller asked for no stop and reads `stopped`, never a wrong answer of the worker.
+    #[cases([{name: "paid", params: {total: 100000}}])]
     scenario stoppedFromOutside {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
@@ -108,6 +111,7 @@ extend system Service {
     }
 
     /// The supervisor reads what to start and what to stop from its own entry. The caller has no use for the list.
+    #[cases([{name: "paid", params: {total: 100000}}])]
     scenario openWorkers {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
@@ -126,6 +130,7 @@ extend system Service {
     }
 
     /// An answer longer than one piece leaves in order, also when the network takes only a part of a piece.
+    #[cases([{name: "paid", params: {total: 100000}}])]
     scenario longAnswer {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
@@ -139,6 +144,7 @@ extend system Service {
     }
 
     /// A line over the limit arrives in three parts, the last one with the next request. Only the long one is refused.
+    #[cases([{name: "paid", params: {total: 100000}}])]
     scenario tooLong {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
@@ -149,6 +155,7 @@ extend system Service {
     }
 
     /// A request that arrives in parts, cut inside a character, is read as one line.
+    #[cases([{name: "paid", params: {total: 100000}}])]
     scenario inParts {
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
         step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
@@ -157,6 +164,7 @@ extend system Service {
     }
 
     /// A refusal of the contract comes back by its name.
+    #[cases([{name: "paid", params: {total: 100000}}])]
     scenario refusalsComeBack {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
@@ -175,6 +183,7 @@ extend system Service {
     }
 
     /// The program reads no file yet. It says so, and only for a worker that it knows.
+    #[cases([{name: "paid", params: {total: 100000}}])]
     scenario recordIsUnavailable {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
@@ -188,6 +197,7 @@ extend system Service {
     }
 
     /// Two requests in three pieces. The second waits until the first answer has left, also when it leaves in two pieces.
+    #[cases([{name: "paid", params: {total: 100000}}])]
     scenario pieces {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
@@ -199,6 +209,7 @@ extend system Service {
     }
 
     /// The caller leaves before its answer. The change stays, and the next connection starts empty.
+    #[cases([{name: "paid", params: {total: 100000}}])]
     scenario callerLeaves {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
@@ -211,6 +222,7 @@ extend system Service {
     }
 
     /// The connection breaks before the answer has left. The worker stays, and the next caller is served.
+    #[cases([{name: "paid", params: {total: 100000}}])]
     scenario callerBreaks {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
@@ -222,7 +234,7 @@ extend system Service {
     }
 
     /// The user of the program sets the roles, their limits and the number of workers.
-    #[cases([{name: "two", params: {capacity: 2, limits: [Limit {role: "implementer", tools: [], ceiling: 500, duration: 99, writes: true}, Limit {role: "reviewer", tools: [], ceiling: 10, duration: 99, writes: false}]}}])]
+    #[cases([{name: "two", params: {total: 100000, capacity: 2, limits: [Limit {role: "implementer", tools: [], ceiling: 500, duration: 99, writes: true}, Limit {role: "reviewer", tools: [], ceiling: 10, duration: 99, writes: false}]}}])]
     scenario ownLimits {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
@@ -233,7 +245,21 @@ extend system Service {
         step caller.receive(data: begin("k3", "copy-3"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"busy\"}"); };
     }
 
+    /// The program opens no entry for the caller before somebody has set the limit of all its runs. The supervisor can still report.
+    scenario noLimitNoEntry {
+        step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "") refused(no-total);
+        step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "") expect { parts.supervisor.listener == 8; parts.caller.listener == null; };
+    }
+
+    #[cases([{name: "low", params: {total: 499}}])]
+    scenario limitOfAllRunsInTheProgram {
+        step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
+        step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"over-total\"}"); parts.crew.workers == []; };
+    }
+
     /// The default of the program gives a role no tool. An order without the list is no order.
+    #[cases([{name: "paid", params: {total: 100000}}])]
     scenario toolsInTheRequest {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
@@ -243,6 +269,7 @@ extend system Service {
     }
 
     /// Nobody asks for the deadline. The clock of the program reaches it.
+    #[cases([{name: "paid", params: {total: 100000}}])]
     scenario deadline {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
@@ -255,7 +282,7 @@ extend system Service {
 /// More places than the memory has room for are refused at the first start and not by the end of the program.
 system WideLimits {
     params { held: Int = 40; answer: String = "\"done\""; }
-    part service: Service { capacity: 9, held: params.held };
+    part service: Service { total: 100000, capacity: 9, held: params.held };
 
     #[cases([{name: "most", params: {held: 40}}, {name: "over", params: {held: 41, answer: "{\"refused\":\"invalid-limit\"}"}}, {name: "below", params: {held: 8, answer: "{\"refused\":\"invalid-limit\"}"}}])]
     scenario heldIsBounded {
@@ -268,7 +295,7 @@ system WideLimits {
 /// The entry of the caller cannot report an end, and the entry of the supervisor cannot start a worker. Each says so by name.
 system ForeignRequests {
     params { text: String = "{}"; }
-    part service: Service {};
+    part service: Service { total: 100000 };
 
     #[cases([
         {name: "spent", params: {text: "{\"spent\":{\"key\":\"k1\",\"used\":1}}"}},
@@ -303,7 +330,7 @@ system ForeignRequests {
 /// Lines that no entry can read. Each is answered, changes nothing and leaves the entry usable.
 system UnreadLines {
     params { text: String = "{}"; value: String = "{}"; }
-    part service: Service {};
+    part service: Service { total: 100000 };
 
     #[cases([
         {name: "noJson", params: {text: "{"}},

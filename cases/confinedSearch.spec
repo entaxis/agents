@@ -24,7 +24,7 @@ fn closing(what: Close) -> Reply {
 /// Every order of a start, a report of the sandbox, a stop, a loss and an end for two supervised workers.
 system ConfinedSearch {
     part crew: Crew {
-        mode: harness::Mode.supervised, hazards: ["write-outside-root"], bounds: ["memory"], capacity: 2,
+        total: 100, mode: harness::Mode.supervised, hazards: ["write-outside-root"], bounds: ["memory"], capacity: 2,
         limits: [Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 2, writes: true}],
     };
 

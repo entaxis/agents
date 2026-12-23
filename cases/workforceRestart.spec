@@ -123,7 +123,7 @@ system SupervisorWire {
 
 /// The program and its two users in one process, over real connections. It runs twice on one store.
 system Rehearsal {
-    part service: Service {};
+    part service: Service { total: 5000000 };
     part caller: CallerWire {};
     part supervisor: SupervisorWire {};
 
