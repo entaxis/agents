@@ -206,6 +206,28 @@ impl Repl {
     }
 }
 
+/// What a chat wants from the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    None,
+    Reply,
+    Failure,
+    Approval,
+}
+
+fn needs(chats: &[Need]) -> Val {
+    let value = |need: &Need| {
+        let name = match need {
+            Need::None => "none",
+            Need::Reply => "reply",
+            Need::Failure => "failure",
+            Need::Approval => "approval",
+        };
+        member("live::Need", name)
+    };
+    V2_ListOf(&chats.iter().map(value).collect())
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Focus {
     pub active: usize,
@@ -242,9 +264,41 @@ impl Sessions {
         ))
     }
 
+    /// How many chats want something, without the one on the page.
+    pub fn attention(&self, chats: &[Need]) -> Result<usize> {
+        let reply = live_Sessions_Call(
+            &self.state,
+            &key("attention"),
+            &Map_::default(),
+            &args(&[("needs", needs(chats))]),
+            &Map_::default(),
+            &Val::default(),
+            &self.world,
+            &self.handle,
+        );
+        if &*reply.outcome != b"answered" {
+            return Err(reason(&reply.refusal));
+        }
+        decode(
+            reply
+                .after
+                .get(b"returns".as_slice())
+                .ok_or("missing-attention")?,
+        )
+    }
+
     pub fn navigate(&mut self, action: &str) -> Result<()> {
-        let (op, facts) = (key("navigate"), Map_::default());
-        let fields = args(&[("action", member("live::Navigation", action))]);
+        let action = member("live::Navigation", action);
+        self.fire("navigate", &[("action", action)])
+    }
+
+    /// Open the chat with the most urgent need.
+    pub fn attend(&mut self, chats: &[Need]) -> Result<()> {
+        self.fire("attend", &[("needs", needs(chats))])
+    }
+
+    fn fire(&mut self, op: &str, fields: &[(&str, Val)]) -> Result<()> {
+        let (op, facts, fields) = (key(op), Map_::default(), args(fields));
         let reply = live_Sessions_Call(
             &self.state,
             &op,

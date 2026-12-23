@@ -1,8 +1,8 @@
 //! Pictures of the real pages, drawn on the GPU without a window. Set
 //! `ENTAXIS_GALLERY` to a directory and run the ignored test.
-use super::super::{Activity, Call, Message, SessionRow, tests::sample};
+use super::super::{Activity, Message, SessionRow, tests::sample};
 use super::*;
-use agents_runtime::native::{Progress, Usage, protocol::Tool};
+use agents_runtime::native::{Progress, Usage, protocol::Tool, repl::Need};
 use eframe::{
     egui::{FullOutput, Pos2, RawInput, Rect, Vec2, mutex::RwLock},
     egui_wgpu::{RenderState, Renderer, ScreenDescriptor},
@@ -537,14 +537,14 @@ fn pages_as_pictures() {
     );
 
     let idle = Activity::default();
-    let row = |agent, activity, last: &str, active, unread| SessionRow {
+    let row = |agent, activity, last: &str, active, need| SessionRow {
         agent,
         model: "code",
         activity,
         last: last.into(),
         spent: 8400,
         active,
-        unread,
+        need,
     };
     let rows = [
         row(
@@ -552,11 +552,17 @@ fn pages_as_pictures() {
             &done,
             "The table above has the full list.",
             true,
-            false,
+            Need::None,
         ),
-        row("Claude Code", &busy, "Searching for fn delay", false, false),
-        row("Codex", &done, "Both tests pass.", false, true),
-        row("Native", &idle, "", false, false),
+        row(
+            "Claude Code",
+            &busy,
+            "Searching for fn delay",
+            false,
+            Need::None,
+        ),
+        row("Codex", &done, "Both tests pass.", false, Need::Reply),
+        row("Native", &idle, "", false, Need::None),
     ];
     studio.take(
         Shot {

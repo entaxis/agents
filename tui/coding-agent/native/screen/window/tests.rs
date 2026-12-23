@@ -1,5 +1,6 @@
 use super::super::{Activity, Call, Message, SessionRow, plain, tests::sample};
 use super::*;
+use agents_runtime::native::repl::Need;
 use egui::{Modifiers, RawInput, Rect, Shape, Vec2};
 
 fn paint(view: &View<'_>, width: f32, height: f32) -> (String, Canvas) {
@@ -40,7 +41,7 @@ fn same_live_page_supplies_window_shapes_and_terminal_labels() {
         last: "Draft".into(),
         spent: 0,
         active: true,
-        unread: false,
+        need: Need::None,
     }];
     for (width, height) in [(1140., 780.), (480., 420.)] {
         let view = sample();
@@ -147,6 +148,24 @@ fn decisions_only_appear_during_review_and_share_the_terminal_keys() {
     let (idle, _) = paint(&view, 1140., 780.);
     assert!(!idle.contains("Allow once"));
     assert!(!idle.contains("Ctrl+Y"));
+}
+
+#[test]
+fn chats_that_need_the_user_have_one_way_there_at_every_size() {
+    for (width, height) in [(1140., 780.), (480., 420.)] {
+        let view = |needs| View { needs, ..sample() };
+        let (window, mut canvas) = paint(&view(2), width, height);
+        assert!(window.lines().any(|line| line == "2 need you"), "{window}");
+        assert!(!paint(&view(0), width, height).0.contains("need you"));
+        canvas.action(ScreenAction::Attend);
+        assert_eq!(
+            canvas.events.pop_front(),
+            Some(Event::Key(KeyEvent::new(
+                KeyCode::Char('g'),
+                KeyModifiers::CONTROL
+            )))
+        );
+    }
 }
 
 #[test]
@@ -304,7 +323,8 @@ fn a_click_on_a_tool_row_opens_its_output_and_the_row_stays_in_place() {
         opened = part.map(|_| call);
         let page = texts(&ctx, &mut canvas, &view(opened), &mut scroll, None);
         let moved = place(&page, name) + Vec2::new(4., 4.) - at;
-        assert!(moved.length() < 1.5 || opened.is_none(), "{name} {moved:?}");
+        // A page that got shorter ends at its last row.
+        assert!(moved.length() < 1.5 || scroll == 0, "{name} {moved:?}");
         let text = page.into_iter().map(|(text, _)| text).collect::<String>();
         assert_eq!(text.contains(part.unwrap_or("a.rs:1")), part.is_some());
     }

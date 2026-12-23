@@ -1,6 +1,7 @@
 //! Local session summaries. Nothing drawn here enters a model prompt.
 use super::super::{activity::duration, dollars};
-use super::{Activity, Frame, Ink::*, Layout, Line, View, line};
+use super::{Activity, Frame, Ink::*, Layout, Line, View, attention, line};
+use agents_runtime::native::repl::Need;
 
 pub(in crate::native) struct SessionRow<'a> {
     pub agent: &'a str,
@@ -8,7 +9,7 @@ pub(in crate::native) struct SessionRow<'a> {
     pub activity: &'a Activity,
     pub last: String,
     pub spent: i64,
-    pub unread: bool,
+    pub need: Need,
     pub active: bool,
 }
 
@@ -64,8 +65,7 @@ impl SessionRow<'_> {
 
 pub(super) fn counts(sessions: &[SessionRow<'_>]) -> String {
     let running = sessions.iter().filter(|s| s.activity.running()).count();
-    let unread = sessions.iter().filter(|s| s.unread).count();
-    format!("{running} running  ·  {unread} new")
+    format!("{running} running")
 }
 
 fn pair(label: &str, value: &str, width: usize) -> Line {
@@ -203,7 +203,17 @@ pub(super) fn board(
     let mut lines = vec![Line::default(); rows];
     let mut heading = line("[•] ", Accent);
     heading.add(&layout.title, Strong);
-    lines[0] = heading.right(line(&counts(sessions), Muted), width);
+    let mut state = line(&counts(sessions), Muted);
+    match &layout.attention {
+        // A narrow page has room for one of the two.
+        Some(item) if compact => state = attention(item),
+        Some(item) => {
+            state.add("   ", Body);
+            state.0.extend(attention(item).0);
+        }
+        None => {}
+    }
+    lines[0] = heading.right(state, width);
     let mut summary = line(
         &format!(
             "{} session{}",
@@ -238,8 +248,11 @@ pub(super) fn board(
         let chosen = index == selected;
         let mut name = line(if chosen { "› " } else { "  " }, Accent);
         name.add(&format!("{:02} ", index + 1), Quiet);
-        if session.unread {
-            name.add("● ", Accent);
+        match session.need {
+            Need::None => {}
+            Need::Reply => name.add("● ", Accent),
+            Need::Failure => name.add("● ", Error),
+            Need::Approval => name.add("● ", Warning),
         }
         let status = phase(a);
         name.add(session.title(), if chosen { Strong } else { Body });

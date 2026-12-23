@@ -135,6 +135,11 @@ the cursor in the draft. The editor stays in place while you scroll.
 In terminals that capture the mouse, hold Shift to select text with
 the terminal's own controls.
 
+Click a tool row to read the output that came back. Click it again to
+close it. Ctrl+E opens the newest output and steps to older ones. A long
+output is cut and says how much it shows. In the window, `Copy` on the
+output takes all of it.
+
 ## Change the theme
 
 Press F4 or enter `/theme`. Move through the choices to preview the
@@ -174,8 +179,14 @@ Ctrl+N opens a new chat even while a reply is streaming. Choose
 `/agent` or `/model` there to use a different backend. A new chat
 shares the selected workspace. Each chat has its own history, draft,
 scroll position and budget. The overview adds the charges across
-sessions. An unread marker indicates a reply finished in the background.
-Exit with `q` in the overview after running requests have settled.
+sessions. Exit with `q` in the overview after running requests have settled.
+
+The header counts the chats that need you. Ctrl+G opens the most urgent
+one: first a chat that waits for your decision, then a failed turn, then
+a reply you have not read. Press it again to visit the next one. A dot
+marks these chats in the overview. The window also shows the count in its
+title, and asks the desktop for attention when a turn stops while you
+work elsewhere.
 
 ## Inspect a turn
 

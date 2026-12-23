@@ -49,6 +49,7 @@ pub(in crate::native) fn open(controller: Controller) -> Result<()> {
                     ..Canvas::default()
                 },
                 closing: false,
+                needs: 0,
             }))
         }),
     )
@@ -59,6 +60,28 @@ struct Window {
     controller: Controller,
     canvas: Canvas,
     closing: bool,
+    /// The count in the window title.
+    needs: usize,
+}
+
+impl Window {
+    /// The title counts the chats that need the user. A turn that stops while
+    /// the window is in the background asks the desktop for attention.
+    fn announce(&mut self, ctx: &Context, working: usize) {
+        let needs = self.controller.needs;
+        if needs != self.needs {
+            self.needs = needs;
+            let title = match needs {
+                0 => "Entaxis".to_owned(),
+                n => format!("({n}) Entaxis"),
+            };
+            ctx.send_viewport_cmd(ViewportCommand::Title(title));
+        }
+        if self.controller.working() < working && !ctx.input(|i| i.focused) {
+            let kind = egui::UserAttentionType::Informational;
+            ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(kind));
+        }
+    }
 }
 
 impl eframe::App for Window {
@@ -88,6 +111,7 @@ impl eframe::App for Window {
         if (ctx.zoom_factor() - next).abs() > 0.001 {
             ctx.set_zoom_factor(next);
         }
+        let working = self.controller.working();
         let surface = Surface::Window(&mut self.canvas, ctx);
         match self.controller.pump(surface, false) {
             Ok(true) => {}
@@ -100,6 +124,7 @@ impl eframe::App for Window {
                 }
             }
         }
+        self.announce(ctx, working);
         let running = self.controller.chats.iter().any(|c| c.activity.running());
         if self.closing && !running {
             ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -242,6 +267,7 @@ impl Canvas {
             ScreenAction::Create => self.push(KeyCode::Char('n'), KeyModifiers::CONTROL),
             ScreenAction::Approve => self.push(KeyCode::Char('y'), KeyModifiers::CONTROL),
             ScreenAction::Deny => self.push(KeyCode::Char('x'), KeyModifiers::CONTROL),
+            ScreenAction::Attend => self.push(KeyCode::Char('g'), KeyModifiers::CONTROL),
             ScreenAction::Select | ScreenAction::Send | ScreenAction::Save => {
                 self.press(KeyCode::Enter)
             }
@@ -301,6 +327,7 @@ impl Canvas {
                     Key::C
                     | Key::D
                     | Key::E
+                    | Key::G
                     | Key::J
                     | Key::N
                     | Key::O

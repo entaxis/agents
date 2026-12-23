@@ -11,6 +11,7 @@ use super::super::{
 };
 use super::effects::{self, Light, Shapes};
 use super::{Canvas, emoji, fonts};
+use agents_runtime::native::repl::Need;
 use crossterm::event::{Event, KeyCode};
 use eframe::egui::{
     self, Align2, Color32 as Color, CornerRadius, CursorIcon, FontFamily, FontId, Galley, Id,
@@ -576,11 +577,18 @@ impl Page<'_> {
             }
             edge -= w + 4.;
         }
-        let info = if narrow {
+        let mut info = if narrow {
             info
         } else {
             area(name.right() + 22., by - 15., edge - name.right() - 34., 30.)
         };
+        if let Some(item) = &self.layout.attention {
+            let (width, clicked) = self.attention(info.right_center(), info.height(), item);
+            info.max.x -= width + 14.;
+            if clicked {
+                self.canvas.action(item.action);
+            }
+        }
         self.route(info, board);
 
         let mut body = page;
@@ -630,6 +638,34 @@ impl Page<'_> {
         if open {
             self.palette(bounds, width, shown);
         }
+    }
+
+    /// How many chats need the user, at the right end of the header. Returns
+    /// its width and a click.
+    fn attention(&self, end: Pos2, height: f32, item: &Button) -> (f32, bool) {
+        let c = self.colors;
+        let text = self
+            .p
+            .layout_no_wrap(clean(&item.label), self.strong(14.5), c.warning);
+        let width = text.size().x + 40.;
+        let rect = area(end.x - width, end.y - height / 2., width, height);
+        let hit = self.hit("attention", rect);
+        let lit = self.ease("attention-hover", hit.hovered());
+        shell(
+            &self.p,
+            rect,
+            15,
+            c.warning.gamma_multiply(0.10 + 0.08 * lit),
+            c.warning.gamma_multiply(0.35 + 0.35 * lit),
+        );
+        let dot = rect.left_center() + vec2(15., 0.);
+        glow(&self.p, dot, 11., c.warning.gamma_multiply(0.4));
+        self.p.circle_filled(dot, 3.5, c.warning);
+        let at = pos2(rect.left() + 26., rect.center().y - text.size().y / 2.);
+        self.p.galley(at, text, c.warning);
+        let clicked = hit.clicked();
+        hit.on_hover_text(&item.shortcut);
+        (width, clicked)
     }
 
     /// The agent and model of this chat, or the counts of the overview.

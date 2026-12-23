@@ -69,6 +69,12 @@ impl Page<'_> {
                 mix(c.panel, c.accent, 0.05 * pick + 0.03 * lit),
                 mix(mix(c.edge, c.muted, 0.6 * lit), c.accent, pick),
             );
+            let need = match s.need {
+                Need::None => None,
+                Need::Reply => Some(c.accent),
+                Need::Failure => Some(c.error),
+                Need::Approval => Some(c.warning),
+            };
             if s.activity.running() {
                 self.beam(&p, rect, 14., c.warning, 0.9, 0.85);
             }
@@ -93,10 +99,10 @@ impl Page<'_> {
                 self.strong(14.5),
                 mix(c.muted, c.accent, pick),
             );
-            if s.unread {
+            if let Some(tint) = need {
                 let dot = marker + vec2(12., -12.);
-                glow(&p, dot, 14., c.accent.gamma_multiply(0.4));
-                p.circle_filled(dot, 4.5, c.accent);
+                glow(&p, dot, 14., tint.gamma_multiply(0.4));
+                p.circle_filled(dot, 4.5, tint);
             }
             let at = rect.left_top() + vec2(64., 11.);
             fit(

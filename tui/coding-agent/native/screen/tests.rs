@@ -1,4 +1,5 @@
 use super::*;
+use agents_runtime::native::repl::Need;
 
 pub(super) fn sample() -> View<'static> {
     View {
@@ -8,6 +9,7 @@ pub(super) fn sample() -> View<'static> {
         budget: 250000,
         held: None,
         sessions: None,
+        needs: 0,
         background: String::new(),
         agent: "Claude Code",
         model: "runpod-code",
@@ -42,7 +44,7 @@ fn activity_and_agent_list_fit_at_every_supported_size() {
         last: "An answer".into(),
         spent: 42,
         active: true,
-        unread: true,
+        need: Need::Reply,
     }];
     for (width, height) in [(40, 12), (80, 24), (120, 40), (16, 8)] {
         for browsing in [false, true] {
@@ -67,6 +69,32 @@ fn activity_and_agent_list_fit_at_every_supported_size() {
                 assert!(output.contains("Activity"));
                 assert!(output.contains("First"));
             }
+        }
+    }
+}
+
+#[test]
+fn chats_that_need_the_user_are_counted_on_every_page() {
+    let activity = Activity::default();
+    let rows = [Need::Approval, Need::Reply].map(|need| SessionRow {
+        agent: "Native",
+        model: "code",
+        activity: &activity,
+        last: String::new(),
+        spent: 0,
+        active: false,
+        need,
+    });
+    for (width, height) in [(40, 12), (80, 24)] {
+        for browsing in [false, true] {
+            let view = |needs| View {
+                sessions: browsing.then_some(&rows),
+                needs,
+                ..sample()
+            };
+            let some = plain(&view(2), width, height);
+            assert!(some.contains("● 2 need you ^G"), "{some}");
+            assert!(!plain(&view(0), width, height).contains("need you"));
         }
     }
 }
@@ -154,7 +182,7 @@ fn preview_covers_all_chats_without_consuming_the_draft() {
         last: String::new(),
         spent: 0,
         active: true,
-        unread: false,
+        need: Need::None,
     }];
     let board = View {
         sessions: Some(&rows),

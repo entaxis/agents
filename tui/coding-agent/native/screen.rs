@@ -82,6 +82,8 @@ pub(super) struct View<'a> {
     pub budget: i64,
     pub held: Option<i64>,
     pub sessions: Option<&'a [SessionRow<'a>]>,
+    /// How many chats want something from the user.
+    pub needs: usize,
     pub background: String,
     pub agent: &'a str,
     pub model: &'a str,
@@ -165,6 +167,7 @@ enum ScreenAction {
     Save,
     Approve,
     Deny,
+    Attend,
 }
 
 #[derive(Deserialize)]
@@ -194,6 +197,7 @@ struct Layout {
     welcome: Vec<Suggestion>,
     #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     toolbar: Vec<Button>,
+    attention: Option<Button>,
     decisions: Vec<Button>,
     #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     primary: Button,
@@ -226,6 +230,7 @@ fn layout(view: &View<'_>, cols: usize, rows: usize) -> io::Result<Option<Layout
             ("palette", ValBool(view.theme_picker.is_some())),
             ("approval", ValBool(view.approval)),
             ("outputs", ValBool(outputs(view.messages).next().is_some())),
+            ("needs", V2_Int(view.needs as i64)),
         ]),
         &Map_::default(),
         &Val::default(),
@@ -457,6 +462,12 @@ fn proposal_ink(part: &str) -> Ink {
     }
 }
 
+fn attention(item: &Button) -> Line {
+    let mut text = line(&format!("● {} ", item.label), Warning);
+    text.add(&item.shortcut.replace("Ctrl+", "^"), Quiet);
+    text
+}
+
 /// Preserve a character-indexed cursor even when the previous glyph used
 /// two cells or a combining mark used none. A full row has no cursor cell.
 fn editor(draft: &str, cursor: usize, width: usize) -> (Vec<Line>, (usize, usize)) {
@@ -609,8 +620,15 @@ fn compose(
     let mut route = line(view.agent, Strong);
     route.add(" · ", Quiet);
     route.add(view.model, Muted);
-    if width >= route.width() + 14 {
+    let call = layout.attention.as_ref().map(attention);
+    // On a small page the call for attention takes the place of the title.
+    let taken = call.as_ref().map_or(0, |text| text.width() + 3);
+    if width >= route.width() + 14 + taken {
         header.add(&format!(" {}", layout.title), Strong);
+    }
+    if let Some(text) = call {
+        header.add("   ", Body);
+        header.0.extend(text.0);
     }
     if !view.background.is_empty()
         && width >= header.width() + view.background.chars().count() + route.width() + 5

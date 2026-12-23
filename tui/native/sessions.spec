@@ -4,6 +4,17 @@ package live;
 
 enum Navigation { browse, back, up, down, open, create }
 
+/// What a chat wants from the user. An approval holds up its turn, so it goes
+/// before an error, and an error before a reply that nobody read.
+enum Need { none, reply, failure, approval }
+
+/// The chats that want something, from the one after the active chat on. The
+/// chat on the page shows its own state and is not one of them.
+fn waiting(active: Int, count: Int, browsing: Bool, needs: List<Need>) -> List<Int> {
+    let order = map(range(1, if browsing { count + 1 } else { count }), |step| mod(active + step, count));
+    filter(order, |chat| needs[chat] != Need.none)
+}
+
 struct Focus {
     active: Int;
     selected: Int;
@@ -43,6 +54,41 @@ system Sessions {
             browsing: action == Navigation.browse || action == Navigation.up || action == Navigation.down,
             count: if action == Navigation.create { state.count + 1 } else { state.count },
         };
+    }
+
+    query attention(needs: List<Need>) -> Int {
+        require len(needs) == state.count else count-mismatch;
+        len(waiting(state.active, state.count, state.browsing, needs))
+    }
+
+    /// Open the chat with the most urgent need. Of equal ones the next opens,
+    /// so repeated calls visit all of them.
+    operation attend(needs: List<Need>) {
+        require len(needs) == state.count else count-mismatch;
+        let chats = waiting(state.active, state.count, state.browsing, needs);
+        require len(chats) > 0 else nothing-waits;
+        let urgent = if any(chats, |chat| needs[chat] == Need.approval) { Need.approval }
+            else if any(chats, |chat| needs[chat] == Need.failure) { Need.failure }
+            else { Need.reply };
+        let choice = filter(chats, |chat| needs[chat] == urgent)[0];
+        update { active: choice, selected: choice, browsing: false };
+    }
+
+    scenario attend-in-order-of-urgency {
+        step attention([Need.approval]) expect { result == 0; };
+        step attend([Need.approval]) refused(nothing-waits);
+        step attend([]) refused(count-mismatch);
+        step navigate(Navigation.create);
+        step navigate(Navigation.create);
+        step navigate(Navigation.create) expect { view.active == 3; };
+        step attention([Need.reply, Need.approval, Need.failure, Need.reply]) expect { result == 3; };
+        step attend([Need.reply, Need.approval, Need.failure, Need.reply]) expect { view.active == 1; };
+        step attend([Need.reply, Need.approval, Need.failure, Need.reply]) expect { view.active == 2; };
+        step attend([Need.reply, Need.none, Need.none, Need.reply]) expect { view.active == 3; };
+        step attend([Need.reply, Need.none, Need.none, Need.none]) expect { view.active == 0; };
+        step navigate(Navigation.browse);
+        step attention([Need.approval, Need.none, Need.none, Need.none]) expect { result == 1; };
+        step attend([Need.approval, Need.none, Need.none, Need.none]) expect { view.active == 0; !view.browsing; };
     }
 
     scenario switch-and-return {
