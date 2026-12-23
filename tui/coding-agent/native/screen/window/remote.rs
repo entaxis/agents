@@ -237,7 +237,7 @@ impl Canvas {
 }
 
 /// A frame and a label over every page while a program can use the window.
-/// The label stands in the margin below the page.
+/// The label stands in the corner above the header.
 pub(super) fn sign(ctx: &Context) {
     let Some(text) = drive::sign() else {
         return;
@@ -249,14 +249,7 @@ pub(super) fn sign(ctx: &Context) {
     let ink = Color32::from_rgb(0x1b, 0x12, 0x0c);
     p.rect_stroke(bounds, 0, Edge::new(2_f32, tint), StrokeKind::Inside);
     let label = p.layout_no_wrap(text.into(), FontId::proportional(11.), ink);
-    let size = label.size();
-    let tab = Rect::from_min_size(
-        pos2(
-            bounds.center().x - size.x / 2. - 10.,
-            bounds.bottom() - size.y,
-        ),
-        size + vec2(20., 0.),
-    );
+    let tab = Rect::from_min_size(bounds.min, label.size() + vec2(20., 0.));
     p.rect_filled(tab, 3, tint);
     p.galley(tab.min + vec2(10., 0.), label, ink);
 }

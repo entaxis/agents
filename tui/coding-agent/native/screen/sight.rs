@@ -139,6 +139,7 @@ fn labels(view: &View<'_>, page: &super::Layout, below: usize) -> Vec<String> {
     if below > 0 {
         labels.push(format!("Latest  {LATEST}"));
     }
+    labels.extend(super::options(view, page, page.menu_rows).more);
     if view.settings.is_some() {
         return labels;
     }

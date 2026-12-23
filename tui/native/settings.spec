@@ -160,6 +160,8 @@ system Settings {
     state {
         choices: List<Choice> = map(rules(), |r| Choice {setting: r.setting, text: r.standard, saved: null, origin: Origin.standard});
         unknown: List<String> = [];
+        /// The page asks whether to reset everything.
+        asks: Bool = false;
     }
 
     let view = Preferences {choices: state.choices, unknown: state.unknown};
@@ -209,12 +211,23 @@ system Settings {
         let choices = if setting == Setting.agent && !served(agent, alias, around.routes) { put_choice(changed, Setting.model, offered[0].alias) }
             else { changed };
         require !around.driven || around.trial || !widens(state.choices, choices) else raising-needs-a-person;
-        update { choices: choices };
+        update { choices: choices, asks: false };
+    }
+
+    /// One key must not take all settings, so the reset asks first.
+    operation askReset() {
+        update { asks: true };
+    }
+
+    /// The answer that leaves every setting as it is.
+    operation keep() {
+        update { asks: false };
     }
 
     /// Everything back to the defaults. A chat keeps the money it has spent or
     /// reserved, and an app that was started read only stays so.
     operation reset(around: Around) {
+        require state.asks else not-confirmed;
         let floor: Int = ceil(around.floor / 10000);
         let locked = startsReadOnly(state.choices);
         let standard: List<Choice> = map(rules(), |r| Choice {
@@ -226,7 +239,7 @@ system Settings {
             origin: if r.setting == Setting.access && locked { Origin.start } else { Origin.standard },
         });
         require !around.driven || around.trial || !widens(state.choices, standard) else raising-needs-a-person;
-        update { choices: standard, unknown: [] };
+        update { choices: standard, unknown: [], asks: false };
     }
 
     /// The lines of the settings file.
@@ -237,7 +250,9 @@ system Settings {
     query page(facts: Facts) -> SettingsPage {
         SettingsPage {
             sections: [SettingsSection {title: "You can change", rows: map(state.choices, |c| settingRow(c, facts.writable))}] + factSections(facts),
-            notice: if len(state.unknown) == 0 { "" }
+            asks: state.asks,
+            notice: if state.asks { "Reset all settings to their defaults? " + resetKey() + " again resets them, Esc keeps them" }
+                else if len(state.unknown) == 0 { "" }
                 else { "The settings file names " + join_with(state.unknown, ", ") + ". That has no effect." },
         }
     }
@@ -253,8 +268,26 @@ system Settings {
         step change(Setting.theme, "pink", plain(0)) refused(invalid-setting);
         step change(Setting.effects, "off", plain(0));
         step kept() expect { result == [Entry {name: "calls", text: "128"}, Entry {name: "effects", text: "off"}]; };
+        step askReset();
         step reset(plain(0)) expect { textOf(view.choices, Setting.calls) == "64"; };
         step kept() expect { result == []; };
+    }
+
+    /// Only the second press resets. Every other key takes the question back.
+    scenario reset-asks-first {
+        step change(Setting.calls, "96", plain(0));
+        step reset(plain(0)) refused(not-confirmed);
+        step askReset();
+        step page(noFacts()) expect { result.asks; startswith(result.notice, "Reset all settings"); };
+        step keep();
+        step page(noFacts()) expect { !result.asks; result.notice == ""; };
+        step reset(plain(0)) refused(not-confirmed) expect { textOf(view.choices, Setting.calls) == "96"; };
+        step askReset();
+        step change(Setting.calls, "48", plain(0));
+        step reset(plain(0)) refused(not-confirmed);
+        step askReset();
+        step reset(plain(0)) expect { textOf(view.choices, Setting.calls) == "64"; };
+        step reset(plain(0)) refused(not-confirmed);
     }
 
     scenario steps-of-a-value {
@@ -276,7 +309,9 @@ system Settings {
         step change(Setting.budget, "50", plain(300000));
         step change(Setting.budget, "25", plain(300000)) refused(below-spent);
         step change(Setting.budget, "30", plain(300000));
+        step askReset();
         step reset(plain(300001)) expect { textOf(view.choices, Setting.budget) == "31"; };
+        step askReset();
         step reset(plain(100)) expect { textOf(view.choices, Setting.budget) == "25"; };
     }
 
@@ -291,6 +326,7 @@ system Settings {
         step change(Setting.access, "ask", plain(0));
         step load([Entry {name: "access", text: "ask"}], [Entry {name: "access", text: "read"}], []) expect { textOf(view.choices, Setting.access) == "read"; };
         step change(Setting.access, "ask", plain(0)) refused(started-read-only);
+        step askReset();
         step reset(plain(0)) expect { textOf(view.choices, Setting.access) == "read"; };
         step change(Setting.access, "ask", plain(0)) refused(started-read-only);
     }
@@ -344,13 +380,20 @@ system Settings {
         step change(Setting.calls, "96", driven(false)) refused(raising-needs-a-person);
         step change(Setting.budget, "50", driven(false)) refused(raising-needs-a-person);
         step change(Setting.calls, "8", driven(false));
+        step askReset();
         step reset(driven(false)) refused(raising-needs-a-person);
         step change(Setting.access, "read", driven(false));
         step change(Setting.access, "ask", driven(false)) refused(raising-needs-a-person);
         step change(Setting.theme, "dark", driven(false));
         step change(Setting.calls, "24", driven(true));
+        step askReset();
         step reset(driven(true));
     }
+}
+
+/// `Ctrl+R` records in the chat, so it is not free here.
+fn resetKey() -> String {
+    "Ctrl+L"
 }
 
 fn plain(floor: Int) -> Around {
@@ -379,6 +422,7 @@ struct SettingsSection {
 
 struct SettingsPage {
     sections: List<SettingsSection>;
+    asks: Bool;
     notice: String;
 }
 

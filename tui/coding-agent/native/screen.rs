@@ -52,6 +52,10 @@ impl Call {
     fn failed(&self) -> bool {
         self.text.contains("  failed  ")
     }
+
+    fn refused(&self) -> bool {
+        self.text.contains("  refused  ")
+    }
 }
 
 /// The part of an output that a page shows.
@@ -285,6 +289,10 @@ fn layout(view: &View<'_>, cols: usize, rows: usize) -> io::Result<Option<Layout
             ("outputs", ValBool(outputs(view.messages).next().is_some())),
             ("needs", V2_Int(view.needs as i64)),
             ("settings", ValBool(view.settings.is_some())),
+            (
+                "resets",
+                ValBool(view.settings.is_some_and(|page| page.asks)),
+            ),
         ],
     );
     if answer.as_ref().is_err_and(|reason| reason == "too-small") {
@@ -434,7 +442,7 @@ impl Landmark {
             Message::Proposal(_) => Some(Self::Action),
             Message::Error(_) => Some(Self::Failure),
             Message::Tool(call) if call.failed() => Some(Self::Failure),
-            Message::Tool(call) if call.command.is_some() => Some(Self::Action),
+            Message::Tool(call) if call.command.is_some() || call.refused() => Some(Self::Action),
             _ => None,
         }
     }
@@ -691,14 +699,46 @@ struct Frame {
     theme: Theme,
 }
 
+/// The options that a menu shows, from `first` on.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MenuPage {
+    first: usize,
+    shown: usize,
+    more: Option<String>,
+}
+
+fn options(view: &View<'_>, layout: &Layout, rows: usize) -> MenuPage {
+    let answer = ask(
+        "options",
+        &[
+            ("menu", V2_Int(view.menu.len() as i64)),
+            (
+                "selected",
+                V2_Int(view.theme_picker.unwrap_or(view.selected) as i64),
+            ),
+            ("rows", V2_Int(rows as i64)),
+            ("palette", ValBool(layout.focus == PageFocus::Palette)),
+        ],
+    );
+    answer
+        .and_then(|fields| decode_record("live::MenuPage", fields))
+        .unwrap_or(MenuPage {
+            first: 0,
+            shown: rows,
+            more: None,
+        })
+}
+
 fn menu_rows(view: &View<'_>, layout: &Layout) -> Vec<Line> {
     let selected = view.theme_picker.unwrap_or(view.selected);
-    let first = (selected + 1).saturating_sub(layout.menu_rows);
+    let page = options(view, layout, layout.menu_rows);
+    let more = page.more.map(|text| line(&format!("  {text}"), Quiet));
     view.menu
         .iter()
         .enumerate()
-        .skip(first)
-        .take(layout.menu_rows)
+        .skip(page.first)
+        .take(page.shown)
         .map(|(i, item)| {
             let chosen = selected == i;
             let tone = if chosen { Selected } else { Quiet };
@@ -708,6 +748,7 @@ fn menu_rows(view: &View<'_>, layout: &Layout) -> Vec<Line> {
             row.add(text.trim_end(), tone);
             row.clipped(layout.width)
         })
+        .chain(more.map(|row| row.clipped(layout.width)))
         .collect()
 }
 

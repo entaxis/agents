@@ -98,7 +98,8 @@ task gpu WORKSPACE=/path/to/project -- --read-only
 Reads run without a prompt. Native can propose creating a file, replacing
 one exact match or deleting a file. Scroll to review the quoted lines.
 Ctrl+Y allows only that action. Ctrl+X denies it and tells the model, and its
-row reads `denied by you`. A call that fails shows why below its row. The
+row reads `denied by you`. A call that a tool or the app refuses reads
+`refused`, and one that went wrong reads `failed`. Both show why. The
 window also offers `Allow once` and `Deny` beside the editor. Esc cancels
 the turn. Opening another chat leaves the decision with its original one.
 
@@ -146,9 +147,10 @@ draft stays in the prompt line, and the status says so. Enter sends it when
 the turn has ended. Only the keys and the buttons of an approval answer it.
 Enter does not, so none of the buttons looks like the default.
 
-Type `/` to see commands. Up and Down highlight a match. Tab fills
-the composer without running the command. For example, type `/mo` and
-press Tab to see model aliases compatible with the current agent.
+Type `/` to see commands. The last row says how many more follow. Up and
+Down highlight a match. Tab fills the composer without running the command.
+For example, type `/mo` and press Tab to see model aliases compatible with
+the current agent.
 Type the start of an alias and press Tab again to finish the name.
 Enter applies the selection. Esc closes the menu. Outside menus, Up
 and Down recall prompts. Paste inserts text without sending it.
@@ -214,8 +216,9 @@ without opening a window. It needs a GPU and the programs of
 
 Press F5, enter `/settings` or click `Settings` in the header. A running turn
 goes on behind the page. Up and Down choose a row, Left and Right change its
-value, and Enter takes the next one. Ctrl+R sets everything back to the
-defaults. Esc goes back.
+value, and Enter takes the next one. Ctrl+L sets everything back to the
+defaults after a question: Ctrl+L again resets, and Esc keeps every setting.
+Ctrl+R records only in the chat and changes nothing here. Esc goes back.
 
 | Setting | Values | Default | Counts |
 |---|---|---|---|

@@ -102,11 +102,11 @@ impl Page<'_> {
         } else {
             body.height() - 24.
         };
-        let count = self
-            .layout
-            .menu_rows
-            .min((available / row_h).floor().max(1.) as usize);
-        let start = (selected + 1).saturating_sub(count);
+        let room = (available / row_h).floor().max(1.) as usize;
+        let rows = self.layout.menu_rows.min(room);
+        let page = options(self.view, &self.layout, rows);
+        let start = page.first;
+        let count = page.shown + usize::from(page.more.is_some());
         let top = body.bottom() - count as f32 * row_h;
         if !palette {
             let card = area(
@@ -136,7 +136,14 @@ impl Page<'_> {
             2,
             c.accent,
         );
-        for (index, item) in self.view.menu.iter().enumerate().skip(start).take(count) {
+        for (index, item) in self
+            .view
+            .menu
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(page.shown)
+        {
             let rect = area(
                 body.left() + 6.,
                 top + (index - start) as f32 * row_h,
@@ -180,6 +187,15 @@ impl Page<'_> {
                     .move_to(selected, index, KeyCode::Up, KeyCode::Down);
                 self.canvas.press(KeyCode::Enter);
             }
+        }
+        if let Some(more) = &page.more {
+            let rect = area(
+                body.left() + 22.,
+                top + page.shown as f32 * row_h,
+                body.width() - 40.,
+                row_h - 2.,
+            );
+            fit(&self.p, rect, more, FontId::proportional(13.5), c.muted);
         }
         body.max.y = top - 14.;
     }

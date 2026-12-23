@@ -280,6 +280,7 @@ system Person {
         step types("/");
         step sees(Sign.focus(PageFocus.choices));
         step sees(Sign.offers("/theme"));
+        step sees(Sign.text("more, keep typing or press ↓"));
         step clicks("/theme");
         step sees(Sign.focus(PageFocus.palette));
         step focuses("dark");
@@ -322,8 +323,39 @@ system Person {
         step sees(Sign.text("Model calls per prompt  96"));
         step sees(Sign.text("Effects  Off"));
         step clicks("Reset all");
+        step clicks("Reset now");
         step sees(Sign.text("Model calls per prompt  64"));
         step sees(Sign.text("Effects  On"));
+        step presses("Esc");
+        step sees(Sign.focus(PageFocus.editor));
+    }
+
+    /// The key that records in the chat changes no setting here, and all
+    /// settings go only after a second word.
+    scenario reset-asks-first {
+        step presses("F5");
+        step sees(Sign.page(LivePage.settings));
+        step raises("Model calls per prompt");
+        step sees(Sign.text("Model calls per prompt  96"));
+        step presses("Ctrl+R");
+        step sees(Sign.text("Recording works in the chat"));
+        step sees(Sign.text("Model calls per prompt  96"));
+        step clicks("Reset all");
+        step sees(Sign.text("Reset all settings to their defaults?"));
+        step sees(Sign.text("Model calls per prompt  96"));
+        step presses("Esc");
+        step sees(Sign.text("Nothing was reset"));
+        step sees(Sign.page(LivePage.settings));
+        step sees(Sign.text("Model calls per prompt  96"));
+        step presses("Ctrl+L");
+        step clicks("Keep");
+        step sees(Sign.lacks("Reset now"));
+        step sees(Sign.text("Model calls per prompt  96"));
+        step presses("Ctrl+L");
+        step sees(Sign.text("Reset now"));
+        step presses("Ctrl+L");
+        step sees(Sign.text("Everything is back to the defaults"));
+        step sees(Sign.text("Model calls per prompt  64"));
         step presses("Esc");
         step sees(Sign.focus(PageFocus.editor));
     }
@@ -391,7 +423,7 @@ system Person {
         step types("Test the project");
         step presses("Enter");
         step sees(Sign.answered);
-        step sees(Sign.text("run_check  test  failed  not run"));
+        step sees(Sign.text("run_check  test  refused  not run"));
         step sees(Sign.text("Refused: this tool is not offered"));
         step sees(Sign.text("Run `task test` and tell me what it prints."));
         step sees(Sign.unasked);
@@ -567,7 +599,7 @@ system Person {
         step sees(Sign.streams("The first part"));
         step types("And the tests?");
         step sees(Sign.draft("And the tests?"));
-        step sees(Sign.text("Draft kept"));
+        step sees(Sign.text("Draft kept. Send it when this answer is done."));
         step presses("Enter");
         step sees(Sign.draft("And the tests?"));
         step resumes();
@@ -614,12 +646,15 @@ system Person {
         step sees(Sign.answered);
         step sees(Sign.text("edit_file  notes.txt  denied by you"));
         step sees(Sign.lacks("  failed  "));
+        step sees(Sign.lacks("Action denied"));
         step answers(Script.call(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "notes.txt"})));
         step answers(Script.text("The note is yours to delete."));
         step types("Delete the note");
         step presses("Enter");
         step sees(Sign.answered);
         step sees(Sign.text("Not deleted: you can delete only a file that you created in this chat"));
+        step sees(Sign.text("delete_file  notes.txt  refused  "));
+        step sees(Sign.lacks("  failed  "));
         step finds("notes.txt", "first\n");
     }
 

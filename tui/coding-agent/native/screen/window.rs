@@ -326,7 +326,7 @@ impl Canvas {
             ScreenAction::Stats => self.press(KeyCode::F(2)),
             ScreenAction::Theme => self.press(KeyCode::F(4)),
             ScreenAction::Settings => self.press(KeyCode::F(5)),
-            ScreenAction::Reset => self.push(KeyCode::Char('r'), KeyModifiers::CONTROL),
+            ScreenAction::Reset => self.push(KeyCode::Char('l'), KeyModifiers::CONTROL),
             ScreenAction::Back | ScreenAction::Cancel => self.press(KeyCode::Esc),
             ScreenAction::Create => self.push(KeyCode::Char('n'), KeyModifiers::CONTROL),
             ScreenAction::Approve => self.push(KeyCode::Char('y'), KeyModifiers::CONTROL),
@@ -395,6 +395,7 @@ impl Canvas {
                     | Key::E
                     | Key::G
                     | Key::J
+                    | Key::L
                     | Key::N
                     | Key::O
                     | Key::R

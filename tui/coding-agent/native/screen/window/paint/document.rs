@@ -14,6 +14,8 @@ pub(super) enum End {
     Handed,
     /// The user did not allow it.
     Denied,
+    /// A tool or the app did not allow it.
+    Refused,
 }
 
 pub(super) enum Piece {
@@ -644,6 +646,8 @@ impl Page<'_> {
             (head, Some(End::Done), time.to_owned())
         } else if let Some((head, time)) = text.rsplit_once("  failed  ") {
             (head, Some(End::Failed), format!("failed  {time}"))
+        } else if let Some((head, time)) = text.rsplit_once("  refused  ") {
+            (head, Some(End::Refused), format!("refused  {time}"))
         } else if let Some(head) = text.strip_suffix(DENIED) {
             (head, Some(End::Denied), DENIED.trim().to_owned())
         } else if let (Some(_), Some((head, note))) = (&call.command, text.rsplit_once("  ")) {
@@ -689,7 +693,7 @@ impl Page<'_> {
             let tone = match end {
                 End::Done | End::Denied => c.muted,
                 End::Failed => c.error,
-                End::Handed => c.warning,
+                End::Handed | End::Refused => c.warning,
             };
             let galley = self
                 .p

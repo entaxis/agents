@@ -274,11 +274,16 @@ impl Preferences {
         })
     }
 
-    fn settle(&mut self) -> Result<bool> {
-        self.now = Values::of(&self.rules)?;
+    fn refresh(&mut self) -> Result<()> {
         if let Some(open) = &mut self.open {
             open.page = self.rules.page(&open.facts)?;
         }
+        Ok(())
+    }
+
+    fn settle(&mut self) -> Result<bool> {
+        self.now = Values::of(&self.rules)?;
+        self.refresh()?;
         let kept = self.rules.kept()?;
         let folder = self.folder.as_deref();
         Ok(folder.is_some_and(|folder| store(folder, &kept).is_ok()))
@@ -301,6 +306,7 @@ impl Preferences {
     /// Open the page with the facts of one chat.
     pub fn show(&mut self, chat: &Chat, remote: Option<&Remote>, renderer: String) -> Result<()> {
         let facts = measure(chat, remote, renderer)?;
+        self.rules.keep()?;
         self.open = Some(Open {
             page: self.rules.page(&facts)?,
             selected: 0,
@@ -317,14 +323,26 @@ impl Preferences {
         chats: &[Chat],
         remote: Option<&mut Remote>,
     ) -> Result<()> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let asked = self.open.as_ref().is_some_and(|open| open.page.asks);
+        let resets = ctrl && key.code == KeyCode::Char('l');
+        if asked && !resets {
+            self.rules.keep()?;
+            self.refresh()?;
+        }
         let Some(open) = &mut self.open else {
             return Ok(());
         };
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let last = open.page.rows().count().saturating_sub(1);
         open.notice.clear();
         let up = key.code != KeyCode::Left;
         match key.code {
+            // These answer the question of the reset and do nothing else.
+            KeyCode::Esc | KeyCode::F(5) | KeyCode::Enter | KeyCode::Left | KeyCode::Right
+                if asked =>
+            {
+                open.notice = "Nothing was reset".into();
+            }
             KeyCode::Esc | KeyCode::F(5) => self.open = None,
             KeyCode::Char('c') if ctrl => self.open = None,
             KeyCode::Up | KeyCode::BackTab => open.selected = open.selected.saturating_sub(1),
@@ -334,9 +352,19 @@ impl Preferences {
             KeyCode::Home => open.selected = 0,
             KeyCode::End => open.selected = last,
             KeyCode::Char('r') if ctrl => {
+                open.notice = "Recording works in the chat, not on this page".into();
+            }
+            _ if resets && !asked => {
+                self.rules.ask_reset()?;
+                self.refresh()?;
+            }
+            _ if resets => {
                 let routes = open.facts.routes.clone();
                 let around = around(chats, &routes, remote.as_deref())?;
                 let done = self.rules.reset(&around);
+                // A refusal ends the question too.
+                self.rules.keep()?;
+                self.refresh()?;
                 self.tell(done.map(|()| "Everything is back to the defaults"), remote)?;
             }
             KeyCode::Enter | KeyCode::Right | KeyCode::Left => {
@@ -412,6 +440,20 @@ mod tests {
         prefs.open.as_ref().unwrap().notice.clone()
     }
 
+    const RESET: &str = "Everything is back to the defaults";
+
+    /// What the page says after a key with Ctrl.
+    fn control(prefs: &mut Preferences, chats: &[Chat], letter: char) -> String {
+        let key = KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL);
+        prefs.key(key, chats, None).unwrap();
+        let open = prefs.open.as_ref().unwrap();
+        if open.notice.is_empty() {
+            open.page.notice.clone()
+        } else {
+            open.notice.clone()
+        }
+    }
+
     #[test]
     fn a_change_is_kept_beside_the_theme_until_the_reset() {
         let dir = tempfile::tempdir().unwrap();
@@ -435,11 +477,36 @@ mod tests {
         assert_eq!(given.now.calls, 2);
         assert_eq!(read(&folder.join("settings")), "calls 96\n");
 
-        let reset = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
-        prefs.key(reset, &chats, None).unwrap();
+        assert!(control(&mut prefs, &chats, 'l').starts_with("Reset all settings"));
+        assert_eq!(control(&mut prefs, &chats, 'l'), RESET);
         assert_eq!(prefs.now, first);
         assert_eq!(read(&folder.join("settings")), "");
         assert!(!folder.join("theme").exists());
+    }
+
+    /// The key that records in the chat must not take the settings.
+    #[test]
+    fn a_reset_asks_first_and_the_recording_key_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut prefs, chats) = opened(dir.path());
+        press(&mut prefs, &chats, &[KeyCode::Right]);
+        let said = control(&mut prefs, &chats, 'r');
+        assert!(said.starts_with("Recording works in the chat"), "{said}");
+        for code in [KeyCode::Esc, KeyCode::F(5), KeyCode::Enter, KeyCode::Left] {
+            assert!(control(&mut prefs, &chats, 'l').ends_with("Esc keeps them"));
+            assert_eq!(press(&mut prefs, &chats, &[code]), "Nothing was reset");
+            assert_eq!(prefs.now.calls, 96);
+        }
+        // Another key ends the question and does its own work.
+        control(&mut prefs, &chats, 'l');
+        assert_eq!(press(&mut prefs, &chats, &[KeyCode::Down]), "");
+        assert_eq!(prefs.open.as_ref().unwrap().selected, 1);
+        // So does a page that was closed in between.
+        control(&mut prefs, &chats, 'l');
+        prefs.open = None;
+        prefs.show(&chats[0], None, "a test".into()).unwrap();
+        assert!(control(&mut prefs, &chats, 'l').ends_with("Esc keeps them"));
+        assert_eq!(read(&dir.path().join("settings")), "calls 96\n");
     }
 
     #[test]

@@ -128,6 +128,8 @@ pub struct Section {
 #[serde(deny_unknown_fields)]
 pub struct Page {
     pub sections: Vec<Section>,
+    /// The page asks whether to reset everything.
+    pub asks: bool,
     pub notice: String,
 }
 
@@ -297,6 +299,15 @@ impl Settings {
                 ("around", around.value()),
             ],
         )
+    }
+
+    /// The reset waits for a second word.
+    pub fn ask_reset(&mut self) -> Result<()> {
+        self.fire("askReset", &[])
+    }
+
+    pub fn keep(&mut self) -> Result<()> {
+        self.fire("keep", &[])
     }
 
     pub fn reset(&mut self, around: &Around<'_>) -> Result<()> {

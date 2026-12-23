@@ -534,16 +534,15 @@ mod tests {
             let chats = [Chat::new(sample(), "native".into())];
             prefs.show(&chats[0], Some(&remote), String::new()).unwrap();
             let page = sight(Vec::new());
-            // Calls and budget up, both down, and everything to the defaults.
-            for (keys, code, control, calls, raises) in [
-                (&["Right"][..], KeyCode::Right, false, 96, true),
-                (&["Left"], KeyCode::Left, false, 48, false),
-                (&["Ctrl+R"], KeyCode::Char('r'), true, 64, true),
+            // The calls up and down, then the question of the reset and its
+            // answer. Each with the calls in a real and in a test project.
+            for (name, code, control, calls, raises) in [
+                ("Right", KeyCode::Right, false, [64, 96], true),
+                ("Left", KeyCode::Left, false, [48, 64], false),
+                ("Ctrl+L", KeyCode::Char('l'), true, [48, 64], false),
+                ("Ctrl+L", KeyCode::Char('l'), true, [48, 64], true),
             ] {
-                let before = prefs.now.calls;
-                let (order, answer) = Order::new(Ask::Press {
-                    key: keys[0].into(),
-                });
+                let (order, answer) = Order::new(Ask::Press { key: name.into() });
                 orders.send(order).unwrap();
                 assert!(remote.curious());
                 assert!(remote.show(&page, true).is_some());
@@ -555,16 +554,10 @@ mod tests {
                 let key = KeyEvent::new(code, modifiers);
                 prefs.key(key, &chats, Some(&mut remote)).unwrap();
                 assert!(remote.show(&page, true).is_none());
+                assert_eq!(prefs.now.calls, calls[usize::from(trial)]);
                 if raises && !trial {
-                    assert_eq!(prefs.now.calls, before);
                     assert!(refusal(&answer).starts_with("raising-needs-a-person"));
                 } else {
-                    let step = if trial && code == KeyCode::Left {
-                        64
-                    } else {
-                        calls
-                    };
-                    assert_eq!(prefs.now.calls, step);
                     let reply = answer.try_recv().unwrap().reply;
                     assert!(matches!(reply, Reply::Sight(_)), "{reply:?}");
                 }
