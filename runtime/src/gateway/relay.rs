@@ -176,7 +176,12 @@ pub(super) fn decode(
                 return Err("invalid-event".into());
             }
             match (upstream.wire, ty.as_str()) {
-                (Wire::Responses, "response.completed") => {
+                // Without its usage a cut reply cannot be settled.
+                (Wire::Responses, "response.completed" | "response.incomplete")
+                    if ty == "response.completed"
+                        || at_limit(&item["response"]) && item["response"]["usage"].is_object() =>
+                {
+                    cut = ty == "response.incomplete";
                     let response = &mut item["response"];
                     check_model(route, upstream, response)?;
                     response["model"] = json!(route.alias);

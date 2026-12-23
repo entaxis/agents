@@ -1656,6 +1656,56 @@ fn a_cut_call_hides_neither_the_credential_nor_broken_text() {
 }
 
 #[test]
+fn a_responses_stream_cut_at_the_output_limit_passes_with_its_usage() {
+    let key = credential();
+    let mut cfg = routes();
+    cfg.upstreams[1].secret = Some(Zeroizing::new(key.clone()));
+    let send = |args: &str, reason: &str, usage: Value| {
+        let call = json!({"type":"function_call","call_id":"c","name":"list","arguments":args});
+        let data = events(&[
+            json!({"type":"response.function_call_arguments.delta","output_index":1,"delta":args}),
+            json!({"type":"response.output_item.done","output_index":1,"item":call}),
+            json!({"type":"response.incomplete","response":{"model":"thing","usage":usage,
+                "output":[{"type":"reasoning"},call],"incomplete_details":{"reason":reason}}}),
+        ]);
+        let upstream = &cfg.upstreams[1];
+        relay::decode(&cfg.routes[0], upstream, data.as_bytes(), true, |_| Ok(()))
+    };
+    let usage = json!({"input_tokens":12,"output_tokens":3});
+    let open = r#"{"path":"fi"#;
+    let response = send(open, "max_output_tokens", usage.clone());
+    let Ok(Response::Relayed { bill, body, .. }) = &response else {
+        panic!("{response:?}")
+    };
+    assert_eq!((bill.input, bill.output), (12, 3));
+    assert!(body.contains("event: response.incomplete") && body.contains(r#""model":"a""#));
+    let hidden: String = key.bytes().map(|c| format!("\\u{c:04x}")).collect();
+    let hidden = format!(r#"{{"path":"{hidden}"#);
+    for (args, reason, usage, refusal) in [
+        (open, "max_output_tokens", json!(null), "incomplete-stream"),
+        (open, "content_filter", usage.clone(), "incomplete-stream"),
+        (
+            &hidden,
+            "max_output_tokens",
+            usage.clone(),
+            "private-provider-reply",
+        ),
+        (
+            r#"{"path" "x"#,
+            "max_output_tokens",
+            usage,
+            "invalid-arguments",
+        ),
+    ] {
+        let response = send(args, reason, usage);
+        assert!(
+            matches!(&response, Err(s) if s == refusal),
+            "{refusal}: {response:?}"
+        );
+    }
+}
+
+#[test]
 fn plain_tool_text_and_empty_arguments_pass_the_relay() {
     let key = credential();
     let mut cfg = routes();
