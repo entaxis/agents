@@ -516,5 +516,5 @@ impl Inbox {
 }
 
 fn decode<T: serde::de::DeserializeOwned>(v: &Val) -> Result<T> {
-    serde_json::from_slice(&V2_ToJson(v, &Vec::new(), true)).map_err(|_| Error::Model)
+    serde_json::from_slice(&V2_ToJson(v, &Default::default(), true)).map_err(|_| Error::Model)
 }

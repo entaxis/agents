@@ -60,7 +60,7 @@ macro_rules! binding {
                 fields.iter().map(|(n, v)| (key(n), v.clone())).collect()
             }
             pub fn decode<T: serde::de::DeserializeOwned>(v: &Val) -> super::Result<T> {
-                serde_json::from_slice(&V2_ToJson(v, &Vec::new(), true))
+                serde_json::from_slice(&V2_ToJson(v, &Default::default(), true))
                     .map_err(|_| "invalid-model-output".into())
             }
             /// Generated queries put each field of a returned record in

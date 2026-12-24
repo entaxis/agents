@@ -1,0 +1,4 @@
+{
+  "agent": {"model":"code","tools":["list_files","read_file","search","edit_file","write_file","finish"],"writes":true,"ceiling":2000,"deadline":3600,"memory":"8G","cpu":"400%","processes":2048},
+  "reviewer": {"model":"code","tools":["list_files","read_file","search","finish"],"writes":false,"ceiling":2000,"deadline":1800,"memory":"8G","cpu":"400%","processes":2048}
+}

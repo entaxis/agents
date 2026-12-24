@@ -3,5 +3,6 @@
   "start.input.run": ["r"],
   "start.input.prompt": ["", "Check order 42"],
   "finish.input.text": ["", "Done"],
+  "fail.input.run": ["r", "other"],
   "fail.input.reason": ["denied"]
 }

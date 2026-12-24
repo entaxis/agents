@@ -298,14 +298,15 @@ impl Engine {
         if &*ran.line.outcome != b"moved" {
             return Err(reason(&ran.line.refusal));
         }
-        let deliveries = V2_Queue(Vec::new(), &ran, 0);
+        let deliveries = V2_Queue(Default::default(), &ran, 0);
         let result = V2_Transition(
             V2_Tr {
                 w: ran.w,
                 es: vec![V2_E {
                     line: ran.line,
                     ..Default::default()
-                }],
+                }]
+                .into(),
             },
             deliveries,
             &before,
@@ -335,7 +336,7 @@ impl Engine {
             &[
                 ("run", self.run.clone()),
                 ("forTurn", turn),
-                ("offers", V2_ListOf(&vec![self.offer.clone()])),
+                ("offers", V2_ListOf(&vec![self.offer.clone()].into())),
                 ("at", self.at()),
             ],
         )?;
@@ -375,7 +376,7 @@ impl Engine {
                         ("id", id.clone()),
                         ("complete", ValBool(true)),
                         ("projection", member("native::Projection", "accepted")),
-                        ("calls", V2_ListOf(&Vec::new())),
+                        ("calls", V2_ListOf(&Default::default())),
                         ("answer", text(&s)),
                     ],
                 ),
@@ -388,7 +389,7 @@ impl Engine {
                         ("id", id.clone()),
                         ("complete", ValBool(true)),
                         ("projection", member("native::Projection", "accepted")),
-                        ("calls", V2_ListOf(&vec![c.value()])),
+                        ("calls", V2_ListOf(&vec![c.value()].into())),
                     ],
                 ),
             ),

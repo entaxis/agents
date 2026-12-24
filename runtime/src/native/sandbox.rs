@@ -580,8 +580,8 @@ mod tests {
             let walls = workspace.walls(changes).unwrap();
             assert!(!walls.network);
             let scratch = path(&home.join(".local/state/ways-…")).unwrap().to_owned();
-            let mut written = vec![scratch];
-            written.extend(writes.then(|| root.to_owned()));
+            assert!(walls.read.contains(&scratch));
+            let written: Vec<_> = writes.then(|| root.to_owned()).into_iter().collect();
             assert_eq!(walls.write, written);
             assert_eq!(walls.read.contains(&root.to_owned()), !writes);
             assert!(walls.read.contains(&"/opt/agents-tool".into()));
@@ -629,7 +629,8 @@ mod tests {
             row.unwrap_or_else(|| panic!("{label}")).value.clone()
         };
         assert_eq!(value("A tool can read"), reading.read.join(", "));
-        assert_eq!(value("A tool can write"), reading.write.join(", "));
+        assert!(reading.write.is_empty());
+        assert_eq!(value("A tool can write"), "nothing");
         assert_eq!(value("Empty for a tool"), reading.empty.join(", "));
         assert_eq!(value("Network of a tool"), "none");
         assert_eq!(

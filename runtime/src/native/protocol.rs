@@ -826,12 +826,12 @@ impl Request {
             "tools",
             "history",
         ]
-        .map(key)
-        .to_vec();
+        .map(key);
         let values = names
             .iter()
             .map(|k| fields.remove(k).ok_or("missing-projection".into()))
-            .collect::<Result<Vec<_>>>()?;
+            .collect::<Result<_>>()?;
+        let names = names.into_iter().collect();
         decode::<Self>(&V2_RecOf(&key("live::Request"), &names, &values))?
             .framed(sent.len() < prior.len(), touched)
     }

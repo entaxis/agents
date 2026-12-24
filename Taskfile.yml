@@ -1,7 +1,7 @@
 version: '3'
 
 vars:
-  SPEC_REV: '1442de23750ef4f2ea3d0c99dde2d7cd1baab623'
+  SPEC_REV: '5eb4176730c4a878745fbc4138ee5a00d31d029f'
   SPEC_ROOT: '{{.TASKFILE_DIR}}/target/spec-tool/{{.SPEC_REV}}'
   SPEC: '{{.SPEC_ROOT}}/bin/spec'
   ENTAXIS_UI: 'entaxis-ui'
@@ -480,7 +480,7 @@ tasks:
     cmds:
       - mkdir -p build/chat-inputs
       - git -C {{.SYSTEMS_REPO | default (joinPath .COLLECTION "systems") | shellQuote}} archive --output={{.INPUTS | shellQuote}}/systems.tar 58e39445d19ae1dd8090dfac1c151a09e5f95430 specs/domains/agentic/agentic-dev/routing.spec
-      - git -C {{.WORK_REPO | default (joinPath .COLLECTION "work") | shellQuote}} archive --output={{.INPUTS | shellQuote}}/work.tar 770c9320aff8f017bedf3ff0f604e4e423de1dcb worker/native.spec worker/task.spec worker/sandbox.spec worker/native-roles.json
+      - git -C {{.WORK_REPO | default (joinPath .COLLECTION "work") | shellQuote}} archive --output={{.INPUTS | shellQuote}}/work.tar cdcb1392597e45eced1a39271b3903540312c0f8 worker/native.spec worker/task.spec worker/sandbox.spec
       - tar -xf build/chat-inputs/systems.tar -C build/chat-inputs
       - tar -xf build/chat-inputs/work.tar -C build/chat-inputs
       - task: native:generate
@@ -514,12 +514,10 @@ tasks:
 
   native:host-check:
     desc: Exercise one local gateway, three wires, bubblewrap tools and user units with synthetic data
-    requires:
-      vars: [WORK_REPO]
     vars:
       BIN_DIR: '{{.TASKFILE_DIR}}/build/bin'
     cmds:
-      - 'timeout 125 {{.BIN_DIR | shellQuote}}/native_check {{.BIN_DIR | shellQuote}} {{.WORK_REPO | shellQuote}}/worker/native-roles.json'
+      - 'timeout 125 {{.BIN_DIR | shellQuote}}/native_check {{.BIN_DIR | shellQuote}} cases/worker-roles.json'
 
   drive:check:
     desc: Run the scenarios of a person against the final terminal and window programs

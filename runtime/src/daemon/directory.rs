@@ -84,7 +84,7 @@ fn record(name: &str, outputs: Map_<Val>) -> Result<Vec<u8>> {
     }
     let (keys, values) = outputs.into_iter().unzip();
     let value = V2_RecOf(&key(name), &keys, &values);
-    Ok(V2_ToJson(&value, &Vec::new(), true).into_owned())
+    Ok(V2_ToJson(&value, &Default::default(), true).into_owned())
 }
 
 impl Browse {
@@ -132,7 +132,7 @@ impl Browse {
         let (op, inputs) = self.inputs();
         let (world, handle, facts) = (V2_World(), V2_None(), Map_::default());
         let params = [
-            (key("snapshots"), V2_ListOf(&snapshots)),
+            (key("snapshots"), V2_ListOf(&snapshots.into())),
             (key("more"), ValBool(more)),
         ]
         .into_iter()

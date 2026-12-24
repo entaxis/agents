@@ -17,7 +17,7 @@ fn json(v: &Val) -> Result<String> {
     if v.kind.is_empty() {
         return Err(Error::Model);
     }
-    string(V2_ToJson(v, &Vec::new(), true))
+    string(V2_ToJson(v, &Default::default(), true))
 }
 
 fn checked(ck: V2_Ck) -> Result<()> {
@@ -98,17 +98,21 @@ impl Command {
             return Err(Error::Model);
         }
         // Record queries return their fields separately in the generated ABI.
-        let names = vec![key("run"), key("command")];
+        let names = [key("run"), key("command")];
         let values = names
             .iter()
             .map(|k| out.after.remove(k).ok_or(Error::Model))
-            .collect::<Result<Vec<_>>>()?;
+            .collect::<Result<_>>()?;
         if !out.after.is_empty() {
             return Err(Error::Model);
         }
         Ok(V2_ToJson(
-            &V2_RecOf(&key("runtime::Request"), &names, &values),
-            &Vec::new(),
+            &V2_RecOf(
+                &key("runtime::Request"),
+                &names.into_iter().collect(),
+                &values,
+            ),
+            &Default::default(),
             true,
         ))
     }
@@ -218,7 +222,7 @@ impl Engine {
             };
             return json(&response).map(Some);
         }
-        let queue = V2_Queue(Vec::new(), &ran, 0);
+        let queue = V2_Queue(Default::default(), &ran, 0);
         let first = V2_E {
             line: ran.line,
             ..Default::default()
@@ -226,7 +230,7 @@ impl Engine {
         let result = V2_Transition(
             V2_Tr {
                 w: std::mem::take(&mut ran.w),
-                es: vec![first],
+                es: vec![first].into(),
             },
             queue,
             &before,
@@ -349,7 +353,7 @@ mod tests {
         let saved = engine.0.i1.clone();
         let receipts = V2_Items(&saved.s_checks);
         assert_eq!(receipts.len(), 2);
-        engine.0.i1.s_checks = V2_ListOf(&vec![receipts[0].clone(), receipts[0].clone()]);
+        engine.0.i1.s_checks = V2_ListOf(&vec![receipts[0].clone(), receipts[0].clone()].into());
         assert!(engine.verify().is_err());
         engine.0.i1 = saved;
         engine.0.i1.s_prompt = V2_Int(1);

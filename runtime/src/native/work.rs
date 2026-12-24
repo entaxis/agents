@@ -157,7 +157,7 @@ pub(super) fn sandbox(
             ("writes", ValBool(writes)),
             ("ways", text(ways)),
             ("offer", none()),
-            ("env", V2_MapOf(&Vec::new(), &Vec::new())),
+            ("env", V2_MapOf(&Default::default(), &Default::default())),
             ("files", strings(files)),
             ("command", strings(command)),
         ],

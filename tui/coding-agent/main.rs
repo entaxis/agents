@@ -161,7 +161,8 @@ impl View {
 
     fn frame(&self) -> Result<Frame> {
         let frame = coding_Terminal_Let(&self.model, &key("frame"), &self.world, &self.handle);
-        serde_json::from_slice(&V2_ToJson(&frame, &Vec::new(), true)).map_err(|_| Error::Model)
+        serde_json::from_slice(&V2_ToJson(&frame, &Default::default(), true))
+            .map_err(|_| Error::Model)
     }
 
     fn input(&mut self, op: &str, text: &str) -> Result<Frame> {

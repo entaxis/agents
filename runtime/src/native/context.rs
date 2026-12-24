@@ -213,13 +213,14 @@ impl Room<'_> {
                 all += whole;
                 age += 1;
             }
-            results.reverse();
             rounds.push(record(
                 "live::Weight",
-                &[("size", size(all)), ("results", V2_ListOf(&results))],
+                &[
+                    ("size", size(all)),
+                    ("results", V2_ListOf(&results.into_iter().rev().collect())),
+                ],
             ));
         }
-        rounds.reverse();
         let earlier = self.earlier.iter().map(|n| size(*n)).collect();
         let fields = answer(
             "fit",
@@ -228,7 +229,7 @@ impl Room<'_> {
                 ("base", size(self.base)),
                 ("note", size(self.note)),
                 ("earlier", V2_ListOf(&earlier)),
-                ("rounds", V2_ListOf(&rounds)),
+                ("rounds", V2_ListOf(&rounds.into_iter().rev().collect())),
             ],
         )?;
         decode_record("live::Fit", fields)

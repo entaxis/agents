@@ -30,7 +30,6 @@ const MODELS: &[&str] = &[
     "narrow",
     "deny",
     "missing",
-    "check",
     "history",
     "listing",
     "approval",
@@ -49,11 +48,6 @@ const MODELS: &[&str] = &[
     "garbled",
     "cut",
 ];
-
-/// What a model reads in place of the result of a check.
-fn handed_over(command: &str) -> Value {
-    json!({"ok":false, "output":format!("The app runs no checks. Run this yourself: {command}")})
-}
 
 struct Service(Child);
 impl Drop for Service {
@@ -550,22 +544,16 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
             }
             None
         }
-        "work" | "check" => {
+        "work" => {
             assert!(
                 names.contains(&"finish")
-                    && names.contains(&"run_check")
+                    && !names.contains(&"run_check")
                     && names.contains(&"write_file")
             );
             if let Some(result) = result {
                 let observation: Value = serde_json::from_str(result).unwrap();
-                if model == "check" {
-                    assert_eq!(observation, handed_over("task check"));
-                } else {
-                    assert_eq!(observation["ok"], true, "{observation}");
-                }
+                assert_eq!(observation["ok"], true, "{observation}");
                 Some(finish(json!({"summary":"done","closing_test":"fixture"})))
-            } else if model == "check" {
-                Some(tool("check_84", "run_check", json!({"task":"check"})))
             } else {
                 Some(tool(
                     "write_11",
@@ -593,7 +581,7 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
             "write_file",
             json!({"path":"forbidden.txt","content":"bad"}),
         )),
-        // A read, an edit that fails in the tool, a check and the end.
+        // A read, an edit that fails in the tool and the end.
         "record" => Some(
             match result.map(|_| last["tool_call_id"].as_str().unwrap()) {
                 None => read(),
@@ -602,12 +590,7 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                     "edit_file",
                     json!({"path":"sample.txt","before":PLANTED,"after":"new"}),
                 ),
-                Some("edit_52") => tool("test_61", "run_check", json!({"task":"test"})),
-                Some("test_61") => {
-                    let observation: Value = serde_json::from_str(result.unwrap()).unwrap();
-                    assert_eq!(observation, handed_over("task test"));
-                    finish(json!({"summary":PLANTED,"closing_test":"fixture"}))
-                }
+                Some("edit_52") => finish(json!({"summary":PLANTED,"closing_test":"fixture"})),
                 _ => panic!("unexpected call"),
             },
         ),
@@ -1125,7 +1108,7 @@ fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>
     );
 }
 
-/// A read, an edit that fails, a check that the worker hands over and a finish.
+/// A read, an edit that fails and a finish.
 fn records(f: &Fixture) {
     assert_eq!(f.outcome("record", true)["is"], "completed");
     let asked = |turn: i64| {
@@ -1134,7 +1117,6 @@ fn records(f: &Fixture) {
             json!({"turn_ended":{"turn":turn,"input":91,"output":9,"cents":0.0011}}),
         ]
     };
-    // The worker runs no check, so there is no exit code.
     let called = |turn: i64, tool: &str, target: Value, ok: bool| {
         [
             json!({"tool_begun":{"turn":turn,"call":turn,"tool":tool,"target":target}}),
@@ -1151,12 +1133,10 @@ fn records(f: &Fixture) {
             asked(2),
             called(2, "edit_file", file, false),
             asked(3),
-            called(3, "run_check", json!({"check":"test"}), false),
-            asked(4),
         ]
         .concat()
     );
-    println!("activity of a read, a failed edit, a check handed over and a finish");
+    println!("activity of a read, a failed edit and a finish");
 }
 
 fn main() {
@@ -1506,7 +1486,6 @@ fn main() {
         f.activity("usage")[2],
         json!({"turn_ended":{"turn":1,"input":null,"output":null,"cents":null}})
     );
-    assert_eq!(f.outcome("check", true)["is"], "completed");
     let hold = f.task("hold", false);
     assert!(ok(f.worker("hold", "start", &hold)).is_empty());
     arrived.recv_timeout(Duration::from_secs(15)).unwrap();
@@ -1545,13 +1524,16 @@ fn main() {
     narrow["reviewer"]["tools"] = json!(["finish", "read_file"]);
     fs::write(&f.roles, narrow.to_string()).unwrap();
     assert_eq!(f.outcome("narrow", false)["is"], "completed");
-    narrow["reviewer"]["tools"] = json!(["finish", "Bash"]);
-    fs::write(&f.roles, narrow.to_string()).unwrap();
-    let refused = f.worker("narrow", "start", &f.task("bad-role", false));
-    assert_eq!(refused.stdout, b"bad-role\n");
-    assert_eq!(refused.status.code(), Some(1));
-    let unknown = f.worker("narrow", "outcome", Path::new("bad-role"));
-    assert_eq!(unknown.stdout, b"unknown-worker\n");
+    for (role, writes, unknown) in [("reviewer", false, "Bash"), ("agent", true, "run_check")] {
+        let mut roles = narrow.clone();
+        roles[role]["tools"] = json!(["finish", unknown]);
+        fs::write(&f.roles, roles.to_string()).unwrap();
+        let refused = f.worker("narrow", "start", &f.task("bad-role", writes));
+        assert_eq!(refused.stdout, b"bad-role\n", "{unknown}");
+        assert_eq!(refused.status.code(), Some(1));
+        let unstarted = f.worker("narrow", "outcome", Path::new("bad-role"));
+        assert_eq!(unstarted.stdout, b"unknown-worker\n");
+    }
     drop(gateway);
     drop(TcpStream::connect(addr).unwrap());
     fixture.join().unwrap();

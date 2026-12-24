@@ -10,7 +10,7 @@ accident.
 
 Run from the Agents repository. On first launch the task reads the
 routing contract from Systems `58e39445` and the sandbox contract
-from Work `770c932` in sibling repositories. The task reads the Git
+from Work `cdcb139` in sibling repositories. The task reads the Git
 objects directly. It does not change either checkout. A managed tree
 uses the siblings of its primary checkout. To override that location
 pass `ROOT=/path/to/collection` or specify `SYSTEMS_REPO` and
@@ -155,9 +155,9 @@ the chat says this in a note.
 The app runs no checks, tests or builds, and it offers Native no tool for
 them. Native reads the project, names the command, such as `task check`, and
 asks you to run it in a terminal. Paste the output into the chat when Native
-should go on with it. A worker whose role names `run_check` can still call it.
-Nothing starts, and the result is the command to run. Where such a call is shown,
-the command stands below its row, with a `Copy` button in the window:
+should go on with it. A worker whose role names `run_check` is refused. Where an
+older chat shows such a call, the command stands below its row, with a `Copy`
+button in the window:
 
 - `check`: `task check`
 - `test`: `task test`
