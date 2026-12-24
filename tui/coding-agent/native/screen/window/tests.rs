@@ -1,5 +1,9 @@
-use super::super::{Activity, Message, SessionRow, plain, tests::sample};
+use super::super::{
+    Activity, Call, Message, SessionRow, plain,
+    tests::{sample, settings, subagents},
+};
 use super::*;
+use agents_runtime::native::repl::Need;
 use egui::{Modifiers, RawInput, Rect, Shape, Vec2};
 
 fn paint(view: &View<'_>, width: f32, height: f32) -> (String, Canvas) {
@@ -37,10 +41,11 @@ fn same_live_page_supplies_window_shapes_and_terminal_labels() {
         agent: "Native",
         model: "code",
         activity: &activity,
-        last: "Draft".into(),
+        state: "Draft".into(),
+        log: &[],
         spent: 0,
         active: true,
-        unread: false,
+        need: Need::None,
     }];
     for (width, height) in [(1140., 780.), (480., 420.)] {
         let view = sample();
@@ -50,7 +55,7 @@ fn same_live_page_supplies_window_shapes_and_terminal_labels() {
             "What should we work on?",
             "/agent",
             "/model",
-            "/agents",
+            "/chats",
             "Ask anything…",
             "runpod-code",
             "agents · read only",
@@ -66,7 +71,7 @@ fn same_live_page_supplies_window_shapes_and_terminal_labels() {
             ..sample()
         };
         let (window, _) = paint(&board, width, height);
-        for label in ["Agents", "New chat", "Native", "1 session"] {
+        for label in ["Chats", "New chat", "Native", "1 chat"] {
             assert!(
                 window.contains(label) && plain(&board, 80, 24).contains(label),
                 "{window}"
@@ -79,7 +84,7 @@ fn same_live_page_supplies_window_shapes_and_terminal_labels() {
 fn busy_window_keeps_controls_and_wrapped_log_accessible() {
     let messages = [
         Message::Agent("line\n".repeat(90)),
-        Message::Tool("read_file a".into()),
+        Message::Tool("read_file a".to_owned().into()),
         Message::Note("Check changes".into()),
     ];
     let view = View {
@@ -133,7 +138,10 @@ fn decisions_only_appear_during_review_and_share_the_terminal_keys() {
         (ScreenAction::Approve, 'y', "Allow once"),
         (ScreenAction::Deny, 'x', "Deny"),
     ] {
-        assert!(active.lines().any(|line| line == label));
+        let shortcut = format!("Ctrl+{}", key.to_ascii_uppercase());
+        for text in [label, &shortcut] {
+            assert!(active.lines().any(|line| line == text), "{active}");
+        }
         canvas.action(action);
         assert_eq!(
             canvas.events.pop_front(),
@@ -147,6 +155,84 @@ fn decisions_only_appear_during_review_and_share_the_terminal_keys() {
     let (idle, _) = paint(&view, 1140., 780.);
     assert!(!idle.contains("Allow once"));
     assert!(!idle.contains("Ctrl+Y"));
+}
+
+#[test]
+fn a_narrow_window_leaves_out_whole_hints_from_the_right() {
+    let all = [
+        "Enter sends",
+        "/ menu",
+        "Ctrl+O chats",
+        "Ctrl+T activity",
+        "F4 theme",
+        "F5 settings",
+    ];
+    for (width, shown) in [(1140., 6), (480., 2)] {
+        let (window, _) = paint(&sample(), width, 780.);
+        let mut rows = window.lines().filter(|line| line.starts_with(all[0]));
+        let row = rows.next().unwrap();
+        let count = all.iter().filter(|hint| row.contains(*hint)).count();
+        assert!(count >= shown, "{row}");
+        assert_eq!(row, all[..count].join("   "));
+        assert_eq!(count == all.len(), width > 1000., "{row}");
+    }
+}
+
+#[test]
+fn chats_that_need_the_user_have_one_way_there_at_every_size() {
+    for (width, height) in [(1140., 780.), (480., 420.)] {
+        let view = |needs| View { needs, ..sample() };
+        let (window, mut canvas) = paint(&view(2), width, height);
+        assert!(window.lines().any(|line| line == "2 need you"), "{window}");
+        assert!(!paint(&view(0), width, height).0.contains("need you"));
+        canvas.action(ScreenAction::Attend);
+        assert_eq!(
+            canvas.events.pop_front(),
+            Some(Event::Key(KeyEvent::new(
+                KeyCode::Char('g'),
+                KeyModifiers::CONTROL
+            )))
+        );
+    }
+}
+
+#[test]
+fn a_sub_agent_has_a_row_and_a_way_back_at_every_size() {
+    let chat = subagents();
+    for (width, height) in [(1140., 780.), (480., 420.)] {
+        let view = View {
+            messages: &chat,
+            subagents: 2,
+            busy: true,
+            ..sample()
+        };
+        let (window, canvas) = paint(&view, width, height);
+        for part in [
+            "Guide",
+            "asks you  ·  3 calls  ·  USD 0.0021",
+            "changed start.md",
+        ] {
+            assert!(window.contains(part), "{part}\n{window}");
+        }
+        assert!(
+            window.contains("failed  ·  1 call  ·  USD 0.000020"),
+            "{window}"
+        );
+        let drawn = canvas.drawn();
+        assert!(
+            drawn.iter().any(|(part, _)| part == "Sub-agent 2"),
+            "{drawn:?}"
+        );
+        let view = View {
+            visited: Some(1),
+            ..view
+        };
+        let (window, mut canvas) = paint(&view, width, height);
+        assert!(window.contains("Back to the chat"), "{window}");
+        canvas.action(ScreenAction::Back);
+        let esc = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(canvas.events.pop_front(), Some(esc));
+    }
 }
 
 #[test]
@@ -236,6 +322,199 @@ fn gpu_is_an_interactive_native_mode_only() {
     assert!(Options::try_parse_from(["chat", "--gpu"]).is_err());
 }
 
+/// Every text of one frame and its place.
+fn texts(
+    ctx: &Context,
+    canvas: &mut Canvas,
+    view: &View<'_>,
+    scroll: &mut usize,
+    event: Option<egui::Event>,
+) -> Vec<(String, egui::Pos2)> {
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(
+            Default::default(),
+            Vec2::new(900., 500.),
+        )),
+        time: Some(canvas.now + 1. / 60.),
+        events: event.into_iter().collect(),
+        ..RawInput::default()
+    };
+    let output = ctx.run(input, |ctx| {
+        let prior = canvas.overflow;
+        canvas
+            .draw(ctx, view, scroll, prior, Theme::Terminal)
+            .unwrap();
+    });
+    output
+        .shapes
+        .into_iter()
+        .filter_map(|shape| match shape.shape {
+            Shape::Text(text) => Some((text.galley.job.text.clone(), text.pos)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_click_on_a_tool_row_opens_its_output_and_the_row_stays_in_place() {
+    let source: String = (1..=40).map(|n| format!("let n{n} = {n};\n")).collect();
+    let call = |text: &str, output: &str| {
+        Message::Tool(Call {
+            text: text.into(),
+            output: Some(output.into()),
+            ..Call::default()
+        })
+    };
+    let messages = [
+        Message::Agent("Text\n\n".repeat(30)),
+        call("search  first  ✓  9ms", "a.rs:1: first"),
+        call("read_file  second.rs  ✓  9ms", &source),
+        call("search  third  ✓  9ms", "a.rs:1: third"),
+    ];
+    let view = |opened| View {
+        messages: &messages,
+        opened,
+        reveal: opened.is_some(),
+        ..sample()
+    };
+    let ctx = Context::default();
+    let mut canvas = Canvas {
+        still: true,
+        ..Canvas::default()
+    };
+    let mut scroll = 0;
+    let place = |texts: &[(String, egui::Pos2)], name: &str| {
+        let found = texts.iter().find(|(text, _)| text == name);
+        found.unwrap_or_else(|| panic!("{name}")).1
+    };
+    // Open the second one, change to the first and close it again.
+    let mut opened = None;
+    for (call, name, part) in [
+        (1, "second.rs", Some("let n40 = 40;")),
+        (0, "first", Some("a.rs:1: first")),
+        (0, "first", None),
+    ] {
+        texts(&ctx, &mut canvas, &view(opened), &mut scroll, None);
+        let page = texts(&ctx, &mut canvas, &view(opened), &mut scroll, None);
+        let at = place(&page, name) + Vec2::new(4., 4.);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for event in [egui::Event::PointerMoved(at), button(true), button(false)] {
+            assert_eq!(canvas.chosen, None);
+            texts(&ctx, &mut canvas, &view(opened), &mut scroll, Some(event));
+        }
+        assert_eq!(canvas.chosen.take(), Some(Opens::Output(call)));
+        opened = part.map(|_| call);
+        let page = texts(&ctx, &mut canvas, &view(opened), &mut scroll, None);
+        let moved = place(&page, name) + Vec2::new(4., 4.) - at;
+        // A page that got shorter ends at its last row.
+        assert!(moved.length() < 1.5 || scroll == 0, "{name} {moved:?}");
+        let text = page.into_iter().map(|(text, _)| text).collect::<String>();
+        assert_eq!(text.contains(part.unwrap_or("a.rs:1")), part.is_some());
+    }
+    assert!(canvas.events.is_empty());
+    assert_eq!(scroll, 0);
+}
+
+#[test]
+fn a_click_on_the_settings_page_becomes_the_keys_of_a_person() {
+    let page = settings(false);
+    let ctx = Context::default();
+    let mut canvas = Canvas {
+        still: true,
+        ..Canvas::default()
+    };
+    let view = View {
+        settings: Some(&page),
+        ..sample()
+    };
+    let mut click = |at: egui::Pos2| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for event in [egui::Event::PointerMoved(at), button(true), button(false)] {
+            texts(&ctx, &mut canvas, &view, &mut 0, Some(event));
+        }
+        let code = |event| match event {
+            Event::Key(key) => key.code,
+            other => panic!("{other:?}"),
+        };
+        canvas.events.drain(..).map(code).collect::<Vec<_>>()
+    };
+    click(egui::Pos2::ZERO);
+    let other = Context::default();
+    let mut fresh = Canvas {
+        still: true,
+        ..Canvas::default()
+    };
+    texts(&other, &mut fresh, &view, &mut 0, None);
+    let shown = texts(&other, &mut fresh, &view, &mut 0, None);
+    let nth = |text: &str, n: usize| {
+        let mut found = shown.iter().filter(|(shown, _)| shown == text);
+        found.nth(n).unwrap().1 + Vec2::new(3., 6.)
+    };
+    assert_eq!(click(nth("›", 0)), [KeyCode::Right]);
+    assert_eq!(click(nth("‹", 1)), [KeyCode::Down, KeyCode::Left]);
+    let row = nth("Budget of a chat", 0);
+    assert_eq!(click(row), [KeyCode::Down, KeyCode::Enter]);
+}
+
+#[test]
+fn the_settings_page_shows_its_end_and_comes_back_to_the_chosen_row() {
+    let mut page = settings(false);
+    let ctx = Context::default();
+    let mut canvas = Canvas {
+        hand: remote::Hand::new(true),
+        still: true,
+        ..Canvas::default()
+    };
+    let view = View {
+        settings: Some(&page),
+        ..sample()
+    };
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: Vec2::new(0., -200.),
+        modifiers: Modifiers::NONE,
+    };
+    texts(&ctx, &mut canvas, &view, &mut 0, None);
+    assert!(canvas.drawn().iter().any(|(name, _)| name == "scrollbar"));
+    texts(&ctx, &mut canvas, &view, &mut 0, Some(wheel));
+    assert!(canvas.settings.unwrap().1 > 0.);
+    let key = egui::Event::Key {
+        key: egui::Key::ArrowRight,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    texts(&ctx, &mut canvas, &view, &mut 0, Some(key));
+    assert_eq!(canvas.settings.unwrap().1, 0.);
+
+    page.asks = true;
+    page.notice = "Reset all settings?".into();
+    let view = View {
+        settings: Some(&page),
+        status: &page.notice,
+        ..sample()
+    };
+    let shown = texts(&ctx, &mut canvas, &view, &mut 0, None);
+    let places = |text: &str| -> Vec<_> {
+        let found = shown.iter().filter(|(shown, _)| shown == text);
+        found.map(|(_, at)| at.y).collect()
+    };
+    let asked = places("Reset all settings?");
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0] < places("You can change")[0]);
+}
+
 /// Frames until the page asks for no further one.
 fn frames(ctx: &Context, canvas: &mut Canvas, view: &View<'_>) -> usize {
     let start = canvas.now;
@@ -263,6 +542,49 @@ fn frames(ctx: &Context, canvas: &mut Canvas, view: &View<'_>) -> usize {
 }
 
 #[test]
+fn an_open_microphone_shows_its_row_and_stop_beside_the_primary_button() {
+    use super::super::super::audio::tests::{recorded, recording};
+    let (open, kept) = (recording(), recorded());
+    for (width, height) in [(1140., 780.), (480., 420.)] {
+        for (busy, approval) in [(false, false), (true, false), (true, true)] {
+            let view = View {
+                audio: Some(&open),
+                busy,
+                approval,
+                ..sample()
+            };
+            let (text, mut canvas) = paint(&view, width, height);
+            assert!(text.lines().any(|line| line == "Stop"), "{text}");
+            assert!(text.contains("Recording 0:07"), "{text}");
+            canvas.action(ScreenAction::Record);
+            canvas.key(&egui::Event::Key {
+                key: Key::R,
+                physical_key: None,
+                pressed: true,
+                repeat: true,
+                modifiers: Modifiers::CTRL,
+            });
+            assert_eq!(
+                canvas.events,
+                [Event::Key(KeyEvent::new(
+                    KeyCode::Char('r'),
+                    KeyModifiers::CONTROL
+                ))]
+            );
+        }
+    }
+    let view = View {
+        audio: Some(&kept),
+        ..sample()
+    };
+    let (text, _) = paint(&view, 1140., 780.);
+    assert!(text.lines().any(|line| line == "Record"), "{text}");
+    assert!(text.contains("Recorded 0:07"), "{text}");
+    let mut canvas = Canvas::default();
+    frames(&Context::default(), &mut canvas, &view);
+}
+
+#[test]
 fn a_page_at_rest_asks_for_no_frames() {
     let messages: Vec<_> = (0..9)
         .map(|n| Message::Agent(format!("## Part {n}\n\n| A | B |\n|--|--|\n| 1 | 2 |\n")))
@@ -286,6 +608,19 @@ fn a_page_at_rest_asks_for_no_frames() {
         assert!(canvas.overflow > before);
         assert!(if still { taken == 2 } else { taken > 5 }, "{taken}");
         assert_eq!(canvas.offset, Some(canvas.overflow as f32));
+
+        // The settings page scrolls to its last row and stops too.
+        let page = settings(false);
+        for selected in [0, page.rows().count() - 1] {
+            let view = View {
+                settings: Some(&page),
+                selected,
+                ..sample()
+            };
+            frames(&ctx, &mut canvas, &view);
+            let (row, goal, _) = canvas.settings.unwrap();
+            assert_eq!((row, goal > 0.), (selected, selected > 0));
+        }
     }
 }
 

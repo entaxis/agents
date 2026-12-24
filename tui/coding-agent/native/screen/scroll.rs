@@ -1,6 +1,10 @@
 //! Map terminal cells back to positions in the wrapped transcript.
-use super::{Ink, Painter};
+use super::{Ink, Landmark, Painter, sight};
+use agents_runtime::native::drive::Area;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+
+/// The key that returns to the newest text.
+pub(super) const LATEST: &str = "Ctrl+End";
 
 #[derive(Default)]
 pub(super) struct Scrollbar {
@@ -9,6 +13,8 @@ pub(super) struct Scrollbar {
     height: usize,
     thumb: usize,
     travel: usize,
+    /// The kind and the line of the place that each cell marks.
+    marks: Vec<Option<(Landmark, usize)>>,
 }
 
 impl Scrollbar {
@@ -18,6 +24,7 @@ impl Scrollbar {
         height: usize,
         overflow: usize,
         start: usize,
+        marks: Vec<Option<(Landmark, usize)>>,
     ) -> Self {
         // A nonempty track always has at least one row of thumb and one of travel.
         let travel = if overflow == 0 {
@@ -34,7 +41,12 @@ impl Scrollbar {
             height,
             thumb,
             travel,
+            marks,
         }
+    }
+
+    fn mark(&self, y: usize) -> Option<(Landmark, usize)> {
+        self.marks.get(y).copied().flatten()
     }
 
     pub(super) fn cell(&self, row: usize) -> Option<(usize, char, Ink)> {
@@ -42,10 +54,12 @@ impl Scrollbar {
         if self.travel == 0 || y >= self.height {
             return None;
         }
-        let (mark, ink) = if (self.thumb..self.thumb + self.height - self.travel).contains(&y) {
-            ('█', Ink::Accent)
-        } else {
-            ('│', Ink::Quiet)
+        let thumb = (self.thumb..self.thumb + self.height - self.travel).contains(&y);
+        let place = self.mark(y).map(|(kind, _)| kind.ink());
+        let (mark, ink) = match place {
+            _ if thumb => ('█', place.unwrap_or(Ink::Accent)),
+            Some(ink) => ('━', ink),
+            None => ('│', Ink::Quiet),
         };
         Some((self.column, mark, ink))
     }
@@ -72,6 +86,29 @@ impl Painter {
         moved
     }
 
+    /// What takes a click, for a program: the rows that open something and the
+    /// marks beside the thumb.
+    pub(in crate::native) fn drawn(&self) -> Vec<sight::Drawn> {
+        let (frame, bar) = (&self.frame, &self.frame.bar);
+        let area = |x: usize, row: usize, width: usize| Area {
+            x: x as i64,
+            y: row as i64,
+            width: width as i64,
+            height: 1,
+        };
+        let calls = frame.calls.iter().map(|&(row, call)| {
+            let width = frame.lines[row].width();
+            (call.name(), area(frame.inset, row, width))
+        });
+        let marks = sight::marks(&bar.marks)
+            .into_iter()
+            .filter_map(|(y, name)| {
+                let row = bar.top + y;
+                matches!(bar.cell(row), Some((_, '━', _))).then(|| (name, area(bar.column, row, 1)))
+            });
+        calls.chain(marks).collect()
+    }
+
     pub(in crate::native) fn mouse(&mut self, event: MouseEvent, scroll: &mut usize) -> bool {
         use MouseEventKind::*;
         let bar = &self.frame.bar;
@@ -84,12 +121,22 @@ impl Painter {
             ScrollDown => *scroll = scroll.saturating_sub(3),
             Down(MouseButton::Left) if bar.travel > 0 && x == bar.column => match bar.cell(y) {
                 Some((_, '█', _)) => self.grab = Some(y - bar.top - bar.thumb),
+                Some((_, '━', _)) => {
+                    let line = bar.mark(y - bar.top).map_or(0, |(_, line)| line);
+                    *scroll = max - line.saturating_sub(1).min(max);
+                }
                 Some(_) if y < bar.top + bar.thumb => {
                     *scroll = scroll.saturating_add(bar.height).min(max)
                 }
                 Some(_) => *scroll = scroll.saturating_sub(bar.height),
                 None => {}
             },
+            Down(MouseButton::Left) if (self.frame.inset..bar.column).contains(&x) => {
+                self.grab = None;
+                let call = self.frame.calls.iter().find(|(row, _)| *row == y);
+                self.chosen = call.map(|(_, call)| *call);
+                return self.chosen.is_some();
+            }
             Drag(MouseButton::Left) if bar.travel > 0 => {
                 if let Some(grab) = self.grab {
                     let thumb = y.saturating_sub(bar.top + grab).min(bar.travel);

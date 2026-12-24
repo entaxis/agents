@@ -168,7 +168,11 @@ impl CallbackTrait for Draw {
     ) -> Vec<wgpu::CommandBuffer> {
         if let Some(p) = resources.get::<Pipeline>() {
             let mut bytes = [0u8; SIZE * 4];
-            for (at, value) in self.uniforms(screen.pixels_per_point).into_iter().enumerate() {
+            for (at, value) in self
+                .uniforms(screen.pixels_per_point)
+                .into_iter()
+                .enumerate()
+            {
                 bytes[at * 4..at * 4 + 4].copy_from_slice(&value.to_ne_bytes());
             }
             queue.write_buffer(&p.buffer, STEP * u64::from(self.slot), &bytes);

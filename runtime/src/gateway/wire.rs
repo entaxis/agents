@@ -1,23 +1,38 @@
 //! Encode one normalized dialogue on the wire selected by agentic-dev.
 //! Provider bodies end here. Never forward a raw message or provider error.
 use super::config::{Route, Upstream, Wire};
+use agents_runtime::native::context::{Fit, Room, Shown, Touched, cost};
 use agents_runtime::native::work::{Field, Fields, Given, Kind};
-use agents_runtime::native::{Result, protocol::*};
+use agents_runtime::native::{Result, delegate, protocol::*};
 use serde::{
     Deserialize,
     de::{Error, MapAccess, Visitor},
 };
 use serde_json::{Value, json};
 
+/// The arguments of `delegate`. How many tasks it takes is a rule of the Spec.
+fn tasks() -> Value {
+    let most = delegate::limits().map_or(1, |limits| limits.tasks);
+    json!({"type":"array","minItems":1,"maxItems":most,"items":{"type":"object",
+    "properties":{
+        "title":{"type":"string","description":"A short name of the part for the user. No two tasks have the same."},
+        "instruction":{"type":"string","description":"Everything the sub-agent needs, in full. It sees nothing of this chat."}},
+    "required":["title","instruction"],"additionalProperties":false}})
+}
+
 fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
     let path = json!({"type":"string","description":"Path relative to the project root. Use . for the root."});
     let string = json!({"type":"string"});
     let (description, properties) = match tool {
-        Tool::ListFiles => ("List the entries of a directory.", json!({"path":path})),
+        Tool::ListFiles => (
+            "List the entries of a directory: the size and lines of each file, the number of entries in each folder.",
+            json!({"path":path}),
+        ),
         Tool::ReadFile => (
-            "Read lines of a UTF-8 file. Offset starts at zero.",
+            "Read a UTF-8 file. Give only the path: one call returns the whole file, up to 1000 lines or 32 KiB. The first line of the result is not file text. It says which lines follow and how many the file has. Give an offset only when that line names where the rest starts.",
             json!({"path":path,
-            "offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}),
+            "offset":{"type":"integer","minimum":0,"description":"Lines to skip. Leave it out to start at the first line."},
+            "limit":{"type":"integer","minimum":1,"maximum":READ_LINES,"description":"Leave it out to read as much as fits."}}),
         ),
         Tool::Search => (
             "Find literal text in a file or directory.",
@@ -28,19 +43,44 @@ fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
             json!({"path":path,"before":string,"after":string}),
         ),
         Tool::WriteFile => (
-            "Create a new UTF-8 file in an existing directory. Never overwrites.",
+            "Create a new UTF-8 file and the missing folders of its path. Never overwrites.",
             json!({"path":path,"content":string}),
         ),
         Tool::RunCheck => (
-            if request.fields.is_empty() {
-                "Run Task check or test, validate with spec check, or run Task build in a disposable source copy. Build outputs are discarded."
-            } else {
-                "Run the project's check or test Task in its sandbox."
-            },
+            "Runs nothing. Returns the command of a check, for a person to run.",
             json!({"task":{"type":"string","enum":request.programs()}}),
         ),
+        Tool::DeleteFile => (
+            "Delete one file of the project. The user approves each call and sees what goes.",
+            json!({"path":path}),
+        ),
+        Tool::Outline => (
+            "Show the structure of one file without its text: the headings, functions, types or keys, each with its lines and with the offset and limit that read them. Use it before you read a large file. It knows Markdown, Spec, Rust, Go, TypeScript, JavaScript, Python, YAML, JSON and TOML.",
+            json!({"path":path}),
+        ),
+        Tool::CreateFolder => (
+            "Create a folder and the missing folders above it. Not needed before write_file, which creates them itself. The user approves each call.",
+            json!({"path":path}),
+        ),
+        Tool::DeleteFolder => (
+            "Delete a folder of the project with everything in it. The user approves each call and sees what goes. Refused for a folder with more than 1000 files and folders.",
+            json!({"path":path}),
+        ),
+        Tool::MoveFile => (
+            "Move or rename a file or a folder of the project to the path in to, and create the missing folders above that path. Never replaces something that exists. The user approves each call. Refused for a folder with more than 1000 files and folders.",
+            json!({"path":path,"to":path}),
+        ),
+        Tool::Delegate => (
+            "Hand parts of the work to sub-agents and wait for their answers. Each one starts with an empty context and has your other tools. What it reads stays out of your context.",
+            json!({"tasks":tasks()}),
+        ),
     };
-    let required = properties.as_object().unwrap().keys().collect::<Vec<_>>();
+    let required = properties
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|name| !matches!(name.as_str(), "offset" | "limit"))
+        .collect::<Vec<_>>();
     (
         description,
         json!({"type":"object","properties":properties,"required":required,"additionalProperties":false}),
@@ -89,34 +129,36 @@ fn function_schema(wire: Wire, name: &str, description: &str, parameters: Value)
     }
 }
 
-// Do not introduce any escapes. Even after two JSON encodings the marker
-// must never cost more than the tail it replaces at the cutoff.
-const SHORTENED: &str = " [output truncated to fit context]";
-
-fn observation(entry: &Exchange, limit: usize) -> Result<String> {
-    let result = &entry.result;
-    let output = &result.output;
-    let excerpt;
-    let result = if result.ok
-        && matches!(
-            entry.call.action.tool(),
-            Tool::ListFiles | Tool::ReadFile | Tool::Search
-        )
-        && output.len() > limit + SHORTENED.len()
-    {
-        let end = output.floor_char_boundary(limit);
-        excerpt = Observation {
-            ok: true,
-            output: format!("{}{SHORTENED}", &output[..end]),
-        };
-        &excerpt
-    } else {
-        result
-    };
+fn observation(result: &Observation) -> Result<String> {
     serde_json::to_string(result).map_err(|_| "invalid-observation".into())
 }
 
-fn history(items: &mut Vec<Value>, wire: Wire, round: &ToolRound, limit: usize) -> Result<()> {
+/// The bytes that a result adds to a packet, inside the message of its call.
+fn weight(result: &Observation) -> Result<usize> {
+    // The two quotes and the comma belong to the message.
+    Ok(cost(&observation(result)?)? - 3)
+}
+
+/// The bytes of a round without its results.
+fn calls(wire: Wire, round: &ToolRound) -> Result<usize> {
+    let mut items = Vec::new();
+    history(&mut items, wire, round, &mut std::iter::empty())?;
+    let mut size = 0;
+    for item in &items {
+        size += cost(item)?;
+    }
+    for entry in round.entries() {
+        size -= weight(&entry.result)?;
+    }
+    Ok(size)
+}
+
+fn history(
+    items: &mut Vec<Value>,
+    wire: Wire,
+    round: &ToolRound,
+    shown: &mut impl Iterator<Item = Shown>,
+) -> Result<()> {
     let mut calls = Vec::new();
     let mut outputs = Vec::new();
     for entry in round.entries() {
@@ -124,7 +166,7 @@ fn history(items: &mut Vec<Value>, wire: Wire, round: &ToolRound, limit: usize) 
         let name = entry.call.action.tool().name();
         let action = serde_json::to_value(&entry.call.action).map_err(|_| "invalid-action")?;
         let args = action.get(name).ok_or("missing-action")?;
-        let result = observation(entry, limit)?;
+        let result = observation(&shown.next().unwrap_or(Shown::Whole).result(entry))?;
         match wire {
             Wire::ChatCompletions => {
                 calls.push(json!({"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}}));
@@ -157,6 +199,10 @@ fn history(items: &mut Vec<Value>, wire: Wire, round: &ToolRound, limit: usize) 
     Ok(())
 }
 
+fn user(content: String) -> Value {
+    json!({"role":"user","content":content})
+}
+
 fn conversation(round: &Round) -> [Value; 2] {
     [
         json!({"role":"user","content":round.prompt}),
@@ -168,15 +214,8 @@ pub fn encode(r: &Route, u: &Upstream, request: &Request, streaming: bool) -> Re
     // Keep the existing conservative wire bound, including the output reserve.
     // A turn's cumulative billed tokens cannot predict the next packet size.
     let budget = usize::try_from(r.context - r.output - 1024).map_err(|_| "context-full")?;
-    let render = |skip, limit| render(r, u, request, streaming, skip, limit);
-    let longest = request
-        .history
-        .iter()
-        .flat_map(ToolRound::entries)
-        .map(|entry| entry.result.output.len())
-        .max()
-        .unwrap_or_default();
-    let full = render(0, longest)?;
+    let render = |fit: &Fit| render(r, u, request, streaming, fit);
+    let full = render(&Fit::default())?;
     if full.len() <= budget {
         return Ok(full);
     }
@@ -184,49 +223,38 @@ pub fn encode(r: &Route, u: &Upstream, request: &Request, streaming: bool) -> Re
         return Err("context-full".into());
     }
 
-    // Count complete pairs with their two separating commas. Keep as much
-    // conversation as fits alongside useful excerpts of the current reads.
-    let pairs = request
-        .previous
-        .iter()
-        .map(|round| {
-            serde_json::to_vec(&conversation(round))
-                .map(|pair| pair.len() - 1)
-                .map_err(|_| "cannot-encode")
-        })
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    let skip = if pairs.is_empty() {
-        0
-    } else {
-        prior_start(budget, render(0, 1024)?.len(), &pairs)?
+    // Weigh each part as this wire encodes it, with its comma. The session
+    // and the request stay as they are: the next packet starts from all of it.
+    let rounds = request.history.len();
+    let bare = Fit {
+        earlier: request.previous.len(),
+        rounds,
+        shown: vec![],
     };
-    if skip > 0 {
-        let packet = render(skip, longest)?;
-        if packet.len() <= budget {
-            return Ok(packet);
-        }
-    }
-
-    // Find a common prefix budget for the reads. Only check fully serialized
-    // candidates, including tool arguments, escaping and provider options.
-    // The full session and all original call IDs remain intact.
-    let mut best = render(skip, 0)?;
-    if best.len() > budget {
+    let note = if rounds > 0 {
+        cost(&user(removed(rounds)?))?
+    } else {
+        0
+    };
+    let earlier = request.previous.iter().map(|round| -> Result<usize> {
+        let [prompt, answer] = conversation(round);
+        Ok(cost(&prompt)? + cost(&answer)?)
+    });
+    let room = Room {
+        budget,
+        base: render(&bare)?.len() - note,
+        note,
+        earlier: earlier.collect::<Result<_>>()?,
+        // The client knows them and has made room before.
+        touched: &Touched::new(),
+    };
+    let fit = room.fit(&request.history, |round| calls(u.wire, round), weight)?;
+    let packet = render(&fit)?;
+    // The sizes above are exact. The provider's bound rests on this check.
+    if packet.len() > budget {
         return Err("context-full".into());
     }
-    let mut low = 0;
-    let mut high = longest;
-    while high > low + 1 {
-        let mid = low + (high - low) / 2;
-        let candidate = render(skip, mid)?;
-        if candidate.len() <= budget {
-            best = candidate;
-            low = mid;
-        } else {
-            high = mid;
-        }
-    }
-    Ok(best)
+    Ok(packet)
 }
 
 fn render(
@@ -234,20 +262,27 @@ fn render(
     u: &Upstream,
     request: &Request,
     streaming: bool,
-    skip: usize,
-    limit: usize,
+    fit: &Fit,
 ) -> Result<Vec<u8>> {
     let mut items = Vec::new();
     if u.wire == Wire::ChatCompletions && !request.instructions.is_empty() {
         items.push(json!({"role":"system","content":request.instructions}));
     }
-    for round in &request.previous[skip..] {
+    for round in &request.previous[fit.earlier..] {
         items.extend(conversation(round));
     }
-    items.push(json!({"role":"user","content":request.prompt}));
-    for entry in &request.history {
-        history(&mut items, u.wire, entry, limit)?;
+    // A note stands behind the tool results. A model reads it last, and the
+    // text before it stays the same from call to call.
+    let mut said = spoken(&request.prompt)?.into_iter();
+    items.extend(said.next().map(user));
+    if fit.rounds > 0 {
+        items.push(user(removed(fit.rounds)?));
     }
+    let mut shown = fit.shown.iter().copied();
+    for round in &request.history[fit.rounds..] {
+        history(&mut items, u.wire, round, &mut shown)?;
+    }
+    items.extend(said.map(user));
     let work = !request.fields.is_empty();
     let mut tools = request.tools.clone();
     // In a chat the terminal turn disables tool choice entirely. Some
@@ -450,28 +485,17 @@ pub(super) fn function(id: String, name: String, args: &str) -> Option<Content> 
 // the complete typed batch and all its grants belongs to NativeSession.
 pub(super) const MAX_CALLS: usize = 8;
 
+/// One call, or a group of reads. Text beside them is a remark of the model.
+/// It never becomes a part of the action, the approval or the history.
 pub(super) fn functions(
     mut calls: Vec<(String, String, String)>,
     parallel: bool,
-    preamble: bool,
 ) -> Option<Content> {
-    // Only the native read protocol permits commentary before tools.
-    // Keep it out of the action, result and follow-up history.
-    if !parallel && (preamble || calls.len() != 1) {
-        return None;
-    }
     if calls.len() == 1 {
         let (id, name, args) = calls.pop()?;
-        let content = function(id, name, &args)?;
-        if preamble
-            && !matches!(&content, Content::Call(call)
-            if matches!(call.action.tool(), Tool::ListFiles | Tool::ReadFile | Tool::Search))
-        {
-            return None;
-        }
-        return Some(content);
+        return function(id, name, &args);
     }
-    if calls.is_empty() || calls.len() > MAX_CALLS {
+    if !parallel || calls.is_empty() || calls.len() > MAX_CALLS {
         return None;
     }
     let mut decoded = Vec::with_capacity(calls.len());
@@ -484,7 +508,7 @@ pub(super) fn functions(
     Content::reads(decoded)
 }
 
-fn chat(bytes: &[u8], parallel: bool) -> Option<Content> {
+fn chat(bytes: &[u8], parallel: bool, remark: &mut String) -> Option<Content> {
     let response: Chat = serde_json::from_slice(bytes).ok()?;
     let [choice]: [Choice; 1] = response.choices.try_into().ok()?;
     let m = choice.message;
@@ -505,11 +529,8 @@ fn chat(bytes: &[u8], parallel: bool) -> Option<Content> {
                 }
                 list.push((call.id, call.function.name, call.function.arguments));
             }
-            functions(
-                list,
-                parallel,
-                m.content.is_some_and(|s| !s.trim().is_empty()),
-            )
+            *remark = m.content.unwrap_or_default();
+            functions(list, parallel)
         }
         _ => None,
     }
@@ -541,34 +562,35 @@ struct Text {
     text: String,
 }
 
-fn responses(bytes: &[u8]) -> Option<Content> {
+fn responses(bytes: &[u8], remark: &mut String) -> Option<Content> {
     let response: Responses = serde_json::from_slice(bytes).ok()?;
     if response.status != "completed" {
         return None;
     }
-    let mut items = response
-        .output
-        .into_iter()
-        .filter(|o| !matches!(o, Output::Reasoning));
-    let item = items.next()?;
-    if items.next().is_some() {
-        return None;
-    }
-    match item {
-        Output::Message { role, content }
-            if role == "assistant" && content.iter().all(|c| c.kind == "output_text") =>
-        {
-            Some(Content::Answer(
-                content.into_iter().map(|c| c.text).collect(),
-            ))
+    let mut texts = Vec::new();
+    let mut calls = Vec::new();
+    for item in response.output {
+        match item {
+            Output::Reasoning => {}
+            Output::Message { role, content }
+                if role == "assistant" && content.iter().all(|c| c.kind == "output_text") =>
+            {
+                texts.push(content.into_iter().map(|c| c.text).collect::<String>());
+            }
+            Output::Message { .. } => return None,
+            Output::FunctionCall {
+                call_id,
+                name,
+                arguments,
+            } => calls.push((call_id, name, arguments)),
         }
-        Output::FunctionCall {
-            call_id,
-            name,
-            arguments,
-        } => function(call_id, name, &arguments),
-        _ => None,
     }
+    if calls.is_empty() {
+        let [text] = <[String; 1]>::try_from(texts).ok()?;
+        return Some(Content::Answer(text));
+    }
+    *remark = texts.concat();
+    functions(calls, false)
 }
 
 #[derive(Deserialize)]
@@ -586,7 +608,7 @@ struct Block {
     input: Option<Box<serde_json::value::RawValue>>,
     text: Option<String>,
 }
-fn messages(bytes: &[u8]) -> Option<Content> {
+fn messages(bytes: &[u8], remark: &mut String) -> Option<Content> {
     let response: Messages = serde_json::from_slice(bytes).ok()?;
     if response.role != "assistant" {
         return None;
@@ -600,14 +622,15 @@ fn messages(bytes: &[u8]) -> Option<Content> {
                 .collect::<Option<String>>()?,
         )),
         "tool_use" => {
-            let mut blocks = response.content.into_iter().filter(|b| {
-                b.kind != "text" || b.text.as_ref().is_none_or(|s| !s.trim().is_empty())
-            });
-            let b = blocks.next()?;
-            if blocks.next().is_some() || b.kind != "tool_use" {
-                return None;
+            let mut calls = Vec::new();
+            for b in response.content {
+                match b.kind.as_str() {
+                    "text" => remark.push_str(&b.text?),
+                    "tool_use" => calls.push((b.id?, b.name?, b.input?.get().to_owned())),
+                    _ => return None,
+                }
             }
-            function(b.id?, b.name?, b.input?.get())
+            functions(calls, false)
         }
         _ => None,
     }
@@ -634,7 +657,26 @@ pub(super) fn matches_route(
     model_ok && pinned
 }
 
-pub fn decode(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool) -> Response {
+/// The settled reply, and the text that the model wrote beside its call.
+pub fn decode(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool) -> (Response, String) {
+    let mut remark = String::new();
+    let response = settled(r, u, bytes, parallel, &mut remark);
+    if remark.trim().is_empty()
+        || matches!(
+            response,
+            Response::Uncertain(_)
+                | Response::Billed {
+                    content: Content::Invalid,
+                    ..
+                }
+        )
+    {
+        remark.clear();
+    }
+    (response, remark)
+}
+
+fn settled(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool, remark: &mut String) -> Response {
     let Ok(report) = serde_json::from_slice::<Report>(bytes) else {
         return Response::Uncertain("missing-usage".into());
     };
@@ -643,9 +685,9 @@ pub fn decode(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool) -> Response
     };
     let content = if matches_route(r, u, report.model.as_deref(), report.provider.as_deref()) {
         match u.wire {
-            Wire::ChatCompletions => chat(bytes, parallel),
-            Wire::Messages => messages(bytes),
-            Wire::Responses => responses(bytes),
+            Wire::ChatCompletions => chat(bytes, parallel, remark),
+            Wire::Messages => messages(bytes, remark),
+            Wire::Responses => responses(bytes, remark),
         }
     } else {
         None

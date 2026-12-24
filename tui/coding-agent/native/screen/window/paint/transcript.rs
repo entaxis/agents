@@ -1,87 +1,121 @@
-use super::document::{Piece, Section};
+use super::document::{End, Piece, Section};
 use super::*;
 
+/// What a message takes from the ones around it.
+#[derive(Clone, Copy)]
+struct Place {
+    /// It goes on from a call right above it.
+    joined: bool,
+    /// Its output is open.
+    open: bool,
+    /// What a click on its row opens.
+    opens: Option<Opens>,
+    /// The number of calls that follow each other, on the first of them.
+    group: Option<usize>,
+    /// A proposal shows its own text instead of the changed lines.
+    raw: bool,
+}
+
+type Measure = (Place, f32, usize, Arc<Vec<Section>>);
+
 impl Page<'_> {
-    fn sections(
-        &self,
-        message: &Message,
-        joined: bool,
-        open: bool,
-        group: Option<usize>,
-        raw: bool,
-        width: f32,
-    ) -> Vec<Section> {
+    fn sections(&self, message: &Message, place: Place, width: f32) -> Vec<Section> {
         let c = self.colors;
         match message {
             Message::Agent(text) => self.agent(text, width),
             Message::User(text) => vec![self.user(text, width)],
-            Message::Tool(text) => vec![self.tool(text, joined, open, group, width)],
-            Message::Proposal(text) => vec![self.proposal(text, raw, width)],
+            Message::Tool(call) => {
+                let mut rows = vec![self.tool(call, place.joined, place.open, place.group, width)];
+                rows.extend(self.command(call, width));
+                rows.extend(place.open.then(|| self.output(call, width)).flatten());
+                rows
+            }
+            Message::Proposal(text) => vec![self.proposal(text, place.raw, width)],
             Message::Summary(text) => vec![self.note(text, c.muted, 13.5, false, width)],
             Message::Note(text) => vec![self.note(text, c.text, 16., false, width)],
             Message::Error(text) => vec![self.note(text, c.error, 16., true, width)],
         }
     }
 
-    /// Height, number of parts and laid-out sections of every message. Only a
+    /// Place, height, number of parts and the parts of every message. Only a
     /// new or changed message is laid out for this, so a long chat stays cheap
-    /// to draw and a repeated frame reuses the cached sections.
-    fn measure(
-        &mut self,
-        log: &[Message],
-        width: f32,
-    ) -> Vec<(bool, f32, usize, Arc<Vec<Section>>)> {
+    /// to draw.
+    fn measure(&mut self, log: &[Message], width: f32) -> Vec<Measure> {
         let scale = self.ui.ctx().pixels_per_point();
+        let opened = self.view.opened();
         let mut tool = false;
+        let mut outputs = 0;
         log.iter()
             .enumerate()
             .map(|(n, message)| {
-                let is_tool = matches!(message, Message::Tool(_));
-                let joined = std::mem::replace(&mut tool, is_tool);
-                let group = if is_tool && !joined {
-                    let count = log[n..]
-                        .iter()
-                        .take_while(|m| matches!(m, Message::Tool(_)))
-                        .count();
-                    (count >= 2).then_some(count)
-                } else {
-                    None
+                let open = opened == Some(n);
+                let (row, reason) = match message {
+                    Message::Tool(call) => {
+                        let alone = call.command.is_some() || call.reason.is_some();
+                        (!alone, call.reason.as_deref())
+                    }
+                    _ => (false, None),
                 };
-                let open = is_tool && self.canvas.tool_open.contains(&n);
-                let raw = matches!(message, Message::Proposal(_))
-                    && self.canvas.proposal_raw.contains(&n);
+                let opens = match message {
+                    Message::Tool(call) => call.opens(outputs),
+                    _ => None,
+                };
+                // The first of the calls that follow each other counts them.
+                let is_tool = |m: &Message| matches!(m, Message::Tool(_));
+                let first = is_tool(message) && (n == 0 || !is_tool(&log[n - 1]));
+                let group = first.then(|| log[n..].iter().take_while(|m| is_tool(m)).count());
+                let place = Place {
+                    joined: std::mem::replace(&mut tool, row && !open),
+                    open,
+                    opens,
+                    group: group.filter(|n| *n > 1),
+                    raw: matches!(message, Message::Proposal(_))
+                        && self.canvas.proposal_raw.contains(&n),
+                };
                 let (kind, text) = match message {
                     Message::Agent(text) => (0, text),
                     Message::User(text) => (1, text),
-                    Message::Tool(text) => (2, text),
+                    Message::Tool(call) => {
+                        outputs += usize::from(call.output.is_some());
+                        (2, &call.text)
+                    }
                     Message::Proposal(text) => (3, text),
                     Message::Summary(text) => (4, text),
                     Message::Note(text) => (5, text),
                     Message::Error(text) => (6, text),
                 };
-                let id = Id::new((
-                    kind,
-                    text,
-                    joined,
-                    open,
-                    group,
-                    raw,
-                    width.to_bits(),
-                    scale.to_bits(),
-                    self.theme,
-                ));
-                let sections = self.canvas.section(id).unwrap_or_else(|| {
-                    Arc::new(self.sections(message, joined, open, group, raw, width))
-                });
+                let more = match message {
+                    Message::Tool(call) => Some((
+                        call.subagent.is_some(),
+                        call.command.as_deref(),
+                        call.output.is_some(),
+                        call.output.as_deref().filter(|_| open),
+                    )),
+                    _ => None,
+                };
+                let size = (width.to_bits(), scale.to_bits(), self.theme);
+                let look = (place.joined, open, place.group, place.raw);
+                let id = Id::new((kind, text, reason, more, look, size));
+                let sections = self
+                    .canvas
+                    .section(id)
+                    .unwrap_or_else(|| Arc::new(self.sections(message, place, width)));
                 let height = sections.iter().map(|s| s.gap + s.height).sum();
                 let parts = sections.len();
-                self.canvas.keep(id, height, parts, sections.clone());
-                (joined, height, parts, sections)
+                self.canvas.keep(id, sections.clone());
+                (place, height, parts, sections)
             })
             .collect()
     }
 
-    pub(super) fn transcript(&mut self, body: Rect, scroll: &mut usize, prior: usize) {
+    /// `taken` is the height that the way back took from the page.
+    pub(super) fn transcript(
+        &mut self,
+        body: Rect,
+        scroll: &mut usize,
+        prior: usize,
+        taken: usize,
+    ) {
         if body.height() <= 1. {
             return;
         }
@@ -94,6 +128,7 @@ impl Page<'_> {
         self.canvas.overflow = max;
         self.canvas.page = body.height() as usize;
         anchor(scroll, prior, max);
+        let scrolled = *scroll > 0;
         let modal = self.layout.focus == PageFocus::Palette;
         let mut direct = false;
         if !modal {
@@ -102,7 +137,42 @@ impl Page<'_> {
             *scroll = scroll.saturating_add_signed(wheel).min(max);
         }
         if max > 0 && !modal {
-            direct |= self.scrollbar(&p, body, scroll, max);
+            let mut top = 0.;
+            let mut places = Vec::new();
+            for (message, (_, height, _, _)) in log.iter().zip(&sizes) {
+                let place = Landmark::of(message);
+                places.extend(place.map(|kind| (top as usize, kind, message)));
+                top += height;
+            }
+            direct |= self.scrollbar(&p, body, scroll, max, &places);
+        }
+        let above = |n: usize| {
+            sizes[..n]
+                .iter()
+                .map(|(_, height, _, _)| height)
+                .sum::<f32>()
+        };
+        if let Some((n, y)) = self.canvas.held.take().filter(|(n, _)| *n < sizes.len()) {
+            // A click opened an output. Its row stays in place.
+            let start = (above(n) - (y - body.top())).round().max(0.) as usize;
+            *scroll = max - start.min(max);
+            direct = true;
+        } else if self.view.reveal
+            && let Some(n) = self.view.opened()
+        {
+            let (top, start) = (above(n), (max - *scroll) as f32);
+            let end = top + sizes[n].1.min(body.height() - 40.);
+            if top < start || end > start + body.height() {
+                *scroll = max - ((top - 24.).max(0.) as usize).min(max);
+            }
+        }
+        if scrolled && *scroll <= taken {
+            // Without the way back this is the end of the page.
+            *scroll = 0;
+        }
+        if (*scroll > 0) != scrolled {
+            // The next frame makes room for the way back, or gives it up.
+            self.ui.ctx().request_repaint();
         }
         let query = self
             .canvas
@@ -117,7 +187,7 @@ impl Page<'_> {
             .follow(self.ui.ctx(), target, direct, body.height());
         let start = body.top() - offset;
         let mut y = start;
-        for (n, (message, (_, height, parts, sections))) in log.iter().zip(sizes).enumerate() {
+        for (n, (message, (place, height, parts, sections))) in log.iter().zip(sizes).enumerate() {
             // A part that is out of view still counts as seen.
             let shown: Vec<f32> = (0..parts)
                 .map(|part| self.appear(("part", n, part), 0.))
@@ -146,13 +216,17 @@ impl Page<'_> {
                 if top > body.bottom() || y < body.top() {
                     continue;
                 }
+                if place.open && part + 1 == parts {
+                    let output = area(body.left(), top, width, section.height);
+                    self.canvas.part("Open output", output.intersect(body));
+                }
                 let mut p = p.clone();
                 p.multiply_opacity(shown);
                 let caret = self.view.busy
                     && n + 1 == log.len()
                     && part + 1 == parts
                     && matches!(message, Message::Agent(_));
-                self.section(&p, at, section, (n, part), caret);
+                self.section(&p, at, section, (n, part), place.opens, caret);
             }
         }
         if searching {
@@ -192,17 +266,16 @@ impl Page<'_> {
                             highlight.rect_filled(
                                 rect,
                                 2,
-                                self.colors
-                                    .accent
-                                    .gamma_multiply(if is_active { 0.24 } else { 0.13 }),
+                                self.colors.accent.gamma_multiply(if is_active {
+                                    0.24
+                                } else {
+                                    0.13
+                                }),
                             );
                         }
                     }
                 }
             }
-        }
-        if *scroll > 0 {
-            self.latest(&p, body, scroll);
         }
     }
 
@@ -210,7 +283,10 @@ impl Page<'_> {
     fn section_occurrences(&self, section: &Section, at: Pos2, query: &str) -> Vec<Occurrence> {
         let mut out = Vec::new();
         for piece in &section.pieces {
-            if let Piece::Text { at: offset, galley, .. } = piece {
+            if let Piece::Text {
+                at: offset, galley, ..
+            } = piece
+            {
                 let origin = at + *offset;
                 for range in find_matches(galley.text(), query) {
                     let rects = glyph_rects(galley, range)
@@ -239,7 +315,14 @@ impl Page<'_> {
         shell(&p, rect, 9, c.panel, c.edge);
         let edit = area(rect.left() + 12., rect.top() + 4., width - 118., 26.);
         if search.query.is_empty() {
-            label(&p, edit.left_center(), Align2::LEFT_CENTER, "Search…", 14.5, c.muted);
+            label(
+                &p,
+                edit.left_center(),
+                Align2::LEFT_CENTER,
+                "Search…",
+                14.5,
+                c.muted,
+            );
         } else {
             let galley = p.layout_no_wrap(search.query.clone(), FontId::proportional(14.5), c.text);
             let at = pos2(edit.left(), edit.center().y - galley.size().y / 2.);
@@ -255,7 +338,11 @@ impl Page<'_> {
         } else {
             format!("{} / {}", search.active + 1, search.total)
         };
-        let counter_galley = p.layout_no_wrap(clean(&counter), FontId::proportional(13.), Color::PLACEHOLDER);
+        let counter_galley = p.layout_no_wrap(
+            clean(&counter),
+            FontId::proportional(13.),
+            Color::PLACEHOLDER,
+        );
         p.galley(
             pos2(
                 rect.right() - 8. - counter_galley.size().x,
@@ -266,16 +353,46 @@ impl Page<'_> {
         );
         fit(
             &p,
-            area(rect.left() + 12., rect.bottom() + 2., rect.width() - 24., 18.),
+            area(
+                rect.left() + 12.,
+                rect.bottom() + 2.,
+                rect.width() - 24.,
+                18.,
+            ),
             "Shift+Enter ↑   Enter ↓   Esc close",
             FontId::proportional(12.),
             c.muted,
         );
     }
 
-    /// Returns true while the pointer moves the page.
-    fn scrollbar(&mut self, p: &Painter, body: Rect, scroll: &mut usize, max: usize) -> bool {
+    /// The scrollbar is also a map: it marks prompts, actions and failures. A
+    /// click on a mark leads there. Returns true while the pointer moves the
+    /// page.
+    pub(super) fn scrollbar(
+        &mut self,
+        p: &Painter,
+        body: Rect,
+        scroll: &mut usize,
+        max: usize,
+        places: &[(usize, Landmark, &Message)],
+    ) -> bool {
+        const CELL: f32 = 4.;
         let c = self.colors;
+        let marks = chart(
+            places
+                .iter()
+                .enumerate()
+                .map(|(n, (row, kind, _))| (*row, *kind, n)),
+            body.height() as usize + max,
+            (body.height() / CELL) as usize,
+        );
+        let near = |at: Pos2| {
+            let cell = ((at.y - body.top()) / CELL).max(0.) as usize;
+            [cell, cell + 1, cell.saturating_sub(1)]
+                .into_iter()
+                .find_map(|cell| marks.get(cell).copied().flatten())
+                .map(|(_, n)| places[n])
+        };
         let track = area(body.right() - 12., body.top(), 12., body.height());
         let h = (body.height() * body.height() / (body.height() + max as f32))
             .clamp(28_f32.min(body.height()), body.height());
@@ -283,6 +400,8 @@ impl Page<'_> {
         let response = self
             .ui
             .interact(track, Id::new("scrollbar"), Sense::CLICK | Sense::DRAG);
+        self.canvas.part("scrollbar", track);
+        self.canvas.marks(&marks, track, CELL);
         if response.dragged() {
             *scroll = scroll
                 .saturating_add_signed(
@@ -292,8 +411,17 @@ impl Page<'_> {
         } else if response.clicked()
             && let Some(at) = response.interact_pointer_pos()
         {
-            *scroll =
-                (((body.bottom() - at.y - h / 2.) / travel).clamp(0., 1.) * max as f32) as usize;
+            *scroll = match near(at) {
+                Some((row, _, _)) => max - row.min(max),
+                None => {
+                    let part = (body.bottom() - at.y - h / 2.) / travel;
+                    (part.clamp(0., 1.) * max as f32) as usize
+                }
+            };
+        }
+        if let Some((_, _, message)) = response.hover_pos().and_then(near) {
+            let text: String = clean(message.headline()).chars().take(90).collect();
+            response.clone().on_hover_text_at_pointer(text);
         }
         let lit = self.ease("scrollbar-hover", response.hovered() || response.dragged());
         let y = body.top() + travel * (max - *scroll) as f32 / max as f32;
@@ -308,41 +436,46 @@ impl Page<'_> {
             4,
             mix(c.muted.gamma_multiply(0.6), c.accent, lit),
         );
+        let w = lerp(8.0..=11.0, lit);
+        for (n, mark) in marks.iter().enumerate() {
+            if let Some((kind, _)) = mark {
+                let y = body.top() + n as f32 * CELL;
+                let rect = area(track.center().x - w / 2., y, w, CELL - 1.);
+                p.rect_filled(rect, 1, c.ink(kind.ink()));
+            }
+        }
         response.dragged()
     }
 
     /// A way back to the newest text for a page that is scrolled up.
-    fn latest(&mut self, p: &Painter, body: Rect, scroll: &mut usize) {
+    pub(super) fn latest(&mut self, rect: Rect, scroll: &mut usize) {
         let c = self.colors;
         let shown = self.appear("latest", 0.);
-        let mut p = p.clone();
+        let mut p = self.p.clone();
         p.multiply_opacity(shown);
-        let rect = Rect::from_center_size(
-            pos2(
-                body.center().x - 13.,
-                body.bottom() - 24. + 8. * (1. - shown),
-            ),
-            vec2(104., 32.),
-        );
+        let rect = rect.translate(vec2(0., 6. * (1. - shown)));
         let hit = self.hit("latest", rect);
+        self.canvas.part("Latest", rect);
         let lit = self.ease("latest-hover", hit.hovered());
-        self.shadow(&p, rect, 16, 0.6);
         shell(
             &p,
             rect,
-            16,
+            13,
             mix(c.panel, c.accent, 0.12 * lit),
             mix(c.edge, c.accent, 0.3 + 0.5 * lit),
         );
-        label(
-            &p,
-            rect.center(),
-            Align2::CENTER_CENTER,
-            "↓  Latest",
-            14.5,
-            mix(c.text, c.accent, lit),
-        );
-        if hit.clicked() {
+        let wide = rect.width() > 100.;
+        let (at, align) = if wide {
+            (rect.left_center() + vec2(14., 0.), Align2::LEFT_CENTER)
+        } else {
+            (rect.center(), Align2::CENTER_CENTER)
+        };
+        label(&p, at, align, "↓  Latest", 14., mix(c.text, c.accent, lit));
+        if wide {
+            let at = rect.right_center() - vec2(14., 0.);
+            label(&p, at, Align2::RIGHT_CENTER, LATEST, 12.5, c.muted);
+        }
+        if hit.on_hover_text(LATEST).clicked() {
             *scroll = 0;
             self.ui.ctx().request_repaint();
         }
@@ -354,6 +487,7 @@ impl Page<'_> {
         at: Pos2,
         section: Section,
         id: (usize, usize),
+        opens: Option<Opens>,
         caret: bool,
     ) {
         let c = self.colors;
@@ -431,25 +565,19 @@ impl Page<'_> {
                         if caret { self.pulse } else { 0.3 },
                     );
                 }
-                Piece::State { at, ok, rail } => self.state(p, at + origin, ok, rail),
-                Piece::ToolRow { rect, open } => {
-                    if !modal {
-                        let rect = rect.translate(origin);
-                        let clip = rect.intersect(p.clip_rect());
-                        if clip.is_positive() {
-                            let hit = self.hit(("tool-row", id.0), clip);
-                            if hit.hovered() {
-                                p.rect_filled(rect, 8, c.accent.gamma_multiply(0.05));
-                            }
-                            if hit.clicked() {
-                                if open {
-                                    self.canvas.tool_open.remove(&id.0);
-                                } else {
-                                    self.canvas.tool_open.insert(id.0);
-                                }
-                                self.ui.ctx().request_repaint();
-                            }
-                        }
+                Piece::State { at, end, rail } => self.state(p, at + origin, end, rail),
+                Piece::Toggle { rect, open } => {
+                    let rect = rect.translate(origin);
+                    let top = at.y - section.gap;
+                    if let Some(opens) = opens
+                        && self.toggle(p, rect, opens, open)
+                        && !modal
+                    {
+                        self.canvas.chosen = Some(opens);
+                        // A sub-agent takes the page, an output only a part.
+                        let below = !open && matches!(opens, Opens::Output(_));
+                        self.canvas.held = below.then_some((id.0, top));
+                        self.ui.ctx().request_repaint();
                     }
                 }
                 Piece::RawToggle { rect, raw } => {
@@ -505,17 +633,33 @@ impl Page<'_> {
         }
     }
 
-    fn state(&self, p: &Painter, at: Pos2, ok: Option<bool>, rail: f32) {
+    fn state(&self, p: &Painter, at: Pos2, end: Option<End>, rail: f32) {
         let c = self.colors;
         if rail > 0. {
             p.vline(at.x, at.y - 8. - rail..=at.y - 8., (1.5, c.edge));
         }
-        match ok {
-            Some(true) => {
+        match end {
+            Some(End::Done) => {
                 p.circle_filled(at, 8., c.accent.gamma_multiply(0.16));
                 check(p, at, 3.4, c.accent);
             }
-            Some(false) => {
+            Some(End::Handed) => {
+                p.circle_filled(at, 8., c.warning.gamma_multiply(0.18));
+                let points = [(-1.6, -3.4), (1.8, 0.), (-1.6, 3.4)];
+                let points = points.map(|(x, y)| at + vec2(x, y)).to_vec();
+                p.add(Shape::line(points, Stroke::new(1.7_f32, c.warning)));
+            }
+            Some(end @ (End::Denied | End::Refused)) => {
+                let tone = if end == End::Denied {
+                    c.muted
+                } else {
+                    c.warning
+                };
+                p.circle_filled(at, 8., tone.gamma_multiply(0.20));
+                let half = vec2(3.4, 0.);
+                p.line_segment([at - half, at + half], (1.6, tone));
+            }
+            Some(End::Failed) => {
                 p.circle_filled(at, 8., c.error.gamma_multiply(0.20));
                 for side in [-1., 1.] {
                     p.line_segment(
@@ -537,6 +681,32 @@ impl Page<'_> {
         }
     }
 
+    /// A row that opens something. Its arrow points down while an output is
+    /// open. Returns true on a click.
+    fn toggle(&self, p: &Painter, rect: Rect, opens: Opens, open: bool) -> bool {
+        let c = self.colors;
+        let clip = rect.intersect(p.clip_rect());
+        if !clip.is_positive() {
+            return false;
+        }
+        let hit = self.hit(("call", opens), clip);
+        if self.layout.focus != PageFocus::Palette {
+            self.canvas.part(&opens.name(), clip);
+        }
+        let lit = self.ease(("call-hover", opens), hit.hovered());
+        let turn = self.ease(("call-open", opens), open);
+        if lit > 0. {
+            p.rect_filled(rect, 8, c.text.gamma_multiply(0.06 * lit));
+        }
+        let at = pos2(rect.right() - 13., rect.center().y);
+        let turned = Vec2::angled(std::f32::consts::FRAC_PI_2 * turn);
+        let points = [(-1.8, -3.6), (1.8, 0.), (-1.8, 3.6)]
+            .map(|(x, y)| at + vec2(turned.x * x - turned.y * y, turned.y * x + turned.x * y));
+        let tint = mix(mix(c.muted, c.text, lit), c.accent, turn);
+        p.add(Shape::line(points.to_vec(), Stroke::new(1.5_f32, tint)));
+        hit.clicked()
+    }
+
     /// Only a validated public web address opens, and only on a click.
     /// Its parsed host shows prominently first.
     fn link(&self, id: impl std::hash::Hash, p: &Painter, rect: Rect, url: &str) {
@@ -548,6 +718,7 @@ impl Page<'_> {
             return;
         };
         let hit = self.hit(("link", id), rect);
+        self.canvas.part(url, rect);
         if hit.hovered() {
             p.rect_filled(
                 rect.expand2(vec2(3., 1.)),
@@ -569,6 +740,7 @@ impl Page<'_> {
             return;
         }
         let hit = self.hit(id, clip);
+        self.canvas.part("Copy", clip);
         let lit = self.ease((id, "hover"), hit.hovered());
         let done = self
             .canvas
@@ -665,10 +837,7 @@ mod link_tests {
     fn safe_web_url_allows_public_https_and_rejects_deceptive_or_local_urls() {
         assert_eq!(
             safe_web_url("https://example.com/docs?q=1"),
-            Some((
-                "https://example.com/docs?q=1".into(),
-                "example.com".into()
-            ))
+            Some(("https://example.com/docs?q=1".into(), "example.com".into()))
         );
         for blocked in [
             "javascript:alert(1)",

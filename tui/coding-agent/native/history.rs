@@ -47,11 +47,14 @@ pub fn now_millis() -> i64 {
 }
 
 fn state_base() -> Option<PathBuf> {
+    // A test never writes into the saved chats of a person.
+    if cfg!(test) {
+        return None;
+    }
     if let Some(dir) = env::var_os("XDG_STATE_HOME") {
         return Some(PathBuf::from(dir));
     }
-    env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".local/state"))
+    env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
 }
 
 /// The private directory holding session files, created `0o700` on demand.
@@ -108,8 +111,14 @@ pub fn save_at(dir: &Path, session: &Session) -> Result<()> {
     })
 }
 
+/// A chat without content leaves no file, so that only real chats open again.
 pub fn save(session: &Session) -> Result<()> {
-    save_at(&sessions_dir()?, session)
+    let dir = sessions_dir()?;
+    if session.rounds.is_empty() && session.messages.is_empty() {
+        let _ = remove_at(&dir, &session.id);
+        return Ok(());
+    }
+    save_at(&dir, session)
 }
 
 #[cfg(test)]
@@ -118,7 +127,6 @@ fn load_at(dir: &Path, id: &str) -> Result<Session> {
     serde_json::from_slice(&bytes).map_err(|_| "corrupt-session".into())
 }
 
-#[cfg(test)]
 fn remove_at(dir: &Path, id: &str) -> Result<()> {
     fs::remove_file(session_path(dir, id)).map_err(|_| "missing-session")?;
     Ok(())
@@ -172,7 +180,10 @@ mod tests {
                 prompt: "Read retry.spec".into(),
                 answer: "Done".into(),
             }],
-            messages: vec![Message::User("Read retry.spec".into()), Message::Agent("Done".into())],
+            messages: vec![
+                Message::User("Read retry.spec".into()),
+                Message::Agent("Done".into()),
+            ],
             timestamp: 1000,
         }
     }
@@ -250,12 +261,17 @@ mod tests {
         save_at(dir.path(), &older).unwrap();
         save_at(dir.path(), &newer).unwrap();
         assert_eq!(
-            list_at(dir.path()).iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            list_at(dir.path())
+                .iter()
+                .map(|s| s.id.as_str())
+                .collect::<Vec<_>>(),
             ["newer", "older"]
         );
-        assert!(list_at(dir.path())
-            .into_iter()
-            .all(|s| s.workspace.as_deref() != Some("/work/a") || s.id == "older"));
+        assert!(
+            list_at(dir.path())
+                .into_iter()
+                .all(|s| s.workspace.as_deref() != Some("/work/a") || s.id == "older")
+        );
     }
 
     #[test]

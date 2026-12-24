@@ -1,6 +1,9 @@
 //! Drive the generated NativeSession and its AgentSession part. Only
 //! settled, delivered workspace intents can reach the private tool runner.
-use super::{Result, connect, live::*, protocol::*, read_frame, sandbox::Workspace, write_frame};
+use super::{
+    Result, connect, context::Touched, delegate, live::*, protocol::*, read_frame,
+    sandbox::Workspace, write_frame,
+};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
@@ -25,23 +28,48 @@ pub enum Progress {
         turn: i64,
         ceiling: i64,
     },
-    /// Preview only. The final, settled answer replaces this text.
+    /// Preview only. The final, settled answer replaces this text. Before a
+    /// call it is a remark of the model and no part of the call.
     Delta(String),
     Charged(Usage),
+    /// `to` is the new path of a move.
     Tool {
         tool: Tool,
         target: String,
+        to: Option<String>,
     },
+    /// The result of the oldest open tool call, with the text that came back.
     Observed {
         ok: bool,
+        output: String,
     },
     /// The session refused this reply, so nothing ran. `call` is absent when
-    /// the reply holds no single call.
+    /// the reply holds no single call. `reason` is a name such as
+    /// `tool-denied`, and `why` says it in words. `fault` names what is wrong
+    /// with the arguments, when they are the reason.
     Refused {
         call: Option<(Tool, String)>,
-        why: &'static str,
+        reason: String,
+        fault: Option<Fault>,
+        why: String,
     },
     Completed(super::work::Fields),
+    /// The oldest prompts and answers of the chat have no room. It comes once
+    /// for a prompt.
+    Forgotten,
+    /// The running gateway does not know the tool for sub-agents.
+    OlderGateway,
+    /// The sub-agents of the open `delegate` call, after each of their steps.
+    Delegated(delegate::Rows),
+    /// What the sub-agent at this place, counted from 0, did.
+    Sub {
+        who: usize,
+        step: Box<Progress>,
+    },
+    /// The prompt of a sub-agent, before its other steps.
+    Prompt(String),
+    /// The settled answer of a sub-agent. It replaces the preview.
+    Answer(String),
 }
 
 #[derive(Clone)]
@@ -54,6 +82,9 @@ pub struct Run {
     #[cfg(feature = "worker")]
     pub task: Option<super::work::Task>,
     pub reviewer: bool,
+    /// The agent may hand parts of its work to sub-agents. Only a client that
+    /// shows them sets this.
+    pub delegates: bool,
     pub max_turns: i64,
     pub budget: i64,
     pub timeout: Duration,
@@ -111,10 +142,16 @@ struct Engine {
     run: Val,
     revision: Val,
     started: Instant,
+    touched: Touched,
 }
 
 impl Engine {
-    fn new(options: &Run, quote: &Quote) -> Result<Self> {
+    fn new(
+        options: &Run,
+        quote: &Quote,
+        served: Option<Vec<Tool>>,
+        instructions: &str,
+    ) -> Result<Self> {
         let role = member(
             "native::Role",
             if options.reviewer {
@@ -127,6 +164,7 @@ impl Engine {
             "native::WorkspaceAccess",
             match &options.workspace {
                 None => "disabled",
+                Some(w) if w.asks() => "ask",
                 Some(w) if w.writes => "write",
                 Some(_) => "read",
             },
@@ -150,22 +188,23 @@ impl Engine {
             ],
         )?;
         let mut world = V2_World();
-
+        let grants = |tools: Option<&Vec<Tool>>| {
+            tools.map_or_else(none, |tools| {
+                V2_ListOf(&tools.iter().map(|t| t.value()).collect())
+            })
+        };
         let params = args(&[
             (
                 "needs",
                 profile.remove(b"needs".as_slice()).ok_or("no-policy")?,
             ),
-            (
-                "allowedWorkspace",
-                options.allowed.as_ref().map_or_else(none, |tools| {
-                    V2_ListOf(&tools.iter().map(|t| t.value()).collect())
-                }),
-            ),
+            ("allowedWorkspace", grants(options.allowed.as_ref())),
+            ("served", grants(served.as_ref())),
             ("workspace", workspace),
-            ("instructions", text(&options.instructions)),
+            ("delegates", ValBool(options.delegates)),
+            ("instructions", text(instructions)),
             ("maxTurns", V2_Int(options.max_turns)),
-            ("repairs", V2_Int(options.repairs())),
+            ("repairs", V2_Int(REPAIRS)),
         ]);
         world.i0 = native_NativeSession_New(&params, &Map_::default(), &world, &V2_None());
         world.made = 1;
@@ -203,6 +242,7 @@ impl Engine {
             run: text(&format!("r{:032x}", u128::from_be_bytes(bytes))),
             revision: V2_Int(quote.revision),
             started: Instant::now(),
+            touched: Touched::new(),
         };
         engine.verify()?;
         Ok(engine)
@@ -229,6 +269,10 @@ impl Engine {
 
     fn field(&self, name: &str) -> Val {
         native_NativeSession_Let(&self.world.i0, &key(name), &self.world, &self.handle)
+    }
+    /// What the chat paid, with its sub-agents.
+    fn paid(&self) -> i64 {
+        self.world.i0.s_spent.n + self.world.i0.s_delegated.n
     }
     fn at(&self) -> Val {
         V2_Int(self.started.elapsed().as_millis() as i64)
@@ -283,13 +327,14 @@ impl Engine {
         self.verify()
     }
 
+    /// Reserve and send. Returns the attempt and the number of its model call.
     fn reserve(&mut self) -> Result<(Val, i64)> {
-        let turn = self.field("turn");
+        let (turn, call) = (self.field("turn"), self.field("modelCall"));
         self.step(
             "reserve",
             &[
                 ("run", self.run.clone()),
-                ("forTurn", turn.clone()),
+                ("forTurn", turn),
                 ("offers", V2_ListOf(&vec![self.offer.clone()])),
                 ("at", self.at()),
             ],
@@ -303,7 +348,7 @@ impl Engine {
                 ("at", self.at()),
             ],
         )?;
-        Ok((id, turn.n))
+        Ok((id, call.n))
     }
 
     fn settle(&mut self, id: &Val, bill: &Bill) -> Result<()> {
@@ -412,6 +457,7 @@ impl Engine {
             emit(Progress::Tool {
                 tool: call.action.tool(),
                 target: call.action.target().to_owned(),
+                to: None,
             })?;
         }
         if cancel.load(Ordering::Acquire) {
@@ -420,7 +466,7 @@ impl Engine {
         let observations = parallel_reads(
             &calls,
             |action| workspace.execute(action),
-            |ok| emit(Progress::Observed { ok }),
+            |Observation { ok, output }| emit(Progress::Observed { ok, output }),
         );
         let observations = match observations {
             Ok(observations) => observations,
@@ -443,6 +489,32 @@ impl Engine {
         )
     }
 
+    /// Run the sub-agents of one call and book what they cost.
+    fn delegate(
+        &mut self,
+        chat: &Run,
+        kept: i64,
+        (id, call): (&Val, &str),
+        tasks: &[DelegatedTask],
+        cancel: &AtomicBool,
+        emit: &mut impl FnMut(Progress) -> Result<()>,
+    ) -> Result<Observation> {
+        let rest = chat.budget - self.paid();
+        let deadline = self.started + chat.timeout;
+        let (units, report, changes) =
+            delegate::run(chat, tasks, (rest, kept), deadline, cancel, emit)?;
+        self.touched.insert(call.to_owned(), changes);
+        self.step(
+            "bookDelegated",
+            &[
+                ("id", id.clone()),
+                ("call", text(call)),
+                ("units", V2_Int(units)),
+            ],
+        )?;
+        Ok(report)
+    }
+
     fn cancel(&mut self) -> Result<()> {
         self.step("cancel", &[("run", self.run.clone())])?;
         Err("cancelled".into())
@@ -454,7 +526,7 @@ impl Engine {
 fn parallel_reads(
     calls: &[Call],
     execute: impl Fn(&Action) -> Result<Observation> + Sync,
-    mut observed: impl FnMut(bool) -> Result<()>,
+    mut observed: impl FnMut(Observation) -> Result<()>,
 ) -> Result<Vec<Exchange>> {
     if calls.len() <= 1 {
         return calls
@@ -485,8 +557,14 @@ fn parallel_reads(
                     call: call.clone(),
                     result,
                 });
-            let progress = observed(outcome.as_ref().is_ok_and(|entry| entry.result.ok));
-            results.push(progress.and(outcome));
+            let seen = match &outcome {
+                Ok(entry) => entry.result.clone(),
+                Err(reason) => Observation {
+                    ok: false,
+                    output: reason.clone(),
+                },
+            };
+            results.push(observed(seen).and(outcome));
         }
         results.into_iter().collect()
     })
@@ -520,40 +598,94 @@ fn reads_overlap_and_report_in_call_order() {
                 output: action.target().to_owned(),
             })
         },
-        |ok| {
-            seen.push(ok);
+        |entry| {
+            seen.push((entry.ok, entry.output));
             Ok(())
         },
     )
     .unwrap();
-    assert_eq!(seen, [true, false]);
+    assert_eq!(seen, [(true, "first".into()), (false, "second".into())]);
     assert_eq!(output[0].result.output, "first");
     assert_eq!(output[1].result.output, "second");
 }
 
 /// Why a reply cannot be used, for the refusals that a new reply can avoid.
-fn objection(reason: &str, action: Option<&Action>, tools: bool) -> Option<&'static str> {
-    Some(match (reason, action) {
-        ("invalid-call", Some(action)) => action.objection(),
+/// `limit` is the number of output tokens that a reply can have.
+fn objection(
+    reason: &str,
+    action: Option<&Action>,
+    tools: bool,
+    limit: i64,
+) -> Result<Option<Objection>> {
+    let why = match (reason, action) {
+        ("output-limit", _) => {
+            let next = if tools {
+                "Send a smaller edit now and the rest in later ones, or a shorter answer"
+            } else {
+                "Send a shorter answer"
+            };
+            return Ok(Some(Objection {
+                fault: None,
+                why: format!("the reply was cut off at the output limit of {limit} tokens. {next}"),
+            }));
+        }
+        (
+            "invalid-call"
+            | "invalid-provider-result"
+            | "invalid-batch"
+            | "reused-id"
+            | "tool-denied",
+            _,
+        ) if !tools => "this request offered no tool, so only an answer in text counts",
+        ("invalid-call", Some(action)) => return action.objection().map(Some),
         ("invalid-provider-result", _) => {
-            "a change or check must be the only call in a reply, without text and with valid arguments"
+            "a change or check must be the only call in a reply and its arguments must be valid"
         }
         ("invalid-batch", _) => "a group takes 2 to 8 valid reads and nothing else",
         ("reused-id", _) => "the call repeats the ID of an earlier call",
-        ("tool-denied", _) if tools => "this tool is not offered",
-        ("tool-denied", _) => "no tool is offered for the last reply of a turn",
-        _ => return None,
-    })
+        ("tool-denied", _) => "this tool is not offered",
+        _ => return Ok(None),
+    };
+    Ok(Some(Objection {
+        fault: None,
+        why: why.into(),
+    }))
 }
 
 impl Run {
-    /// A task ends at its first refused reply. Its caller judges the reason.
-    fn repairs(&self) -> i64 {
+    /// A worker runs an assigned task, a chat has none.
+    fn works(&self) -> bool {
         #[cfg(feature = "worker")]
-        if self.task.is_some() {
-            return 0;
+        let works = self.task.is_some();
+        #[cfg(not(feature = "worker"))]
+        let works = false;
+        works
+    }
+
+    /// The rest of the budget of a chat does not cover another call.
+    fn spent_up(&self, engine: &Engine, quote: &Quote) -> bool {
+        !self.works() && self.budget - engine.paid() < quote.ceiling
+    }
+
+    /// The tools that the gateway knows. Only a session that can offer
+    /// delete_file or a later tool has to ask. A gateway from before them
+    /// refuses the question, and the Spec then leaves them out.
+    fn served(&self) -> Result<Option<Vec<Tool>>> {
+        let later = |tool: &Tool| tool.needs_person() || *tool == Tool::Outline;
+        let named = self.allowed.as_ref();
+        if self.workspace.is_none() || named.is_some_and(|tools| !tools.iter().any(later)) {
+            return Ok(None);
         }
-        REPAIRS
+        match request(&self.gateway, Command::Tools {})? {
+            Response::Tools(names) => Ok(Some(
+                Tool::ALL
+                    .into_iter()
+                    .filter(|tool| names.iter().any(|name| name == tool.name()))
+                    .collect(),
+            )),
+            Response::Refused(_) => Ok(None),
+            _ => Err("invalid-tools".into()),
+        }
     }
 
     pub fn perform(
@@ -597,7 +729,18 @@ impl Run {
             Response::Refused(reason) => return Err(reason),
             _ => return Err("invalid-quote".into()),
         };
-        let mut engine = Engine::new(self, &quote)?;
+        let served = self.served()?;
+        let knows = served.as_ref().is_some_and(|t| t.contains(&Tool::Delegate));
+        let wanted = self.delegates && self.workspace.is_some();
+        let older = wanted && !knows;
+        let mut instructions = self.instructions.clone();
+        if wanted {
+            instructions.push_str(&delegate::guide(older)?);
+        }
+        if older {
+            emit(Progress::OlderGateway)?;
+        }
+        let mut engine = Engine::new(self, &quote, served, &instructions)?;
         engine.step(
             "start",
             &[
@@ -607,22 +750,34 @@ impl Run {
             ],
         )?;
         let mut usage = Usage::default();
-        let mut refusal: Option<String> = None;
+        let mut forgotten = false;
+        // Why the last reply was refused. The history does not hold that
+        // reply, so only the attempt that replaces it carries the reason.
+        let mut refusal = String::new();
         loop {
             if cancel.load(Ordering::Acquire) {
                 engine.cancel()?;
             }
-            let (id, turn) = engine.reserve()?;
+            let (id, turn) = match engine.reserve() {
+                Err(reason) if reason == "no-route" && self.spent_up(&engine, &quote) => {
+                    return Err("over-budget".into());
+                }
+                reserved => reserved?,
+            };
             #[cfg(feature = "worker")]
             let fields: &[super::work::Field] =
                 self.task.as_ref().map_or(&[], |t| t.returns.as_slice());
             #[cfg(not(feature = "worker"))]
             let fields = &[];
-            let mut body = Request::project(engine.field("modelRequest"), &quote, prior, fields)?;
-            // The refused reply is not in the history. Only the attempt that
-            // replaces it carries the reason.
-            if let Some(refusal) = refusal.take() {
-                body.prompt.push_str(&refusal);
+            let asked = engine.field("modelRequest");
+            let limit = self.max_turns;
+            let touched = &engine.touched;
+            let call = (turn, limit);
+            let body = Request::project(asked, &quote, prior, fields, call, &refusal, touched)?;
+            refusal.clear();
+            if !forgotten && body.previous.len() < prior.len() {
+                forgotten = true;
+                emit(Progress::Forgotten)?;
             }
             emit(Progress::Reserved {
                 turn,
@@ -659,7 +814,7 @@ impl Run {
             engine.settle(&id, &bill)?;
             usage = Usage {
                 turns: turn,
-                units: engine.world.i0.s_spent.n,
+                units: engine.paid(),
                 input: usage.input + bill.input,
                 output: usage.output + bill.output,
             };
@@ -694,6 +849,7 @@ impl Run {
                     Err("tool-denied".into())
                 }
                 Content::Reads(_) if !body.parallel() => Err("tool-denied".into()),
+                Content::Invalid => Err(unreadable(bill.output, &quote)?),
                 other => engine.receive(&id, other),
             };
             match received {
@@ -701,21 +857,41 @@ impl Run {
                 Ok(None) => {}
                 Err(reason) => {
                     let tools = !body.tools.is_empty();
-                    let Some(why) = objection(&reason, action.as_ref(), tools) else {
+                    let works = self.works();
+                    let limit = quote.output;
+                    let found = objection(&reason, action.as_ref(), tools || works, limit)?;
+                    let Some(Objection { fault, mut why }) = found else {
                         return Err(reason);
                     };
+                    // An older gateway drops the name of a tool it does not know.
+                    if older && tools && reason == "invalid-provider-result" {
+                        why.push_str(", and the running gateway is older than this app, so it has no delegate");
+                    }
                     let call = action.map(|action| (action.tool(), action.target().to_owned()));
                     let subject = call.as_ref().map_or(String::new(), |(tool, target)| {
                         format!(" {} {target}:", tool.name())
                     });
-                    refusal = Some(format!(
-                        "\n\n[Your last reply was refused and nothing ran.{subject} {why}. Continue with a valid tool call or with the answer.]"
-                    ));
-                    emit(Progress::Refused { call, why })?;
-                    if engine.discard(&id)? {
+                    let next = if tools {
+                        "a valid tool call or with "
+                    } else {
+                        ""
+                    };
+                    let end = if works { "finish" } else { "the answer" };
+                    refusal = format!(
+                        "Your last reply was refused and nothing ran.{subject} {why}. Continue with {next}{end}."
+                    );
+                    emit(Progress::Refused {
+                        call,
+                        reason: reason.clone(),
+                        fault,
+                        why,
+                    })?;
+                    if replaceable(&reason, works)? && engine.discard(&id)? {
                         continue;
                     }
-                    return Err(reason);
+                    // The prompt is out of calls. That is no fault of its reply.
+                    let ended = !works && !tools && !body.history.is_empty();
+                    return Err(if ended { "turn-limit".into() } else { reason });
                 }
             }
             if grouped {
@@ -742,8 +918,19 @@ impl Run {
             emit(Progress::Tool {
                 tool,
                 target: call.action.target().to_owned(),
+                to: call.action.to().map(str::to_owned),
             })?;
-            let observation = match workspace.execute(&call.action) {
+            let ran = match &call.action {
+                Action::Delegate { tasks } => {
+                    let at = (&id, call.id.as_str());
+                    let ran = engine.delegate(self, quote.ceiling, at, tasks, cancel, &mut emit);
+                    usage.units = engine.paid();
+                    emit(Progress::Charged(usage))?;
+                    ran
+                }
+                action => workspace.execute(action),
+            };
+            let observation = match ran {
                 Ok(result) => result,
                 Err(reason) => {
                     engine.step("missingWorkspace", &[("id", id), ("call", text(&call.id))])?;
@@ -761,7 +948,8 @@ impl Run {
                     ("at", engine.at()),
                 ],
             )?;
-            emit(Progress::Observed { ok: observation.ok })?;
+            let Observation { ok, output } = observation;
+            emit(Progress::Observed { ok, output })?;
         }
     }
 

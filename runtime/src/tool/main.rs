@@ -1,95 +1,45 @@
 //! One typed workspace operation on stdin. The trusted parent starts this
 //! binary inside work's networkless namespace with Git metadata hidden.
-use agents_runtime::native::protocol::{Action, Observation, Task};
-use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, ResolveFlags};
+use agents_runtime::native::{
+    paths::allowed,
+    protocol::{Action, Observation, READ_LINES, extent},
+    sandbox::{LOOK, Look},
+};
+use rustix::{
+    fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, ResolveFlags},
+    io::Errno,
+};
 use std::{
     fs::File,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::{Component, Path, PathBuf},
-    process::{Command, Stdio},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
 };
+mod list;
+mod outline;
+mod remove;
+
 type Result<T> = std::result::Result<T, &'static str>;
 const MAX_FILE: usize = 1024 * 1024;
 const MAX_OUTPUT: usize = 16 * 1024;
+const MAX_READ: usize = 32 * 1024;
 const MAX_ENTRIES: usize = 4096;
 
-fn allowed(path: &Path) -> bool {
-    !path.as_os_str().is_empty()
-        && path.components().all(|c| match c {
-            Component::CurDir => true,
-            Component::Normal(name) => {
-                let Some(name) = name.to_str() else {
-                    return false;
-                };
-                let lower = name.to_ascii_lowercase();
-                !name.chars().any(char::is_control) && !denied(&lower)
-            }
-            _ => false,
-        })
-}
-
-fn denied(lower: &str) -> bool {
-    let service_account = lower.starts_with("service-account") && lower.ends_with(".json");
-    matches!(
-        lower,
-        ".git"
-            | ".ssh"
-            | ".gnupg"
-            | ".netrc"
-            | ".npmrc"
-            | ".pypirc"
-            | "credentials"
-            | "secret"
-            | "secrets"
-            | "id_rsa"
-            | "id_ed25519"
-            | ".aws"
-            | ".kube"
-            | ".docker"
-            | ".git-credentials"
-            | ".htpasswd"
-            | "id_ecdsa"
-            | "id_dsa"
-            | "id_rsa.pub"
-            | "id_ed25519.pub"
-            | "kubeconfig"
-            | "terraform.tfvars"
-    ) || lower.starts_with(".env")
-        || lower.ends_with(".pem")
-        || lower.ends_with(".key")
-        || lower.ends_with(".p12")
-        || lower.ends_with(".pfx")
-        || lower.ends_with(".jks")
-        || lower.ends_with(".kdbx")
-        || lower.ends_with(".keystore")
-        || lower.ends_with(".tfstate")
-        || lower.ends_with(".tfstate.backup")
-        || lower.ends_with(".tfvars")
-        || service_account
-}
-
-fn confined(path: &Path, dir: bool) -> Result<File> {
-    if !allowed(path) {
-        return Err("path-denied");
-    }
+/// Open a path of the project. No link and no other file system is followed.
+fn reach(path: &Path, dir: bool) -> rustix::io::Result<File> {
     let mut flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK;
     if dir {
         flags |= OFlags::DIRECTORY;
     }
-    let fd = fs::openat2(
-        fs::CWD,
-        path,
-        flags,
-        Mode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
-    )
-    .map_err(|_| "not-accessible")?;
-    Ok(File::from(fd))
+    let resolve = ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV;
+    fs::openat2(fs::CWD, path, flags, Mode::empty(), resolve).map(File::from)
 }
 
 fn open(path: &Path, dir: bool) -> Result<File> {
-    let file = confined(path, dir)?;
+    if !allowed(path) {
+        return Err("path-denied");
+    }
+    let file = reach(path, dir).map_err(|_| "not-accessible")?;
     if !dir {
         let meta = file.metadata().map_err(|_| "not-accessible")?;
         if !meta.is_file() || meta.nlink() != 1 || meta.len() > MAX_FILE as u64 {
@@ -107,6 +57,29 @@ fn bounded(mut text: String) -> String {
     text
 }
 
+/// Whole lines below a first line that says which ones they are. Only a line
+/// that is longer than one result is cut itself.
+fn passage(content: &str, offset: i64, limit: i64) -> Result<String> {
+    if offset < 0 || !(1..=READ_LINES).contains(&limit) {
+        return Err("bad-range");
+    }
+    let (mut text, mut shown, mut split) = (String::new(), 0, false);
+    for line in content.lines().skip(offset as usize).take(limit as usize) {
+        split = shown == 0 && line.len() >= MAX_READ;
+        if !split && text.len() + line.len() >= MAX_READ {
+            break;
+        }
+        text.push('\n');
+        text.push_str(&line[..line.floor_char_boundary(MAX_READ - 1)]);
+        shown += 1;
+        if split {
+            break;
+        }
+    }
+    let first = extent(offset, shown, content.lines().count(), split).map_err(|_| "bad-range")?;
+    Ok(first + &text)
+}
+
 fn read(path: &Path) -> Result<(String, u32)> {
     let file = open(path, false)?;
     let mode = file.metadata().map_err(|_| "file-metadata")?.mode() & 0o777;
@@ -120,16 +93,82 @@ fn read(path: &Path) -> Result<(String, u32)> {
     Ok((content, mode))
 }
 
+/// The folder that holds a path.
+fn above(path: &Path) -> &Path {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+/// The folders of a path that do not exist yet, the outermost first.
+fn missing(folder: &Path) -> Result<Vec<PathBuf>> {
+    if !allowed(folder) {
+        return Err("path-denied");
+    }
+    let mut folders = Vec::new();
+    for folder in folder.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        match reach(folder, true) {
+            Ok(_) => break,
+            Err(Errno::NOENT) => folders.push(folder.to_owned()),
+            Err(_) => return Err("no-folder-can-be-made-there"),
+        }
+    }
+    folders.reverse();
+    Ok(folders)
+}
+
+/// Make the missing folders of a path. A failure leaves none of them.
+fn make(folder: &Path) -> Result<Vec<PathBuf>> {
+    let mut made = Vec::new();
+    for new in missing(folder)? {
+        let step = (|| {
+            let dir = open(above(&new), true)?;
+            let name = new.file_name().ok_or("missing-folder-name")?;
+            match fs::mkdirat(&dir, name, Mode::from_raw_mode(0o755)) {
+                Ok(()) => made.push(new.clone()),
+                // Someone else made it since.
+                Err(Errno::EXIST) => {}
+                Err(_) => return Err("cannot-make-folder"),
+            }
+            dir.sync_all().map_err(|_| "directory-sync-failed")
+        })();
+        if let Err(reason) = step {
+            unmake(&made);
+            return Err(reason);
+        }
+    }
+    Ok(made)
+}
+
+/// Take back the folders that `make` made. One that is in use by now stays.
+fn unmake(made: &[PathBuf]) {
+    for folder in made.iter().rev() {
+        if let (Ok(dir), Some(name)) = (open(above(folder), true), folder.file_name()) {
+            let _ = fs::unlinkat(&dir, name, AtFlags::REMOVEDIR);
+        }
+    }
+}
+
+/// Save a new file and make the missing folders of its path.
+fn create(path: &Path, content: &str) -> Result<String> {
+    let made = make(above(path))?;
+    let mut output = save(path, content, None).inspect_err(|_| unmake(&made))?;
+    if !made.is_empty() {
+        output.push_str(&format!(". New folders: {}", names(&made).join(", ")));
+    }
+    Ok(output)
+}
+
+fn names(paths: &[PathBuf]) -> Vec<String> {
+    paths.iter().map(|p| p.display().to_string()).collect()
+}
+
 fn save(path: &Path, content: &str, replace: Option<u32>) -> Result<String> {
     if !allowed(path) || content.len() > MAX_FILE || content.contains('\0') {
         return Err("invalid-write");
     }
     let name = path.file_name().ok_or("missing-file-name")?;
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let dir = open(parent, true)?;
+    let dir = open(above(path), true)?;
     let mut id = [0; 16];
     getrandom::getrandom(&mut id).map_err(|_| "no-stage")?;
     let stage = format!(".agent-{:032x}", u128::from_be_bytes(id));
@@ -155,7 +194,10 @@ fn save(path: &Path, content: &str, replace: Option<u32>) -> Result<String> {
         fs::renameat_with(&dir, &stage, &dir, name, flags)
             .map_err(|_| "cannot-publish-or-already-exists")?;
         dir.sync_all().map_err(|_| "directory-sync-failed")?;
-        Ok(format!("{} bytes written", content.len()))
+        // In the words of a listing, whose row for this file is old now.
+        let size = list::size(content.len() as u64);
+        let lines = list::counted(content.lines().count(), "line", "lines");
+        Ok(format!("Written. The file has {size}, {lines} now"))
     })();
     if result.is_err() {
         let _ = fs::unlinkat(&dir, &stage, AtFlags::empty());
@@ -164,17 +206,9 @@ fn save(path: &Path, content: &str, replace: Option<u32>) -> Result<String> {
 }
 
 fn entries(path: &Path) -> Result<Vec<(PathBuf, bool)>> {
-    scan(path, None)
-}
-
-fn scan(path: &Path, mut budget: Option<&mut usize>) -> Result<Vec<(PathBuf, bool)>> {
     let dir = Dir::new(open(path, true)?).map_err(|_| "cannot-list")?;
     let mut items = Vec::new();
     for entry in dir.take(MAX_ENTRIES + 1) {
-        // A build must never silently use a truncated directory listing.
-        if let Some(left) = budget.as_deref_mut() {
-            *left = left.checked_sub(1).ok_or("too-many-build-entries")?;
-        }
         let entry = entry.map_err(|_| "cannot-list")?;
         let Ok(name) = entry.file_name().to_str() else {
             continue;
@@ -269,12 +303,7 @@ fn glob_matches(pattern: &str, name: &str) -> bool {
 /// Streams one matching file line by line, appending hits to `output` and
 /// charging consumed bytes to `bytes`. `Ok(())` means the file was searched
 /// (or filtered out by a glob) regardless of how many lines matched.
-fn search_file(
-    path: &Path,
-    query: &Query,
-    bytes: &mut usize,
-    output: &mut String,
-) -> Result<()> {
+fn search_file(path: &Path, query: &Query, bytes: &mut usize, output: &mut String) -> Result<()> {
     if let Query::Glob { pattern, .. } = query {
         let name = path
             .file_name()
@@ -346,8 +375,7 @@ fn search(root: &Path, query: &str) -> Result<String> {
     Ok(output)
 }
 
-/// Directories that build and output directories skip in both `copy_inputs`
-/// and `search`, so a search never wanders into generated or hidden VCS trees.
+/// Folders of builds and of other version controls. A search stays out of them.
 fn skipped_directory(name: &str) -> bool {
     matches!(
         name,
@@ -366,149 +394,16 @@ fn skipped_directory(name: &str) -> bool {
     )
 }
 
-fn capture(mut input: impl Read) -> Vec<u8> {
-    let mut output = Vec::new();
-    let _ = input
-        .by_ref()
-        .take(MAX_OUTPUT as u64)
-        .read_to_end(&mut output);
-    let _ = std::io::copy(&mut input, &mut std::io::sink());
-    output
-}
-
-// The original workspace remains mounted read-only. Work gives each invocation a
-// fresh tmpfs home, so no build artifact or generated file survives the sandbox.
-fn copy_inputs(source: &Path, destination: &Path) -> Result<()> {
-    let mut pending = vec![(source.to_owned(), destination.to_owned())];
-    let mut entries = MAX_ENTRIES;
-    let mut bytes = (32 * MAX_FILE) as u64;
-    while let Some((dir, out)) = pending.pop() {
-        for (path, directory) in scan(&dir, Some(&mut entries))? {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .ok_or("bad-input")?;
-            if matches!(name, ".hg" | ".svn" | ".bzr" | ".jj")
-                || directory
-                    && matches!(
-                        name,
-                        "target"
-                            | "build"
-                            | "dist"
-                            | "node_modules"
-                            | ".cache"
-                            | ".task"
-                            | ".venv"
-                            | "__pycache__"
-                    )
-            {
-                continue;
-            }
-            let target = out.join(name);
-            if directory {
-                std::fs::create_dir(&target).map_err(|_| "cannot-stage-build")?;
-                pending.push((path, target));
-                continue;
-            }
-            let file = confined(&path, false)?;
-            let meta = file.metadata().map_err(|_| "file-metadata")?;
-            if !meta.is_file() || meta.nlink() != 1 {
-                continue;
-            }
-            let limit = bytes.min(MAX_FILE as u64);
-            if meta.len() > limit {
-                return Err("build-input-too-large");
-            }
-            let mut output = File::options()
-                .write(true)
-                .create_new(true)
-                .mode(0o600 | (meta.mode() & 0o100))
-                .open(target)
-                .map_err(|_| "cannot-stage-build")?;
-            let copied = std::io::copy(&mut file.take(limit + 1), &mut output)
-                .map_err(|_| "cannot-stage-build")?;
-            if copied > limit {
-                return Err("build-input-too-large");
-            }
-            bytes -= copied;
-        }
-    }
-    Ok(())
-}
-
-fn program(task: Task) -> [&'static str; 2] {
-    match task {
-        Task::Check => ["task", "check"],
-        Task::Test => ["task", "test"],
-        Task::Build => ["task", "build"],
-        Task::Validate => ["spec", "check"],
-    }
-}
-
-fn check(task: Task) -> Result<Observation> {
-    // Work clears the inherited environment. A missing job here means slot
-    // could not admit the runner through its gate. Never run the task then.
-    let job = std::env::var("SLOT_JOB")
-        .ok()
-        .and_then(|id| id.parse::<u64>().ok());
-    if job.is_none() {
-        return Err("slot-admission-required");
-    }
-    let [binary, arg] = program(task);
-    let mut command = Command::new(binary);
-    let scratch;
-    if task == Task::Build {
-        let home = std::env::var_os("HOME").ok_or("no-home")?;
-        scratch = tempfile::tempdir_in(home).map_err(|_| "no-build-directory")?;
-        copy_inputs(Path::new("."), scratch.path())?;
-        command.current_dir(scratch.path());
-    }
-    let mut child = command
-        .arg(arg)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| "check-unavailable")?;
-    let stderr = child.stderr.take().ok_or("no-stderr")?;
-    let errors = std::thread::spawn(move || capture(stderr));
-    let stdout = capture(child.stdout.take().ok_or("no-stdout")?);
-    let status = child.wait().map_err(|_| "check-exit-unknown")?;
-    let errors = errors.join().map_err(|_| "missing-check-output")?;
-    Ok(Observation {
-        ok: status.success(),
-        output: bounded(format!(
-            "{status}\n{}\n{}",
-            String::from_utf8_lossy(&errors),
-            String::from_utf8_lossy(&stdout)
-        )),
-    })
-}
-
-fn execute(action: Action) -> Result<Observation> {
+fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
     let output = match action {
-        Action::ListFiles { path } => entries(Path::new(&path))?
-            .into_iter()
-            .map(|(p, dir)| format!("{}{}", p.display(), if dir { "/" } else { "" }))
-            .collect::<Vec<_>>()
-            .join("\n"),
+        Action::ListFiles { path } => list::list(Path::new(&path), list::BUDGET)?,
+        Action::Outline { path } => outline::outline(&path, &read(Path::new(&path))?.0)?,
         Action::ReadFile {
             path,
             offset,
             limit,
-        } => {
-            if offset < 0 || !(1..=1000).contains(&limit) {
-                return Err("bad-range");
-            }
-            read(Path::new(&path))?
-                .0
-                .lines()
-                .skip(offset as usize)
-                .take(limit as usize)
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-        Action::Search { path, query } => search(Path::new(&path), &query)?,
+        } => passage(&read(Path::new(&path))?.0, offset, limit)?,
+        Action::Search { path, query } => bounded(search(Path::new(&path), &query)?),
         Action::EditFile {
             path,
             before,
@@ -521,19 +416,62 @@ fn execute(action: Action) -> Result<Observation> {
             }
             save(path, &original.replacen(&before, &after, 1), Some(mode))?
         }
-        Action::WriteFile { path, content } => save(Path::new(&path), &content, None)?,
-        Action::RunCheck { task } => return check(task),
+        Action::WriteFile { path, content } => create(Path::new(&path), &content)?,
+        Action::CreateFolder { path } => {
+            let made = make(Path::new(&path))?;
+            if made.is_empty() {
+                "The folder exists already. Nothing changed".into()
+            } else {
+                format!("Created. New folders: {}", names(&made).join(", "))
+            }
+        }
+        // The parent answers a check itself and starts no tool for it.
+        Action::RunCheck { .. } => return Err("no-checks"),
+        Action::MoveFile { path, to } => remove::relocate(Path::new(&path), Path::new(&to))?,
+        Action::DeleteFile { path } => {
+            return remove::delete(Path::new(&path), false, version.ok_or(remove::CHANGED)?);
+        }
+        Action::DeleteFolder { path } => {
+            return remove::delete(Path::new(&path), true, version.ok_or(remove::CHANGED)?);
+        }
+        // The parent runs sub-agents, and no tool can start one.
+        Action::Delegate { .. } => return Err("no-sub-agents"),
     };
-    Ok(Observation {
-        ok: true,
-        output: bounded(output),
-    })
+    Ok(Observation { ok: true, output })
+}
+
+/// What a change would meet. A person reads it before the change starts.
+fn look(action: Action) -> Result<Observation> {
+    let (mut folders, mut found) = (Vec::new(), None);
+    match action {
+        Action::WriteFile { path, .. } => folders = missing(above(Path::new(&path)))?,
+        Action::CreateFolder { path } => folders = missing(Path::new(&path))?,
+        Action::DeleteFile { path } => found = Some(remove::found(Path::new(&path), false)?),
+        Action::DeleteFolder { path } => found = Some(remove::found(Path::new(&path), true)?),
+        Action::MoveFile { path, to } => {
+            let (path, to) = (Path::new(&path), Path::new(&to));
+            found = Some(remove::movable(path, to)?);
+            folders = missing(above(to))?;
+        }
+        _ => return Err("nothing-to-look-at"),
+    }
+    let look = Look {
+        folders: names(&folders),
+        found,
+    };
+    let output = serde_json::to_string(&look).map_err(|_| "invalid-look")?;
+    Ok(Observation { ok: true, output })
 }
 
 fn main() {
+    // What a delete compares comes from the parent, never from a model.
+    let word = std::env::args().nth(1);
     let result = serde_json::from_reader(std::io::stdin().lock().take(2 * 1024 * 1024))
         .map_err(|_| "invalid-action")
-        .and_then(execute)
+        .and_then(|action| match word.as_deref() {
+            Some(LOOK) => look(action),
+            version => execute(action, version),
+        })
         .unwrap_or_else(|e| Observation {
             ok: false,
             output: e.into(),
@@ -549,105 +487,161 @@ mod tests {
     use std::{fs, os::unix::fs::symlink};
 
     #[test]
-    fn allowed_denies_credentials_and_admits_project_files() {
-        for denied in [
-            ".aws",
-            ".kube",
-            ".docker",
-            ".git-credentials",
-            ".htpasswd",
-            "id_ecdsa",
-            "id_dsa",
-            "id_rsa.pub",
-            "id_ed25519.pub",
-            "kubeconfig",
-            "terraform.tfvars",
-            ".aws/credentials",
-            ".AWS/credentials",
-            "deploy/prod.tfstate",
-            "certs/app.p12",
-            "certs/app.pfx",
-            "certs/app.jks",
-            "Certs/App.P12",
-            "keys/service-account-prod.json",
-            "service-account.json",
-            "vault/master.kdbx",
-            "certs/signer.keystore",
-            "state/backend.tfstate.backup",
-            "env/prod.tfvars",
-        ] {
-            assert!(!allowed(Path::new(denied)), "{denied}");
-        }
-        for admitted in [
-            "src/main.rs",
-            "Cargo.toml",
-            "README.md",
-            ".spec",
-            "docs/env.md",
-        ] {
-            assert!(allowed(Path::new(admitted)), "{admitted}");
-        }
-    }
-
-    #[test]
-    fn fixed_slot_programs() {
-        assert_eq!(program(Task::Check), ["task", "check"]);
-        assert_eq!(program(Task::Test), ["task", "test"]);
-        assert_eq!(program(Task::Build), ["task", "build"]);
-        assert_eq!(program(Task::Validate), ["spec", "check"]);
-    }
-
-    #[test]
-    fn build_inputs_are_bounded_and_disposable() {
+    fn a_read_takes_the_whole_file_and_says_where_a_cut_one_goes_on() {
         let base = std::env::current_dir().unwrap();
         let workspace = tempfile::tempdir_in(&base).unwrap();
         let root = workspace.path().strip_prefix(&base).unwrap();
-        let scratch = tempfile::tempdir_in(&base).unwrap();
-        let out = scratch.path();
-        for dir in ["src", ".git", ".hg", "build", "target", "node_modules"] {
-            fs::create_dir(root.join(dir)).unwrap();
+        let file = root.join("text");
+        let call = |range: &str| {
+            let path = file.display();
+            let action = format!(r#"{{"read_file":{{"path":"{path}"{range}}}}}"#);
+            execute(serde_json::from_str(&action).unwrap(), None).unwrap()
+        };
+        let read = |range: &str| {
+            let result = call(range);
+            assert!(result.ok);
+            result.output
+        };
+        fs::write(&file, "one\ntwo\n\nfour").unwrap();
+        for range in ["", r#","offset":null,"limit":null"#] {
+            assert_eq!(read(range), "[lines 1 to 4 of 4]\none\ntwo\n\nfour");
         }
-        for name in [".spec", ".env", "src/input", "src/key.pem", "linked"] {
-            fs::write(root.join(name), "original").unwrap();
-        }
-        symlink("src/input", root.join("alias")).unwrap();
-        fs::hard_link(root.join("linked"), root.join("second")).unwrap();
-        copy_inputs(root, out).unwrap();
-        assert_eq!(fs::read_to_string(out.join(".spec")).unwrap(), "original");
+        // A call from before this rule names both numbers.
         assert_eq!(
-            fs::read_to_string(out.join("src/input")).unwrap(),
-            "original"
+            read(r#","offset":1,"limit":2"#),
+            "[lines 2 to 3 of 4. The rest starts at offset 3]\ntwo\n"
         );
-        for skipped in [
-            ".git",
-            ".hg",
-            "build",
-            "target",
-            "node_modules",
-            ".env",
-            "src/key.pem",
-            "alias",
-            "linked",
-            "second",
-        ] {
-            assert!(!out.join(skipped).exists(), "{skipped}");
-        }
-        fs::write(out.join("src/input"), "generated").unwrap();
-        fs::write(out.join("result"), "artifact").unwrap();
-        assert!(!root.join("result").exists());
         assert_eq!(
-            fs::read_to_string(root.join("src/input")).unwrap(),
-            "original"
+            read(r#","offset":9,"limit":1000"#),
+            "[no line after offset 9. Lines in the file: 4]"
         );
+        fs::write(&file, "").unwrap();
+        assert_eq!(read(""), "[the file is empty]");
 
-        assert_eq!(scan(root, Some(&mut 1)), Err("too-many-build-entries"));
-        let large = tempfile::tempdir_in(&base).unwrap();
-        let input = large.path().strip_prefix(&base).unwrap();
-        File::create(input.join("large"))
+        // 126 lines of 100 bytes and one break fit. 900 do not.
+        let line = "é".repeat(50);
+        let lines = |n| vec![line.as_str(); n].join("\n");
+        fs::write(&file, lines(126)).unwrap();
+        assert_eq!(read(""), format!("[lines 1 to 126 of 126]\n{}", lines(126)));
+        fs::write(&file, lines(900)).unwrap();
+        let first = "[lines 1 to 324 of 900. The rest starts at offset 324]";
+        assert_eq!(read(""), format!("{first}\n{}", lines(324)));
+        let last = "[lines 649 to 900 of 900]";
+        let rest = read(r#","offset":648"#);
+        assert_eq!(rest, format!("{last}\n{}", lines(252)));
+
+        // One line that is longer than a result. The next one still has an offset.
+        fs::write(&file, format!("{}\nlast", "é".repeat(MAX_READ))).unwrap();
+        let output = read("");
+        let (first, text) = output.split_once('\n').unwrap();
+        assert_eq!(
+            first,
+            "[lines 1 to 1 of 2. Line 1 is cut. The rest starts at offset 1]"
+        );
+        assert_eq!(text.len(), MAX_READ - 2);
+        assert_eq!(read(r#","offset":1"#), "[lines 2 to 2 of 2]\nlast");
+    }
+
+    #[test]
+    fn a_new_file_brings_the_missing_folders_of_its_path() {
+        let base = std::env::current_dir().unwrap();
+        let workspace = tempfile::tempdir_in(&base).unwrap();
+        let root = workspace.path().strip_prefix(&base).unwrap();
+        let write = |path: &str| {
+            let path = root.join(path).to_str().unwrap().to_owned();
+            let content = "text\n".to_owned();
+            Action::WriteFile { path, content }
+        };
+        let seen = |path: &str| -> Result<Vec<String>> {
+            let output = look(write(path))?.output;
+            Ok(serde_json::from_str::<Look>(&output).unwrap().folders)
+        };
+        let under = |path: &str| root.join(path).to_str().unwrap().to_owned();
+
+        // A look changes nothing, and it names what the write then makes.
+        let both = [under("a"), under("a/b")];
+        assert_eq!(seen("a/b/new.txt").unwrap(), both);
+        assert!(files(root).is_empty());
+        let result = execute(write("a/b/new.txt"), None).unwrap();
+        let ending = format!("1 line now. New folders: {}, {}", both[0], both[1]);
+        assert!(result.output.ends_with(&ending), "{}", result.output);
+        assert_eq!(
+            fs::read_to_string(root.join("a/b/new.txt")).unwrap(),
+            "text\n"
+        );
+        assert!(seen("a/b/other.txt").unwrap().is_empty());
+        let result = execute(write("a/b/other.txt"), None).unwrap();
+        assert!(result.output.ends_with("1 line now"), "{}", result.output);
+
+        // No folder below a file, through a link, in Git's own or outside.
+        fs::write(root.join("file"), "").unwrap();
+        symlink("a", root.join("link")).unwrap();
+        symlink("nowhere", root.join("dangling")).unwrap();
+        fs::create_dir(root.join(".git")).unwrap();
+        for path in [
+            "file/c/new",
+            "link/c/new",
+            "dangling/c/new",
+            ".git/c/new",
+            "../c/new",
+        ] {
+            assert!(seen(path).is_err(), "{path}");
+            assert!(execute(write(path), None).is_err(), "{path}");
+        }
+        assert!(!root.join("nowhere").exists());
+        assert_eq!(files(&root.join("a")), ["b"]);
+        assert!(files(&root.join(".git")).is_empty());
+
+        // A write that fails leaves no folder. One that holds a file stays.
+        let bad = Action::WriteFile {
+            path: under("c/d/new"),
+            content: "\0".into(),
+        };
+        assert!(execute(bad, None).is_err());
+        assert!(!root.join("c").exists());
+        let made = make(&root.join("c/d")).unwrap();
+        fs::write(root.join("c/kept"), "").unwrap();
+        unmake(&made);
+        assert_eq!(files(&root.join("c")), ["kept"]);
+    }
+
+    #[test]
+    fn a_new_folder_brings_those_above_it() {
+        let base = std::env::current_dir().unwrap();
+        let workspace = tempfile::tempdir_in(&base).unwrap();
+        let root = workspace.path().strip_prefix(&base).unwrap();
+        let under = |path: &str| root.join(path).to_str().unwrap().to_owned();
+        let create = |path: &str| Action::CreateFolder { path: under(path) };
+        let seen = |path: &str| -> Result<Vec<String>> {
+            let output = look(create(path))?.output;
+            Ok(serde_json::from_str::<Look>(&output).unwrap().folders)
+        };
+        let both = [under("a"), under("a/b")];
+        assert_eq!(seen("a/b").unwrap(), both);
+        assert!(files(root).is_empty());
+        let result = execute(create("a/b"), None).unwrap();
+        let text = format!("Created. New folders: {}, {}", both[0], both[1]);
+        assert!(result.ok && result.output == text);
+        // A folder that is there is fine, and nobody has to decide about it.
+        assert!(seen("a/b").unwrap().is_empty());
+        let result = execute(create("a/b"), None).unwrap();
+        assert!(result.ok && result.output == "The folder exists already. Nothing changed");
+        fs::write(root.join("file"), "").unwrap();
+        symlink("a", root.join("link")).unwrap();
+        for path in ["file", "file/c", "link", "link/c", ".git", ".git/c", "../c"] {
+            assert!(seen(path).is_err(), "{path}");
+            assert!(execute(create(path), None).is_err(), "{path}");
+        }
+        assert_eq!(files(root), ["a", "file", "link"]);
+    }
+
+    fn files(root: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(root)
             .unwrap()
-            .set_len(MAX_FILE as u64 + 1)
-            .unwrap();
-        assert_eq!(copy_inputs(input, out), Err("build-input-too-large"));
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
     }
 
     fn workspace(files: &[(&str, &str)]) -> (std::path::PathBuf, tempfile::TempDir) {

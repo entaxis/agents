@@ -1,7 +1,7 @@
 //! Configuration and credential handles live only in this executable.
 use agents_runtime::native::{
     Result,
-    protocol::{Quote, price},
+    protocol::{Quote, RouteDetail, price},
     routing::*,
 };
 use rustix::{
@@ -161,6 +161,24 @@ fn label(name: &str) -> bool {
 impl Upstream {
     pub fn openrouter(&self) -> bool {
         self.base_url == "https://openrouter.ai/api/v1"
+    }
+
+    /// The credential as it is, and as JSON writes it inside a string.
+    pub fn spellings(&self) -> impl Iterator<Item = Zeroizing<String>> {
+        self.secret.iter().flat_map(|key| {
+            let mut quoted = Zeroizing::new(String::with_capacity(2 * key.len()));
+            for c in key.chars() {
+                if matches!(c, '"' | '\\') {
+                    quoted.push('\\');
+                }
+                quoted.push(c);
+            }
+            [key.clone(), quoted]
+        })
+    }
+
+    pub fn private_in(&self, text: &str) -> bool {
+        self.spellings().any(|key| text.contains(key.as_str()))
     }
 
     fn validate(&self) -> Result<()> {
@@ -361,6 +379,22 @@ impl Config {
             output: r.output,
             ceiling: r.cost(r.context, r.output)?,
             revision: self.revision,
+        })
+    }
+
+    /// The public side of a route. Its credential and the address of its
+    /// provider stay here.
+    pub fn detail(&self, alias: &str, used: i64) -> Result<RouteDetail> {
+        let (r, _) = self.select(alias, &[], 0, 1)?;
+        Ok(RouteDetail {
+            alias: r.alias.clone(),
+            model: r.model.clone(),
+            upstreams: r.upstreams.clone(),
+            provider: r.provider.as_ref().map(|p| p.name.clone()),
+            prompt: r.prompt_micros_per_million,
+            completion: r.completion_micros_per_million,
+            limit: r.limit,
+            used,
         })
     }
 

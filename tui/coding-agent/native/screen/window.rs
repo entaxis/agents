@@ -6,12 +6,13 @@ mod fonts;
 #[cfg(test)]
 mod gallery;
 mod paint;
+mod remote;
 #[cfg(test)]
 mod tests;
 
-use super::super::{Controller, Surface};
-use super::{ScreenAction, Theme, View, scroll};
-use agents_runtime::native::Result;
+use super::super::{Controller, Surface, drive::DriveOptions, settings::Values};
+use super::{Opens, ScreenAction, Theme, View, scroll};
+use agents_runtime::native::{Result, settings::Setting};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use eframe::egui::{self, Context, Id, Key, Rect, ViewportCommand};
 use paint::Section;
@@ -22,7 +23,7 @@ use std::{
     time::Duration,
 };
 
-pub(in crate::native) fn open(controller: Controller) -> Result<()> {
+pub(in crate::native) fn open(mut controller: Controller, drive: DriveOptions) -> Result<()> {
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
@@ -37,20 +38,27 @@ pub(in crate::native) fn open(controller: Controller) -> Result<()> {
         Box::new(move |cc| {
             let state = cc.wgpu_render_state.as_ref().ok_or("wgpu-unavailable")?;
             let adapter = state.adapter.get_info();
-            eprintln!(
+            let renderer = format!(
                 "wgpu {:?} · {} ({:?})",
                 adapter.backend, adapter.name, adapter.device_type
             );
+            eprintln!("{renderer}");
             fonts::install(&cc.egui_ctx);
             effects::install(state);
+            let ctx = cc.egui_ctx.clone();
+            controller.remote = drive.open(None, move || ctx.request_repaint())?;
             Ok(Box::new(Window {
                 controller,
                 canvas: Canvas {
                     lights: true,
-                    still: std::env::var_os("ENTAXIS_MOTION").is_some_and(|v| v == "off"),
+                    renderer,
+                    hand: remote::Hand::new(drive.on()),
                     ..Canvas::default()
                 },
                 closing: false,
+                needs: 0,
+                size: 0.,
+                zoom: cc.egui_ctx.zoom_factor(),
             }))
         }),
     )
@@ -61,6 +69,64 @@ struct Window {
     controller: Controller,
     canvas: Canvas,
     closing: bool,
+    /// The count in the window title.
+    needs: usize,
+    /// The size of the text in percent. A slow wheel moves it by less than one.
+    size: f32,
+    /// The zoom of the last frame.
+    zoom: f32,
+}
+
+impl Window {
+    /// The setting holds the size of the text. Ctrl with the wheel, plus or
+    /// minus changes it too. A small window shows less than the setting.
+    fn resize(&mut self, ctx: &Context) {
+        let prefs = &mut self.controller.prefs;
+        if self.size.round() as i64 != prefs.now.text {
+            self.size = prefs.now.text as f32;
+        }
+        let zoom = ctx.zoom_factor();
+        // Ctrl+0 sets the zoom to exactly one.
+        self.size = if zoom == 1. && self.zoom != 1. {
+            100.
+        } else {
+            let wish = zoom / self.zoom * ctx.input(|i| i.zoom_delta());
+            (self.size * wish).clamp(70., 250.)
+        };
+        let text = self.size.round() as i64;
+        if text != prefs.now.text
+            && let Err(error) = prefs.look(Setting::Text, &text.to_string())
+        {
+            eprintln!("{error}");
+        }
+        let limit = ctx
+            .input(|i| (i.screen_rect().width() / 460.).min(i.screen_rect().height() / 390.))
+            * zoom;
+        let next = (prefs.now.text as f32 / 100.).clamp(0.7, limit.clamp(0.7, 2.5));
+        self.zoom = zoom;
+        if (zoom - next).abs() > 0.001 {
+            ctx.set_zoom_factor(next);
+            self.zoom = next;
+        }
+    }
+
+    /// The title counts the chats that need the user. A turn that stops while
+    /// the window is in the background asks the desktop for attention.
+    fn announce(&mut self, ctx: &Context, working: usize) {
+        let needs = self.controller.needs;
+        if needs != self.needs {
+            self.needs = needs;
+            let title = match needs {
+                0 => "Entaxis".to_owned(),
+                n => format!("({n}) Entaxis"),
+            };
+            ctx.send_viewport_cmd(ViewportCommand::Title(title));
+        }
+        if self.controller.working() < working && !ctx.input(|i| i.focused) {
+            let kind = egui::UserAttentionType::Informational;
+            ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(kind));
+        }
+    }
 }
 
 /// The in-transcript search overlay. The query and its active match live here;
@@ -82,7 +148,12 @@ struct Occurrence {
 }
 
 impl eframe::App for Window {
+    fn raw_input_hook(&mut self, _: &Context, input: &mut egui::RawInput) {
+        self.canvas.feed(input);
+    }
+
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.canvas.develop(ctx);
         if ctx.input(|i| i.viewport().close_requested()) {
             self.closing = true;
             self.canvas.events.clear();
@@ -100,20 +171,17 @@ impl eframe::App for Window {
                 }
             });
         }
-        let zoom = ctx.input(|i| i.zoom_delta());
-        let limit = ctx
-            .input(|i| (i.screen_rect().width() / 460.).min(i.screen_rect().height() / 390.))
-            * ctx.zoom_factor();
-        let next = (ctx.zoom_factor() * zoom).clamp(0.7, limit.clamp(0.7, 2.5));
-        if (ctx.zoom_factor() - next).abs() > 0.001 {
-            ctx.set_zoom_factor(next);
-        }
+        self.resize(ctx);
+        let working = self.controller.working();
         let surface = Surface::Window(&mut self.canvas, ctx);
         let wake_ctx = ctx.clone();
         self.controller.wake = Some(Box::new(move || wake_ctx.request_repaint()));
         match self.controller.pump(surface, false) {
             Ok(true) => {}
-            Ok(false) => self.closing = true,
+            Ok(false) => {
+                self.closing = true;
+                self.controller.remote = None;
+            }
             Err(error) => {
                 eprintln!("{error}");
                 self.closing = true;
@@ -122,10 +190,15 @@ impl eframe::App for Window {
                 }
             }
         }
+        self.announce(ctx, working);
+        if self.closing {
+            self.controller.voice.close();
+        }
+        remote::sign(ctx);
         let running = self.controller.chats.iter().any(|c| c.activity.running());
         if self.closing && !running {
             ctx.send_viewport_cmd(ViewportCommand::Close);
-        } else if running {
+        } else if running || self.controller.voice.open() {
             // Progress comes in between frames. Motion needs a full rate, and
             // only while somebody can see it. A page at rest wakes on events
             // and only ticks a slow clock for the elapsed time.
@@ -142,6 +215,7 @@ impl eframe::App for Window {
     }
 
     fn on_exit(&mut self) {
+        self.controller.voice.close();
         for chat in &mut self.controller.chats {
             chat.cancel();
         }
@@ -155,8 +229,15 @@ pub(in crate::native) struct Canvas {
     overflow: usize,
     /// The shader pipeline is ready.
     lights: bool,
+    /// The settings turn its light off.
+    dim: bool,
     /// Draw every state at rest.
     still: bool,
+    /// The graphics interface and the adapter.
+    pub(in crate::native) renderer: String,
+    /// The chosen row of the settings page, how far the page is scrolled, and
+    /// its size.
+    settings: Option<(usize, f32, egui::Vec2)>,
     busy: bool,
     running: bool,
     now: f64,
@@ -166,10 +247,7 @@ pub(in crate::native) struct Canvas {
     slot: u32,
     sent: Option<f64>,
     seen: HashMap<Id, (f64, u64)>,
-    sizes: HashMap<Id, (f32, usize, u64)>,
     sections: HashMap<Id, (Arc<Vec<Section>>, u64)>,
-    /// Tool message indices whose detail card is open.
-    pub(in crate::native) tool_open: HashSet<usize>,
     /// Proposal message indices shown as their exact quoted text.
     pub(in crate::native) proposal_raw: HashSet<usize>,
     offset: Option<f32>,
@@ -179,9 +257,19 @@ pub(in crate::native) struct Canvas {
     draft_pick: Option<(usize, usize)>,
     pick_anchor: Option<usize>,
     pending_copy: bool,
+    /// The row that a click chose, and where its message stood. The page
+    /// keeps it there when its output opens.
+    pub(in crate::native) chosen: Option<Opens>,
+    held: Option<(usize, f32)>,
+    hand: remote::Hand,
 }
 
 impl Canvas {
+    pub(in crate::native) fn adopt(&mut self, now: &Values) {
+        self.dim = !now.effects;
+        self.still = !now.motion;
+    }
+
     fn begin(&mut self, ctx: &Context, busy: bool, running: bool) {
         let now = ctx.input(|i| i.time);
         // A page at rest draws no frames. Light goes on from where it stopped.
@@ -198,12 +286,12 @@ impl Canvas {
         self.frame += 1;
         self.slot = 1;
         self.followed = false;
+        self.hand.clear();
     }
 
     fn end(&mut self) {
         let frame = self.frame;
         self.seen.retain(|_, (_, last)| *last == frame);
-        self.sizes.retain(|_, (_, _, last)| *last == frame);
         self.sections.retain(|_, (_, last)| *last == frame);
         if !self.followed {
             self.offset = None;
@@ -214,8 +302,7 @@ impl Canvas {
         self.sections.get(&id).map(|(sections, _)| sections.clone())
     }
 
-    fn keep(&mut self, id: Id, height: f32, parts: usize, sections: Arc<Vec<Section>>) {
-        self.sizes.insert(id, (height, parts, self.frame));
+    fn keep(&mut self, id: Id, sections: Arc<Vec<Section>>) {
         self.sections.insert(id, (sections, self.frame));
     }
 
@@ -273,10 +360,14 @@ impl Canvas {
             ScreenAction::Agents => self.press(KeyCode::F(3)),
             ScreenAction::Stats => self.press(KeyCode::F(2)),
             ScreenAction::Theme => self.press(KeyCode::F(4)),
+            ScreenAction::Settings => self.press(KeyCode::F(5)),
+            ScreenAction::Reset => self.push(KeyCode::Char('l'), KeyModifiers::CONTROL),
             ScreenAction::Back | ScreenAction::Cancel => self.press(KeyCode::Esc),
             ScreenAction::Create => self.push(KeyCode::Char('n'), KeyModifiers::CONTROL),
             ScreenAction::Approve => self.push(KeyCode::Char('y'), KeyModifiers::CONTROL),
             ScreenAction::Deny => self.push(KeyCode::Char('x'), KeyModifiers::CONTROL),
+            ScreenAction::Attend => self.push(KeyCode::Char('g'), KeyModifiers::CONTROL),
+            ScreenAction::Record => self.push(KeyCode::Char('r'), KeyModifiers::CONTROL),
             ScreenAction::Select | ScreenAction::Send | ScreenAction::Save => {
                 self.press(KeyCode::Enter)
             }
@@ -367,11 +458,17 @@ impl Canvas {
                     Key::F2 => KeyCode::F(2),
                     Key::F3 => KeyCode::F(3),
                     Key::F4 => KeyCode::F(4),
+                    Key::F5 => KeyCode::F(5),
+                    Key::F6 => KeyCode::F(6),
                     Key::C
                     | Key::D
+                    | Key::E
+                    | Key::G
                     | Key::J
+                    | Key::L
                     | Key::N
                     | Key::O
+                    | Key::R
                     | Key::T
                     | Key::U
                     | Key::X

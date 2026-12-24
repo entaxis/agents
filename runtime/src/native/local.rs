@@ -17,7 +17,7 @@ use std::{
     time::Duration,
 };
 
-const MAX: usize = 2 * 1024 * 1024;
+pub(super) const MAX: usize = 2 * 1024 * 1024;
 
 pub fn default_socket() -> Result<PathBuf> {
     if let Some(value) = env::var_os("AGENTS_GATEWAY") {

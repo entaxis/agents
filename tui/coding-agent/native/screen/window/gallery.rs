@@ -1,8 +1,12 @@
 //! Pictures of the real pages, drawn on the GPU without a window. Set
 //! `ENTAXIS_GALLERY` to a directory and run the ignored test.
-use super::super::{Activity, Message, SessionRow, tests::sample};
+use super::super::{
+    super::audio::tests as audio,
+    Activity, Message, SessionRow,
+    tests::{members, sample, settings, subagents},
+};
 use super::*;
-use agents_runtime::native::{Progress, Usage, protocol::Tool};
+use agents_runtime::native::{Progress, Usage, protocol::Tool, repl::Need};
 use eframe::{
     egui::{FullOutput, Pos2, RawInput, Rect, Vec2, mutex::RwLock},
     egui_wgpu::{RenderState, Renderer, ScreenDescriptor},
@@ -63,6 +67,29 @@ pub fn delay(attempt: u32, base: Duration) -> Duration {
 ---
 
 The table above has the full list.
+";
+
+const SOURCE: &str = "\
+//! Retries of the client.
+use std::time::Duration;
+
+pub struct Options {
+    pub attempts: u32,
+    pub deadline: Duration,
+}
+
+/// Wait before the next attempt.
+pub fn delay(attempt: u32, base: Duration) -> Duration {
+    let cap = base * 2u32.pow(attempt.min(6)); // 64 times
+    if cap.is_zero() { return base; }
+    Duration::from_millis(random(0, cap.as_millis() as u64))
+}
+";
+
+const FOUND: &str = "\
+src/client/retry.rs:31: let after = headers.get(\"Retry-After\");
+src/client/retry.rs:44: // Retry-After wins over the computed delay.
+docs/limits.md:12: The server sends Retry-After with each 503.
 ";
 
 fn ready<T>(work: impl Future<Output = T>) -> T {
@@ -249,50 +276,147 @@ impl Studio {
     }
 }
 
-/// A prompt with two model calls and tools between them.
-fn work(done: bool, log: &mut Vec<Message>) -> Activity {
+const HANDED: &str = "The app runs no checks. Run this yourself: task test";
+
+enum Beat {
+    Event(Progress),
+    Text,
+    Ask,
+    Decide,
+    Time,
+    End,
+    Fail,
+}
+
+enum Stage {
+    Reading,
+    Asking,
+    Checked,
+    Failed,
+    Done,
+}
+
+/// A prompt with two or three model calls and tools between them.
+fn work(stage: Stage, log: &mut Vec<Message>) -> Activity {
     let mut activity = Activity::default();
     let start = Instant::now();
     activity.start("Explain the retry policy of the client");
-    let mut step = |ms: u64, event: Option<Progress>| {
+    activity.most = 64;
+    let mut step = |ms: u64, beat: Beat| {
         activity.stamp(start + Duration::from_millis(ms));
-        match event {
-            Some(event) => activity.observe(&event, true, log),
-            None => activity.text(),
+        match beat {
+            Beat::Event(event) => activity.observe(&event, true, log),
+            Beat::Text => activity.text(),
+            Beat::Ask => activity.ask(),
+            Beat::Decide => {
+                activity.resume();
+            }
+            Beat::Time => {}
+            Beat::End => activity.end(&Ok("ok".into())),
+            Beat::Fail => activity.end(&Err("no answer".into())),
         }
     };
     let tool = |tool, target: &str| {
-        Some(Progress::Tool {
+        Beat::Event(Progress::Tool {
             tool,
             target: target.into(),
+            to: None,
         })
     };
     let usage = |turns| {
-        Some(Progress::Charged(Usage {
+        Beat::Event(Progress::Charged(Usage {
             units: 4200 * turns,
             input: 5120 * turns,
             output: 640 * turns,
             turns,
         }))
     };
-    let call = |turn| Some(Progress::Reserved { turn, ceiling: 100 });
+    let call = |turn| Beat::Event(Progress::Reserved { turn, ceiling: 100 });
+    let result = |ok, output: &str| {
+        Beat::Event(Progress::Observed {
+            ok,
+            output: output.into(),
+        })
+    };
     step(40, call(1));
     step(1900, usage(1));
     step(1950, tool(Tool::ReadFile, "src/client/retry.rs"));
     step(1960, tool(Tool::Search, "Retry-After"));
     step(1970, tool(Tool::ReadFile, "docs/missing.md"));
-    step(2600, Some(Progress::Observed { ok: true }));
-    step(3400, Some(Progress::Observed { ok: true }));
-    step(3500, Some(Progress::Observed { ok: false }));
+    step(2600, result(true, SOURCE));
+    step(3400, result(true, FOUND));
+    step(3500, result(false, "No file at docs/missing.md"));
     step(3600, call(2));
-    step(5200, None);
-    if done {
-        step(8100, usage(2));
-        activity.end(&Ok("ok".into()));
-    } else {
-        step(6900, tool(Tool::Search, "fn delay"));
+    step(5200, Beat::Text);
+    match stage {
+        Stage::Reading => {
+            step(6900, tool(Tool::Search, "fn delay"));
+            step(8200, Beat::Time);
+        }
+        Stage::Asking => {
+            step(6100, usage(2));
+            step(6150, tool(Tool::EditFile, "src/client/retry.rs"));
+            step(6160, Beat::Ask);
+            step(9400, Beat::Time);
+        }
+        Stage::Checked => {
+            step(6100, usage(2));
+            step(6150, tool(Tool::EditFile, "src/client/retry.rs"));
+            step(6160, Beat::Ask);
+            step(12_300, Beat::Decide);
+            step(12_340, result(true, "Replaced one match"));
+            step(12_350, call(3));
+            step(13_900, usage(3));
+            step(13_910, tool(Tool::RunCheck, "test"));
+            step(13_911, result(false, HANDED));
+            step(13_950, call(4));
+            step(14_800, Beat::Text);
+            step(16_500, usage(4));
+            step(16_500, Beat::End);
+        }
+        Stage::Failed => step(9300, Beat::Fail),
+        Stage::Done => {
+            step(8100, usage(2));
+            step(8100, Beat::End);
+        }
     }
     activity
+}
+
+fn titled(stage: Stage, title: &str) -> Activity {
+    let mut activity = work(stage, &mut Vec::new());
+    activity.title = title.into();
+    activity
+}
+
+fn card<'a>(
+    agent: &'a str,
+    activity: &'a Activity,
+    state: &str,
+    log: &'a [Message],
+    need: Need,
+) -> SessionRow<'a> {
+    SessionRow {
+        agent,
+        model: "code",
+        activity,
+        state: state.into(),
+        log,
+        spent: 8400,
+        active: false,
+        need,
+    }
+}
+
+fn board<'a>(rows: &'a [SessionRow<'a>], done: &'a Activity) -> View<'a> {
+    View {
+        sessions: Some(rows),
+        needs: rows.iter().filter(|row| row.need != Need::None).count(),
+        activity: Some(done),
+        details: true,
+        spent: 8400,
+        ..sample()
+    }
 }
 
 #[test]
@@ -345,10 +469,28 @@ fn pages_as_pictures() {
         &ready,
     );
 
+    let (open, kept) = (audio::recording(), audio::recorded());
+    for (name, width, sound) in [
+        ("recording", 1140., &open),
+        ("recording-small", 480., &open),
+        ("recorded", 1140., &kept),
+    ] {
+        studio.take(
+            Shot {
+                size: Vec2::new(width, 780.),
+                ..shot(name)
+            },
+            &View {
+                audio: Some(sound),
+                ..sample()
+            },
+        );
+    }
+
     let mut log = vec![Message::User(
         "Explain the retry policy of the client, and list what changed 🙏".into(),
     )];
-    let done = work(true, &mut log);
+    let done = work(Stage::Done, &mut log);
     log.push(Message::Agent(ANSWER.into()));
     log.push(Message::Summary(done.summary()));
     let chat = View {
@@ -401,6 +543,43 @@ fn pages_as_pictures() {
         },
     );
 
+    for (name, theme, size, details, opened) in [
+        ("output", Theme::Terminal, Vec2::new(1140., 780.), true, 0),
+        (
+            "output-light",
+            Theme::Light,
+            Vec2::new(1140., 780.),
+            false,
+            1,
+        ),
+        ("output-dark", Theme::Dark, Vec2::new(1140., 780.), true, 2),
+        (
+            "output-small",
+            Theme::Terminal,
+            Vec2::new(520., 640.),
+            false,
+            0,
+        ),
+    ] {
+        studio.take(
+            Shot {
+                theme,
+                size,
+                pointer: Some(Pos2::new(size.x * 0.4, 205.)),
+                ..shot(name)
+            },
+            &View {
+                activity: Some(&done),
+                spent: 8400,
+                messages: &log,
+                details,
+                opened: Some(opened),
+                reveal: true,
+                ..sample()
+            },
+        );
+    }
+
     // A long chat has to stay cheap: compare its layout time with the others.
     let long: Vec<Message> = (0..60)
         .flat_map(|n| {
@@ -417,9 +596,37 @@ fn pages_as_pictures() {
             ..sample()
         },
     );
+    let mut mapped: Vec<Message> = long.into_iter().take(12).collect();
+    mapped.insert(
+        5,
+        Message::Tool("read_file  docs/missing.md  failed  2ms".to_owned().into()),
+    );
+    mapped.insert(
+        8,
+        Message::Proposal("+ \"new\"\nwrite_file \"src/backoff.rs\" · create file".into()),
+    );
+    mapped.push(Message::Error("The gateway did not answer.".into()));
+    for (name, theme, size) in [
+        ("map", Theme::Terminal, Vec2::new(1140., 780.)),
+        ("map-light", Theme::Light, Vec2::new(1140., 780.)),
+        ("map-small", Theme::Dark, Vec2::new(520., 640.)),
+    ] {
+        studio.take(
+            Shot {
+                theme,
+                size,
+                scroll: 2400,
+                ..shot(name)
+            },
+            &View {
+                messages: &mapped,
+                ..sample()
+            },
+        );
+    }
 
     let mut log = vec![Message::User("Rename the delay function.".into())];
-    let busy = work(false, &mut log);
+    let busy = work(Stage::Reading, &mut log);
     let view = View {
         activity: Some(&busy),
         details: true,
@@ -431,13 +638,18 @@ fn pages_as_pictures() {
         ..sample()
     };
     studio.take(shot("busy"), &view);
+    let mut log = vec![Message::User("Rename the delay function.".into())];
+    let asking = work(Stage::Asking, &mut log);
     log.push(Message::Proposal(
         "src/client/retry.rs\n- pub fn delay(attempt: u32) -> Duration {\n+ pub fn backoff(attempt: u32) -> Duration {".into(),
     ));
     studio.take(
         shot("review"),
         &View {
-            activity: Some(&busy),
+            audio: Some(&open),
+            activity: Some(&asking),
+            details: true,
+            spent: 8400,
             busy: true,
             approval: true,
             read_only: false,
@@ -447,41 +659,208 @@ fn pages_as_pictures() {
         },
     );
 
-    let idle = Activity::default();
-    let row = |agent, activity, last: &str, active, unread| SessionRow {
-        agent,
-        model: "code",
-        activity,
-        last: last.into(),
-        spent: 8400,
-        active,
-        unread,
-    };
-    let rows = [
-        row(
-            "Native",
-            &done,
-            "The table above has the full list.",
-            true,
-            false,
+    let chat = subagents();
+    let mut leading = work(Stage::Reading, &mut Vec::new());
+    leading.members = members();
+    let mut part = vec![Message::User(
+        "Do this part: Guide\n\nRead src/client and write guide.md.".into(),
+    )];
+    let member = titled(Stage::Done, "Guide");
+    work(Stage::Done, &mut part);
+    part.push(Message::Agent("The guide is written.".into()));
+    for (name, theme, size, visited) in [
+        ("sub-agents", Theme::Terminal, Vec2::new(1140., 780.), None),
+        (
+            "sub-agents-light",
+            Theme::Light,
+            Vec2::new(1140., 780.),
+            None,
         ),
-        row("Claude Code", &busy, "Searching for fn delay", false, false),
-        row("Codex", &done, "Both tests pass.", false, true),
-        row("Native", &idle, "", false, false),
+        ("sub-agents-small", Theme::Dark, Vec2::new(520., 640.), None),
+        (
+            "sub-agent",
+            Theme::Terminal,
+            Vec2::new(1140., 780.),
+            Some(0),
+        ),
+        (
+            "sub-agent-small",
+            Theme::Dark,
+            Vec2::new(520., 640.),
+            Some(0),
+        ),
+    ] {
+        let (activity, messages) = match visited {
+            Some(_) => (&member, &part[..]),
+            None => (&leading, &chat[..]),
+        };
+        studio.take(
+            Shot {
+                theme,
+                size,
+                ..shot(name)
+            },
+            &View {
+                activity: Some(activity),
+                details: true,
+                spent: 8400,
+                held: Some(30000),
+                busy: true,
+                needs: 1,
+                status: "1 of 2 sub-agents ready",
+                messages,
+                subagents: 2,
+                visited,
+                ..sample()
+            },
+        );
+    }
+
+    let mut checks = vec![Message::User("Rename it, then run the tests.".into())];
+    let checked = work(Stage::Checked, &mut checks);
+    checks.push(Message::Agent(
+        "`delay` is now `backoff`. Please run the tests and tell me what fails.".into(),
+    ));
+    checks.push(Message::Summary(checked.summary()));
+    for (name, theme, size) in [
+        ("steps", Theme::Terminal, Vec2::new(1440., 1000.)),
+        ("steps-light", Theme::Light, Vec2::new(1440., 1000.)),
+        ("steps-small", Theme::Dark, Vec2::new(520., 640.)),
+    ] {
+        studio.take(
+            Shot {
+                theme,
+                size,
+                ..shot(name)
+            },
+            &View {
+                activity: Some(&checked),
+                details: true,
+                spent: 12600,
+                messages: &checks,
+                ..sample()
+            },
+        );
+    }
+
+    let idle = Activity::default();
+    let part: String = ANSWER.split_inclusive('\n').take(9).collect();
+    let live = [Message::Agent(part)];
+    let reply = [Message::Agent(ANSWER.into())];
+    let short = [Message::Agent("Both tests pass.".into())];
+    let failed = [Message::Error("The gateway did not answer.".into())];
+    let writing = titled(Stage::Reading, "Compare the two retry clients");
+    let editing = titled(Stage::Asking, "Rename the delay function");
+    let tested = titled(Stage::Done, "Run the tests of the client");
+    let broken = titled(Stage::Failed, "Read the limits of the server");
+    let rows = [
+        SessionRow {
+            active: true,
+            ..card("Native", &done, "", &reply, Need::None)
+        },
+        card("Claude Code", &writing, "Responding…", &live, Need::None),
+        card(
+            "Native",
+            &editing,
+            "Open this chat to review · Edit",
+            &log,
+            Need::Approval,
+        ),
+        card("Codex", &tested, "", &short, Need::Reply),
     ];
-    studio.take(
-        Shot {
-            pointer: Some(Pos2::new(570., 420.)),
-            ..shot("agents")
-        },
-        &View {
-            sessions: Some(&rows),
-            activity: Some(&done),
-            details: true,
-            spent: 8400,
-            ..sample()
-        },
-    );
+    for (name, theme, size) in [
+        ("agents", Theme::Terminal, Vec2::new(1140., 780.)),
+        ("agents-light", Theme::Light, Vec2::new(1140., 780.)),
+        ("agents-dark", Theme::Dark, Vec2::new(1440., 1000.)),
+        ("agents-small", Theme::Terminal, Vec2::new(520., 640.)),
+    ] {
+        studio.take(
+            Shot {
+                theme,
+                size,
+                pointer: Some(Pos2::new(size.x * 0.4, size.y * 0.5)),
+                ..shot(name)
+            },
+            &board(&rows, &done),
+        );
+    }
+    studio.take(shot("agents-two"), &board(&rows[..2], &done));
+    let many: Vec<_> = (0..12)
+        .map(|n| match n % 4 {
+            0 => card("Native", &done, "", &reply, Need::None),
+            1 => card("Codex", &writing, "Responding…", &live, Need::None),
+            2 => card("Claude Code", &broken, "", &failed, Need::Failure),
+            _ => card("Native", &idle, "", &[], Need::None),
+        })
+        .collect();
+    studio.take(shot("agents-many"), &board(&many, &done));
+    let (page, older) = (settings(false), settings(true));
+    for (name, theme, size, selected, page) in [
+        (
+            "settings",
+            Theme::Terminal,
+            Vec2::new(1280., 860.),
+            1,
+            &page,
+        ),
+        (
+            "settings-light",
+            Theme::Light,
+            Vec2::new(1280., 860.),
+            4,
+            &page,
+        ),
+        (
+            "settings-dark",
+            Theme::Dark,
+            Vec2::new(1280., 860.),
+            15,
+            &page,
+        ),
+        (
+            "settings-end",
+            Theme::Terminal,
+            Vec2::new(1280., 860.),
+            40,
+            &page,
+        ),
+        (
+            "settings-older",
+            Theme::Light,
+            Vec2::new(800., 700.),
+            40,
+            &older,
+        ),
+        (
+            "settings-800",
+            Theme::Terminal,
+            Vec2::new(800., 700.),
+            0,
+            &page,
+        ),
+        ("settings-520", Theme::Dark, Vec2::new(520., 640.), 3, &page),
+        (
+            "settings-520-facts",
+            Theme::Terminal,
+            Vec2::new(520., 640.),
+            14,
+            &page,
+        ),
+    ] {
+        studio.take(
+            Shot {
+                theme,
+                size,
+                pointer: Some(Pos2::new(size.x * 0.4, 260.)),
+                ..shot(name)
+            },
+            &View {
+                settings: Some(page),
+                selected: selected.min(page.rows().count() - 1),
+                ..sample()
+            },
+        );
+    }
     let menu = ["terminal", "dark", "light", "warm", "mono"].map(String::from);
     studio.take(
         shot("themes"),

@@ -347,11 +347,12 @@ fn supervise(place: &Place) -> Result<()> {
             allowed: Some(role.workspace_tools()?),
             task: Some(task.clone()),
             reviewer: task.reviewer()?,
+            delegates: false,
             max_turns: TURNS,
             budget: task.budget(0)?,
             timeout: Duration::from_secs(task.deadline.try_into().map_err(|_| "over-deadline")?),
         };
-        run.perform(&task.goal, &[], &AtomicBool::new(false), |event| {
+        run.perform_stream(&task.goal, &[], &AtomicBool::new(false), |event| {
             let noted = activity.note(&event);
             match event {
                 Progress::Reserved { turn, .. } => {
@@ -389,7 +390,7 @@ fn supervise(place: &Place) -> Result<()> {
             }
         }
     };
-    let left = activity.leave(end.reason());
+    let left = activity.leave();
     save(&place.file("end"), &end, false)?;
     left
 }

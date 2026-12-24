@@ -313,33 +313,6 @@ pub(super) fn blocks(text: &str) -> Vec<Block> {
     b.blocks
 }
 
-/// The first words of a message without its marks, for a list of chats.
-pub(super) fn brief(text: &str) -> String {
-    let mut out = String::new();
-    for block in blocks(text) {
-        let (rich, code) = match block.kind {
-            Kind::Heading(_, rich) | Kind::Text(rich) => (rich, String::new()),
-            Kind::Code { text, .. } => (Rich::new(), text),
-            Kind::Table { rows, .. } => (
-                rows.into_iter().flatten().flatten().collect(),
-                String::new(),
-            ),
-            Kind::Rule => continue,
-        };
-        let parts = rich.iter().map(|span| span.text.as_str());
-        for word in parts.chain([code.as_str()]).flat_map(str::split_whitespace) {
-            if !out.is_empty() {
-                out.push(' ');
-            }
-            out.push_str(word);
-        }
-        if out.len() > 240 {
-            break;
-        }
-    }
-    out
-}
-
 /// Give narrow columns their full width. The wide ones share the rest.
 pub(super) fn columns(natural: &[f32], total: f32) -> Vec<f32> {
     let mut widths = natural.to_vec();
@@ -713,7 +686,6 @@ mod tests {
                 "{part}\n{rows:#?}"
             );
         }
-        assert_eq!(brief("# Retry **policy**\n\n- `one`\n"), "Retry policy one");
     }
 
     #[test]

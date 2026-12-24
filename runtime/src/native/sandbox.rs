@@ -1,23 +1,22 @@
-//! A workspace tool gets the task tree and, for checks, a slot gate.
-//! The parent keeps the model socket, service environment and budget.
+//! A workspace tool gets the task tree and nothing else. The parent keeps
+//! the model socket, service environment and budget. No tool runs a check.
 use super::{
     Result,
     protocol::{Action, Observation, Task},
-    work,
+    work::{self, Walls},
 };
 use sha2::{Digest, Sha256};
+use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
-    io::{BufRead, BufReader, Read, Write},
-    os::{
-        fd::OwnedFd,
-        unix::{fs::FileTypeExt, net::UnixStream},
-    },
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::Arc,
-    time::Duration,
+    time::Instant,
 };
+
+mod git;
 
 /// The result of every check. The agent hands the command to the person.
 fn command_for(task: Task) -> String {
@@ -28,9 +27,55 @@ fn command_for(task: Task) -> String {
     format!("The app runs no checks. Run this yourself: {command}")
 }
 
-/// A decision applies only to the action passed to this invocation.
+/// Asks the tool what a change would meet. The tool then changes nothing.
+pub const LOOK: &str = "look";
+
+/// What a change would meet in the project. The approval shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Look {
+    /// The folders that a new file needs and that do not exist yet.
+    pub folders: Vec<String>,
+    /// What a delete takes away and a move takes along.
+    pub found: Option<Found>,
+}
+
+/// A file or a folder in the state that a person decides about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Found {
+    pub folder: bool,
+    /// Names this state. The tool deletes no other one.
+    pub version: String,
+    pub size: String,
+    /// The lines of a single text file.
+    pub lines: Option<usize>,
+    pub files: Vec<Item>,
+    /// The files that nobody can bring back. The parent fills them in.
+    pub lost: Vec<String>,
+}
+
+/// One file or link with the sum of its content.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Item {
+    pub path: String,
+    pub link: bool,
+    pub sum: String,
+}
+
+/// The sub-agent that asks, and until when it can use an answer.
+#[derive(Clone, Debug)]
+pub struct Asker {
+    pub number: usize,
+    pub title: String,
+    pub until: Instant,
+}
+
+/// A decision applies only to the action passed to this invocation. Without
+/// an `asker` the agent of the chat asks.
 pub trait Approval: Send + Sync + std::fmt::Debug {
-    fn confirm(&self, action: &Action) -> Result<bool>;
+    fn confirm(&self, action: &Action, look: &Look, asker: Option<&Asker>) -> Result<bool>;
 }
 
 #[derive(Clone, Debug)]
@@ -40,7 +85,19 @@ pub struct Workspace {
     program: PathBuf,
     pub(crate) writes: bool,
     approval: Option<Arc<dyn Approval>>,
-    allow_checks: bool,
+    asker: Option<Asker>,
+}
+
+fn home() -> Result<PathBuf> {
+    Ok(PathBuf::from(env::var_os("HOME").ok_or("no-home")?))
+}
+
+/// Nothing ran, or nothing came of it. The words go to the agent.
+fn refused(output: impl Into<String>) -> Observation {
+    Observation {
+        ok: false,
+        output: output.into(),
+    }
 }
 
 fn path(p: &Path) -> Result<&str> {
@@ -95,57 +152,10 @@ fn edit_snapshot(directory: &Path, path: &str) -> EditSnapshot {
     }
 }
 
-struct Gate {
-    child: Child,
-    diagnostics: UnixStream,
-}
-
-impl Gate {
-    fn open(slot: &Path, dir: &Path) -> Result<Self> {
-        let (reader, writer) = UnixStream::pair().map_err(|_| "slot-gate-pipe")?;
-        reader
-            .set_read_timeout(Some(Duration::from_secs(8)))
-            .map_err(|_| "slot-gate-pipe")?;
-        let child = Command::new(slot)
-            .args(["gate", "--dir"])
-            .arg(dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(OwnedFd::from(writer))
-            .spawn()
-            .map_err(|_| "slot-gate-unavailable")?;
-        let gate = Self {
-            child,
-            diagnostics: reader,
-        };
-        // The server announces readiness only after opening the request FIFO.
-        // Starting bwrap immediately after spawn races that first open.
-        let mut line = Vec::new();
-        BufReader::new((&gate.diagnostics).take(8192))
-            .read_until(b'\n', &mut line)
-            .map_err(|_| "slot-gate-timeout")?;
-        if !line.starts_with(b"slot gate: serving ")
-            || !["requests.fifo", "jobserver.fifo"].iter().all(|file| {
-                fs::symlink_metadata(dir.join(file)).is_ok_and(|m| m.file_type().is_fifo())
-            })
-        {
-            return Err("slot-gate-not-ready".into());
-        }
-        Ok(gate)
-    }
-}
-
-impl Drop for Gate {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 impl Workspace {
     pub fn open(root: &Path, writes: bool) -> Result<Self> {
         let dir = root.canonicalize().map_err(|_| "not-a-worktree")?;
-        let home = PathBuf::from(env::var_os("HOME").ok_or("no-home")?);
+        let home = home()?;
         let metadata = fs::symlink_metadata(dir.join(".git")).map_err(|_| "not-a-worktree")?;
         if home.starts_with(&dir)
             || dir.starts_with("/usr")
@@ -166,7 +176,7 @@ impl Workspace {
             program,
             writes,
             approval: None,
-            allow_checks: false,
+            asker: None,
         };
         if writes && !workspace.can_write() {
             return Err("use-tools-outside-the-workspace".into());
@@ -180,10 +190,19 @@ impl Workspace {
         Self {
             directory: root.into(),
             metadata_dir: true,
-            program: PathBuf::new(),
+            program: "/opt/agents-tool".into(),
             writes: true,
             approval: None,
-            allow_checks: false,
+            asker: None,
+        }
+    }
+
+    /// A workspace whose tool is a program of the test.
+    #[cfg(test)]
+    pub(super) fn with_tool(root: &Path, program: &Path) -> Self {
+        Self {
+            program: program.into(),
+            ..Self::without_tools(root)
         }
     }
 
@@ -204,29 +223,97 @@ impl Workspace {
         })
     }
 
-    /// Run checks in the sandbox through the slot gate instead of handing the
-    /// command back to the person. The default keeps checks non-executing.
-    pub fn with_checks(mut self, allow: bool) -> Self {
-        self.allow_checks = allow;
-        self
+    /// The same workspace for a sub-agent. Each question names it.
+    pub(super) fn asked_by(self, asker: Asker) -> Self {
+        Self {
+            asker: Some(asker),
+            ..self
+        }
+    }
+
+    /// A person approves each change in this workspace.
+    pub fn asks(&self) -> bool {
+        self.approval.is_some()
     }
 
     pub fn root(&self) -> &Path {
         &self.directory
     }
 
+    /// The words that start the sandbox of a tool.
+    fn words(
+        &self,
+        home: &Path,
+        ways: &Path,
+        changes: bool,
+        rest: impl IntoIterator<Item = String>,
+    ) -> Result<Vec<String>> {
+        let tool = path(&self.program)?.to_owned();
+        let mut command = vec![tool.clone()];
+        command.extend(rest);
+        work::sandbox(
+            path(home)?,
+            path(&self.directory)?,
+            path(&self.directory.join(".git"))?,
+            path(ways)?,
+            self.writes && changes,
+            std::slice::from_ref(&tool),
+            &command,
+        )
+    }
+
+    /// What a tool of this workspace can reach. `changes` names a tool that
+    /// changes a file.
+    pub fn walls(&self, changes: bool) -> Result<Walls> {
+        let home = home()?;
+        let ways = home.join(".local/state/ways-…");
+        Walls::of(&self.words(&home, &ways, changes, None)?)
+    }
+
+    /// Start the tool in the sandbox of this action. `rest` is its command line.
+    pub(super) fn start(
+        &self,
+        action: &Action,
+        ways: &Path,
+        rest: impl IntoIterator<Item = String>,
+    ) -> Result<Child> {
+        let rest: Vec<_> = rest.into_iter().collect();
+        let changes = matches!(
+            action,
+            Action::EditFile { .. }
+                | Action::WriteFile { .. }
+                | Action::DeleteFile { .. }
+                | Action::CreateFolder { .. }
+                | Action::DeleteFolder { .. }
+                | Action::MoveFile { .. }
+        ) && rest.first().is_none_or(|word| word != LOOK);
+        // `timeout` ends a tool that hangs, and a sandbox that hangs.
+        Command::new("/usr/bin/timeout")
+            .args(["--kill-after=3", "30", "/usr/bin/bwrap"])
+            .args(self.words(&home()?, ways, changes, rest)?)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "sandbox-unavailable".into())
+    }
+
     pub fn execute(&self, action: &Action) -> Result<Observation> {
-        if let Action::RunCheck { task } = action
-            && !self.allow_checks
-        {
-            return Ok(Observation {
-                ok: false,
-                output: command_for(*task),
-            });
+        // The engine runs sub-agents itself. They are no tool of the sandbox.
+        if let Action::Delegate { .. } = action {
+            return Err("no-sub-agents".into());
         }
+        if let Action::RunCheck { task } = action {
+            return Ok(refused(command_for(*task)));
+        }
+        let mut version = None;
         if !matches!(
             action,
-            Action::ListFiles { .. } | Action::ReadFile { .. } | Action::Search { .. }
+            Action::ListFiles { .. }
+                | Action::ReadFile { .. }
+                | Action::Search { .. }
+                | Action::Outline { .. }
         ) {
             // Checks run in a read-only mount, so opt-in checks do not need a
             // writable workspace. Every other non-read action does.
@@ -234,21 +321,29 @@ impl Workspace {
             if !self.writes && !check {
                 return Err("read-only".into());
             }
+            if action.tool().needs_person() && !self.asks() {
+                return Ok(refused(
+                    "Not done: a person has to approve this, and nobody is there to ask.",
+                ));
+            }
             // An approved edit must not write over a file that changed while
-            // the person was reading the prompt.
+            // the person was reading the question.
             let snapshot = match action {
-                Action::EditFile { path, .. } if self.approval.is_some() => {
+                Action::EditFile { path, .. } if self.asks() => {
                     Some(edit_snapshot(&self.directory, path))
                 }
                 _ => None,
             };
-            if let Some(approval) = &self.approval
-                && !approval.confirm(action)?
-            {
-                return Ok(Observation {
-                    ok: false,
-                    output: "User denied this action. Do not retry it.".into(),
-                });
+            // Say what cannot work before a person has to decide about it.
+            if let Some(approval) = &self.approval {
+                let look = match self.look(action)? {
+                    Ok(look) => look,
+                    Err(answer) => return Ok(answer),
+                };
+                if !approval.confirm(action, &look, self.asker.as_ref())? {
+                    return Ok(refused("User denied this action. Do not retry it."));
+                }
+                version = look.found.map(|found| found.version);
             }
             if let Some(snapshot) = snapshot
                 && let Action::EditFile { path, .. } = action
@@ -261,7 +356,49 @@ impl Workspace {
                 });
             }
         }
-        let home = PathBuf::from(env::var_os("HOME").ok_or("no-home")?);
+        self.run(action, version)
+    }
+
+    /// What the change would meet, or the answer when a person has nothing to
+    /// decide. A new file without a folder in its path meets nothing.
+    fn look(&self, action: &Action) -> Result<std::result::Result<Look, Observation>> {
+        match action {
+            Action::WriteFile { path, .. } if path.contains('/') => {}
+            Action::CreateFolder { .. }
+            | Action::DeleteFile { .. }
+            | Action::DeleteFolder { .. }
+            | Action::MoveFile { .. } => {}
+            _ => return Ok(Ok(Look::default())),
+        }
+        let seen = self.run(action, Some(LOOK.into()))?;
+        if !seen.ok {
+            return Ok(Err(seen));
+        }
+        let mut look: Look =
+            serde_json::from_str(&seen.output).map_err(|_| "invalid-tool-output")?;
+        // Nothing is lost in a move.
+        if let Some(found) = &mut look.found
+            && !matches!(action, Action::MoveFile { .. })
+        {
+            found.lost = git::lost(&self.directory, action.target(), &found.files);
+        }
+        if matches!(action, Action::CreateFolder { .. }) && look.folders.is_empty() {
+            return Ok(Err(Observation {
+                ok: true,
+                output: "The folder exists already. Nothing changed".into(),
+            }));
+        }
+        Ok(Ok(look))
+    }
+
+    /// Run the tool once in its sandbox.
+    fn run(&self, action: &Action, word: Option<String>) -> Result<Observation> {
+        // A look at a folder names each file in it.
+        let most = match word.as_deref() {
+            Some(LOOK) => 4 * 1024 * 1024,
+            _ => 256 * 1024,
+        };
+        let home = home()?;
         let ways = tempfile::Builder::new()
             .prefix("ways-")
             .tempdir_in(home.join(".local/state"))
@@ -273,52 +410,7 @@ impl Workspace {
             fs::write(&empty, [])
         }
         .map_err(|_| "no-cover")?;
-        let gate = ways.path().join("gate");
-        fs::create_dir(&gate).map_err(|_| "no-gate")?;
-        let tool = path(&self.program)?.to_owned();
-        let is_check = matches!(action, Action::RunCheck { .. });
-        let mut command = vec![tool.clone()];
-        let _gate = if is_check {
-            let slot = home.join(".local/bin/slot");
-            let server = Gate::open(&slot, &gate)?;
-            // Admit the trusted runner itself so it can check its job before
-            // launching any project code. Work starts it in an empty environment.
-            command = vec![
-                "/usr/bin/timeout".into(),
-                "--kill-after=5".into(),
-                "300".into(),
-                path(&slot)?.to_owned(),
-                tool.clone(),
-            ];
-            Some(server)
-        } else {
-            None
-        };
-        let sandbox_words = work::sandbox(
-            path(&home)?,
-            path(&self.directory)?,
-            path(&self.directory.join(".git"))?,
-            path(ways.path())?,
-            self.writes && matches!(action, Action::EditFile { .. } | Action::WriteFile { .. }),
-            std::slice::from_ref(&tool),
-            &command,
-        )?;
-        // `timeout` guards every bwrap so a hung sandboxed process, or a hung
-        // bwrap itself, is always reaped: 30s for tools, 300s for checks.
-        let mut words = vec![
-            "--kill-after=3".into(),
-            if is_check { "300" } else { "30" }.into(),
-            "/usr/bin/bwrap".into(),
-        ];
-        words.extend(sandbox_words);
-        let mut child = Command::new("/usr/bin/timeout")
-            .args(words)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "sandbox-unavailable")?;
+        let mut child = self.start(action, ways.path(), word)?;
         let mut output = Vec::new();
         let result = (|| -> Result<()> {
             let bytes = serde_json::to_vec(action).map_err(|_| "invalid-tool-input")?;
@@ -332,10 +424,10 @@ impl Workspace {
                 .stdout
                 .take()
                 .ok_or("no-tool-output")?
-                .take(256 * 1024 + 1)
+                .take(most + 1)
                 .read_to_end(&mut output)
                 .map_err(|_| "sandbox-output")?;
-            if output.len() > 256 * 1024 {
+            if output.len() as u64 > most {
                 return Err("oversized-tool-output".into());
             }
             Ok(())
@@ -361,18 +453,148 @@ impl Workspace {
 mod tests {
     use super::*;
 
+    #[derive(Debug)]
+    struct Unasked;
+    impl Approval for Unasked {
+        fn confirm(&self, action: &Action, _: &Look, _: Option<&Asker>) -> Result<bool> {
+            panic!("the user was asked about {action:?}")
+        }
+    }
+
+    fn workspace(root: &Path) -> Workspace {
+        Workspace::without_tools(root)
+            .with_approval(Unasked)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_folder_and_a_delete_need_a_person() {
+        // Without its tool this workspace could start nothing.
+        let alone = Workspace::without_tools(Path::new("/nowhere"));
+        let reading = Workspace {
+            writes: false,
+            ..alone.clone()
+        };
+        let path = || "docs".to_owned();
+        for action in [
+            Action::CreateFolder { path: path() },
+            Action::DeleteFile { path: path() },
+            Action::DeleteFolder { path: path() },
+            Action::MoveFile {
+                path: path(),
+                to: "guide".into(),
+            },
+        ] {
+            let result = alone.execute(&action).unwrap();
+            assert!(!result.ok && result.output.starts_with("Not done: a person"));
+            assert_eq!(reading.execute(&action).unwrap_err(), "read-only");
+        }
+    }
+
+    /// The page takes its facts from the words that start a tool, so a wider
+    /// sandbox shows there. A word that nobody has read yet is refused.
+    #[test]
+    fn the_walls_of_a_tool_are_those_of_its_sandbox() {
+        let root = "/nowhere/project";
+        let reader = Workspace {
+            writes: false,
+            ..Workspace::without_tools(Path::new(root))
+        };
+        let asking = workspace(Path::new(root));
+        let home = home().unwrap();
+        for (workspace, changes, writes) in [
+            (&reader, false, false),
+            (&reader, true, false),
+            (&asking, false, false),
+            (&asking, true, true),
+        ] {
+            let walls = workspace.walls(changes).unwrap();
+            assert!(!walls.network);
+            let scratch = path(&home.join(".local/state/ways-…")).unwrap().to_owned();
+            let mut written = vec![scratch];
+            written.extend(writes.then(|| root.to_owned()));
+            assert_eq!(walls.write, written);
+            assert_eq!(walls.read.contains(&root.to_owned()), !writes);
+            assert!(walls.read.contains(&"/opt/agents-tool".into()));
+            assert!(walls.empty.contains(&format!("{root}/.git")));
+            assert!(walls.empty.contains(&path(&home).unwrap().to_owned()));
+        }
+
+        let ways = home.join(".local/state/ways-…");
+        let words = asking.words(&home, &ways, true, None).unwrap();
+        let narrow = Walls::of(&words).unwrap();
+        let open: Vec<_> = words
+            .iter()
+            .filter(|word| *word != "--unshare-net")
+            .cloned()
+            .collect();
+        assert!(Walls::of(&open).unwrap().network);
+        let with = |more: &[&str]| {
+            let more = more.iter().map(|word| word.to_string());
+            Walls::of(&more.chain(words.clone()).collect::<Vec<_>>())
+        };
+        let wide = with(&["--bind", "/srv", "/srv"]).unwrap();
+        assert_eq!(wide.write.len(), narrow.write.len() + 1);
+        assert!(wide.write.contains(&"/srv".to_owned()));
+        assert_eq!(with(&["--share-net"]).unwrap_err(), "unknown-sandbox-word");
+    }
+
+    /// Each path of the sandbox is on the page, under what a tool may do
+    /// with it.
+    #[test]
+    fn the_settings_page_equals_the_sandbox() {
+        use crate::native::settings::{Facts, Settings};
+        let asking = workspace(Path::new("/nowhere/project"));
+        let (reading, changing) = (asking.walls(false).unwrap(), asking.walls(true).unwrap());
+        let facts = Facts {
+            project: Some("/nowhere/project".into()),
+            asks: asking.asks(),
+            reading: Some(reading.clone()),
+            changing: Some(changing.clone()),
+            agent: "native".into(),
+            ..Facts::default()
+        };
+        let page = Settings::default().page(&facts).unwrap();
+        let value = |label: &str| {
+            let row = page.rows().find(|row| row.label == label);
+            row.unwrap_or_else(|| panic!("{label}")).value.clone()
+        };
+        assert_eq!(value("A tool can read"), reading.read.join(", "));
+        assert_eq!(value("A tool can write"), reading.write.join(", "));
+        assert_eq!(value("Empty for a tool"), reading.empty.join(", "));
+        assert_eq!(value("Network of a tool"), "none");
+        assert_eq!(
+            value("An approved change can write"),
+            changing.write.join(", ")
+        );
+        assert_eq!(value("Who approves a change"), "you, each one by itself");
+        assert!(!reading.write.contains(&"/nowhere/project".into()));
+        assert!(changing.write.contains(&"/nowhere/project".into()));
+
+        // The same rows tell of a sandbox that is open.
+        let open = Facts {
+            reading: Some(Walls {
+                network: true,
+                ..reading
+            }),
+            asks: false,
+            changing: None,
+            ..facts
+        };
+        let page = Settings::default().page(&open).unwrap();
+        let shows = |label: &str, value: &str| {
+            let mut rows = page.rows();
+            rows.any(|row| row.label == label && row.value == value)
+        };
+        assert!(shows("Network of a tool", "yes"));
+        assert!(shows("An approved change can write", "nothing"));
+    }
+
     #[test]
     fn a_check_gives_its_command_and_asks_nobody() {
-        #[derive(Debug)]
-        struct Unasked;
-        impl Approval for Unasked {
-            fn confirm(&self, action: &Action) -> Result<bool> {
-                panic!("the user was asked about {action:?}")
-            }
-        }
         // Without its tool and its folder this workspace could start nothing.
         let worker = Workspace::without_tools(Path::new("/nowhere"));
-        let chat = worker.with_approval(Unasked).unwrap();
+        let chat = workspace(Path::new("/nowhere"));
         for workspace in [worker, chat] {
             for (task, command) in [
                 (Task::Check, "task check"),
@@ -391,37 +613,13 @@ mod tests {
     }
 
     #[test]
-    fn with_checks_asks_approval_instead_of_short_circuiting() {
-        #[derive(Debug)]
-        struct Denied;
-        impl Approval for Denied {
-            fn confirm(&self, action: &Action) -> Result<bool> {
-                assert!(matches!(action, Action::RunCheck { task: Task::Test }));
-                Ok(false)
-            }
-        }
-        let workspace = Workspace::without_tools(Path::new("/nowhere"))
-            .with_checks(true)
-            .with_approval(Denied)
-            .unwrap();
-        let observation = workspace
-            .execute(&Action::RunCheck { task: Task::Test })
-            .unwrap();
-        assert!(!observation.ok);
-        assert_eq!(
-            observation.output,
-            "User denied this action. Do not retry it."
-        );
-    }
-
-    #[test]
     fn edit_refuses_a_file_that_changes_while_approving() {
         #[derive(Debug)]
         struct Clobber {
             directory: PathBuf,
         }
         impl Approval for Clobber {
-            fn confirm(&self, action: &Action) -> Result<bool> {
+            fn confirm(&self, action: &Action, _: &Look, _: Option<&Asker>) -> Result<bool> {
                 if let Action::EditFile { path, .. } = action {
                     fs::write(self.directory.join(path), "changed").unwrap();
                 }
@@ -448,5 +646,40 @@ mod tests {
             observation.output,
             "File changed on disk while awaiting approval. Re-read the file before editing."
         );
+    }
+
+    #[test]
+    fn a_change_needs_write_access_and_a_yes() {
+        #[derive(Debug)]
+        struct Denied;
+        impl Approval for Denied {
+            fn confirm(&self, _: &Action, _: &Look, _: Option<&Asker>) -> Result<bool> {
+                Ok(false)
+            }
+        }
+        // Without its tool and its folder this workspace could start nothing.
+        let asking = Workspace::without_tools(Path::new("/nowhere"))
+            .with_approval(Denied)
+            .unwrap();
+        let reading = Workspace {
+            writes: false,
+            ..asking.clone()
+        };
+        for change in [
+            Action::EditFile {
+                path: "file".into(),
+                before: "old".into(),
+                after: "new".into(),
+            },
+            Action::WriteFile {
+                path: "file".into(),
+                content: "new".into(),
+            },
+        ] {
+            assert_eq!(reading.execute(&change).unwrap_err(), "read-only");
+            let result = asking.execute(&change).unwrap();
+            assert!(!result.ok);
+            assert_eq!(result.output, "User denied this action. Do not retry it.");
+        }
     }
 }

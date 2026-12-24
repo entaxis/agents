@@ -2,17 +2,24 @@
 mod chat;
 mod document;
 mod sessions;
+mod settings;
+mod sound;
 mod transcript;
 
 pub(super) use document::Section;
 
-use super::super::super::{activity::duration, describe, dollars};
+use super::super::super::{
+    activity::{DENIED, Kind, Step, duration},
+    describe, dollars, drive, price,
+};
 use super::super::{
-    Activity, Button, Ink, Layout, LivePage, Message, PageFocus, ScreenAction, Theme, View, anchor,
-    highlight, layout, markdown, overview, printable,
+    Activity, Button, Call, Ink, Landmark, Layout, LivePage, Message, Opens, PageFocus,
+    ScreenAction, Theme, View, anchor, chart, excerpt, highlight, layout, markdown, options,
+    overview, printable, scroll::LATEST,
 };
 use super::effects::{self, Light, Shapes};
 use super::{Canvas, Occurrence, emoji, fonts};
+use agents_runtime::native::repl::Need;
 use crossterm::event::{Event, KeyCode};
 use eframe::egui::{
     self, Align2, Color32 as Color, CornerRadius, CursorIcon, FontFamily, FontId, Galley, Id,
@@ -21,6 +28,10 @@ use eframe::egui::{
     vec2,
 };
 use std::{io, sync::Arc, time::Duration};
+
+/// A page below this width has a low header, with the route below its line.
+const NARROW: f32 = 740.;
+const LOW: f32 = 54.;
 
 fn rgb(n: u32) -> Color {
     Color::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
@@ -139,6 +150,13 @@ fn label(p: &Painter, at: Pos2, align: Align2, text: &str, size: f32, color: Col
     write(p, at, align, text, FontId::proportional(size), color);
 }
 
+/// The top of the sign of remote control: above a wide header, and below the
+/// line of a narrow one, where it would touch the logo.
+pub(super) fn sign_top(bounds: Rect) -> f32 {
+    let narrow = bounds.width() < NARROW;
+    bounds.top() + if narrow { LOW } else { 0. }
+}
+
 fn fit(p: &Painter, rect: Rect, text: &str, font: FontId, color: Color) -> f32 {
     let mut job = emoji::simple(p, text, font, color);
     job.break_on_newline = false;
@@ -211,7 +229,9 @@ fn runs(galley: &Galley, wanted: impl Fn(u32) -> bool) -> Vec<(u32, Rect)> {
     let mut out: Vec<(u32, Rect)> = Vec::new();
     for row in &galley.rows {
         let mut last = None;
-        for glyph in &row.glyphs {
+        // The space at which a row wraps is not part of the run.
+        let end = row.glyphs.iter().rposition(|g| !g.chr.is_whitespace());
+        for glyph in &row.glyphs[..end.map_or(0, |end| end + 1)] {
             let section = glyph.section_index;
             if wanted(section) {
                 let part = cell(glyph);
@@ -440,7 +460,7 @@ impl Page<'_> {
         opacity: f32,
     ) {
         let slot = self.canvas.slot;
-        if !self.canvas.lights || slot >= effects::SLOTS {
+        if !self.canvas.lights || self.canvas.dim || slot >= effects::SLOTS {
             return;
         }
         self.canvas.slot += 1;
@@ -465,7 +485,7 @@ impl Page<'_> {
     }
 
     fn backdrop(&mut self, bounds: Rect, focus: Option<(Pos2, f32)>) {
-        if !self.canvas.lights {
+        if !self.canvas.lights || self.canvas.dim {
             return;
         }
         let energy = self.ui.ctx().animate_bool_with_time(
@@ -494,12 +514,43 @@ impl Page<'_> {
         ));
     }
 
-    fn button(&self, rect: Rect, item: &Button, primary: bool) -> bool {
-        let c = self.colors;
+    /// What the pointer does to a button: its answer, how far it is lit and
+    /// where it stands, a little smaller while the pointer holds it.
+    fn press(&self, rect: Rect, item: &Button) -> (Response, f32, Rect) {
         let response = self.hit(("button", &item.label), rect);
+        self.canvas.part(&item.label, rect);
         let hover = self.ease(("button-hover", &item.label), response.hovered());
         let down = response.is_pointer_button_down_on();
         let rect = if down { rect.shrink(1.) } else { rect };
+        (response, hover, rect)
+    }
+
+    /// A button beside an action that waits for the user. All of them look
+    /// the same, since `Enter` presses none, and each one names its key.
+    fn choice(&self, rect: Rect, item: &Button) -> bool {
+        let c = self.colors;
+        let (response, hover, rect) = self.press(rect, item);
+        shell(
+            &self.p,
+            rect,
+            10,
+            c.text.gamma_multiply(0.04 + 0.06 * hover),
+            mix(c.edge, c.muted, 0.3 + 0.7 * hover),
+        );
+        for (text, y, size, tint) in [
+            (&item.label, -7., 14.5, c.text),
+            (&item.shortcut, 9.5, 12., c.muted),
+        ] {
+            let at = rect.center() + vec2(0., y);
+            label(&self.p, at, Align2::CENTER_CENTER, text, size, tint);
+        }
+        response.clicked()
+    }
+
+    fn button(&self, rect: Rect, item: &Button) -> bool {
+        let c = self.colors;
+        let primary = self.layout.lead.as_ref() == Some(&item.label);
+        let (response, hover, rect) = self.press(rect, item);
         let tint = if item.action == ScreenAction::Cancel {
             c.warning
         } else {
@@ -552,14 +603,32 @@ impl Page<'_> {
         clicked
     }
 
-    /// The shared hint line with each key on a small cap.
-    fn hints(&self, rect: Rect, text: &str) {
+    /// The shared hint line with each key on a small cap. Hints without room
+    /// are left out from the right.
+    fn hints(&self, rect: Rect) {
+        let c = self.colors;
+        let hints: Vec<_> = self.layout.hints.iter().chain(&self.layout.more).collect();
+        let mut count = hints.len();
+        let galley = loop {
+            let galley = self.p.layout_job(self.keys(&hints[..count]));
+            if count <= 1 || galley.size().x <= rect.width() {
+                break galley;
+            }
+            count -= 1;
+        };
+        let at = rect.left_center() - vec2(0., galley.size().y / 2.);
+        for (_, key) in runs(&galley, |section| section % 3 == 1) {
+            let cap = key.translate(at.to_vec2()).expand2(vec2(6., 1.));
+            shell(&self.p, cap, 5, c.panel, mix(c.edge, c.muted, 0.18));
+        }
+        self.p.galley(at, galley, c.muted);
+    }
+
+    fn keys(&self, hints: &[&String]) -> LayoutJob {
         let c = self.colors;
         let mut job = LayoutJob::default();
-        job.wrap.max_width = rect.width().max(1.);
-        job.wrap.max_rows = 1;
-        for (n, part) in text.split("   ").enumerate() {
-            let (key, rest) = part.split_once(' ').unwrap_or((part, ""));
+        for (n, part) in hints.iter().enumerate() {
+            let (key, rest) = part.split_once(' ').unwrap_or((part.as_str(), ""));
             if n > 0 {
                 job.append(
                     "   ",
@@ -580,27 +649,26 @@ impl Page<'_> {
                 TextFormat::simple(FontId::proportional(13.5), c.muted),
             );
         }
-        let galley = self.p.layout_job(job);
-        let at = rect.left_center() - vec2(0., galley.size().y / 2.);
-        for (_, key) in runs(&galley, |section| section % 3 == 1) {
-            let cap = key.translate(at.to_vec2()).expand2(vec2(6., 1.));
-            shell(&self.p, cap, 5, c.panel, mix(c.edge, c.muted, 0.18));
-        }
-        self.p.galley(at, galley, c.muted);
+        job
     }
 
     fn draw(&mut self, bounds: Rect, scroll: &mut usize, prior: usize) {
         let c = self.colors;
-        let narrow = bounds.width() < 740.;
+        let narrow = bounds.width() < NARROW;
         let margin = if narrow { 16. } else { 34. };
-        let height = if narrow { 54. } else { 64. };
+        let height = if narrow { LOW } else { 64. };
         let side = if self.layout.sidebar > 0 { 306. } else { 0. };
         let width = (bounds.width() - 2. * margin).min(980. + side);
         let x = bounds.center().x - width / 2.;
         let header = area(x, bounds.top(), width, height);
-        let board = self.layout.page == LivePage::Agents;
+        // The overview and the settings are no page of one chat.
+        let board = self.layout.page != LivePage::Chat;
+        if self.view.settings.is_none() {
+            self.canvas.settings = None;
+        }
         let info = if narrow {
-            area(x, header.bottom() + 6., width, 24.)
+            let sign = drive::sign().map_or(0., |_| 14.);
+            area(x, header.bottom() + 6. + sign, width, 24.)
         } else {
             Rect::NOTHING
         };
@@ -642,16 +710,23 @@ impl Page<'_> {
         for action in self.layout.toolbar.iter().rev() {
             let w = if narrow { 76. } else { 92. };
             let rect = area(edge - w, by - 17., w, 34.);
-            if self.button(rect, action, false) {
+            if self.button(rect, action) {
                 self.canvas.action(action.action);
             }
             edge -= w + 4.;
         }
-        let info = if narrow {
+        let mut info = if narrow {
             info
         } else {
             area(name.right() + 22., by - 15., edge - name.right() - 34., 30.)
         };
+        if let Some(item) = &self.layout.attention {
+            let (width, clicked) = self.attention(info.right_center(), info.height(), item);
+            info.max.x -= width + 14.;
+            if clicked {
+                self.canvas.action(item.action);
+            }
+        }
         self.route(info, board);
 
         let mut body = page;
@@ -663,22 +738,25 @@ impl Page<'_> {
             self.compact_activity(&mut body);
         }
         let foot = area(body.left(), body.bottom() - 20., body.width(), 20.);
-        if board && !self.view.background.is_empty() {
-            fit(
-                &self.p,
-                foot,
-                &self.view.background,
-                FontId::proportional(13.5),
-                c.muted,
-            );
+        let notice = match self.view.settings {
+            // The question stands above the list, and its keys stand here.
+            Some(page) if page.asks => "",
+            Some(_) => self.view.status,
+            None => &self.view.background,
+        };
+        if board && !notice.is_empty() {
+            fit(&self.p, foot, notice, FontId::proportional(13.5), c.muted);
         } else {
-            self.hints(foot, &self.layout.hints);
+            self.hints(foot);
         }
         body.max.y -= 32.;
-        if board {
+        if let Some(settings) = self.view.settings {
+            self.settings(body, settings);
+        } else if board {
             self.sessions(body);
         } else {
-            self.composer(&mut body);
+            let back = self.composer(&mut body, *scroll > 0);
+            self.sound(&mut body);
             if self.layout.focus != PageFocus::Palette && !self.view.menu.is_empty() {
                 self.menu(&mut body);
             }
@@ -689,7 +767,11 @@ impl Page<'_> {
                     self.welcome(body, mid);
                 }
             } else {
-                self.transcript(body, scroll, prior);
+                let taken = back.map_or(0, |(_, taken)| taken);
+                self.transcript(body, scroll, prior, taken);
+                if let Some((back, _)) = back.filter(|_| *scroll > 0) {
+                    self.latest(back, scroll);
+                }
             }
             self.search_bar(body);
         }
@@ -698,6 +780,35 @@ impl Page<'_> {
         if open {
             self.palette(bounds, width, shown);
         }
+    }
+
+    /// How many chats need the user, at the right end of the header. Returns
+    /// its width and a click.
+    fn attention(&self, end: Pos2, height: f32, item: &Button) -> (f32, bool) {
+        let c = self.colors;
+        let text = self
+            .p
+            .layout_no_wrap(clean(&item.label), self.strong(14.5), c.warning);
+        let width = text.size().x + 40.;
+        let rect = area(end.x - width, end.y - height / 2., width, height);
+        let hit = self.hit("attention", rect);
+        self.canvas.part(&item.label, rect);
+        let lit = self.ease("attention-hover", hit.hovered());
+        shell(
+            &self.p,
+            rect,
+            15,
+            c.warning.gamma_multiply(0.10 + 0.08 * lit),
+            c.warning.gamma_multiply(0.35 + 0.35 * lit),
+        );
+        let dot = rect.left_center() + vec2(15., 0.);
+        glow(&self.p, dot, 11., c.warning.gamma_multiply(0.4));
+        self.p.circle_filled(dot, 3.5, c.warning);
+        let at = pos2(rect.left() + 26., rect.center().y - text.size().y / 2.);
+        self.p.galley(at, text, c.warning);
+        let clicked = hit.clicked();
+        hit.on_hover_text(&item.shortcut);
+        (width, clicked)
     }
 
     /// The agent and model of this chat, or the counts of the overview. In a
@@ -809,7 +920,7 @@ impl Page<'_> {
             dialog.width() - 34.,
             20.,
         );
-        self.hints(foot, &self.layout.hints);
+        self.hints(foot);
         dialog = dialog.shrink2(vec2(10., 40.));
         self.menu(&mut dialog);
         self.p = p;

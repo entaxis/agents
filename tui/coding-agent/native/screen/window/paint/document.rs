@@ -1,10 +1,23 @@
 //! A message as measured sections. Each section holds what to draw, relative
 //! to its own top left corner, so that scrolling only moves an origin.
-use super::*;
 use super::super::super::super::permission;
+use super::*;
 use egui::text::LayoutSection;
 use markdown::{Kind, Lead, Marker, Rich, columns, notice};
 use pulldown_cmark::Alignment;
+
+/// How a tool call ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::native::screen::window) enum End {
+    Done,
+    Failed,
+    /// The user runs it.
+    Handed,
+    /// The user did not allow it.
+    Denied,
+    /// A tool or the app did not allow it.
+    Refused,
+}
 
 #[derive(Clone)]
 pub(in crate::native::screen::window) enum Piece {
@@ -32,12 +45,12 @@ pub(in crate::native::screen::window) enum Piece {
     /// A tool call: `None` while it has no result.
     State {
         at: Pos2,
-        ok: Option<bool>,
+        end: Option<End>,
         /// Length of the line to the call above.
         rail: f32,
     },
-    /// The whole 30px surface of a tool row, for the expand/collapse click.
-    ToolRow {
+    /// The row of a tool call that opens its output.
+    Toggle {
         rect: Rect,
         open: bool,
     },
@@ -59,6 +72,8 @@ pub(in crate::native::screen::window) struct Section {
 const BODY: f32 = 17.;
 const LINE: f32 = 26.;
 const GUTTER: f32 = 36.;
+/// Room for the chip around inline code, on each side of its text.
+const CHIP: f32 = 4.;
 
 fn plain(at: Vec2, galley: Arc<Galley>) -> Piece {
     Piece::Text {
@@ -75,6 +90,31 @@ fn fill(rect: Rect, radius: u8, fill: Color, edge: Color) -> Piece {
         radius: CornerRadius::same(radius),
         fill,
         edge,
+    }
+}
+
+/// A chip that starts a wrapped row gets its room there too, so that its edge
+/// stands where the text of the other rows starts.
+pub(super) fn hang(galley: &mut Arc<Galley>, chips: &[u32]) {
+    let scale = galley.pixels_per_point;
+    let by = vec2((CHIP * scale).round() / scale, 0.);
+    for n in 1..galley.rows.len() {
+        let first = galley.rows[n].glyphs.first();
+        if !first.is_some_and(|g| g.pos.x < 1. && chips.contains(&g.section_index)) {
+            continue;
+        }
+        let galley = Arc::make_mut(galley);
+        let row = &mut galley.rows[n];
+        for glyph in &mut row.glyphs {
+            glyph.pos += by;
+        }
+        for vertex in &mut row.visuals.mesh.vertices {
+            vertex.pos += by;
+        }
+        row.visuals.mesh_bounds = row.visuals.mesh_bounds.translate(by);
+        row.rect.max += by;
+        galley.mesh_bounds = galley.mesh_bounds.union(row.visuals.mesh_bounds);
+        galley.rect = galley.rect.union(row.rect);
     }
 }
 
@@ -143,11 +183,15 @@ impl Page<'_> {
             if span.link.is_some() {
                 format.color = c.blue;
             }
-            // Room for the chip around inline code.
-            let space = if mono || code { 4. } else { 0. };
+            let space = if mono || code { CHIP } else { 0. };
             if mono {
                 chips.push(section);
-                job.append(&clean(&span.text), space, format);
+                let mut text = clean(&span.text);
+                // A short command stays on one row.
+                if text.chars().count() <= 28 {
+                    text = text.replace(' ', "\u{a0}");
+                }
+                job.append(&text, space, format);
             } else {
                 emoji::append(&self.p, &mut job, &span.text, space, format);
             }
@@ -157,9 +201,14 @@ impl Page<'_> {
             }
             code = mono;
         }
+        if !chips.is_empty() {
+            job.wrap.max_width -= CHIP;
+        }
+        let mut galley = self.p.layout_job(job);
+        hang(&mut galley, &chips);
         Piece::Text {
             at: Vec2::ZERO,
-            galley: self.p.layout_job(job),
+            galley,
             links,
             chips,
         }
@@ -187,7 +236,12 @@ impl Page<'_> {
                 fill: c.panel,
                 edge: Color::TRANSPARENT,
             },
-            fill(area(x + 1., head, card - 2., 1.), 0, c.edge, Color::TRANSPARENT),
+            fill(
+                area(x + 1., head, card - 2., 1.),
+                0,
+                c.edge,
+                Color::TRANSPARENT,
+            ),
         ];
         let name = self
             .p
@@ -325,130 +379,83 @@ impl Page<'_> {
         }
     }
 
-    /// A proposal card showing decoded sides, line numbers and highlighting.
+    /// A proposal card showing decoded sides, line numbers and highlighting. A
+    /// long line goes on below, so that nothing of a change is out of view.
     fn diff(&self, x: f32, parsed: &permission::ProposalParts, raw: &str, width: f32) -> Section {
         let c = self.colors;
         let card = width - x;
-        let pad = 11.;
-        let row = 21.;
+        let (pad, row) = (11., 21.);
         let font = FontId::monospace(14.5);
-        let number_font = FontId::monospace(12.5);
-        let language = parsed
-            .footer
-            .as_ref()
-            .and_then(|footer| footer.path.as_deref())
-            .and_then(|path| path.rsplit_once('.'))
-            .map(|(_, ext)| ext)
-            .unwrap_or("");
-        let digits = parsed
-            .entries
-            .iter()
-            .map(|entry| entry.number)
-            .max()
-            .unwrap_or(0)
-            .to_string()
-            .len()
-            .max(1);
-        let number_break = TextFormat {
-            font_id: number_font.clone(),
-            line_height: Some(row),
-            ..Default::default()
-        };
-        let body_break = TextFormat {
+        let format = |color| TextFormat {
             font_id: font.clone(),
+            color,
             line_height: Some(row),
             ..Default::default()
         };
+        let number = |n: usize| {
+            let text = (n > 0).then(|| n.to_string()).unwrap_or_default();
+            self.p
+                .layout_no_wrap(text, FontId::monospace(12.5), c.muted)
+        };
+        let path = parsed.footer.as_ref().and_then(|f| f.path.as_deref());
+        let language = path
+            .and_then(|path| path.rsplit_once('.'))
+            .map_or("", |(_, end)| end);
+        let digits = parsed.entries.iter().map(|entry| entry.number).max();
+        let gutter = digits.map_or(0., |n| number(n).size().x + 12.);
 
-        let mut numbers = LayoutJob::default();
         let mut body = LayoutJob::default();
+        body.wrap.max_width = (card - 28. - gutter).max(24.);
+        body.wrap.break_anywhere = true;
         let mut marks = Vec::new();
-        let last = parsed.entries.len().saturating_sub(1);
-        for (n, entry) in parsed.entries.iter().enumerate() {
-            let tone = if entry.sign == '-' { c.error } else { c.literal };
-            marks.push(Some(tone));
-            numbers.append(
-                &format!("{:>width$}", entry.number, width = digits),
-                0.,
-                TextFormat {
-                    font_id: number_font.clone(),
-                    color: c.muted,
-                    line_height: Some(row),
-                    ..Default::default()
-                },
-            );
-            body.append(
-                &format!("{} ", entry.sign),
-                0.,
-                TextFormat {
-                    font_id: font.clone(),
-                    color: tone,
-                    line_height: Some(row),
-                    ..Default::default()
-                },
-            );
+        for entry in &parsed.entries {
+            if !marks.is_empty() {
+                line_break(&mut body, format(c.text));
+            }
+            let tone = if entry.sign == '-' {
+                c.error
+            } else {
+                c.literal
+            };
+            marks.push((entry.number, tone.gamma_multiply(0.10)));
+            body.append(&format!("{} ", entry.sign), 0., format(tone));
             self.diff_line(&mut body, &entry.text, language, font.clone(), row);
-            if n < last {
-                line_break(&mut numbers, number_break.clone());
-                line_break(&mut body, body_break.clone());
-            }
         }
-        if let Some(footer) = &parsed.footer {
-            if !parsed.entries.is_empty() {
-                line_break(&mut numbers, number_break.clone());
-                line_break(&mut body, body_break.clone());
+        let notes = parsed.notes.iter().map(String::as_str);
+        let label = parsed.footer.iter().map(|footer| footer.raw.as_str());
+        for note in notes.chain(label) {
+            if !marks.is_empty() {
+                line_break(&mut body, format(c.text));
             }
-            numbers.append(
-                "",
-                0.,
-                TextFormat {
-                    font_id: number_font,
-                    color: c.muted,
-                    line_height: Some(row),
-                    ..Default::default()
-                },
-            );
-            body.append(
-                &clean(&footer.raw),
-                0.,
-                TextFormat {
-                    font_id: font,
-                    color: c.warning,
-                    line_height: Some(row),
-                    ..Default::default()
-                },
-            );
-            marks.push(None);
+            marks.push((0, Color::TRANSPARENT));
+            let ink = super::super::super::proposal_ink(note);
+            body.append(&clean(note), 0., format(c.ink(ink)));
         }
-        let number_galley = self.p.layout_job(numbers);
-        let body_galley = self.p.layout_job(body);
-        let galley_height = number_galley.size().y.max(body_galley.size().y);
+        let galley = self.p.layout_job(body);
         let (header, head) = self.header(x, "Proposed change", raw, width, Some(false));
-        let height = head + pad * 2. + galley_height;
+        let height = head + pad * 2. + galley.size().y;
         let deep = mix(c.panel, c.base, 0.45);
         let mut pieces = vec![fill(area(x, 0., card, height), 11, deep, c.edge)];
         pieces.extend(header);
-        let body_top = head + pad;
+        let top = head + pad;
         let mut line = 0;
-        for row in &body_galley.rows {
-            if let Some(tint) = marks.get(line).copied().flatten() {
-                pieces.push(fill(
-                    area(
-                        x + 1.,
-                        body_top + row.rect.top(),
-                        card - 2.,
-                        row.rect.height(),
-                    ),
-                    0,
-                    tint.gamma_multiply(0.10),
-                    Color::TRANSPARENT,
-                ));
+        let mut starts = true;
+        for row in &galley.rows {
+            let (n, tint) = marks.get(line).copied().unwrap_or((0, Color::TRANSPARENT));
+            let (y, high) = (top + row.rect.top(), row.rect.height());
+            if tint != Color::TRANSPARENT {
+                let rect = area(x + 1., y, card - 2., high);
+                pieces.push(fill(rect, 0, tint, Color::TRANSPARENT));
             }
-            line += usize::from(row.ends_with_newline);
+            if starts && n > 0 {
+                let text = number(n);
+                let left = x + 14. + gutter - 12. - text.size().x;
+                pieces.push(plain(vec2(left, y + (high - text.size().y) / 2.), text));
+            }
+            starts = row.ends_with_newline;
+            line += usize::from(starts);
         }
-        let gutter = number_galley.size().x + 12.;
-        pieces.push(plain(vec2(x + 14., body_top), number_galley));
-        pieces.push(plain(vec2(x + 14. + gutter, body_top), body_galley));
+        pieces.push(plain(vec2(x + 14. + gutter, top), galley));
         Section {
             gap: 12.,
             height,
@@ -780,51 +787,117 @@ impl Page<'_> {
         }
     }
 
+    /// The output of a call on a card below its row.
+    pub(super) fn output(&self, call: &Call, width: f32) -> Option<Section> {
+        let output = call.output.as_deref()?;
+        let (size, text) = excerpt(output, 120);
+        let mut words = call.text.split("  ");
+        let language = match (words.next(), words.next()) {
+            (Some("read_file"), Some(path)) if !call.failed() => {
+                path.rsplit_once('.').map_or("", |(_, end)| end)
+            }
+            _ => "",
+        };
+        let lines = highlight::outline(&call.text, text)
+            .unwrap_or_else(|| highlight::lines(text, language));
+        let mut section = self.code(GUTTER + 4., &size, output, lines, width);
+        section.gap = 4.;
+        Some(section)
+    }
+
+    /// The command of a check on a card below its row.
+    pub(super) fn command(&self, call: &Call, width: f32) -> Option<Section> {
+        let command = call.command.as_deref()?;
+        let lines = highlight::lines(command, "sh");
+        let mut section = self.code(GUTTER + 4., "Terminal", command, lines, width);
+        section.gap = 4.;
+        Some(section)
+    }
+
     /// One tool call on one row. Calls that follow each other share a rail.
-    /// Clicking toggles an expanded detail card; `group` badges the first row
-    /// of a parallel batch of two or more consecutive calls.
+    /// `group` names the size of a parallel batch on its first row.
     pub(super) fn tool(
         &self,
-        text: &str,
+        call: &Call,
         joined: bool,
         open: bool,
         group: Option<usize>,
         width: f32,
     ) -> Section {
         let c = self.colors;
-        let (summary, detail) = super::super::super::tool_parts(text);
-        let (head, result) = if let Some((head, time)) = summary.rsplit_once("  ✓  ") {
-            (head, Some((true, time)))
-        } else if let Some((head, time)) = summary.rsplit_once("  failed  ") {
-            (head, Some((false, time)))
+        let text = call.text.as_str();
+        let mut doing = "";
+        let (head, end, note) = if call.subagent.is_some() {
+            let mut parts = text.splitn(5, "  ");
+            let mut part = || parts.next().unwrap_or_default();
+            let (title, state) = (part(), part());
+            let end = match state {
+                "done" => Some(End::Done),
+                "failed" => Some(End::Failed),
+                "stopped" => Some(End::Refused),
+                "cancelled" => Some(End::Denied),
+                _ => None,
+            };
+            let note = format!("{state}  ·  {}  ·  {}", part(), part());
+            doing = part();
+            (title, end, note)
+        } else if let Some((head, time)) = text.rsplit_once("  ✓  ") {
+            (head, Some(End::Done), time.to_owned())
+        } else if let Some((head, time)) = text.rsplit_once("  failed  ") {
+            (head, Some(End::Failed), format!("failed  {time}"))
+        } else if let Some((head, time)) = text.rsplit_once("  refused  ") {
+            (head, Some(End::Refused), format!("refused  {time}"))
+        } else if let Some(head) = text.strip_suffix(DENIED) {
+            (head, Some(End::Denied), DENIED.trim().to_owned())
+        } else if let (Some(_), Some((head, note))) = (&call.command, text.rsplit_once("  ")) {
+            (head, Some(End::Handed), note.to_owned())
         } else {
-            (summary, None)
+            (text, None, String::new())
         };
-        let (name, target) = head.split_once("  ").unwrap_or((head, ""));
-        let row_h = 30.;
-        let mid = |galley: &Galley| (row_h - galley.size().y) / 2.;
+        let (name, target) = head.split_once("  ").unwrap_or((head, doing));
+        let row = 30.;
+        let mid = |galley: &Galley| (row - galley.size().y) / 2.;
         let mut pieces = Vec::new();
-        pieces.push(Piece::ToolRow {
-            rect: area(GUTTER - 4., 0., width - GUTTER + 4., row_h),
-            open,
-        });
-        if let Some((false, _)) = result {
-            pieces.push(fill(
-                area(GUTTER - 4., 1., width - GUTTER + 4., row_h - 2.),
-                8,
-                c.error.gamma_multiply(0.09),
-                Color::TRANSPARENT,
-            ));
+        let mut height = row;
+        if let Some(reason) = &call.reason {
+            let font = FontId::proportional(14.5);
+            let wrap = width - GUTTER - 32.;
+            let galley = self.p.layout(clean(reason), font, c.text, wrap);
+            height += galley.size().y + 8.;
+            pieces.push(plain(vec2(GUTTER + 4., row - 2.), galley));
+        }
+        let line = area(GUTTER - 4., 1., width - GUTTER + 4., row - 2.);
+        let rect = line.with_max_y(height - 1.);
+        if end == Some(End::Failed) {
+            let tint = c.error.gamma_multiply(0.09);
+            pieces.insert(0, fill(rect, 8, tint, Color::TRANSPARENT));
+        }
+        if call.output.is_some() || call.subagent.is_some() {
+            pieces.push(Piece::Toggle { rect: line, open });
         }
         pieces.push(Piece::State {
-            at: pos2(13., row_h / 2.),
-            ok: result.map(|(ok, _)| ok),
-            rail: if joined { row_h - 14. } else { 0. },
+            at: pos2(13., row / 2.),
+            end,
+            rail: if joined { row - 14. } else { 0. },
         });
-        let title = self
-            .p
-            .layout_no_wrap(clean(name), FontId::monospace(14.), c.text);
         let mut x = GUTTER + 4.;
+        let mut right = width - 28.;
+        if !note.is_empty() {
+            let tone = match end {
+                Some(End::Done | End::Denied) => c.muted,
+                Some(End::Failed) => c.error,
+                Some(End::Handed | End::Refused) | None => c.warning,
+            };
+            let galley = self
+                .p
+                .layout_no_wrap(clean(&note), FontId::proportional(13.5), tone);
+            right -= galley.size().x;
+            pieces.push(plain(vec2(right, mid(&galley)), galley));
+        }
+        let mut job = LayoutJob::simple_singleline(clean(name), FontId::monospace(14.), c.text);
+        job.wrap.max_width = (right - x - 14.).max(40.);
+        job.wrap.max_rows = 1;
+        let title = self.p.layout_job(job);
         let at = vec2(x, mid(&title));
         x += title.size().x + 12.;
         pieces.push(plain(at, title));
@@ -836,35 +909,20 @@ impl Page<'_> {
             );
             let bw = badge.size().x + 12.;
             let bh = 18.;
-            let by = (row_h - bh) / 2.;
+            let by = (row - bh) / 2.;
             pieces.push(fill(
                 area(x, by, bw, bh),
                 9,
                 c.accent.gamma_multiply(0.12),
                 c.accent.gamma_multiply(0.32),
             ));
-            pieces.push(plain(vec2(x + 6., (row_h - badge.size().y) / 2.), badge));
+            pieces.push(plain(vec2(x + 6., (row - badge.size().y) / 2.), badge));
             x += bw + 10.;
         }
-        let mut end = width - 10.;
-        if let Some((ok, time)) = result {
-            let note = if ok {
-                time.to_owned()
-            } else {
-                format!("failed  {time}")
-            };
-            let galley = self.p.layout_no_wrap(
-                clean(&note),
-                FontId::proportional(13.5),
-                if ok { c.muted } else { c.error },
-            );
-            end -= galley.size().x;
-            pieces.push(plain(vec2(end, mid(&galley)), galley));
-        }
-        if !target.is_empty() && end - x > 40. {
+        if !target.is_empty() && right - x > 40. {
             let mut job =
                 LayoutJob::simple_singleline(clean(target), FontId::monospace(14.), c.blue);
-            job.wrap.max_width = end - x - 14.;
+            job.wrap.max_width = right - x - 14.;
             job.wrap.max_rows = 1;
             let galley = self.p.layout_job(job);
             pieces.push(plain(vec2(x, mid(&galley)), galley));
@@ -946,7 +1004,7 @@ impl Piece {
             Self::Text { at, .. } => at.y += by,
             Self::Fill { rect, .. }
             | Self::Copy { rect, .. }
-            | Self::ToolRow { rect, .. }
+            | Self::Toggle { rect, .. }
             | Self::RawToggle { rect, .. } => {
                 *rect = rect.translate(vec2(0., by));
             }

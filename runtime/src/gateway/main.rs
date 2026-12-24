@@ -78,9 +78,21 @@ fn rejection(status: u16, body: &[u8]) -> String {
 }
 
 enum Attempt {
-    Unavailable,
+    /// Nothing was billed, for this reason.
+    Unavailable(&'static str),
     Done(Response),
 }
+
+/// Only a connect that was refused surely sent nothing. A name that is not found,
+/// a time limit and every error of an open connection can hide a charge.
+fn unsent(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::ConnectionFailed => true,
+        ureq::Error::Io(e) => e.kind() == std::io::ErrorKind::ConnectionRefused,
+        _ => false,
+    }
+}
+
 enum Inquiry {
     Native(Request),
     Supervised(RelayRequest),
@@ -113,6 +125,8 @@ impl Gateway {
     ) -> Attempt {
         let supervised = matches!(request, Inquiry::Supervised(_));
         let parallel = matches!(request, Inquiry::Native(n) if n.parallel());
+        // A worker asks for no stream upstream. It only takes a remark.
+        let works = matches!(request, Inquiry::Native(n) if !n.fields.is_empty());
         let url = format!("{}/{}", upstream.base_url, upstream.wire.path());
         let mut req = self
             .http
@@ -120,7 +134,7 @@ impl Gateway {
             .header("content-type", "application/json")
             .header(
                 "accept",
-                if supervised || client.is_some() {
+                if supervised || client.is_some() && !works {
                     "text/event-stream, application/json"
                 } else {
                     "application/json"
@@ -146,15 +160,13 @@ impl Gateway {
         }
         let mut reply = match req.send(body) {
             Ok(reply) => reply,
-            Err(ureq::Error::ConnectionFailed | ureq::Error::HostNotFound) => {
-                return Attempt::Unavailable;
-            }
+            Err(e) if unsent(&e) => return Attempt::Unavailable("provider-offline"),
             Err(_) => return Attempt::Done(Response::Uncertain("provider-transport".into())),
         };
         let status = reply.status().as_u16();
         match status {
             200 => {}
-            429 => return Attempt::Unavailable,
+            429 => return Attempt::Unavailable("provider-busy"),
             400..=499 => {
                 let body = Zeroizing::new(
                     reply
@@ -195,6 +207,7 @@ impl Gateway {
             return Attempt::Done(response.unwrap_or_else(Response::Uncertain));
         }
         if sse
+            && upstream.wire == Wire::ChatCompletions
             && let Some(client) = client
         {
             let reader = reply
@@ -202,23 +215,9 @@ impl Gateway {
                 .with_config()
                 .limit(2 * 1024 * 1024)
                 .reader();
-            return Attempt::Done(match upstream.wire {
-                Wire::ChatCompletions => {
-                    stream::chat(route, upstream, reader, parallel, |delta| {
-                        write_frame(client, &Response::Delta(delta))
-                    })
-                }
-                Wire::Responses => {
-                    stream::responses(route, upstream, reader, parallel, |delta| {
-                        write_frame(client, &Response::Delta(delta))
-                    })
-                }
-                Wire::Messages => {
-                    stream::messages(route, upstream, reader, parallel, |delta| {
-                        write_frame(client, &Response::Delta(delta))
-                    })
-                }
-            });
+            return Attempt::Done(stream::chat(route, upstream, reader, parallel, |delta| {
+                write_frame(client, &Response::Delta(delta))
+            }));
         }
         let Ok(bytes) = reply
             .body_mut()
@@ -229,19 +228,19 @@ impl Gateway {
             return Attempt::Done(Response::Uncertain("invalid-provider-body".into()));
         };
         let bytes = Zeroizing::new(bytes);
-        if upstream
-            .secret
-            .as_ref()
-            .is_some_and(|s| bytes.windows(s.len()).any(|v| v == s.as_bytes()))
-        {
+        if upstream.private_in(&String::from_utf8_lossy(&bytes)) {
             return Attempt::Done(Response::Uncertain("private-provider-reply".into()));
         }
-        let response = wire::decode(route, upstream, &bytes, parallel);
-        if let (Some(s), Response::Billed { content, .. }) = (&upstream.secret, &response) {
+        let (response, remark) = wire::decode(route, upstream, &bytes, parallel);
+        if let Response::Billed { content, .. } = &response {
             let encoded = Zeroizing::new(serde_json::to_string(content).unwrap_or_default());
-            if encoded.contains(s.as_str()) {
+            if upstream.private_in(&encoded) || upstream.private_in(&remark) {
                 return Attempt::Done(Response::Uncertain("private-provider-reply".into()));
             }
+        }
+        // The page shows the remark. A lost client fails at the reply too.
+        if let Some(client) = client.filter(|_| !remark.is_empty()) {
+            let _ = write_frame(client, &Response::Delta(remark));
         }
         Attempt::Done(response)
     }
@@ -259,11 +258,15 @@ impl Gateway {
             }
             Inquiry::Supervised(s) => relay::incompatible(&self.config, &s.path)?,
         };
+        let mut first = None;
         loop {
             let (route, upstream) = {
                 let mut window = self.tokens.lock().map_err(|_| "accounting-unavailable")?;
                 let used = window.entry(alias.clone()).or_default();
-                let (route, upstream) = self.config.select(alias, &down, *used, quote.context)?;
+                let (route, upstream) = self
+                    .config
+                    .select(alias, &down, *used, quote.context)
+                    .map_err(|reason| first.take().unwrap_or(reason))?;
                 *used = used.checked_add(quote.context).ok_or("over-limit")?;
                 (route, upstream)
             };
@@ -278,7 +281,7 @@ impl Gateway {
                 Err(reason) => Attempt::Done(Response::Refused(reason)),
             };
             let actual = match &attempt {
-                Attempt::Unavailable | Attempt::Done(Response::Refused(_)) => 0,
+                Attempt::Unavailable(_) | Attempt::Done(Response::Refused(_)) => 0,
                 Attempt::Done(Response::Billed { bill, .. } | Response::Relayed { bill, .. }) => {
                     bill.input + bill.output
                 }
@@ -290,10 +293,19 @@ impl Gateway {
             *window.entry(alias.clone()).or_default() -= quote.context - actual;
             drop(window);
             match attempt {
-                Attempt::Unavailable => down.push(upstream.name.clone()),
+                Attempt::Unavailable(why) => {
+                    first.get_or_insert_with(|| format!("{why}-{}", upstream.name));
+                    down.push(upstream.name.clone());
+                }
                 Attempt::Done(response) => return Ok(response),
             }
         }
+    }
+
+    fn detail(&self, alias: &str) -> Result<RouteDetail> {
+        let window = self.tokens.lock().map_err(|_| "accounting-unavailable")?;
+        let used = window.get(alias).copied().unwrap_or_default();
+        self.config.detail(alias, used)
     }
 
     fn serve(&self, mut stream: UnixStream) -> Result<()> {
@@ -301,6 +313,10 @@ impl Gateway {
         let reply = match read_frame::<Command>(&mut stream) {
             Ok(Command::Quote { alias }) => self.config.quote(&alias).map(Response::Quote),
             Ok(Command::Routes {}) => Ok(Response::Routes(relay::routes(&self.config))),
+            Ok(Command::Tools {}) => Ok(Response::Tools(
+                Tool::ALL.map(|tool| tool.name().to_owned()).into(),
+            )),
+            Ok(Command::Detail { alias }) => self.detail(&alias).map(Response::Detail),
             Ok(Command::Infer(request)) => self.exchange(Inquiry::Native(request), None),
             Ok(Command::Stream(request)) => {
                 self.exchange(Inquiry::Native(request), Some(&mut stream))

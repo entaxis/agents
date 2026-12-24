@@ -44,6 +44,7 @@ tasks:
       - >-
         jq -se 'del(.[0].types[] | select(.name | startswith("std::measure::"))) |
         all(..|objects; .kind!="named" or .name!="Any")' build/project.v2.json build/sdk-model.v2.json
+      - task: runtime:digest
 
   scenarios:
     desc: Run the typed member scenarios
@@ -54,6 +55,14 @@ tasks:
       - defer: jq '(.projects[].cases[] | select(.outcome!="pass")), {pass,fail,waiting}' build/tests.json
       - '{{.SPEC | shellQuote}} test --no-properties --json > build/tests.json'
       - jq -e '.fail == 0 and .waiting == 0' build/tests.json > /dev/null
+
+  files:check:
+    desc: Refuse Python files and calls of Python with the rule of a Spec Formats checkout
+    requires:
+      vars: [FORMATS_SOURCE]
+    cmds:
+      - cargo install --quiet --path {{.FORMATS_SOURCE | shellQuote}}/git --locked --root target/files-tool
+      - target/files-tool/bin/git-observer files --repository agents HEAD
 
   states:
     desc: Visit every reachable state of the bounded systems and judge their rules
@@ -280,6 +289,16 @@ tasks:
       - '{{.SPEC | shellQuote}} model --v2 spec runtime/model runtime/control > build/control-model.v2.json'
       - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec > build/inbox-model.v2.json'
       - '{{.SPEC | shellQuote}} model --v2 spec runtime/model runtime/control tui/coding-agent sdk/inbox.spec > build/terminal-model.v2.json'
+  runtime:digest:
+    desc: Refuse a changed durable model whose predecessor on main is not named
+    deps: [runtime:inputs]
+    cmds:
+      - >-
+        sha256sum build/local-model.v2.json | jq -Rre --slurpfile file runtime/model/digests.json
+        '.[:64] as $now | $file[0] as {$main, $models} |
+        if $models[-1] != $now then error("runtime/model/digests.json does not end with this model: \($now)")
+        elif $models | index($main) == null then error("runtime/model/digests.json does not name the last model of main: \($main)")
+        else "durable model \($now)" end'
   runtime:generate:
     run: once
     deps: [runtime:inputs]
@@ -292,13 +311,36 @@ tasks:
     desc: Generate the local client, native session, shared routing and Work bindings
     requires:
       vars: [SYSTEMS_REPO, WORK_REPO]
+    cmds:
+      - task: native:generate:client
+      - task: native:generate:routing
+        vars: {SYSTEMS_REPO: '{{.SYSTEMS_REPO}}'}
+      - task: native:generate:work
+        vars: {WORK_REPO: '{{.WORK_REPO}}'}
+
+  native:generate:client:
+    desc: Generate the bindings that need only this repository
     deps: [runtime:inputs]
     cmds:
       - '{{.SPEC | shellQuote}} build --profile local --entry library'
       - '{{.SPEC | shellQuote}} build --profile interactive --entry library'
+
+  native:generate:routing:
+    desc: Generate the shared routing bindings from a Systems checkout
+    requires:
+      vars: [SYSTEMS_REPO]
+    deps: [spec:tool]
+    cmds:
       - >-
         {{.SPEC | shellQuote}} build --entry library --target rust --opt O0 --name routing
         --out build/routing {{.SYSTEMS_REPO | shellQuote}}/specs/domains/agentic/agentic-dev/routing.spec
+
+  native:generate:work:
+    desc: Generate the Work bindings from a Work checkout
+    requires:
+      vars: [WORK_REPO]
+    deps: [spec:tool]
+    cmds:
       - >-
         {{.SPEC | shellQuote}} build --entry library --target rust --opt O0 --name work_native
         --out build/work-native {{.WORK_REPO | shellQuote}}/worker/sandbox.spec
@@ -307,9 +349,9 @@ tasks:
   native:compile:
     desc: Compile the generated Linux clients, gateway, worker and host check
     cmds:
-      - cargo build --locked --manifest-path runtime/Cargo.toml --release --features gateway,worker --bins --example native_check --example vendor_check
+      - cargo build --locked --manifest-path runtime/Cargo.toml --release --features gateway,worker --bins --example native_check --example vendor_check --example drive_check
       - mkdir -p build/bin
-      - cp runtime/target/release/agents-gateway runtime/target/release/agents-tool runtime/target/release/agents-worker runtime/target/release/agents-vendor-bridge runtime/target/release/coding-agent runtime/target/release/examples/native_check runtime/target/release/examples/vendor_check build/bin/
+      - cp runtime/target/release/agents-gateway runtime/target/release/agents-tool runtime/target/release/agents-worker runtime/target/release/agents-vendor-bridge runtime/target/release/coding-agent runtime/target/release/examples/native_check runtime/target/release/examples/vendor_check runtime/target/release/examples/drive_check build/bin/
       - cp build/bin/coding-agent build/bin/entaxis-chat
 
   agents:
@@ -358,12 +400,42 @@ tasks:
       - cargo test --locked --manifest-path runtime/Cargo.toml --features gateway,worker,gpu --bin coding-agent
       - cargo clippy --locked --manifest-path runtime/Cargo.toml --features gateway,worker,gpu --bin coding-agent --tests -- -D warnings
 
+  tests:compile:
+    desc: Compile the test programs that audio:test and gpu:gallery start
+    set: [pipefail]
+    cmds:
+      - mkdir -p build/bin
+      - >-
+        cargo test --locked --manifest-path runtime/Cargo.toml --features gateway,worker,gpu --lib --bin coding-agent --no-run --message-format=json
+        | jq -r 'select(.executable and .profile.test) | "build/bin/\(.target.kind[0])-tests", .executable'
+        | xargs -n 2 strip -o
+
+  tests:compiled:
+    internal: true
+    silent: true
+    preconditions:
+      - sh: test -x build/bin/lib-tests && test -x build/bin/bin-tests
+        msg: 'The test programs are missing: run task tests:compile'
+      - sh: test -z "$(find runtime/src tui -type f -newer build/bin/bin-tests -print -quit)"
+        msg: 'The test programs are older than the source: run task tests:compile'
+
+  audio:test:
+    desc: Record and play a tone in a sound service of its own, and check that no program of the agent reaches a sound device
+    deps: [tests:compiled]
+    set: [pipefail]
+    cmds:
+      - rm -f build/audio.log
+      - defer: grep -s '^not run:' build/audio.log || true
+      - build/bin/lib-tests --ignored --nocapture --test-threads=1 reaches_no_sound_device
+      - build/bin/bin-tests --ignored --nocapture --test-threads=1 virtual_ 2>&1 | tee build/audio.log
+
   gpu:gallery:
     desc: Draw the window's pages as pictures without a display
+    deps: [tests:compiled]
     env:
       ENTAXIS_GALLERY: '{{.TASKFILE_DIR}}/build/gallery'
     cmds:
-      - cargo test --locked --manifest-path runtime/Cargo.toml --features gateway,worker,gpu --bin coding-agent -- --ignored --nocapture pages_as_pictures
+      - build/bin/bin-tests --ignored --nocapture pages_as_pictures
 
   gpu:preview:
     desc: Try the native window against a local sample model
@@ -442,6 +514,14 @@ tasks:
       BIN_DIR: '{{.TASKFILE_DIR}}/build/bin'
     cmds:
       - 'timeout 125 {{.BIN_DIR | shellQuote}}/native_check {{.BIN_DIR | shellQuote}} {{.WORK_REPO | shellQuote}}/worker/native-roles.json'
+
+  drive:check:
+    desc: Run the scenarios of a person against the final terminal and window programs
+    deps: [spec:tool]
+    cmds:
+      - mkdir -p build/drive
+      - '{{.SPEC | shellQuote}} model --v2 spec sdk/gateway.spec sdk/grants.spec sdk/native.spec runtime/native tui/native > build/live-model.json'
+      - build/bin/drive_check build/bin build/live-model.json build/drive {{.CLI_ARGS}}
 
   runtime:test:
     - task: runtime:generate

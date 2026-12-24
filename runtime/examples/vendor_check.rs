@@ -198,6 +198,7 @@ fn main() {
             #[cfg(feature = "worker")]
             task: None,
             reviewer: true,
+            delegates: false,
             max_turns: 2,
             budget: 100000,
             timeout: Duration::from_secs(30),
@@ -242,6 +243,7 @@ fn main() {
     let mut client = Command::new(env::current_exe().unwrap().with_file_name("entaxis-chat"));
     client
         .env("AGENTS_GATEWAY", socket)
+        .env("XDG_STATE_HOME", temp.path().join("state"))
         .args([
             "--native",
             "--agent",
@@ -258,7 +260,7 @@ fn main() {
                 writer.write_all(b"/agent claude\r").unwrap();
                 frame("Claude Code · choose a route");
                 writer.write_all(b"\r").unwrap();
-                frame("New conversation");
+                frame("New chat");
             }
             for prompt in ["first-question-24", "follow-up-73"] {
                 write!(writer, "{prompt}\r").unwrap();

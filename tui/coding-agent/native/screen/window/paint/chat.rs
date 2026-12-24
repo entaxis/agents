@@ -42,6 +42,7 @@ impl Page<'_> {
                 74.,
             );
             let hit = self.hit(("welcome", i), rect);
+            self.canvas.part(&item.command, rect);
             let lit = self.ease(("welcome-hover", i), hit.hovered());
             let rect = rect.translate(vec2(0., 10. * (1. - shown) - 2. * lit));
             let mut p = p.clone();
@@ -96,11 +97,11 @@ impl Page<'_> {
         } else {
             body.height() - 24.
         };
-        let count = self
-            .layout
-            .menu_rows
-            .min((available / row_h).floor().max(1.) as usize);
-        let start = (selected + 1).saturating_sub(count);
+        let room = (available / row_h).floor().max(1.) as usize;
+        let rows = self.layout.menu_rows.min(room);
+        let page = options(self.view, &self.layout, rows);
+        let start = page.first;
+        let count = page.shown + usize::from(page.more.is_some());
         let top = body.bottom() - count as f32 * row_h;
         if !palette {
             let card = area(
@@ -130,7 +131,14 @@ impl Page<'_> {
             2,
             c.accent,
         );
-        for (index, item) in self.view.menu.iter().enumerate().skip(start).take(count) {
+        for (index, item) in self
+            .view
+            .menu
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(page.shown)
+        {
             let rect = area(
                 body.left() + 6.,
                 top + (index - start) as f32 * row_h,
@@ -138,6 +146,7 @@ impl Page<'_> {
                 row_h - 2.,
             );
             let r = self.hit(("option", index), rect);
+            self.canvas.part(item, rect);
             let chosen = index == selected;
             let lit = self.ease(("option-hover", index), r.hovered() && !chosen);
             self.p
@@ -158,18 +167,30 @@ impl Page<'_> {
                 }
                 x += 38.;
             }
-            fit(
-                &self.p,
-                area(x, rect.top(), rect.right() - x - 12., rect.height()),
-                &describe(item),
-                FontId::proportional(15.5),
-                if chosen { c.accent } else { c.text },
-            );
+            for (column, text) in [0., 104., 270.].into_iter().zip(describe(item)) {
+                let room = rect.right() - x - column - 12.;
+                fit(
+                    &self.p,
+                    area(x + column, rect.top(), room, rect.height()),
+                    text,
+                    FontId::proportional(15.5),
+                    if chosen { c.accent } else { c.text },
+                );
+            }
             if r.clicked() {
                 self.canvas
                     .move_to(selected, index, KeyCode::Up, KeyCode::Down);
                 self.canvas.press(KeyCode::Enter);
             }
+        }
+        if let Some(more) = &page.more {
+            let rect = area(
+                body.left() + 22.,
+                top + page.shown as f32 * row_h,
+                body.width() - 40.,
+                row_h - 2.,
+            );
+            fit(&self.p, rect, more, FontId::proportional(13.5), c.muted);
         }
         body.max.y = top - 14.;
     }
@@ -198,13 +219,21 @@ impl Page<'_> {
         }
     }
 
-    pub(super) fn composer(&mut self, body: &mut Rect) {
+    /// Returns the place of the way back to the newest text. It stands beside
+    /// the status, or takes some height from the page, so that no text lies
+    /// under it.
+    pub(super) fn composer(&mut self, body: &mut Rect, scrolled: bool) -> Option<(Rect, usize)> {
         let p = self.p.clone();
         let c = self.colors;
         let view = self.view;
         let palette = self.layout.focus == PageFocus::Palette;
         let review = self.layout.focus == PageFocus::Review;
-        let editor_width = (body.width() - if review { 314. } else { 140. }).max(40.);
+        let record = self.record_width();
+        // The way back from a sub-agent has a longer name than the others.
+        let back = self.layout.primary.action == ScreenAction::Back;
+        let sent_width = if back { 140. } else { 85. };
+        let buttons = if review { 314. } else { 55. + sent_width };
+        let editor_width = (body.width() - buttons - record).max(40.);
         let mut job = LayoutJob::default();
         job.wrap.max_width = editor_width;
         let ghost = if view.draft.is_empty() {
@@ -266,12 +295,13 @@ impl Page<'_> {
         let draft_area = area(rect.left() + 19., rect.top() + 14., editor_width, height);
         let origin = draft_area.min - vec2(0., (caret.bottom() - height).max(0.));
         let clip = p.with_clip_rect(draft_area.expand(3.));
-        if !view.busy && !palette {
+        if !palette {
             let hit = self
                 .ui
                 .interact(draft_area, Id::new("editor"), Sense::CLICK | Sense::DRAG)
                 .on_hover_cursor(CursorIcon::Text);
             let len = view.draft.chars().count();
+            self.canvas.part("editor", draft_area);
             if hit.double_clicked()
                 && let Some(at) = hit.interact_pointer_pos()
             {
@@ -323,12 +353,8 @@ impl Page<'_> {
                 if start < end {
                     if self.canvas.pending_copy {
                         self.canvas.pending_copy = false;
-                        let selected: String = view
-                            .draft
-                            .chars()
-                            .skip(start)
-                            .take(end - start)
-                            .collect();
+                        let selected: String =
+                            view.draft.chars().skip(start).take(end - start).collect();
                         self.ui.ctx().copy_text(selected);
                     }
                     for r in char_rects(&draft, start, end) {
@@ -343,25 +369,35 @@ impl Page<'_> {
                 }
             }
             self.canvas.pending_copy = false;
-            let x = origin.x + self.glide("caret-x", caret.left(), 0.05) - 1.;
+            // Left of a placeholder, not on its first letter.
+            let lead = if view.draft.is_empty() { 3. } else { 1. };
+            let x = origin.x + self.glide("caret-x", caret.left(), 0.05) - lead;
             let y = origin.y + self.glide("caret-y", caret.top(), 0.05) + 2.;
             glow(&clip, pos2(x, y + 10.), 13., c.accent.gamma_multiply(0.30));
             clip.vline(x, y..=y + 20., (1.8, c.accent));
         }
         emoji::paint(&clip, origin, draft, c.text);
-        let sent = area(rect.right() - 98., rect.top() + 12., 85., 40.);
-        if !palette && self.button(sent, &self.layout.primary, !review) {
-            self.canvas.action(self.layout.primary.action);
+        let left = rect.right() - 13. - sent_width;
+        let sent = area(left, rect.top() + 12., sent_width, 40.);
+        let primary = &self.layout.primary;
+        let pressed = if review {
+            self.choice(sent, primary)
+        } else {
+            !palette && self.button(sent, primary)
+        };
+        if pressed {
+            self.canvas.action(primary.action);
         }
         let mut x = sent.left();
         for choice in self.layout.decisions.iter().rev() {
             let allow = choice.action == ScreenAction::Approve;
             let w = if allow { 108. } else { 68. };
             x -= w + 4.;
-            if self.button(area(x, sent.top(), w, sent.height()), choice, allow) {
+            if self.choice(area(x, sent.top(), w, sent.height()), choice) {
                 self.canvas.action(choice.action);
             }
         }
+        self.record(area(x - record, sent.top(), record - 4., sent.height()));
         let meta = area(
             rect.left() + 19.,
             rect.bottom() - 30.,
@@ -384,7 +420,15 @@ impl Page<'_> {
             c.muted,
         );
         body.max.y = rect.top() - 16.;
-        if !view.status.is_empty() && !palette {
+        // A narrow page leaves out the key of the way back.
+        let way = if body.width() < 620. { 96. } else { 160. };
+        let mut taken = 0;
+        if view.status.is_empty() || palette {
+            if scrolled {
+                taken = 24;
+                body.max.y -= taken as f32;
+            }
+        } else {
             let status = if view.busy
                 && let Some(a) = view.activity
             {
@@ -397,7 +441,7 @@ impl Page<'_> {
                 clean(&status),
                 FontId::proportional(15.5),
                 Color::PLACEHOLDER,
-                (body.width() - 34.).max(1.),
+                (body.width() - if scrolled { way + 46. } else { 34. }).max(1.),
             );
             body.max.y -= galley.size().y;
             if view.busy {
@@ -410,5 +454,7 @@ impl Page<'_> {
             }
             body.max.y -= 13.;
         }
+        let back = area(rect.right() - way, rect.top() - 38., way, 26.);
+        scrolled.then_some((back, taken))
     }
 }

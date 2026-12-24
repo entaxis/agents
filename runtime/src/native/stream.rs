@@ -2,15 +2,49 @@
 use super::{Result, connect, protocol::*, read_frame, write_frame};
 use std::path::Path;
 
-pub fn routes(socket: &Path) -> Result<Vec<RouteInfo>> {
+fn lookup(socket: &Path, command: &Command) -> Result<Response> {
     let mut connection = connect(socket)?;
     // A local catalog lookup runs on the input thread. Do not wait for
     // the much longer inference timeout on a stalled or older gateway.
     connection
         .set_read_timeout(Some(std::time::Duration::from_secs(2)))
         .map_err(|_| "gateway-timeout")?;
-    write_frame(&mut connection, &Command::Routes {})?;
-    match read_frame::<Response>(&mut connection)? {
+    write_frame(&mut connection, command)?;
+    read_frame(&mut connection)
+}
+
+/// What the running gateway tells about one route. A part is absent when the
+/// gateway does not serve the route or does not know the question.
+#[derive(Clone, Debug, Default)]
+pub struct Report {
+    pub quote: Option<Quote>,
+    pub tools: Option<Vec<String>>,
+    pub detail: Option<RouteDetail>,
+}
+
+pub fn report(socket: &Path, alias: &str) -> Result<Report> {
+    let alias = alias.to_owned();
+    let mut report = Report::default();
+    for command in [
+        Command::Quote {
+            alias: alias.clone(),
+        },
+        Command::Tools {},
+        Command::Detail { alias },
+    ] {
+        match lookup(socket, &command)? {
+            Response::Quote(quote) => report.quote = Some(quote),
+            Response::Tools(names) => report.tools = Some(names),
+            Response::Detail(detail) => report.detail = Some(detail),
+            Response::Refused(_) => {}
+            _ => return Err("invalid-catalog".into()),
+        }
+    }
+    Ok(report)
+}
+
+pub fn routes(socket: &Path) -> Result<Vec<RouteInfo>> {
+    match lookup(socket, &Command::Routes {})? {
         Response::Routes(items) => Ok(items),
         Response::Refused(reason) => Err(reason),
         _ => Err("invalid-catalog".into()),

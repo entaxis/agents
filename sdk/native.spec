@@ -42,6 +42,13 @@ fn countedReads(intent: ReadsIntent?, tool: agents::Tool) -> Int {
     } else { 0 }
 }
 
+/// A grant that names its tools belongs to a task. Each of its calls offers
+/// them, also the last one: a request with nothing but the finish would force
+/// a premature result. The turn after the last call is refused unsent.
+fn dialogueTurns(limit: agents::Turn, workspace: WorkspaceAccess, allowed: agents::ToolGrants?) -> agents::Turn {
+    if workspace != WorkspaceAccess.disabled && allowed != null { limit + 1 } else { limit }
+}
+
 struct TokenUsage {
     input: Tokens;
     output: Tokens;
@@ -59,6 +66,10 @@ system NativeSession {
         grants: List<Grant> = [];
         workspace: WorkspaceAccess = WorkspaceAccess.disabled;
         allowedWorkspace: agents::ToolGrants? = null;
+        /// What the gateway serves. Null when it cannot say.
+        served: agents::ToolGrants? = null;
+        /// This run can hand work to sub-agents.
+        delegates: Bool = false;
         /// How often one run may ask again after a reply it cannot use.
         repairs: Int = 0;
     }
@@ -66,8 +77,9 @@ system NativeSession {
     part agent: agents::AgentSession {
         model: params.needs.alias,
         instructions: params.instructions,
-        tools: offered(params.grants) + selectedTools(params.workspace, params.needs.actor.role, params.allowedWorkspace),
-        maxTurns: params.maxTurns,
+        tools: offered(params.grants)
+            + servedTools(chatTools(params.workspace, params.needs.actor.role, params.allowedWorkspace, params.delegates), params.served),
+        maxTurns: dialogueTurns(params.maxTurns, params.workspace, params.allowedWorkspace),
     };
 
     state {
@@ -80,6 +92,8 @@ system NativeSession {
         reservation: Reservation? = null;
         stage: ModelStage = ModelStage.idle;
         spent: Units = 0;
+        /// What the sub-agents of this run cost, out of the same budget.
+        delegated: Units = 0;
         charges: List<Charge> = [];
         pending: ToolIntent? = null;
         messages: List<ToolMessage> = [];
@@ -94,9 +108,12 @@ system NativeSession {
     let phase: agents::Phase = parts.agent.phase;
     let active: Bool = phase == agents::Phase.waitingModel || phase == agents::Phase.waitingTool;
     let turn: agents::Turn = len(parts.agent.history) + 1;
-    let selected: agents::ToolGrants = selectedTools(params.workspace, params.needs.actor.role, params.allowedWorkspace);
+    /// The number of the next model call. A task counts a discarded reply too.
+    let modelCall: Int = if params.workspace != WorkspaceAccess.disabled && params.allowedWorkspace != null { turn + state.discarded } else { turn };
+    let selected: agents::ToolGrants = servedTools(chatTools(params.workspace, params.needs.actor.role, params.allowedWorkspace, params.delegates), params.served);
     let workspaceEnabled: Bool = params.workspace != WorkspaceAccess.disabled;
-    let offering: Bool = turn < params.maxTurns && (len(params.grants) > 0 || len(selected) > 0);
+    let offering: Bool = turn < dialogueTurns(params.maxTurns, params.workspace, params.allowedWorkspace)
+        && (len(params.grants) > 0 || len(selected) > 0);
     let modelRequest: agents::ModelRequest? = if state.stage == ModelStage.sent {
         match parts.agent.let.nextRequest { agents::Dispatch.model(input) => input, _ => null }
     } else { null };
@@ -124,7 +141,7 @@ system NativeSession {
         && state.pending.grant.resource == state.pending.call.read && state.pending.grant.actor == params.needs.actor
         && state.pending.grant.revision == params.needs.revision;
     invariant (state.stage == ModelStage.idle) == (state.reservation == null);
-    invariant phase == agents::Phase.idle || (state.spent >= 0 && state.spent + reserved <= params.needs.budget);
+    invariant phase == agents::Phase.idle || (state.spent >= 0 && state.delegated >= 0 && state.spent + state.delegated + reserved <= params.needs.budget);
     invariant len(set(state.tried)) == len(state.tried);
     invariant len(set(map(state.charges, |c| c.id))) == len(state.charges);
     invariant len(set(map(state.messages, |m| m.id))) == len(state.messages);
@@ -159,6 +176,12 @@ system NativeSession {
     event EditFileRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::EditFile; }
     event WriteFileRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::WriteFile; }
     event RunCheckRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::RunCheck; }
+    event DeleteFileRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::DeleteFile; }
+    event OutlineRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::Outline; }
+    event CreateFolderRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::CreateFolder; }
+    event DeleteFolderRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::DeleteFolder; }
+    event MoveFileRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::MoveFile; }
+    event DelegateRequested { run: agents::RunId; turn: agents::Turn; id: FunctionId; details: agents::Delegate; }
     event WorkspaceReported { run: agents::RunId; turn: agents::Turn; id: FunctionId; report: agents::WorkspaceReport; }
     event ReadsRequested { run: agents::RunId; turn: agents::Turn; calls: List<agents::WorkspaceCall>; }
     event ReadsReported { run: agents::RunId; turn: agents::Turn; observations: List<agents::WorkspaceObservation>; }
@@ -177,6 +200,12 @@ system NativeSession {
         EditFileRequested: [agent.requestEditFile];
         WriteFileRequested: [agent.requestWriteFile];
         RunCheckRequested: [agent.requestRunCheck];
+        DeleteFileRequested: [agent.requestDeleteFile];
+        OutlineRequested: [agent.requestOutline];
+        CreateFolderRequested: [agent.requestCreateFolder];
+        DeleteFolderRequested: [agent.requestDeleteFolder];
+        MoveFileRequested: [agent.requestMoveFile];
+        DelegateRequested: [agent.requestDelegate];
         WorkspaceReported: [agent.reportWorkspace];
         ReadsRequested: [agent.requestReads];
         ReadsReported: [agent.reportReads];
@@ -217,8 +246,8 @@ system NativeSession {
         require !offering || all(params.grants, |g| validGrant(g, params.needs, at)) else expired;
         require reusable(parts.agent.history, params.grants, params.needs, selected, at) else expired;
         require len(set(map(offers, |o| o.route))) == len(offers) else conflicting-offer;
-        require !(workspaceEnabled && params.allowedWorkspace != null) || turn < params.maxTurns else turn-limit;
-        let choice = selectRoute(params.needs, offers, state.tried, offering, params.needs.budget - state.spent, at);
+        require modelCall <= params.maxTurns else turn-limit;
+        let choice = selectRoute(params.needs, offers, state.tried, offering, params.needs.budget - state.spent - state.delegated, at);
         require choice != null else no-route;
         update {
             stage: ModelStage.reserved, clock: at, attempts: state.attempts + 1,
@@ -308,8 +337,8 @@ system NativeSession {
         require reply.complete else partial;
         require len(reply.calls) == 1 else invalid-count;
         let call = reply.calls[0];
-        require agents::validWorkspaceCall(call) else invalid-call;
         require offering, contains(selected, agents::workspaceTool(call.action)) else tool-denied;
+        require agents::validWorkspaceCall(call) else invalid-call;
         require !contains(agents::workspaceIds(parts.agent.history), call.id) else reused-id;
         let list_files = match call.action { agents::WorkspaceAction.list_files(details) => details, _ => null };
         let read_file = match call.action { agents::WorkspaceAction.read_file(details) => details, _ => null };
@@ -317,12 +346,24 @@ system NativeSession {
         let edit_file = match call.action { agents::WorkspaceAction.edit_file(details) => details, _ => null };
         let write_file = match call.action { agents::WorkspaceAction.write_file(details) => details, _ => null };
         let run_check = match call.action { agents::WorkspaceAction.run_check(details) => details, _ => null };
+        let delete_file = match call.action { agents::WorkspaceAction.delete_file(details) => details, _ => null };
+        let outline = match call.action { agents::WorkspaceAction.outline(details) => details, _ => null };
+        let create_folder = match call.action { agents::WorkspaceAction.create_folder(details) => details, _ => null };
+        let delete_folder = match call.action { agents::WorkspaceAction.delete_folder(details) => details, _ => null };
+        let move_file = match call.action { agents::WorkspaceAction.move_file(details) => details, _ => null };
+        let delegate = match call.action { agents::WorkspaceAction.delegate(details) => details, _ => null };
         emit ListFilesRequested {run: reply.id.run, turn: turn, id: call.id, details: list_files} when list_files != null;
         emit ReadFileRequested {run: reply.id.run, turn: turn, id: call.id, details: read_file} when read_file != null;
         emit SearchRequested {run: reply.id.run, turn: turn, id: call.id, details: search} when search != null;
         emit EditFileRequested {run: reply.id.run, turn: turn, id: call.id, details: edit_file} when edit_file != null;
         emit WriteFileRequested {run: reply.id.run, turn: turn, id: call.id, details: write_file} when write_file != null;
         emit RunCheckRequested {run: reply.id.run, turn: turn, id: call.id, details: run_check} when run_check != null;
+        emit DeleteFileRequested {run: reply.id.run, turn: turn, id: call.id, details: delete_file} when delete_file != null;
+        emit OutlineRequested {run: reply.id.run, turn: turn, id: call.id, details: outline} when outline != null;
+        emit CreateFolderRequested {run: reply.id.run, turn: turn, id: call.id, details: create_folder} when create_folder != null;
+        emit DeleteFolderRequested {run: reply.id.run, turn: turn, id: call.id, details: delete_folder} when delete_folder != null;
+        emit MoveFileRequested {run: reply.id.run, turn: turn, id: call.id, details: move_file} when move_file != null;
+        emit DelegateRequested {run: reply.id.run, turn: turn, id: call.id, details: delegate} when delegate != null;
         update {
             stage: ModelStage.idle, reservation: null, clock: at,
             workspacePending: WorkspaceIntent {id: reply.id, call: call, stage: ToolStage.prepared},
@@ -340,6 +381,16 @@ system NativeSession {
         };
     }
 
+    /// Take the cost of the sub-agents out of the budget of this run, before
+    /// the result of the call lets it ask the model again.
+    operation bookDelegated(id: AttemptId, call: FunctionId, units: Units) {
+        require state.workspacePending != null, state.workspacePending.stage == ToolStage.sent else not-sent;
+        require state.workspacePending.id == id, state.workspacePending.call.id == call else wrong-call;
+        require agents::workspaceTool(state.workspacePending.call.action) == agents::Tool.delegate else wrong-tool;
+        require units >= 0, state.spent + state.delegated + units <= params.needs.budget else invalid-charge;
+        update { delegated: state.delegated + units };
+    }
+
     operation missingWorkspace(id: AttemptId, call: FunctionId) {
         require state.workspacePending != null, state.workspacePending.stage == ToolStage.sent else not-sent;
         require state.workspacePending.id == id, state.workspacePending.call.id == call else wrong-call;
@@ -352,7 +403,6 @@ system NativeSession {
         require revision == params.needs.revision else revoked;
         require at >= state.clock, at < params.needs.expires else expired;
         require tool == agents::workspaceTool(state.workspacePending.call.action) else wrong-tool;
-        require type_problems(result, agents::WorkspaceResult) == [] else invalid-reply;
         emit WorkspaceReported {run: id.run, turn: turn, id: call, report: agents::WorkspaceReport {tool: tool, result: result}};
         update { workspacePending: null, tried: [], clock: at };
     }
@@ -485,7 +535,11 @@ system NativeSession {
 
     query workspaceCounts() -> List<WorkspaceToolCount> {
         map([agents::Tool.list_files, agents::Tool.read_file, agents::Tool.search,
-             agents::Tool.edit_file, agents::Tool.write_file, agents::Tool.run_check], |tool| WorkspaceToolCount {
+             agents::Tool.edit_file, agents::Tool.write_file, agents::Tool.run_check, agents::Tool.delete_file, agents::Tool.outline,
+             agents::Tool.create_folder,
+             agents::Tool.delete_folder,
+             agents::Tool.move_file,
+             agents::Tool.delegate], |tool| WorkspaceToolCount {
             tool: tool,
             dispatched: len(filter(flatten(map(parts.agent.history, |e| workspaceOutcomes(e))), |o| o.tool == tool))
                 + countedDispatch(state.workspacePending, tool)

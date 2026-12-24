@@ -55,7 +55,12 @@ static LIGATURES: LazyLock<LigatureMap> = LazyLock::new(|| {
     let Some(face) = FONT.as_ref() else {
         return index;
     };
-    for lookup in face.tables().gsub.into_iter().flat_map(|table| table.lookups) {
+    for lookup in face
+        .tables()
+        .gsub
+        .into_iter()
+        .flat_map(|table| table.lookups)
+    {
         for subtable in lookup.subtables.into_iter::<SubstitutionSubtable>() {
             let SubstitutionSubtable::Ligature(ligature_table) = subtable else {
                 continue;
@@ -63,7 +68,12 @@ static LIGATURES: LazyLock<LigatureMap> = LazyLock::new(|| {
             let mut covered: Vec<(GlyphId, u16)> = Vec::new();
             match ligature_table.coverage {
                 Coverage::Format1 { glyphs } => {
-                    covered.extend(glyphs.into_iter().enumerate().map(|(at, glyph)| (glyph, at as u16)));
+                    covered.extend(
+                        glyphs
+                            .into_iter()
+                            .enumerate()
+                            .map(|(at, glyph)| (glyph, at as u16)),
+                    );
                 }
                 Coverage::Format2 { records } => {
                     for record in records {
@@ -319,7 +329,8 @@ mod tests {
             eprintln!("skipped: this machine has no color emoji font");
             return;
         };
-        for emoji in ["👩‍💻", "🏳️‍🌈", "🇩🇪", "1️⃣", "❤️‍🔥", "👨‍👩‍👧‍👦"] {
+        for emoji in ["👩‍💻", "🏳️‍🌈", "🇩🇪", "1️⃣", "❤️‍🔥", "👨‍👩‍👧‍👦"]
+        {
             let chars: Vec<char> = emoji.chars().collect();
             let (got, _) = glyph(face, &chars).unwrap_or_else(|| panic!("{emoji} did not join"));
             let first = face
@@ -362,7 +373,10 @@ mod tests {
             let list = LIGATURES
                 .get(&first)
                 .unwrap_or_else(|| panic!("{emoji}: first glyph is not pre-indexed"));
-            let lengths: Vec<usize> = list.iter().map(|(components, _)| components.len()).collect();
+            let lengths: Vec<usize> = list
+                .iter()
+                .map(|(components, _)| components.len())
+                .collect();
             let mut sorted = lengths.clone();
             sorted.sort();
             sorted.reverse();
