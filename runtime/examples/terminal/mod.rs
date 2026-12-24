@@ -1,9 +1,17 @@
 use super::Service;
-use std::{fs, io::Read, process::Command, sync::mpsc, thread, time::Duration};
+use std::{
+    fs,
+    io::Read,
+    process::Command,
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
 
 // Drive the full-screen client on a private pseudo-terminal. Each write
 // follows an observed frame so fast input cannot race the previous reply.
-pub fn drive(command: &mut Command, run: impl FnOnce(&mut fs::File, &dyn Fn(&str))) {
+// `frame` returns all that was drawn since the last one, up to its text.
+pub fn drive(command: &mut Command, run: impl FnOnce(&mut fs::File, &dyn Fn(&str) -> String)) {
     use rustix::{
         pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
         termios::{Winsize, tcsetwinsize},
@@ -47,8 +55,10 @@ pub fn drive(command: &mut Command, run: impl FnOnce(&mut fs::File, &dyn Fn(&str
         }
     });
     let frame = |expected: &str| {
+        let start = Instant::now();
         let mut output = Vec::new();
-        while output.len() < 1024 * 1024 {
+        // A running clock draws for ever, so silence alone is no end.
+        while start.elapsed() < Duration::from_secs(20) {
             let part = recv
                 .recv_timeout(Duration::from_secs(8))
                 .unwrap_or_else(|_| panic!("missing terminal text {expected:?}"));
@@ -57,10 +67,11 @@ pub fn drive(command: &mut Command, run: impl FnOnce(&mut fs::File, &dyn Fn(&str
                 .windows(expected.len())
                 .any(|p| p == expected.as_bytes())
             {
-                return;
+                return String::from_utf8_lossy(&output).into_owned();
             }
         }
-        panic!("runaway terminal");
+        let page = String::from_utf8_lossy(&output);
+        panic!("missing terminal text {expected:?} in {page:?}");
     };
     run(&mut writer, &frame);
 

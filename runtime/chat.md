@@ -82,6 +82,11 @@ The check validates configuration without loading credentials. Only the
 gateway opens provider credentials. Keep its file and the credentials
 outside any workspace the agents can read.
 
+A credential goes only into the header that signs in at its provider, never
+into the body of a request. As a second check the gateway searches each reply
+for it before the reply leaves. That search does not find a credential that a
+model writes in another code, such as base64, or splits over two arguments.
+
 ## Review edits and run checks yourself
 
 Open the installed client with a Git worktree. The footer shows
@@ -104,6 +109,15 @@ row reads `denied by you`. A call that a tool or the app refuses reads
 `refused`, and one that went wrong reads `failed`. Both show why. The
 window also offers `Allow once` and `Deny` beside the editor. Esc cancels
 the turn. Opening another chat leaves the decision with its original one.
+
+The model can write text beside a change. The page shows it as a quote under
+`The model wrote beside its change`. Only the lines below it are what you
+approve. The text is no part of the change and does not go back to the model.
+Several changes in one reply are refused.
+
+A reply that uses all the output tokens of the route is cut off, and nothing of
+it runs. The page names that limit, and the model tries again with a smaller
+edit, up to three times.
 
 Each delete asks you, and the question says what goes: the lines and the size
 of a file, or how many files a folder holds, their size and the first names.
@@ -229,7 +243,8 @@ without opening a window. It needs a GPU and the programs of
 Press F5, enter `/settings` or click `Settings` in the header. A running turn
 goes on behind the page. Up and Down choose a row, Left and Right change its
 value, and Enter takes the next one. Ctrl+L sets everything back to the
-defaults after a question: Ctrl+L again resets, and Esc keeps every setting.
+defaults after a question above the list: Ctrl+L again resets, and Esc keeps
+every setting.
 Ctrl+R records only in the chat and changes nothing here. Esc goes back.
 
 | Setting | Values | Default | Counts |
@@ -414,12 +429,27 @@ and says why the text is gone. It is never cut in the middle. The rule is
    a smaller part.
 4. The oldest prompt and answer pairs go when they leave less than half
    of the room for the results of this prompt.
-5. If the calls and the lines alone have no room, the oldest rounds go as
-   a whole. One line says how many. A call never loses its result.
+   A chat also sends no more than its 32 newest pairs. When older ones are
+   gone, one line in the prompt says so to the model, and one note in the
+   chat says so to you.
+5. If the calls and the lines leave no room for the newest round, the
+   oldest rounds go as a whole. One line says how many. A call never loses
+   its result, and no prompt or answer goes for that round.
 
-A chat also applies this rule when a request is larger than one message
-to the gateway, 2 MiB. A worker does not: a task that has no room ends
-with `context-full`.
+The client and the gateway both apply this rule:
+
+| Part | What it knows | Protects a chat against |
+|---|---|---|
+| Client, before each call | The context and the reply of the route. It leaves room for the definitions of the tools and never sends more than 2 MiB, one message to the gateway | A gateway from before this rule. It cuts all results of a long chat to one short length |
+| Gateway, before it sends the packet | The exact size on the wire of the route | A client from before this rule |
+
+So a new client works with a gateway that still runs an older version. It
+keeps the newest round whole as well. It does not know the wire of the
+route, so it can remove one more of the older results, and at most two more
+of the oldest rounds, than the gateway would.
+
+A worker does not apply the rule: a task that has no room ends with
+`context-full`.
 
 The gateway checks the serialized request size, including JSON escaping,
 after reserving room for the reply. The activity panel totals tokens
@@ -512,6 +542,13 @@ readable only by the gateway owner. Set the route's actual upstream model
 ID, context and output limits, and rates in millionths of a US dollar per
 million tokens. The gateway uses them to bound a turn before it sends a
 prompt. A missing charge can keep a reservation open.
+
+A route for Native needs a `context` of more than 8,192. The client counts
+a byte as a token. It keeps the reply free, 2,048 for the request around
+the chat, and 512 for each tool on offer. With a reply of 512 and eight
+tools, 8,192 leaves 1,536 bytes for the chat, and its oldest rounds go
+after a few calls. The gateway starts with such a route. A prompt that has
+no room at all ends with `Context full`.
 
 Native streams Chat Completions. Its other wires display a complete
 answer in one step. For Codex and Claude Code the gateway previews text

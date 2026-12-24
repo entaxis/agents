@@ -139,13 +139,6 @@ fn calls(wire: Wire, round: &ToolRound) -> Result<usize> {
     Ok(size)
 }
 
-/// The line that stands for the oldest rounds when they are left out.
-fn removed(rounds: usize) -> Value {
-    user(format!(
-        "[Removed to save room: the oldest rounds of tool calls for this prompt. Rounds removed: {rounds}.]"
-    ))
-}
-
 fn history(
     items: &mut Vec<Value>,
     wire: Wire,
@@ -225,7 +218,7 @@ pub fn encode(r: &Route, u: &Upstream, request: &Request, streaming: bool) -> Re
         shown: vec![],
     };
     let note = if rounds > 0 {
-        cost(&removed(rounds))?
+        cost(&user(removed(rounds)?))?
     } else {
         0
     };
@@ -267,7 +260,7 @@ fn render(
     let mut said = spoken(&request.prompt)?.into_iter();
     items.extend(said.next().map(user));
     if fit.rounds > 0 {
-        items.push(removed(fit.rounds));
+        items.push(user(removed(fit.rounds)?));
     }
     let mut shown = fit.shown.iter().copied();
     for round in &request.history[fit.rounds..] {
@@ -476,28 +469,17 @@ pub(super) fn function(id: String, name: String, args: &str) -> Option<Content> 
 // the complete typed batch and all its grants belongs to NativeSession.
 pub(super) const MAX_CALLS: usize = 8;
 
+/// One call, or a group of reads. Text beside them is a remark of the model.
+/// It never becomes a part of the action, the approval or the history.
 pub(super) fn functions(
     mut calls: Vec<(String, String, String)>,
     parallel: bool,
-    preamble: bool,
 ) -> Option<Content> {
-    // Only the native read protocol permits commentary before tools.
-    // Keep it out of the action, result and follow-up history.
-    if !parallel && (preamble || calls.len() != 1) {
-        return None;
-    }
     if calls.len() == 1 {
         let (id, name, args) = calls.pop()?;
-        let content = function(id, name, &args)?;
-        if preamble
-            && !matches!(&content, Content::Call(call)
-            if matches!(call.action.tool(), Tool::ListFiles | Tool::ReadFile | Tool::Search | Tool::Outline))
-        {
-            return None;
-        }
-        return Some(content);
+        return function(id, name, &args);
     }
-    if calls.is_empty() || calls.len() > MAX_CALLS {
+    if !parallel || calls.is_empty() || calls.len() > MAX_CALLS {
         return None;
     }
     let mut decoded = Vec::with_capacity(calls.len());
@@ -510,7 +492,7 @@ pub(super) fn functions(
     Content::reads(decoded)
 }
 
-fn chat(bytes: &[u8], parallel: bool) -> Option<Content> {
+fn chat(bytes: &[u8], parallel: bool, remark: &mut String) -> Option<Content> {
     let response: Chat = serde_json::from_slice(bytes).ok()?;
     let [choice]: [Choice; 1] = response.choices.try_into().ok()?;
     let m = choice.message;
@@ -531,11 +513,8 @@ fn chat(bytes: &[u8], parallel: bool) -> Option<Content> {
                 }
                 list.push((call.id, call.function.name, call.function.arguments));
             }
-            functions(
-                list,
-                parallel,
-                m.content.is_some_and(|s| !s.trim().is_empty()),
-            )
+            *remark = m.content.unwrap_or_default();
+            functions(list, parallel)
         }
         _ => None,
     }
@@ -567,34 +546,35 @@ struct Text {
     text: String,
 }
 
-fn responses(bytes: &[u8]) -> Option<Content> {
+fn responses(bytes: &[u8], remark: &mut String) -> Option<Content> {
     let response: Responses = serde_json::from_slice(bytes).ok()?;
     if response.status != "completed" {
         return None;
     }
-    let mut items = response
-        .output
-        .into_iter()
-        .filter(|o| !matches!(o, Output::Reasoning));
-    let item = items.next()?;
-    if items.next().is_some() {
-        return None;
-    }
-    match item {
-        Output::Message { role, content }
-            if role == "assistant" && content.iter().all(|c| c.kind == "output_text") =>
-        {
-            Some(Content::Answer(
-                content.into_iter().map(|c| c.text).collect(),
-            ))
+    let mut texts = Vec::new();
+    let mut calls = Vec::new();
+    for item in response.output {
+        match item {
+            Output::Reasoning => {}
+            Output::Message { role, content }
+                if role == "assistant" && content.iter().all(|c| c.kind == "output_text") =>
+            {
+                texts.push(content.into_iter().map(|c| c.text).collect::<String>());
+            }
+            Output::Message { .. } => return None,
+            Output::FunctionCall {
+                call_id,
+                name,
+                arguments,
+            } => calls.push((call_id, name, arguments)),
         }
-        Output::FunctionCall {
-            call_id,
-            name,
-            arguments,
-        } => function(call_id, name, &arguments),
-        _ => None,
     }
+    if calls.is_empty() {
+        let [text] = <[String; 1]>::try_from(texts).ok()?;
+        return Some(Content::Answer(text));
+    }
+    *remark = texts.concat();
+    functions(calls, false)
 }
 
 #[derive(Deserialize)]
@@ -612,7 +592,7 @@ struct Block {
     input: Option<Box<serde_json::value::RawValue>>,
     text: Option<String>,
 }
-fn messages(bytes: &[u8]) -> Option<Content> {
+fn messages(bytes: &[u8], remark: &mut String) -> Option<Content> {
     let response: Messages = serde_json::from_slice(bytes).ok()?;
     if response.role != "assistant" {
         return None;
@@ -626,14 +606,15 @@ fn messages(bytes: &[u8]) -> Option<Content> {
                 .collect::<Option<String>>()?,
         )),
         "tool_use" => {
-            let mut blocks = response.content.into_iter().filter(|b| {
-                b.kind != "text" || b.text.as_ref().is_none_or(|s| !s.trim().is_empty())
-            });
-            let b = blocks.next()?;
-            if blocks.next().is_some() || b.kind != "tool_use" {
-                return None;
+            let mut calls = Vec::new();
+            for b in response.content {
+                match b.kind.as_str() {
+                    "text" => remark.push_str(&b.text?),
+                    "tool_use" => calls.push((b.id?, b.name?, b.input?.get().to_owned())),
+                    _ => return None,
+                }
             }
-            function(b.id?, b.name?, b.input?.get())
+            functions(calls, false)
         }
         _ => None,
     }
@@ -660,7 +641,26 @@ pub(super) fn matches_route(
     model_ok && pinned
 }
 
-pub fn decode(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool) -> Response {
+/// The settled reply, and the text that the model wrote beside its call.
+pub fn decode(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool) -> (Response, String) {
+    let mut remark = String::new();
+    let response = settled(r, u, bytes, parallel, &mut remark);
+    if remark.trim().is_empty()
+        || matches!(
+            response,
+            Response::Uncertain(_)
+                | Response::Billed {
+                    content: Content::Invalid,
+                    ..
+                }
+        )
+    {
+        remark.clear();
+    }
+    (response, remark)
+}
+
+fn settled(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool, remark: &mut String) -> Response {
     let Ok(report) = serde_json::from_slice::<Report>(bytes) else {
         return Response::Uncertain("missing-usage".into());
     };
@@ -669,9 +669,9 @@ pub fn decode(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool) -> Response
     };
     let content = if matches_route(r, u, report.model.as_deref(), report.provider.as_deref()) {
         match u.wire {
-            Wire::ChatCompletions => chat(bytes, parallel),
-            Wire::Messages => messages(bytes),
-            Wire::Responses => responses(bytes),
+            Wire::ChatCompletions => chat(bytes, parallel, remark),
+            Wire::Messages => messages(bytes, remark),
+            Wire::Responses => responses(bytes, remark),
         }
     } else {
         None

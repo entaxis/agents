@@ -122,5 +122,22 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   worker, the tool program or the live terminal also run
   `task native:build native:test gpu:test`, then `task native:host-check`.
   Pass `SYSTEMS_REPO` and `WORK_REPO` as checkouts of the two commits that
-  `tui:bootstrap` names. Run them with `slot --here`: no file of Work goes
-  to a build node.
+  `tui:bootstrap` names. The generated text of Work may go to a build node.
+  `native:generate:client` reads only this repository. Run
+  `native:generate:routing` and `native:generate:work` again only after a
+  change of their commit or of the compiler pin.
+- After a change to either live client also run `task drive:check`. Its
+  scenarios are in `tui/native/drive.spec` and play a person in the terminal
+  and in the window.
+- After a change to the recorder or the tool sandbox run `task tests:compile`,
+  then `task audio:test` on a machine that runs the clients. It uses virtual
+  devices only. `gpu:gallery` also needs `task tests:compile` first.
+- `agents-worker activity <key>` prints what a run did. The file
+  `runtime/native/activity.spec` owns its lines and limits. Never add content
+  of a message, a file or an argument.
+- `outline` names lines as a read does. A new format needs a fixture in
+  `runtime/src/tool/outline/tests.rs`.
+- A change of the durable model adds its digest at the end of
+  `runtime/model/digests.json`. Whoever lands it sets `main` to that digest.
+- `task files:check` refuses Python with the rule of a Spec Formats checkout
+  in `FORMATS_SOURCE`. It reads a commit, so it cannot run on a build node.

@@ -1,10 +1,10 @@
 use super::{context::Shown, protocol::*, *};
-use std::sync::atomic::AtomicBool;
+use std::{path::Path, sync::atomic::AtomicBool};
 
 fn quote() -> Quote {
     Quote {
         alias: "code".into(),
-        context: 8192,
+        context: 16384,
         output: 512,
         revision: 7,
         ceiling: 5000,
@@ -175,7 +175,12 @@ fn a_refused_reply_is_asked_again_with_the_reason() {
         let answer = run.perform("Shorten it", &[], &AtomicBool::new(false), |e| {
             match e {
                 Progress::Charged(usage) => spent = usage.units,
-                Progress::Refused { call, reason, .. } => refused.push((call, reason)),
+                Progress::Refused {
+                    call,
+                    reason,
+                    fault,
+                    ..
+                } => refused.push((call, reason, fault.map(|fault| fault.name().to_owned()))),
                 Progress::Tool { .. } => panic!("a refused call ran"),
                 _ => {}
             }
@@ -190,8 +195,11 @@ fn a_refused_reply_is_asked_again_with_the_reason() {
     assert_eq!(answer.unwrap(), "Done");
     assert_eq!(spent, 120);
     let edit = Some((Tool::EditFile, "README.md".into()));
-    assert_eq!(refused[0], (edit, "invalid-call".into()));
-    assert_eq!(refused[2], (None, "invalid-provider-result".into()));
+    let same_text = Some("same_text".into());
+    assert_eq!(refused[0], (edit, "invalid-call".into(), same_text));
+    assert_eq!(refused[1].2.as_deref(), Some("absolute_path"));
+    let unreadable = (None, "invalid-provider-result".into(), None);
+    assert_eq!(refused[2], unreadable);
     assert_eq!(prompts[0], "Shorten it");
     for (prompt, reason) in prompts[1..].iter().zip([
         "edit_file README.md: the old and the new text are the same",
@@ -208,8 +216,12 @@ fn a_refused_reply_is_asked_again_with_the_reason() {
     assert_eq!((spent, refused.len()), (120, 4));
 }
 
+/// A reply that nobody can read, because it used all the output it may have.
+/// The gateway sends both in the same way, so the bill has to tell them apart.
+const CUT: &str = "cut";
+
 /// A gateway that gives these answers, then one reply for each request. It
-/// returns the requests.
+/// returns the requests, also when a run sent fewer than it has replies.
 fn replying(
     socket: Socket,
     first: Vec<Response>,
@@ -224,20 +236,28 @@ fn replying(
         let mut requests = Vec::new();
         for content in replies {
             let (mut client, _) = socket.listener.accept().unwrap();
-            let Command::Infer(body) = read_frame(&mut client).unwrap() else {
-                panic!("no request")
+            let Ok(Command::Infer(body)) = read_frame(&mut client) else {
+                break;
             };
             body.admit(&quote()).unwrap();
             requests.push(body);
+            let cut = matches!(&content, Content::Answer(text) if text == CUT);
             let bill = Bill {
                 input: 20,
-                output: 4,
+                output: if cut { quote().output } else { 4 },
                 units: 30,
             };
+            let content = if cut { Content::Invalid } else { content };
             write_frame(&mut client, &Response::Billed { bill, content }).unwrap();
         }
         requests
     })
+}
+
+/// The run has ended, so the gateway stops waiting for a request.
+fn requests(gateway: &Path, service: std::thread::JoinHandle<Vec<Request>>) -> Vec<Request> {
+    let _ = std::os::unix::net::UnixStream::connect(gateway);
+    service.join().unwrap()
 }
 
 /// The model calls a tool in each reply, also in the one without tools.
@@ -284,7 +304,7 @@ fn a_prompt_reads_that_its_calls_run_out() {
             }
             Ok(())
         });
-        (answer, refused, service.join().unwrap())
+        (answer, refused, requests(&run.gateway, service))
     };
     // The host answers this call itself: the person denies it.
     let calls = |count| {
@@ -321,9 +341,101 @@ fn a_prompt_reads_that_its_calls_run_out() {
     assert_eq!(answer.unwrap_err(), "turn-limit");
     assert_eq!((refused.len(), sent.len()), (4, 11));
 
+    // A cut reply is named, and the prompt goes on with a smaller one.
+    let cut = || Content::Answer(CUT.into());
+    let smaller = calls(1).chain([Content::Answer("Done".into())]);
+    let (answer, refused, sent) = ask([cut()].into_iter().chain(smaller).collect(), 50000);
+    assert_eq!(answer.unwrap(), "Done");
+    assert_eq!(refused.len(), 1);
+    let why = "the reply was cut off at the output limit of 512 tokens. Send a smaller edit";
+    assert!(refused[0].starts_with(why), "{}", refused[0]);
+    assert!(sent[1].prompt.contains(why) && sent[1].history.is_empty());
+    let (answer, refused, _) = ask((0..4).map(|_| cut()).collect(), 50000);
+    assert_eq!(answer.unwrap_err(), "output-limit");
+    assert_eq!(refused.len(), 4);
+
     // One call is paid, and the rest does not cover another one.
     let (answer, _, _) = ask(calls(1).collect(), 5020);
     assert_eq!(answer.unwrap_err(), "over-budget");
+}
+
+/// The chat keeps its answers and hands them on as the client does. The page
+/// gets one event for a prompt, and each request of it has the line.
+#[test]
+fn a_long_chat_goes_on_and_says_that_its_oldest_prompts_are_gone() {
+    let dir = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir_in(std::env::current_dir().unwrap())
+        .unwrap();
+    let gateway = dir.path().join("model.sock");
+    let socket = listen(&gateway).unwrap();
+    let service = std::thread::spawn(move || {
+        let mut sent: Vec<Request> = Vec::new();
+        while sent.len() < 37 {
+            let (mut client, _) = socket.listener.accept().unwrap();
+            let reply = match read_frame(&mut client).unwrap() {
+                Command::Infer(body) => {
+                    body.admit(&quote()).unwrap();
+                    sent.push(body);
+                    let bill = Bill {
+                        input: 20,
+                        output: 4,
+                        units: 30,
+                    };
+                    // The last prompt needs a second request.
+                    let content = match sent.len() {
+                        36 => Content::Invalid,
+                        n => Content::Answer(format!("Answer {n}")),
+                    };
+                    Response::Billed { bill, content }
+                }
+                _ => Response::Quote(quote()),
+            };
+            write_frame(&mut client, &reply).unwrap();
+        }
+        sent
+    });
+    let run = Run {
+        gateway,
+        model: "code".into(),
+        instructions: "Only answer.".into(),
+        workspace: None,
+        #[cfg(feature = "worker")]
+        task: None,
+        allowed: None,
+        reviewer: false,
+        max_turns: 8,
+        budget: 50000,
+        timeout: std::time::Duration::from_secs(30),
+    };
+    let mut chat = repl::Repl::default();
+    let mut told = Vec::new();
+    for n in 1..=36 {
+        chat.insert(&format!("Prompt {n}")).unwrap();
+        let screen = chat.enter().unwrap();
+        let prompt = screen.pending.unwrap();
+        let answer = run.perform(
+            &prompt,
+            &screen.previous,
+            &AtomicBool::new(false),
+            |event| {
+                if matches!(event, Progress::Forgotten) {
+                    told.push(n);
+                }
+                Ok(())
+            },
+        );
+        let answer = answer.unwrap_or_else(|why| panic!("prompt {n}: {why}"));
+        chat.finish(Some(&answer), 30).unwrap();
+    }
+    assert_eq!(told, [34, 35, 36]);
+    let sent = service.join().unwrap();
+    let line = "\n\n[Removed to save room: the oldest prompts and answers of this chat.]";
+    for (before, body) in sent.iter().enumerate() {
+        assert_eq!(body.previous.len(), before.min(32));
+        assert_eq!(body.prompt.contains(line), before > 32, "{}", body.prompt);
+    }
+    assert_eq!(sent[36].previous[0].prompt, "Prompt 4");
 }
 
 /// Each call of a task offers its tools. The last one asks for the finish.
@@ -356,7 +468,7 @@ fn a_task_can_finish_in_its_last_call() {
                 ceiling: 1,
                 deadline: 45,
             }),
-            allowed: Some(vec![Tool::RunCheck]),
+            allowed: Some(vec![Tool::ListFiles, Tool::EditFile, Tool::RunCheck]),
             reviewer: false,
             max_turns: 8,
             budget: 50000,
@@ -369,7 +481,7 @@ fn a_task_can_finish_in_its_last_call() {
             }
             Ok(())
         });
-        (answer, spent, service.join().unwrap())
+        (answer, spent, requests(&run.gateway, service))
     };
     let calls = |count| {
         (1..=count).map(|i| {
@@ -386,7 +498,7 @@ fn a_task_can_finish_in_its_last_call() {
     };
     let (answer, _, sent) = ask(calls(7).chain([finish]).collect());
     assert_eq!(answer.unwrap(), "Task completed");
-    assert!(sent.iter().all(|body| body.tools == [Tool::RunCheck]));
+    assert!(sent.iter().all(|body| body.tools.len() == 3));
     assert!(sent[..6].iter().all(|body| body.prompt == "Look"));
     assert!(
         sent[6]
@@ -404,9 +516,90 @@ fn a_task_can_finish_in_its_last_call() {
     assert_eq!(answer.unwrap_err(), "turn-limit");
     assert_eq!((spent, sent.len()), (240, 8));
 
-    let (answer, _, sent) = ask(calls(7).chain([Content::Invalid]).collect());
+    // An unreadable reply uses a call. The one after the last is not sent.
+    let (answer, spent, sent) = ask(calls(7).chain([Content::Invalid]).collect());
+    assert_eq!(answer.unwrap_err(), "turn-limit");
+    assert_eq!((spent, sent.len()), (240, 8));
+
+    // Three unreadable replies in a run are replaced, the fourth ends it.
+    let invalid = || Content::Invalid;
+    let finish = Content::Finish {
+        id: "c9".into(),
+        fields: [("passed".into(), work::Given::Flag(true))].into(),
+    };
+    let replies = [invalid()]
+        .into_iter()
+        .chain(calls(2))
+        .chain([invalid(), finish]);
+    let (answer, spent, sent) = ask(replies.collect());
+    assert_eq!(answer.unwrap(), "Task completed");
+    assert_eq!(spent, 150);
+    for (body, refused) in sent.iter().zip([false, true, false, false, true]) {
+        assert_eq!(body.prompt.contains("refused"), refused, "{}", body.prompt);
+        assert!(!body.prompt.contains("the answer"), "{}", body.prompt);
+    }
+    assert!(
+        sent[1]
+            .prompt
+            .contains("Continue with a valid tool call or with finish.")
+    );
+    assert_eq!(sent[4].history.len(), 2);
+    let replies = calls(1).chain([invalid(), invalid(), invalid(), invalid()]);
+    let (answer, spent, _) = ask(replies.collect());
     assert_eq!(answer.unwrap_err(), "invalid-provider-result");
-    assert_eq!(sent.len(), 8);
+    assert_eq!(spent, 150);
+
+    let cut = || Content::Answer(CUT.into());
+    let replies = [cut(), invalid(), cut()].into_iter().chain(calls(1));
+    let (answer, _, sent) = ask(replies.chain([cut()]).collect());
+    assert_eq!(answer.unwrap_err(), "output-limit");
+    for (body, refused) in sent[1..].iter().zip([true, false, true, false]) {
+        let named = body.prompt.contains("the output limit of 512 tokens");
+        assert_eq!(named, refused, "{}", body.prompt);
+    }
+
+    // A granted tool that refuses its arguments goes back with the reason.
+    let call = |action| {
+        let id = "c9".into();
+        Content::Call(Call { id, action })
+    };
+    let path = || "../other".into();
+    let outside = || call(Action::ListFiles { path: path() });
+    let same = || {
+        call(Action::EditFile {
+            path: "a".into(),
+            before: "x".into(),
+            after: "x".into(),
+        })
+    };
+    let finish = || Content::Finish {
+        id: "c9".into(),
+        fields: [("passed".into(), work::Given::Flag(true))].into(),
+    };
+    for (refused, why) in [
+        (outside(), "list_files ../other: the path must be relative"),
+        (same(), "edit_file a: the old and the new text are the same"),
+    ] {
+        let (answer, spent, sent) = ask(calls(1).chain([refused, finish()]).collect());
+        assert_eq!(answer.unwrap(), "Task completed");
+        assert_eq!((spent, sent.len()), (90, 3));
+        assert!(sent[2].prompt.contains(why), "{}", sent[2].prompt);
+        assert_eq!(sent[2].history.len(), 1);
+    }
+
+    // One count for all kinds. The fourth refused reply ends the run.
+    let mixed = vec![outside(), invalid(), cut(), same(), finish()];
+    let (answer, spent, _) = ask(mixed);
+    assert_eq!((answer.unwrap_err().as_str(), spent), ("invalid-call", 120));
+
+    // A tool that is not granted ends the run at once, whatever its arguments.
+    for path in ["a", "../a"] {
+        let denied = || call(Action::DeleteFile { path: path.into() });
+        for refused in [invalid(), outside()] {
+            let (answer, spent, _) = ask(vec![refused, denied(), finish()]);
+            assert_eq!((answer.unwrap_err().as_str(), spent), ("tool-denied", 60));
+        }
+    }
 }
 
 /// The running gateway can be older than the client. It refuses the question
@@ -510,10 +703,9 @@ fn charge_and_repl() {
     assert!(view.previous.is_empty());
 }
 
-/// One frame to the gateway holds 2 MiB. A long chat outgrows it before the
-/// gateway can make room on the route.
+/// The client makes room itself. A gateway without the rule cuts each result.
 #[test]
-fn a_chat_larger_than_one_frame_gives_up_its_oldest_results() {
+fn a_chat_larger_than_its_route_gives_up_its_oldest_results() {
     let read = |i: usize| {
         ToolRound::Single(Exchange {
             call: Call {
@@ -551,18 +743,35 @@ fn a_chat_larger_than_one_frame_gives_up_its_oldest_results() {
             .collect::<Vec<_>>()
     };
 
-    let same = request.clone().framed(20_000).unwrap();
-    assert_eq!(size(&same), size(&request));
-    let less = request.clone().framed(6000).unwrap();
-    assert!(size(&less) <= 6000);
+    // The reply, the reserve and the definitions of the tools take the rest.
+    let within = |request: &Request, room: i64| {
+        let mut request = request.clone();
+        request.quote.context = room + 512 + 1024 + 1024 + 512;
+        request.framed(false).unwrap()
+    };
+
+    let same = within(&request, 20_000);
+    assert_eq!(outputs(&same), outputs(&request));
+    assert_eq!((same.previous.len(), same.prompt.as_str()), (1, "Go on"));
+    let less = within(&request, 8000);
+    assert!(size(&less) <= 8000);
     let (before, after) = (outputs(&request), outputs(&less));
     assert_eq!(before[8], after[8]);
     let line = "[Removed to save room: read_file 0.txt, lines 1 to 9 of 9. Call it again if you still need it.]";
     assert_eq!(after[0], line);
+    let gone = "[Removed to save room: the oldest prompts and answers of this chat.]";
+    assert!(less.previous.is_empty());
+    assert_eq!(less.prompt, format!("Go on\n\n{gone}"));
+    // A chat with more of them than a request takes says so without a cut here.
+    let mut many = request.clone();
+    many.history.clear();
+    let many = many.framed(true).unwrap();
+    assert_eq!(many.previous.len(), 1);
+    assert_eq!(many.prompt, format!("Go on\n\n{gone}"));
 
     // The gateway removes more by the same rule. A line stays as it is.
-    let again = less.framed(4500).unwrap();
-    assert!(size(&again) <= 4500);
+    let again = within(&less, 6000);
+    assert!(size(&again) <= 6000);
     assert_eq!(outputs(&again)[0], line);
     let reasons = [Shown::Newer, Shown::Changed, Shown::Room, Shown::Large];
     for client in reasons {
@@ -572,9 +781,38 @@ fn a_chat_larger_than_one_frame_gives_up_its_oldest_results() {
             assert_eq!(gateway.result(&entry).output, entry.result.output);
         }
     }
-    // Without room for the calls the frame is refused as it is.
-    let full = request.clone().framed(500).unwrap();
-    assert_eq!(size(&full), size(&request));
+    // Without room for the calls the oldest rounds go. The prompt says so,
+    // before the note of the client.
+    let mut noted = request.clone();
+    noted.prompt = "Go on\n\n[Note: Now.]".into();
+    let few = within(&noted, 2500);
+    assert!(size(&few) <= 2500);
+    assert_eq!(outputs(&few).last(), before.last());
+    assert_eq!(
+        few.prompt,
+        format!(
+            "Go on\n\n{gone}\n\n[Removed to save room: the oldest rounds of tool calls for this prompt. Rounds removed: {}.]\n\n[Note: Now.]",
+            9 - few.history.len()
+        )
+    );
+    // Without room for the prompt the gateway refuses the request, and so it
+    // does for a worker, which has no such rule.
+    assert_eq!(outputs(&within(&request, 100)), before);
+    let mut worker = request.clone();
+    worker.fields = vec![work::Field {
+        name: "done".into(),
+        kind: work::Kind::Flag,
+        required: true,
+    }];
+    assert_eq!(outputs(&within(&worker, 8000)), before);
+
+    // One frame to the gateway holds 2 MiB, whatever the route allows.
+    let mut long = request.clone();
+    long.history = (0..1800).map(read).collect();
+    assert!(size(&long) > 2 * 1024 * 1024);
+    let long = within(&long, 9_000_000);
+    assert!(size(&long) <= 2 * 1024 * 1024 - 1024 - 512);
+    assert_eq!(outputs(&long)[1799], before[8]);
 }
 
 #[test]
@@ -757,4 +995,221 @@ fn a_change_makes_an_outline_old_and_a_moved_file_the_listings_above_it() {
     ] {
         assert_eq!(fitted(&calls, 1), [Shown::Room, Whole], "{calls:?}");
     }
+}
+
+fn coder() -> Run {
+    Run {
+        gateway: "".into(),
+        model: "code".into(),
+        instructions: "Edit files.".into(),
+        workspace: None,
+        #[cfg(feature = "worker")]
+        task: None,
+        allowed: None,
+        reviewer: false,
+        max_turns: 4,
+        budget: 50000,
+        timeout: std::time::Duration::from_secs(30),
+    }
+}
+
+/// Hold one conversation with a gateway that gives these replies in order and
+/// then closes. Return its end, the units it reported and what it asked.
+fn converse(run: Run, replies: Vec<Response>) -> (Result<String>, Vec<i64>, Vec<Request>) {
+    let dir = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir_in(std::env::current_dir().unwrap())
+        .unwrap();
+    let socket = dir.path().join("model.sock");
+    let listener = listen(&socket).unwrap();
+    // A request that never comes fails the test and does not hold it for ever.
+    let limit = Some(std::time::Duration::from_secs(30));
+    use rustix::net::sockopt::{Timeout, set_socket_timeout};
+    set_socket_timeout(&listener.listener, Timeout::Recv, limit).unwrap();
+    // A run that can ask a person first asks for the tools of the gateway.
+    let mut first = vec![Response::Quote(quote())];
+    if run.workspace.as_ref().is_some_and(|w| w.asks()) {
+        let names = Tool::ALL.map(|tool| tool.name().to_owned());
+        first.push(Response::Tools(names.into()));
+    }
+    let service = std::thread::spawn(move || {
+        for reply in first {
+            let (mut client, _) = listener.listener.accept().unwrap();
+            read_frame::<Command>(&mut client).unwrap();
+            write_frame(&mut client, &reply).unwrap();
+        }
+        let mut asked = Vec::new();
+        for reply in replies {
+            let (mut client, _) = listener.listener.accept().unwrap();
+            let Command::Infer(body) = read_frame(&mut client).unwrap() else {
+                panic!("no request")
+            };
+            body.admit(&quote()).unwrap();
+            asked.push(body);
+            write_frame(&mut client, &reply).unwrap();
+        }
+        asked
+    });
+    let run = Run {
+        gateway: socket,
+        ..run
+    };
+    let mut charged = Vec::new();
+    let end = run.perform("Greet", &[], &AtomicBool::new(false), |e| {
+        if let Progress::Charged(usage) = e {
+            charged.push(usage.units);
+        }
+        Ok(())
+    });
+    (end, charged, service.join().unwrap())
+}
+
+fn billed(content: Content) -> Response {
+    let bill = Bill {
+        input: 20,
+        output: 4,
+        units: 30,
+    };
+    Response::Billed { bill, content }
+}
+
+#[test]
+fn a_budget_below_the_ceiling_sends_no_request() {
+    let limited = |budget| Run { budget, ..coder() };
+    let (end, charged, asked) = converse(limited(4999), vec![]);
+    assert_eq!(end.unwrap_err(), "over-budget");
+    assert!(charged.is_empty() && asked.is_empty());
+    let hello = billed(Content::Answer("Hello".into()));
+    let (end, charged, asked) = converse(limited(5000), vec![hello]);
+    assert_eq!(end.unwrap(), "Hello");
+    assert_eq!((charged, asked.len()), (vec![30], 1));
+}
+
+/// The provider may have worked and billed. Asking again could pay twice.
+#[test]
+fn an_uncertain_charge_ends_the_run_without_another_request() {
+    let lost = Response::Uncertain("provider-transport".into());
+    let (end, charged, asked) = converse(coder(), vec![lost]);
+    assert_eq!(end.unwrap_err(), "provider-transport");
+    assert!(charged.is_empty());
+    assert_eq!(asked.len(), 1);
+}
+
+#[derive(Debug)]
+struct Decision(Result<bool>);
+
+impl sandbox::Approval for Decision {
+    fn confirm(&self, _: &Action, _: &sandbox::Look) -> Result<bool> {
+        self.0.clone()
+    }
+}
+
+/// No tool can start in this workspace.
+fn deciding(decision: Result<bool>) -> Run {
+    let workspace = sandbox::Workspace::without_tools(std::path::Path::new("/nowhere"));
+    Run {
+        workspace: Some(workspace.with_approval(Decision(decision)).unwrap()),
+        ..coder()
+    }
+}
+
+fn call(id: &str, action: Action) -> Response {
+    let id = id.into();
+    billed(Content::Call(Call { id, action }))
+}
+
+fn write() -> Action {
+    Action::WriteFile {
+        path: "file".into(),
+        content: "value".into(),
+    }
+}
+
+/// The write may have happened. The run ends and nothing repeats it.
+#[test]
+fn a_write_without_a_result_ends_the_run() {
+    let run = deciding(Err("lost".into()));
+    let (end, charged, asked) = converse(run, vec![call("c1", write())]);
+    assert_eq!(end.unwrap_err(), "lost");
+    assert_eq!((charged, asked.len()), (vec![30], 1));
+}
+
+#[test]
+fn a_tool_result_has_exactly_two_fields() {
+    let read = serde_json::from_str::<Observation>;
+    assert!(read(r#"{"ok":true,"output":"text"}"#).is_ok());
+    for reply in [
+        r#"{"ok":true,"output":"text","path":"file"}"#,
+        r#"{"ok":true}"#,
+        r#"{"output":"text"}"#,
+        r#"{"ok":"true","output":"text"}"#,
+        r#"{"ok":true,"output":["text"]}"#,
+        r#"{"ok":true,"output":"text"} more"#,
+    ] {
+        assert!(read(reply).is_err(), "{reply}");
+    }
+}
+
+/// Every result comes back under the ID of its own call, then the turn ends.
+#[test]
+fn results_return_under_the_id_of_their_call() {
+    let edit = Action::EditFile {
+        path: "other".into(),
+        before: "old".into(),
+        after: "new".into(),
+    };
+    let replies = vec![
+        call("c7", edit),
+        call("c3", write()),
+        billed(Content::Answer("Done".into())),
+    ];
+    let (end, charged, asked) = converse(deciding(Ok(false)), replies);
+    assert_eq!(end.unwrap(), "Done");
+    assert_eq!(charged, [30, 60, 90]);
+    let returned = |request: &Request| -> Vec<(String, Tool, bool, String)> {
+        let entries = request.history.iter().flat_map(ToolRound::entries);
+        entries
+            .map(|e| {
+                let result = e.result.clone();
+                let tool = e.call.action.tool();
+                (e.call.id.clone(), tool, result.ok, result.output)
+            })
+            .collect()
+    };
+    let denied = "User denied this action. Do not retry it.";
+    let first = ("c7".into(), Tool::EditFile, false, denied.into());
+    let second = ("c3".into(), Tool::WriteFile, false, denied.into());
+    let expected = [vec![], vec![first.clone()], vec![first, second]];
+    assert_eq!(asked.iter().map(returned).collect::<Vec<_>>(), expected);
+}
+
+/// A task asks for one call at a time, so a group gets no part of it done.
+#[cfg(feature = "worker")]
+#[test]
+fn a_task_refuses_a_group_of_reads() {
+    let list = |id: &str| Call {
+        id: id.into(),
+        action: Action::ListFiles { path: ".".into() },
+    };
+    let task = work::Task {
+        key: "k".into(),
+        role: "coder".into(),
+        goal: "List the files".into(),
+        directory: "/nowhere".into(),
+        returns: vec![work::Field {
+            name: "passed".into(),
+            kind: work::Kind::Flag,
+            required: true,
+        }],
+        ceiling: 50000,
+        deadline: 30,
+    };
+    let run = Run {
+        task: Some(task),
+        ..deciding(Ok(false))
+    };
+    let group = billed(Content::reads(vec![list("c1"), list("c2")]).unwrap());
+    let (end, charged, asked) = converse(run, vec![group]);
+    assert_eq!(end.unwrap_err(), "tool-denied");
+    assert_eq!((charged, asked.len()), (vec![30], 1));
 }

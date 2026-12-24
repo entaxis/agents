@@ -127,6 +127,26 @@ pub fn cost(value: &impl Serialize) -> Result<usize> {
         .map_err(|_| "cannot-encode".into())
 }
 
+/// The bytes of a value that a message holds as text. A wire sends each
+/// result and the arguments of a call in this way.
+pub fn packed(value: &impl Serialize) -> Result<usize> {
+    cost(&serde_json::to_string(value).map_err(|_| "cannot-encode")?)
+}
+
+/// What a wire writes at most around a call with its result, around a round,
+/// and around an earlier exchange.
+const CALL: usize = 101;
+const ROUND: usize = 63;
+pub const EXCHANGE: usize = 40;
+
+/// The bytes of a round without its results, on the wire that takes the most.
+/// Only the gateway knows the wire of a route.
+pub fn calls(round: &ToolRound) -> Result<usize> {
+    round.entries().iter().try_fold(ROUND, |size, entry| {
+        Ok(size + CALL + 2 * cost(&entry.call.id)? + packed(&entry.call.action)?)
+    })
+}
+
 /// The room of a dialogue and what already takes a part of it: `base` always,
 /// `note` when a round goes, and each earlier exchange.
 pub struct Room {

@@ -205,6 +205,14 @@ system Person {
         update { held: match script { Script.held(answer) => true, _ => state.held } };
     }
 
+    /// Send this many prompts, each after the answer to the one before. The
+    /// model service has a short answer for each, and each one must show.
+    operation prompts(count: Int) {
+        require count > 0 else nothing-to-send;
+        require !state.held else answer-is-held;
+        update {};
+    }
+
     /// The model service sends the rest of a held answer.
     operation resumes() {
         require state.held else nothing-held;
@@ -704,6 +712,25 @@ system Person {
         step sees(Sign.earlier);
         step presses("Ctrl+End");
         step sees(Sign.latest);
+    }
+
+    /// A chat goes on after its prompts are more than one request takes.
+    scenario many-prompts {
+        step prompts(36);
+        step sees(Sign.text("Answer 1."));
+        step sees(Sign.latest);
+    }
+
+    /// The page says it when a request leaves the oldest prompts out.
+    scenario forgotten-prompts {
+        step prompts(33);
+        step sees(Sign.lacks("The oldest prompts and answers"));
+        step answers(Script.text("The chat goes on."));
+        step types("Do you still know the first one?");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("The chat goes on."));
+        step sees(Sign.text("The oldest prompts and answers of this chat no longer fit. The model does not see them"));
     }
 
     /// Text that a person types during an answer stays a draft, and only an
