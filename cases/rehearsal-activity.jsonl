@@ -1,0 +1,3 @@
+{"at":1766480000000,"event":{"run_begun":{"model":"code","limits":{"turns":64,"cents":100,"deadline":1800}}}}
+{"at":1766480000100,"event":{"turn_begun":{"turn":1}}}
+{"at":1766480004300,"event":{"run_ended":{"reason":"completed"}}}

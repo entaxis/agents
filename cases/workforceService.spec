@@ -212,15 +212,27 @@ extend system Service {
         step supervisor.receive(data: line("{\"spent\":{\"key\":\"k9\",\"used\":1}}"), closed: false, failure: "") expect { parts.supervisor.output == line("{\"refused\":\"unknown-key\"}"); };
     }
 
-    /// The program reads no file yet. It says so, and only for a worker that it knows.
+    /// The program reads the file of a worker that it knows, and no other. The last line of the first answer is still being written.
     #[cases([{name: "paid", params: {total: 100000}}])]
-    scenario recordIsUnavailable {
+    #[host({"records.follow": [
+        {content: "", version: "", failure: ""},
+        {content: "eyJhdCI6MX0KeyJhdCI6Mn0KeyJhdCI", version: "v1", failure: ""},
+        {content: "_w", version: "v2", failure: ""},
+        {content: "", version: "", failure: "io: the folder cannot be read"},
+    ]})]
+    scenario recordOfAKnownWorker {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
         step caller.identify(secure: true, peer_fingerprint: "c1");
         step caller.receive(data: line("{\"record\":{\"key\":\"k1\",\"from\":0}}"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"unknown-key\"}"); };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: line("{\"record\":{\"key\":\"k1\",\"from\":0}}"), closed: false, failure: "") expect { parts.caller.output == line("{\"record\":{\"ended\":false,\"lines\":[],\"next\":0}}"); };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: line("{\"record\":{\"key\":\"k1\",\"from\":1}}"), closed: false, failure: "") expect { parts.caller.output == line("{\"record\":{\"ended\":false,\"lines\":[\"{\\\"at\\\":2}\"],\"next\":2}}"); };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: line("{\"record\":{\"key\":\"k1\",\"from\":0}}"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"unavailable\"}"); };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: line("{\"record\":{\"key\":\"k1\",\"from\":0}}"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"unavailable\"}"); };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);

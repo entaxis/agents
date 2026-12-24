@@ -1,5 +1,5 @@
 {
-  "format": "entaxis-bindings/2",
+  "format": "entaxis-bindings/10",
   "name": "agents",
   "role": "run",
   "args": [
@@ -94,6 +94,19 @@
             "key": "supervisor-key.pem"
           }
         }
+      }
+    },
+    "files": {
+      "provider": "local",
+      "scope": {
+        "roots": [
+          "workers"
+        ],
+        "mode": "Read"
+      },
+      "settings": {
+        "base": "/srv/agents",
+        "secret": false
       }
     }
   },

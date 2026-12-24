@@ -47,6 +47,12 @@ fn questions() -> List<Question> {
         },
         Question {caller: true, request: "{\"open\":{}}", answer: "{\"refused\":\"supervisor-only\"}"},
         Question {caller: false, request: "{\"open\":{}}", answer: "{\"open\":[]}"},
+        Question {
+            caller: true,
+            request: "{\"record\":{\"key\":\"k1\",\"from\":1}}",
+            answer: "{\"record\":{\"lines\":[\"{\\\"at\\\":1766480000100,\\\"event\\\":{\\\"turn_begun\\\":{\\\"turn\\\":1}}}\",\"{\\\"at\\\":1766480004300,\\\"event\\\":{\\\"run_ended\\\":{\\\"reason\\\":\\\"completed\\\"}}}\"],\"next\":3,\"ended\":true}}",
+        },
+        Question {caller: true, request: "{\"record\":{\"key\":\"k2\",\"from\":0}}", answer: "{\"record\":{\"lines\":[],\"next\":0,\"ended\":false}}"},
         Question {caller: true, request: "{\"release\":{\"key\":\"k1\"}}", answer: "\"done\""},
         Question {
             caller: true,

@@ -13,7 +13,8 @@ entaxis-host-run --bindings bindings.json build/workforce/cir/agents.wasm
 ```
 
 The bindings need the capability `streamIn` with the listeners `caller` and
-`supervisor`, `streamOut` without peers, and `records`.
+`supervisor`, `streamOut` without peers, `records`, and `files` with the root
+`workers` to read.
 [`rehearsal-bindings.json`](../cases/rehearsal-bindings.json) is an example with
 both listeners on localhost.
 
@@ -23,8 +24,11 @@ An entry reads nothing from a connection until the host has checked a client
 certificate of the other side. Without one the program closes the connection and
 takes the next. No setting of the program turns this off.
 
-In the bindings give each listener `tls` and a `clientCa` of its own. A listener
-without them opens for nobody:
+In the bindings give each listener `tls` and a `clientCa` of its own. The start does
+not refuse a listener without them. The program then runs and answers nobody at that
+entry, so a caller without any answer is the sign of a missing setting.
+
+The two roots decide who may do what:
 
 - Who holds a certificate from the `clientCa` of `caller` may order, stop and read
   every worker of this program. Sign nothing else with that root.
@@ -93,7 +97,7 @@ connection at a time, and other connections wait.
 | `caller` | `{"running":{}}` | `{"running":["k1"]}` |
 | `caller` | `{"result":{"key":"k1"}}` | `{"status":{…}}` |
 | `caller` | `{"release":{"key":"k1"}}` | `"done"` |
-| `caller` | `{"record":{"key":"k1","from":0}}` | `{"refused":"unavailable"}` |
+| `caller` | `{"record":{"key":"k1","from":0}}` | `{"record":{"ended":false,"lines":[…],"next":7}}` |
 | `supervisor` | `{"confined":{"key":"k1","confinement":{…}}}` | `"done"` |
 | `supervisor` | `{"routed":{"key":"k1","model":"code"}}` | `"done"` |
 | `supervisor` | `{"spent":{"key":"k1","used":200}}` | `"done"` |
@@ -129,8 +133,12 @@ with the end `completed`.
 worker](#the-native-worker). `from` is the number of lines that the caller has.
 A page has 100 lines at most, the count to send next and whether the run has
 ended. A line that is still being written is left out. After a release the
-answer is `released`. The program cannot read a file yet, so it answers
-`unavailable` for every other worker that it knows.
+answer is `released`.
+
+The program reads `workers/<key>/activity.jsonl` below the `base` that the binding
+of `files` gives. That is the folder `WORKER_STATE` of the native worker when
+its name is `workers`. The program only reads there. A run without a file has an
+empty page. A file that cannot be read or is no text is `unavailable`.
 
 ## Time
 
@@ -496,7 +504,8 @@ line 999 is `"full"` and the later ones are left out.
 
 The record is the file `activity.jsonl` beside the outcome, in the directory of
 the key under `WORKER_STATE`. Only its owner can read it. Read it with the
-command, which prints whole lines only, even while one is being written. A
+command or with the request `record` of the program above. Both give whole lines
+only, even while one is being written. A
 killed worker leaves what it had, and its unit adds `run_ended`. A power failure
 can lose the last lines. A run that cannot write its record ends with
 `state-write`.

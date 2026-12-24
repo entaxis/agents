@@ -557,6 +557,7 @@ tasks:
       - '{{.SPEC | shellQuote}} build --profile rehearsal --entry service --target Cir/WasiWasm32'
       - mkdir -p "$HOME/.cache"
       - mkdir -p -m 700 build/rehearsal/tls
+      - install -D -m 600 cases/rehearsal-activity.jsonl build/rehearsal/workers/k1/activity.jsonl
       - for: [program, caller, supervisor]
         cmd: >-
           cd build/rehearsal/tls
@@ -567,7 +568,8 @@ tasks:
           -addext subjectAltName=IP:127.0.0.1 -keyout {{.ITEM}}-key.pem -out {{.ITEM}}.pem
           && chmod 600 {{.ITEM}}*.pem
       - >-
-        jq --arg tls "$PWD/build/rehearsal/tls/" '(..|objects|(.certificate,.key,.ca,.clientCa)|strings)|=$tls+.'
+        jq --arg base "$PWD/build/rehearsal" '((..|objects|(.certificate,.key,.ca,.clientCa)|strings)|=$base+"/tls/"+.)
+        | .capabilities.files.settings.base=$base'
         cases/rehearsal-bindings.json > build/rehearsal/bindings.json
       - task: host:pair
         vars: {MODULE: build/rehearsal/cir/agents.wasm, NAME: rehearsal, BINDINGS: build/rehearsal/bindings.json}

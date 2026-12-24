@@ -5,7 +5,7 @@ package workforce;
 use harness;
 
 /// The program around `Crew`. It has one entry for the caller and one for the supervisor.
-/// It keeps records and starts no process.
+/// It keeps the records of `Crew`, reads what a worker wrote about its run, and starts no process.
 /// Each entry is a stream. A request is one line of JSON, and its answer is one line of JSON.
 ///
 /// A tick is one second of the program's own clock, counted from 1970. No request carries a time.
@@ -37,7 +37,7 @@ struct Form {
     confined: Confining?; routed: Routing?; spent: Spending?; finished: Closing?; lost: Named?; open: Nothing?;
 }
 
-enum Told { done, refused(String), running(List<Key>), status(Status), open(List<Open>) }
+enum Told { done, refused(String), running(List<Key>), status(Status), record(Page), open(List<Open>) }
 
 fn given(flags: List<Bool>) -> Bool {
     len(filter(flags, |flag| flag)) == 1
@@ -114,12 +114,10 @@ system AnsweringCrew {
         emit Planned {told: Told.done};
     }
 
-    /// The program reads no file yet.
+    /// `Records` has the answer.
     #[override]
     #[on([{system: Service, event: Follow, with: {key: event.key, from: event.from}, failure: PlanRefused}])]
-    operation record(key: Key, from: Int) {
-        emit Planned {told: Told.refused("unavailable")};
-    }
+    operation record(key: Key, from: Int) {}
 
     #[on([{system: Service, event: Running}])]
     operation list() {
@@ -297,7 +295,7 @@ system CallerDoor {
         update { listener: answer.listener, bound: answer.bound };
     }
 
-    #[on([{system: AnsweringCrew, event: Planned, with: {told: event.told}}, {system: AnsweringCrew, event: PlanRefused, with: {told: Told.refused(event.reason)}}, {system: Service, event: SupervisorOnly, with: {told: Told.refused("supervisor-only")}}])]
+    #[on([{system: AnsweringCrew, event: Planned, with: {told: event.told}}, {system: AnsweringCrew, event: PlanRefused, with: {told: Told.refused(event.reason)}}, {system: Records, event: Followed, with: {told: event.told}}, {system: Service, event: SupervisorOnly, with: {told: Told.refused("supervisor-only")}}])]
     operation reply(told: Told) {
         require state.open;
         let all = pieces(to_json_nulls(told) + "\n");
@@ -324,6 +322,24 @@ system SupervisorDoor {
     }
 }
 
+/// Reads the file that a worker writes about its run, below the folder that the bindings give. It writes nothing.
+/// A key is a name without a slash, so no key leads to the file of another run.
+system Records {
+    effects fs;
+    confine { roots: ["workers"]; }
+
+    event Followed { told: Told; }
+
+    /// A run without a file has not begun, so its page is empty.
+    #[on([{system: AnsweringCrew, event: Wanted, with: {key: event.key, from: event.from}}])]
+    operation follow(key: Key, from: Int) answers { content: String, version: String, failure: String }
+        via boundary::fs_get { path: "workers/" + input.key + "/activity.jsonl" }
+    {
+        let readable = answer.failure == "" && utf8_valid(answer.content);
+        emit Followed {told: if readable { Told.record(page(octets_text(answer.content, "utf8"), input.from)) } else { Told.refused("unavailable") }};
+    }
+}
+
 system Service {
     effects clock;
 
@@ -340,6 +356,7 @@ system Service {
     }
 
     part crew: AnsweringCrew { total: params.total, limits: params.limits, longestTask: params.longestTask, capacity: params.capacity, held: params.held, mode: params.mode, hazards: params.hazards, bounds: params.bounds };
+    part records: Records;
     part caller: CallerDoor { total: params.total };
     part supervisor: SupervisorDoor { longest: 262144 };
 
