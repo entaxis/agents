@@ -667,7 +667,7 @@ system PlacedSlow {
         update { met: state.clock };
     }
 
-    /// The program needs a minute to start and then takes every look that it missed at once. The place had no time to answer, so it is not silent.
+    /// The program starts a minute late and looks at once. The place had no time to answer, so it is not silent.
     /// From the first caller on the time counts.
     scenario aSlowStart {
         step start(key: "k1");

@@ -177,8 +177,8 @@ system Places {
     /// So a file that was written between a look and its use cannot reach the next run. After `unknown` the request is not written again.
     /// A worker that left neither an answer nor a reason was cut off, so its cost is not measured.
     /// `silent` goes away with a late answer, `foreign` with the file, and every fault when the units start anew and say so in `ready`.
-    /// `met` is the first time that is known to be real since the program started, null before. After a start the looks that were missed come at once,
-    /// each at its own time, so between them a place had no time to answer.
+    /// `met` is the first time that is known to be real since the program started, null before. The first look after a start comes at once,
+    /// so a place had no time to answer before it.
     operation look(place: Place, files: Files, left: Left?, open: List<Open>, at: Tick, met: Tick?) {
         require place >= 1 && place <= let.count else no-place;
         let order = first(filter(state.orders, |order| order.place == place));

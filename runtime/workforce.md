@@ -240,8 +240,8 @@ The program looks at one place at a time: every second in the first two minutes 
 a start or a stop. Later each place has its turn within a sixtieth of the time since,
 so the end of a worker that ran for 30 minutes is seen after 30 seconds at most.
 Without an open worker it looks once a minute. After a time in which it did not run,
-the program first makes up for the looks that it missed. After ten hours these were
-477 looks in 3 seconds.
+the program looks at one place at once. The next look follows after a sixtieth of the
+time since the last start or stop: 600 seconds after ten hours.
 
 The files of the place 1:
 
@@ -321,9 +321,9 @@ A place that gives no answer for `patience`, 30 seconds, is `silent`. Its run re
 answer settles both, and so does the answer to a `stop`. This is also the end when the
 process manager dies after it took the request and before it took the permit.
 
-After a start of the program the 30 seconds begin with the first connection at `caller`.
-Before it the program makes up for the looks that it missed, all at once, and in that
-time a place could not answer. Without a caller no place becomes `silent`.
+After a start of the program the 30 seconds begin with the first connection at `caller`,
+so a place has time to answer the first look. Without a caller no place becomes
+`silent`.
 
 A place where the program cannot write is `unwritable`. When the order was already
 there, it stays in `may` until somebody removes it. A place with a file that no run of

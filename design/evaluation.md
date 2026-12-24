@@ -21,7 +21,7 @@ Use `task kpi` for six small experiments. Spec tests the
 [session](../evals/session.spec), [worker claims](../evals/team.spec),
 [model costs](../evals/costs.spec), [resident recovery](../evals/lifetimesMetrics.spec)
 and [support commands](../evals/effectsMetrics.spec) with standard
-`Measure` declarations. The [standard report](https://github.com/entaxis/spec/blob/5eb4176730c4a878745fbc4138ee5a00d31d029f/docs/measures.md#L2071-L2088)
+`Measure` declarations. The [standard report](https://github.com/entaxis/spec/blob/7ab0b2b4535972325b2c072f8c28ff3ca96a9005/docs/measures.md#L2071-L2088)
 in `build/kpi/report.json` contains 27 measures and 33 readings.
 Each measure names its unit. Its subjects identify the scenarios that
 produced the values. Both cost runs use the same six measures.

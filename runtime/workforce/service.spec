@@ -204,7 +204,7 @@ system Door {
     state {
         listener: ListenerHandle? = null;
         bound: String = "";
-        /// When the first connection arrived since the program started. A connection arrives after the program has made up for the looks that it missed.
+        /// When the first connection arrived since the program started. The first look after a start comes before it, so a place had no time to answer that one.
         met: Time? = null;
         stream: StreamHandle? = null;
         /// The host has checked a certificate of the other side. Nothing is read before.
@@ -460,8 +460,8 @@ system Service {
         map(let.open, |one| one.due - one.task.duration),
         map(filter(let.open, |one| one.stop != null && any(parts.places.orders, |order| order.key == one.key && order.halting == Halting.none && !order.closed)), |one| floor(state.looked)),
     ]);
-    /// Seconds to the next look: one in the first two minutes after a question. Later each place has its turn within a sixtieth of the time since. After a night in which nobody ran it,
-    /// the program makes up for every look that it missed, and no operation can read how late it is. So there must be few of them.
+    /// Seconds to the next look: one in the first two minutes after a question. Later each place has its turn within a sixtieth of the time since.
+    /// After a night in which nobody ran it, the program looks once at the start and then after this many seconds.
     let pause: Int = if len(let.asked) > 0 { max([1, floor((floor(state.looked) - max(let.asked)) / (60 * max([1, len(let.due)])))]) } else if len(let.urgent) > 0 { 1 } else { 60 };
     let dues: List<Tick> = map(filter(parts.crew.workers, |worker| worker.end == null && worker.cause == null), |worker| worker.due);
 

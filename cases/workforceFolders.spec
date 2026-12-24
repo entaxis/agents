@@ -181,7 +181,7 @@ system Night {
         update { looks: state.looks + 1 };
     }
 
-    /// Nobody ran the program for ten hours. It makes up for every look that it missed, so there may be only a few.
+    /// Ten hours in one step. The looks get rarer with the time, so there are only a few.
     #[host({"service.folders.read": [{content: "c3RhcnQgMQo", version: "v", failure: ""}, {content: "", version: "", failure: ""}], "service.folders.leave": [{content: "", version: "", failure: ""}], "service.folders.put": [{version: "v", conflict: false, failure: ""}]})]
     scenario withoutWorker {
         step service.crew.running() at 36000 expect { state.looks <= 600; };
