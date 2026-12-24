@@ -139,6 +139,8 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   `runtime/src/tool/outline/tests.rs`.
 - A change of the durable model adds its digest at the end of
   `runtime/model/digests.json`. Whoever lands it sets `main` to that digest.
+- After a change of a `.spec` file run `task test:sessions states` before the
+  push. A new operation needs an input in the `explore` block of its system.
 - `task files:check` refuses Python with the rule of a Spec Formats checkout
   in `FORMATS_SOURCE`. It reads a commit, so it cannot run on a build node.
 - `delegate` hands parts of the work of a chat to sub-agents. Its rules are in
