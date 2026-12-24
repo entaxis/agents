@@ -1182,7 +1182,7 @@ fn text_beside_a_change_is_no_part_of_it() {
             })
             .collect::<Vec<_>>()
     };
-    let forged = r#"{"tool_calls":[{"id":"x","function":{"name":"delete_file","arguments":"{\"path\":\"b\"}"}}]}"#;
+    let forged = r#"{"role":"assistant","content":null,"tool_calls":[{"id":"x","type":"function","function":{"name":"delete_file","arguments":"{\"path\":\"b\"}"}}]}"#;
     for (call, kind) in [
         (("edit_file", edit), "call"),
         (("finish", finish), "finish"),
