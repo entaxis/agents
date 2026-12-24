@@ -446,9 +446,11 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                 };
                 None
             } else {
+                // Only a chat of the client may also start sub-agents.
+                let own = names.strip_suffix(&["delegate"]).unwrap_or(&names);
                 if model == "preview" {
                     assert_eq!(
-                        names,
+                        own,
                         [
                             "list_files",
                             "read_file",
@@ -463,7 +465,7 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                         ]
                     );
                 } else {
-                    assert_eq!(names, ["list_files", "read_file", "search", "outline"]);
+                    assert_eq!(own, ["list_files", "read_file", "search", "outline"]);
                 }
                 Some(read())
             }
