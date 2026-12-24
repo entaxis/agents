@@ -141,3 +141,7 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   `runtime/model/digests.json`. Whoever lands it sets `main` to that digest.
 - `task files:check` refuses Python with the rule of a Spec Formats checkout
   in `FORMATS_SOURCE`. It reads a commit, so it cannot run on a build node.
+- `delegate` hands parts of the work of a chat to sub-agents. Its rules are in
+  `sdk/delegation.spec`. `runtime/src/native/delegate.rs` runs them and
+  `tui/coding-agent/native/crew.rs` shows them. Only the two interactive
+  clients offer it.
