@@ -675,20 +675,28 @@ tasks:
         fi
 
   errand:placed:
-    desc: The same after `task errand`, with the units of `runtime/workforce/units` below a process manager of its own and a harmless program in place of the worker (needs systemd)
+    desc: The same after `task errand`, with the units of `runtime/workforce/units` below a process manager of its own and a harmless program in place of the worker, once more with a kill of the program while the worker runs, and with requests that nobody can take away (needs systemd)
+    cmds:
+      - for: [whole, killed]
+        task: errand:manager
+        vars: {KIND: '{{.ITEM}}'}
+      - task: errand:bounded
+
+  errand:manager:
+    internal: true
     vars:
-      STORE: {sh: 'mktemp -d "$HOME/.cache/agents-errand-placed.XXXXXXXX"'}
-      RUN: {sh: 'mktemp -d "$XDG_RUNTIME_DIR/agents-errand.XXXXXXXX"'}
+      STORE: {sh: 'mktemp -d "$HOME/.cache/agents-errand-{{.KIND}}.XXXXXXXX"'}
       D: '{{.STORE | shellQuote}}'
       AT: '{{.STORE}}/entaxis/agents/workforce'
       DIGEST: {sh: 'sha256sum build/errand/cir/agents.wasm'}
       HOST: {sh: 'command -v entaxis-host-run'}
+      PROGRAM: '{{.HOST}} --bindings {{.STORE}}/bindings.json {{.TASKFILE_DIR}}/build/errand/cir/agents.wasm'
     cmds:
       - task: certificates
         vars: {OUT: '{{.D}}'}
-      - cd {{.D}} && mkdir -p -m 700 store none units/agents-place@.service.d entaxis/agents/workforce/ask entaxis/agents/workforce/done entaxis/agents/workforce/may entaxis/agents/workforce/workers/k1 entaxis/agents/workforce/workers/k2
-      - cp runtime/workforce/units/* {{.D}}/units
-      - cd /usr/lib/systemd/user && cp basic.target paths.target sockets.target timers.target shutdown.target exit.target systemd-exit.service {{.D}}/units
+      - cd {{.D}} && mkdir -p -m 700 store entaxis/agents/workforce/ask entaxis/agents/workforce/done entaxis/agents/workforce/may entaxis/agents/workforce/workers/k1 entaxis/agents/workforce/workers/k2
+      - task: errand:folder
+        vars: {D: '{{.D}}'}
       - >-
         jq --arg dir {{.D}} --arg base {{.AT | shellQuote}} --arg digest {{.DIGEST | shellQuote}}
         '((..|objects|(.certificate,.key,.ca,.clientCa)|strings)|=$dir+"/tls/"+.) | .capabilities.files.settings.base=$base
@@ -703,15 +711,64 @@ tasks:
         > {{.D}}/units/agents-place@.service.d/program.conf
       - >-
         printf '%s\n' '[Unit]' 'Requires=basic.target agents-place-open@1.service' 'After=basic.target agents-place-open@1.service' 'SuccessAction=exit' 'FailureAction=exit' 'FailureActionExitStatus=1'
-        '[Service]' 'Type=oneshot' 'ExecStart={{.HOST}} --bindings {{.STORE}}/bindings.json {{.TASKFILE_DIR}}/build/errand/cir/agents.wasm' 'StandardOutput=file:{{.STORE}}/trace' 'StandardError=file:{{.STORE}}/errors'
+        '[Service]' 'Type=oneshot' {{if eq .KIND "killed"}}'ExecStart=/usr/bin/systemctl --user kill --signal=KILL first.service' 'ExecStart=/usr/bin/systemctl --user stop first.service' 'ExecStart=/usr/bin/systemctl --user is-active agents-place@1.service'{{end}} 'ExecStart={{.PROGRAM}}'
+        'StandardOutput=file:{{.STORE}}/trace' 'StandardError=file:{{.STORE}}/errors'
         > {{.D}}/units/errand.service
       - >-
-        systemd-run --user --scope -q -p Delegate=yes env -i PATH=/usr/bin HOME={{.D}} XDG_STATE_HOME={{.D}} XDG_RUNTIME_DIR={{.RUN | shellQuote}} SYSTEMD_UNIT_PATH={{.D}}/units
-        SYSTEMD_GENERATOR_PATH={{.D}}/none SYSTEMD_ENVIRONMENT_GENERATOR_PATH={{.D}}/none /usr/lib/systemd/systemd --user --unit=errand.service --log-target=console
+        printf '%s\n' '[Unit]' 'Requires=basic.target agents-place-open@1.service begun.path' 'After=basic.target agents-place-open@1.service begun.path'
+        '[Service]' 'Type=exec' 'ExecStart={{.PROGRAM}}' 'StandardOutput=file:{{.STORE}}/killed' 'StandardError=file:{{.STORE}}/errors'
+        > {{.D}}/units/first.service
+      - printf '%s\n' '[Path]' 'PathExists={{.AT}}/begun' 'Unit=errand.service' > {{.D}}/units/begun.path
+      - task: errand:run
+        vars: {D: '{{.D}}', UNIT: '{{if eq .KIND "killed"}}first{{else}}errand{{end}}.service'}
       - printf 'k1 copy-1\nk2 copy-1\n' | cmp - {{.AT}}/begun
       - rmdir {{.AT}}/may
       - jq -se 'any(.[]; .event=="complete" and .outcome=="moved")' {{.D}}/trace
-      - chmod -R u+rwX {{.RUN | shellQuote}} && rm -r {{.RUN | shellQuote}} {{.D}}
+      - '{{if eq .KIND "killed"}}test -s {{.D}}/killed && ! grep -q ''"event":"complete"'' {{.D}}/killed{{else}}test ! -e {{.D}}/killed{{end}}'
+      - rm -r {{.D}}
+
+  errand:folder:
+    internal: true
+    cmds:
+      - mkdir -p {{.D}}/none {{.D}}/units/agents-place@.service.d
+      - cp runtime/workforce/units/* {{.D}}/units
+      - cd /usr/lib/systemd/user && cp basic.target paths.target sockets.target timers.target shutdown.target exit.target systemd-exit.service {{.D}}/units
+
+  errand:run:
+    internal: true
+    vars:
+      RUN: {sh: 'mktemp -d "$XDG_RUNTIME_DIR/agents-{{.UNIT}}.XXXXXXXX"'}
+    cmds:
+      - >-
+        systemd-run --user --scope -q -p Delegate=yes -p RuntimeMaxSec=300 env -i PATH=/usr/bin HOME={{.D}} XDG_STATE_HOME={{.D}} XDG_RUNTIME_DIR={{.RUN | shellQuote}} SYSTEMD_UNIT_PATH={{.D}}/units
+        SYSTEMD_GENERATOR_PATH={{.D}}/none SYSTEMD_ENVIRONMENT_GENERATOR_PATH={{.D}}/none /usr/lib/systemd/systemd --user --unit={{.UNIT}} --log-target=console > {{.D}}/manager 2>&1
+      - chmod -R u+rwX {{.RUN | shellQuote}} && rm -r {{.RUN | shellQuote}}
+
+  errand:bounded:
+    internal: true
+    vars:
+      STORE: {sh: 'mktemp -d "$HOME/.cache/agents-errand-bounded.XXXXXXXX"'}
+      D: '{{.STORE | shellQuote}}'
+      AT: '{{.D}}/entaxis/agents/workforce'
+    cmds:
+      - mkdir -p -m 700 {{.AT}}/ask {{.AT}}/done {{.AT}}/may
+      - task: errand:folder
+        vars: {D: '{{.D}}'}
+      - printf '%s\n' '[Service]' 'ExecStart=/usr/bin/false' > {{.D}}/units/agents-place@.service.d/program.conf
+      - printf 'KEY=k1\nTREE=copy-1\n' | tee {{.AT}}/ask/start-1 {{.AT}}/may/start-1 > {{.AT}}/ask/stop-2
+      - chmod 500 {{.AT}}/ask
+      - mkdir -p {{.D}}/units/agents-place@1.path.d {{.D}}/units/agents-place-halt@2.path.d
+      - printf '%s\n' '[Unit]' 'OnFailure=agents-place-open@2.service' > {{.D}}/units/agents-place@1.path.d/next.conf
+      - printf '%s\n' '[Unit]' 'OnFailure=systemd-exit.service' > {{.D}}/units/agents-place-halt@2.path.d/next.conf
+      - printf '%s\n' '[Unit]' 'Requires=basic.target agents-place-open@1.service' 'After=basic.target' > {{.D}}/units/bounded.target
+      - task: errand:run
+        vars: {D: '{{.D}}', UNIT: bounded.target}
+      - for: [agents-place@1, agents-place-halt@2]
+        cmd: >-
+          test "$(grep -c '{{.ITEM}}.service: .* process exited' {{.D}}/manager)" = 20
+      - test -e {{.AT}}/ask/start-1 && test -e {{.AT}}/ask/stop-2 && test ! -e {{.AT}}/done/start-1
+      - chmod 700 {{.AT}}/ask
+      - rm -r {{.D}}
 
   rehearsal:stranger:
     internal: true

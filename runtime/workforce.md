@@ -351,7 +351,10 @@ of the worker, three times with the same result:
 - After a kill of the process manager and the worker the next start called the run
   gone.
 
-`task errand:placed` runs the served program and its caller with these units.
+`task errand:placed` runs the served program and its caller with these units. It
+does so once more with a kill of the program while the worker runs: the worker goes
+on, and the program that starts next stops it and starts the second one. Then it
+places a start and a stop that nobody can take away, and counts 20 starts for each.
 
 Not tried: a reboot of the machine, a folder that cannot be written, the longest run,
 and a real model. `task native:host-check` runs the native worker with an order and a
