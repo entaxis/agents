@@ -601,7 +601,7 @@ fn a_page_at_rest_asks_for_no_frames() {
             ..Canvas::default()
         };
         frames(&ctx, &mut canvas, &view(9));
-        assert_eq!(canvas.sizes.len(), 9);
+        assert_eq!(canvas.sections.len(), 9);
         let before = canvas.overflow;
         // A new part fades in and the page follows it. Then both stop.
         let taken = frames(&ctx, &mut canvas, &view(10));

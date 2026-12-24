@@ -603,7 +603,7 @@ pub(super) mod tests {
                     budget: 1,
                     timeout: Duration::from_secs(1),
                 };
-                let mut controller = Controller::new(run, &[], false).unwrap();
+                let mut controller = Controller::new(run, &[], false, false).unwrap();
                 // A test neither uses nor changes the settings of the user.
                 let settings = tempfile::tempdir().unwrap();
                 let folder = Some(settings.path().into());

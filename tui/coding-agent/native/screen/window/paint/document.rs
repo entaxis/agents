@@ -402,7 +402,7 @@ impl Page<'_> {
             ..Default::default()
         };
         let number = |n: usize| {
-            let text = (n > 0).then(|| n.to_string()).unwrap_or_default();
+            let text = if n > 0 { n.to_string() } else { String::new() };
             self.p
                 .layout_no_wrap(text, FontId::monospace(12.5), c.muted)
         };
