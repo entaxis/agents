@@ -11,8 +11,9 @@ use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     io::{Read, Write},
+    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::Arc,
     time::Instant,
 };
@@ -91,6 +92,22 @@ pub struct Workspace {
 
 fn home() -> Result<PathBuf> {
     Ok(PathBuf::from(env::var_os("HOME").ok_or("no-home")?))
+}
+
+/// The answer for a tool that did not end by itself. The agent goes on, so it
+/// has to know. `timeout` exits with 124 after its deadline. When the sandbox
+/// ignores that, `timeout` kills its whole group, itself too. A tool that was
+/// killed inside the sandbox gives 137.
+fn stopped(status: ExitStatus) -> Option<Observation> {
+    let end = match (status.code(), status.signal()) {
+        (Some(124), _) => "took longer than 30 s and was stopped",
+        (Some(137), _) | (_, Some(9)) => "was killed before it ended",
+        _ => return None,
+    };
+    Some(refused(format!(
+        "The tool {end}. If it was a change, a part of it may be done. Look at the path, \
+         and beside it for a name with `.deleted-by-agent-`."
+    )))
 }
 
 /// Nothing ran, or nothing came of it. The words go to the agent.
@@ -443,14 +460,8 @@ impl Workspace {
         }
         let status = child.wait().map_err(|_| "tool-exit-unknown")?;
         result?;
-        // GNU timeout exits 124 after its deadline and 137 when --kill-after
-        // had to send SIGKILL. The agent goes on, so it has to know.
-        if matches!(status.code(), Some(124 | 137)) {
-            return Ok(refused(
-                "The tool took longer than 30 s and was stopped. If it was a change, \
-                 a part of it may be done. Look at the path, and beside it for a name \
-                 with `.deleted-by-agent-`.",
-            ));
+        if let Some(answer) = stopped(status) {
+            return Ok(answer);
         }
         if !status.success() {
             return Err("sandbox-failed".into());
@@ -499,6 +510,54 @@ mod tests {
             assert!(!result.ok && result.output.starts_with("Not done: a person"));
             assert_eq!(reading.execute(&action).unwrap_err(), "read-only");
         }
+    }
+
+    #[test]
+    fn a_stopped_tool_is_an_answer_and_a_failed_one_is_not() {
+        let end = |words: &[&str]| {
+            Command::new("timeout")
+                .args(["--kill-after=0.2", "0.2"])
+                .args(words)
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+        };
+        let stubborn = "trap '' TERM; while :; do sleep 0.1; done";
+        for (words, reason) in [
+            (&["sleep", "9"][..], "took longer than 30 s and was stopped"),
+            (&["sh", "-c", stubborn], "was killed before it ended"),
+            (&["sh", "-c", "exit 137"], "was killed before it ended"),
+        ] {
+            let answer = stopped(end(words)).expect(reason);
+            assert!(!answer.ok);
+            assert!(answer.output.starts_with(&format!("The tool {reason}.")));
+            assert!(answer.output.contains("a part of it may be done"));
+        }
+        for code in ["exit 0", "exit 1"] {
+            assert!(stopped(end(&["sh", "-c", code])).is_none(), "{code}");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the sandbox of a machine that runs the clients, and 30 s"]
+    fn a_tool_that_hangs_is_stopped_after_30_s() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir_in(env::current_dir().unwrap()).unwrap();
+        let project = folder.path().join("project");
+        fs::create_dir_all(project.join(".git")).unwrap();
+        let program = folder.path().join("tool");
+        fs::write(&program, "#!/usr/bin/sh\nexec sleep 90\n").unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let begun = Instant::now();
+        let answer = Workspace::with_tool(&project, &program)
+            .execute(&Action::ReadFile {
+                path: "a".into(),
+                offset: 1,
+                limit: 1,
+            })
+            .unwrap();
+        assert!(answer.output.contains("longer than 30 s"), "{answer:?}");
+        assert!((29..36).contains(&begun.elapsed().as_secs()));
     }
 
     /// The page takes its facts from the words that start a tool, so a wider
