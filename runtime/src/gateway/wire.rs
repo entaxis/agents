@@ -430,7 +430,8 @@ pub(super) fn bill(u: &Usage, r: &Route, upstream: &Upstream) -> Option<Bill> {
         None if !upstream.openrouter() => r.cost(input, output).ok()?,
         _ => return None,
     };
-    if let Some(thinking) = u.thinking() {
+    let thinking = u.thinking().filter(|count| (0..=output).contains(count));
+    if let Some(thinking) = thinking {
         // Numbers alone. A caller finds its call by the input and output.
         let _ = writeln!(
             std::io::stdout(),
@@ -442,6 +443,7 @@ pub(super) fn bill(u: &Usage, r: &Route, upstream: &Upstream) -> Option<Bill> {
         input,
         output,
         units,
+        thinking,
     })
 }
 

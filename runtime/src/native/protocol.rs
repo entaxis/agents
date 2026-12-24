@@ -455,6 +455,10 @@ impl Serialize for ToolRound {
     }
 }
 
+/// Stands among the names of `Response::Tools` when the gateway can add the
+/// thinking tokens to a bill. No tool has this name.
+pub const THINKING: &str = "thinking";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
@@ -466,6 +470,10 @@ pub struct Request {
     pub prompt: String,
     pub tools: Vec<Tool>,
     pub history: Vec<ToolRound>,
+    /// Asks for the thinking tokens in the bill. A client from before them
+    /// cannot read such a bill, and an older gateway cannot read this field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub thinking: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -538,12 +546,16 @@ impl RelayRequest {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bill {
     pub input: i64,
     pub output: i64,
     pub units: i64,
+    /// The part of `output` that went into thinking, if the provider counts it
+    /// and the request asked for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<i64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

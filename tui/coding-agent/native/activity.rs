@@ -471,6 +471,7 @@ fn timing_and_usage_follow_worker_events_across_turns() {
                 input: 30 * turn,
                 output: 4 * turn,
                 turns: turn,
+                thinking: None,
             }),
             true,
             &mut log,
@@ -516,6 +517,7 @@ fn the_wait_for_a_decision_is_no_time_of_the_tool() {
         input: 30,
         output: 4,
         turns: 1,
+        thinking: None,
     };
     activity.observe(&Progress::Charged(usage), true, &mut log);
     let tool = || Progress::Tool {

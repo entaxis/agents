@@ -297,7 +297,16 @@ impl Gateway {
                     first.get_or_insert_with(|| format!("{why}-{}", upstream.name));
                     down.push(upstream.name.clone());
                 }
-                Attempt::Done(response) => return Ok(response),
+                Attempt::Done(mut response) => {
+                    let asked = matches!(&request, Inquiry::Native(n) if n.thinking);
+                    if let Response::Billed { bill, .. } | Response::Relayed { bill, .. } =
+                        &mut response
+                        && !asked
+                    {
+                        bill.thinking = None;
+                    }
+                    return Ok(response);
+                }
             }
         }
     }
@@ -313,9 +322,11 @@ impl Gateway {
         let reply = match read_frame::<Command>(&mut stream) {
             Ok(Command::Quote { alias }) => self.config.quote(&alias).map(Response::Quote),
             Ok(Command::Routes {}) => Ok(Response::Routes(relay::routes(&self.config))),
-            Ok(Command::Tools {}) => Ok(Response::Tools(
-                Tool::ALL.map(|tool| tool.name().to_owned()).into(),
-            )),
+            Ok(Command::Tools {}) => {
+                let tools = Tool::ALL.iter().map(|tool| tool.name());
+                let names = tools.chain([THINKING]).map(str::to_owned);
+                Ok(Response::Tools(names.collect()))
+            }
             Ok(Command::Detail { alias }) => self.detail(&alias).map(Response::Detail),
             Ok(Command::Infer(request)) => self.exchange(Inquiry::Native(request), None),
             Ok(Command::Stream(request)) => {

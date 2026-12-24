@@ -47,6 +47,7 @@ fn local_native_round() {
             &mut client,
             &Response::Billed {
                 bill: Bill {
+                    thinking: None,
                     input: 20,
                     output: 4,
                     units: 30,
@@ -156,6 +157,7 @@ fn a_refused_reply_is_asked_again_with_the_reason() {
                 assert!(body.history.is_empty());
                 prompts.push(body.prompt);
                 let bill = Bill {
+                    thinking: None,
                     input: 20,
                     output: 4,
                     units: 30,
@@ -250,6 +252,7 @@ fn replying(
             requests.push(body);
             let cut = matches!(&content, Content::Answer(text) if text == CUT);
             let bill = Bill {
+                thinking: None,
                 input: 20,
                 output: if cut { quote().output } else { 4 },
                 units: 30,
@@ -391,6 +394,7 @@ fn a_long_chat_goes_on_and_says_that_its_oldest_prompts_are_gone() {
                     body.admit(&quote()).unwrap();
                     sent.push(body);
                     let bill = Bill {
+                        thinking: None,
                         input: 20,
                         output: 4,
                         units: 30,
@@ -456,13 +460,16 @@ fn a_long_chat_goes_on_and_says_that_its_oldest_prompts_are_gone() {
 #[cfg(feature = "worker")]
 #[test]
 fn a_task_can_finish_in_its_last_call() {
-    let ask = |replies: Vec<Content>| {
+    let mut second = Response::Tools(vec![THINKING.into()]);
+    let mut ask = |replies: Vec<Content>| {
         let dir = tempfile::Builder::new()
             .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
             .tempdir_in(std::env::current_dir().unwrap())
             .unwrap();
         let gateway = dir.path().join("model.sock");
-        let first = vec![Response::Quote(quote())];
+        let older = Response::Refused("invalid-request".into());
+        let second = std::mem::replace(&mut second, older);
+        let first = vec![Response::Quote(quote()), second];
         let service = replying(listen(&gateway).unwrap(), first, replies);
         let run = Run {
             gateway,
@@ -514,6 +521,7 @@ fn a_task_can_finish_in_its_last_call() {
     let (answer, _, sent) = ask(calls(7).chain([finish]).collect());
     assert_eq!(answer.unwrap(), "Task completed");
     assert!(sent.iter().all(|body| body.tools.len() == 3));
+    assert!(sent.iter().all(|body| body.thinking));
     assert!(sent[..6].iter().all(|body| body.prompt == "Look"));
     assert!(
         sent[6]
@@ -530,6 +538,8 @@ fn a_task_can_finish_in_its_last_call() {
     let (answer, spent, sent) = ask(calls(8).collect());
     assert_eq!(answer.unwrap_err(), "turn-limit");
     assert_eq!((spent, sent.len()), (240, 8));
+    // This gateway is older and gets the request that it knows.
+    assert!(sent.iter().all(|body| !body.thinking));
 
     // An unreadable reply uses a call. The one after the last is not sent.
     let (answer, spent, sent) = ask(calls(7).chain([Content::Invalid]).collect());
@@ -653,6 +663,7 @@ fn a_later_tool_is_offered_only_through_a_gateway_that_knows_it() {
             };
             body.admit(&quote()).unwrap();
             let bill = Bill {
+                thinking: None,
                 input: 20,
                 output: 4,
                 units: 30,
@@ -746,6 +757,7 @@ fn a_chat_larger_than_its_route_gives_up_its_oldest_results() {
         })
     };
     let request = Request {
+        thinking: false,
         version: 1,
         quote: quote(),
         previous: vec![Round {
@@ -1158,6 +1170,7 @@ fn converse(run: Run, replies: Vec<Response>) -> (Result<String>, Vec<i64>, Vec<
 
 fn billed(content: Content) -> Response {
     let bill = Bill {
+        thinking: None,
         input: 20,
         output: 4,
         units: 30,

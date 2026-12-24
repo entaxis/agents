@@ -508,7 +508,7 @@ time in milliseconds since 1970.
 {"at":1766480000000,"event":{"run_begun":{"limits":{"cents":100,"deadline":1800,"turns":64},"model":"code"}}}
 {"at":1766480000010,"event":{"turn_begun":{"turn":1}}}
 {"at":1766480002300,"event":{"remarked":{"turn":1}}}
-{"at":1766480002310,"event":{"turn_ended":{"cents":0.0011,"input":91,"output":9,"turn":1}}}
+{"at":1766480002310,"event":{"turn_ended":{"cents":0.0011,"input":91,"output":9,"thinking":4,"turn":1}}}
 {"at":1766480002320,"event":{"tool_begun":{"call":1,"target":{"path":"src/main.rs"},"tool":"read_file","turn":1}}}
 {"at":1766480002480,"event":{"tool_ended":{"call":1,"exit":null,"ok":true,"target":{"path":"src/main.rs"},"tool":"read_file","turn":1}}}
 {"at":1766480004100,"event":{"tool_denied":{"call":2,"fault":"absolute_path","reason":"invalid-call","target":"outside","tool":"write_file","turn":2}}}
@@ -528,7 +528,9 @@ time in milliseconds since 1970.
   rounds the cost of the whole run up.
 - `remarked` tells that the model wrote text beside the call of this turn. The
   call runs as it would without the text, and the record does not hold the text.
-- `null` is what nobody measured. When a charge is lost, all three numbers are
+- `thinking` is the part of `output` that the model spent on thinking. It is `null`
+  when the provider does not count it and when the gateway is older than the worker.
+- `null` is what nobody measured. When a charge is lost, all four numbers are
   `null`. When a request is refused before it is billed, the cost is 0 and the
   tokens are `null`.
 - `tool_ended` with `"ok":false` is an error of the tool. `ok` is `null` when the

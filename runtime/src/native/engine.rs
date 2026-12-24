@@ -20,6 +20,9 @@ pub struct Usage {
     pub input: i64,
     pub output: i64,
     pub turns: i64,
+    /// Of the last reply alone, and a part of its output. Only a task asks
+    /// for it, and not every provider counts it.
+    pub thinking: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -665,21 +668,24 @@ impl Run {
 
     /// The tools that the gateway knows. Only a session that can offer
     /// delete_file or a later tool has to ask. A gateway from before them
-    /// refuses the question, and the Spec then leaves them out.
-    fn served(&self) -> Result<Option<Vec<Tool>>> {
+    /// refuses the question, and the Spec then leaves them out. A task asks
+    /// whether the gateway can count the thinking tokens too.
+    fn served(&self) -> Result<(Option<Vec<Tool>>, bool)> {
         let later = |tool: &Tool| tool.needs_person() || *tool == Tool::Outline;
         let named = self.allowed.as_ref();
-        if self.workspace.is_none() || named.is_some_and(|tools| !tools.iter().any(later)) {
-            return Ok(None);
+        let settled =
+            self.workspace.is_none() || named.is_some_and(|tools| !tools.iter().any(later));
+        if settled && !self.works() {
+            return Ok((None, false));
         }
         match request(&self.gateway, Command::Tools {})? {
-            Response::Tools(names) => Ok(Some(
-                Tool::ALL
-                    .into_iter()
-                    .filter(|tool| names.iter().any(|name| name == tool.name()))
-                    .collect(),
-            )),
-            Response::Refused(_) => Ok(None),
+            Response::Tools(names) => {
+                let knows = |name: &str| names.iter().any(|known| known == name);
+                let tools = Tool::ALL.into_iter().filter(|tool| knows(tool.name()));
+                let counts = self.works() && knows(THINKING);
+                Ok(((!settled).then(|| tools.collect()), counts))
+            }
+            Response::Refused(_) => Ok((None, false)),
             _ => Err("invalid-tools".into()),
         }
     }
@@ -725,7 +731,7 @@ impl Run {
             Response::Refused(reason) => return Err(reason),
             _ => return Err("invalid-quote".into()),
         };
-        let served = self.served()?;
+        let (served, counts) = self.served()?;
         let knows = served.as_ref().is_some_and(|t| t.contains(&Tool::Delegate));
         let wanted = self.delegates && self.workspace.is_some();
         let older = wanted && !knows;
@@ -769,7 +775,8 @@ impl Run {
             let limit = self.max_turns;
             let touched = &engine.touched;
             let call = (turn, limit);
-            let body = Request::project(asked, &quote, prior, fields, call, &refusal, touched)?;
+            let mut body = Request::project(asked, &quote, prior, fields, call, &refusal, touched)?;
+            body.thinking = counts;
             refusal.clear();
             if !forgotten && body.previous.len() < prior.len() {
                 forgotten = true;
@@ -788,14 +795,7 @@ impl Run {
                 Ok(Response::Billed { bill, content }) => (bill, content),
                 Ok(Response::Refused(reason)) => {
                     // Only a positively unsent or explicitly unbilled rejection can release this reservation.
-                    engine.settle(
-                        &id,
-                        &Bill {
-                            input: 0,
-                            output: 0,
-                            units: 0,
-                        },
-                    )?;
+                    engine.settle(&id, &Bill::default())?;
                     emit(Progress::Charged(usage))?;
                     return Err(reason);
                 }
@@ -813,6 +813,7 @@ impl Run {
                 units: engine.paid(),
                 input: usage.input + bill.input,
                 output: usage.output + bill.output,
+                thinking: bill.thinking,
             };
             emit(Progress::Charged(usage))?;
             if cancel.load(Ordering::Acquire) {

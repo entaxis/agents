@@ -70,6 +70,7 @@ impl Activity {
                         ("units", V2_Int(usage.units)),
                         ("input", V2_Int(usage.input)),
                         ("output", V2_Int(usage.output)),
+                        ("thinking", usage.thinking.map_or_else(none, V2_Int)),
                     ],
                 );
                 self.fire("answer", &[("used", used)])
@@ -252,6 +253,7 @@ mod tests {
                 input,
                 output,
                 turns: turn,
+                thinking: (turn == 2).then_some(12),
             }));
         }
 
@@ -322,15 +324,15 @@ mod tests {
             [
                 json!({"run_begun":{"model":"code","limits":{"turns":64,"cents":100,"deadline":1800}}}),
                 json!({"turn_begun":{"turn":1}}),
-                json!({"turn_ended":{"turn":1,"input":91,"output":9,"cents":0.0011}}),
+                json!({"turn_ended":{"turn":1,"input":91,"output":9,"thinking":null,"cents":0.0011}}),
                 json!({"tool_begun":{"turn":1,"call":1,"tool":read,"target":target}}),
                 json!({"tool_ended":{"turn":1,"call":1,"tool":read,"target":target,"ok":true,"exit":null}}),
                 json!({"turn_begun":{"turn":2}}),
-                json!({"turn_ended":{"turn":2,"input":119,"output":16,"cents":0.0025}}),
+                json!({"turn_ended":{"turn":2,"input":119,"output":16,"thinking":12,"cents":0.0025}}),
                 json!({"tool_begun":{"turn":2,"call":2,"tool":edit,"target":target}}),
                 json!({"tool_ended":{"turn":2,"call":2,"tool":edit,"target":target,"ok":false,"exit":null}}),
                 json!({"turn_begun":{"turn":3}}),
-                json!({"turn_ended":{"turn":3,"input":90,"output":5,"cents":0.0004}}),
+                json!({"turn_ended":{"turn":3,"input":90,"output":5,"thinking":null,"cents":0.0004}}),
                 json!({"run_ended":{"reason":"completed"}}),
             ]
         );
@@ -558,7 +560,7 @@ mod tests {
             [
                 json!({"tool_ended":{"turn":1,"call":1,"tool":"run_check","target":{"check":"test"},"ok":false,"exit":null}}),
                 json!({"turn_begun":{"turn":2}}),
-                json!({"turn_ended":{"turn":2,"input":null,"output":null,"cents":null}}),
+                json!({"turn_ended":{"turn":2,"input":null,"output":null,"thinking":null,"cents":null}}),
             ]
         );
     }

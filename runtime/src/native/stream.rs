@@ -34,7 +34,10 @@ pub fn report(socket: &Path, alias: &str) -> Result<Report> {
     ] {
         match lookup(socket, &command)? {
             Response::Quote(quote) => report.quote = Some(quote),
-            Response::Tools(names) => report.tools = Some(names),
+            Response::Tools(mut names) => {
+                names.retain(|name| name != THINKING);
+                report.tools = Some(names);
+            }
             Response::Detail(detail) => report.detail = Some(detail),
             Response::Refused(_) => {}
             _ => return Err("invalid-catalog".into()),
@@ -105,11 +108,7 @@ pub fn relay(
         Response::Refused(reason) => Ok(RelayReply {
             body: Vec::new(),
             content_type: String::new(),
-            bill: Bill {
-                units: 0,
-                input: 0,
-                output: 0,
-            },
+            bill: Bill::default(),
             refusal: Some(reason),
         }),
         Response::Uncertain(reason) => Err(reason),

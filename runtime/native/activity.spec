@@ -34,6 +34,8 @@ struct Answered {
     turn: Int;
     input: Int?;
     output: Int?;
+    /// The part of `output` that went into thinking.
+    thinking: Int?;
     cents: Number?;
 }
 
@@ -86,11 +88,14 @@ struct End {
 }
 
 /// The engine counts over the whole run. A unit is a millionth of a dollar.
+/// `thinking` alone is of the last reply, and null when the provider does not
+/// count it.
 struct Used {
     turns: Int;
     units: Int;
     input: Int;
     output: Int;
+    thinking: Int?;
 }
 
 fn printable(path: String) -> Bool {
@@ -214,7 +219,7 @@ system Activity {
         turn: Int = 0;
         remarked: Int = 0;
         waiting: Bool = false;
-        used: Used = {turns: 0, units: 0, input: 0, output: 0};
+        used: Used = {turns: 0, units: 0, input: 0, output: 0, thinking: null};
         calls: Int = 0;
         open: List<Named> = [];
         lines: Int = 0;
@@ -256,6 +261,7 @@ system Activity {
             turn: state.turn,
             input: if replied { used.input - state.used.input } else { null },
             output: if replied { used.output - state.used.output } else { null },
+            thinking: if replied { used.thinking } else { null },
             cents: (used.units - state.used.units) / 10000,
         });
         let added = fitting(state.lines, at, [event]);
@@ -316,8 +322,8 @@ system Activity {
         step observe(true, null, 50)
             expect { added == [Line {at: 50, event: Event.tool_ended(Observed {turn: 1, call: 1, tool: agents::Tool.read_file, target: Target.path("src/main.rs"), ok: true})}]; };
         step ask(2, 60);
-        step answer(Used {turns: 2, units: 36, input: 210, output: 25}, 70)
-            expect { added == [Line {at: 70, event: Event.turn_ended(Answered {turn: 2, input: 119, output: 16, cents: 0.0025})}]; };
+        step answer(Used {turns: 2, units: 36, input: 210, output: 25, thinking: 12}, 70)
+            expect { added == [Line {at: 70, event: Event.turn_ended(Answered {turn: 2, input: 119, output: 16, thinking: 12, cents: 0.0025})}]; };
         step call(agents::Tool.edit_file, "src/main.rs", 80);
         step observe(false, null, 90)
             expect { added == [Line {at: 90, event: Event.tool_ended(Observed {turn: 2, call: 2, tool: agents::Tool.edit_file, target: Target.path("src/main.rs"), ok: false})}]; };

@@ -698,7 +698,7 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
         "usage" => return json!({"model":model,"choices":[]}),
         _ => panic!("unexpected model"),
     };
-    let thinks = model == "review";
+    let thinks = model == "record";
     let effort = thinks.then(|| json!({"effort":"low"}));
     assert_eq!(body.get("reasoning"), effort.as_ref());
     let usage = json!({"input_tokens":91,"output_tokens":9});
@@ -748,7 +748,7 @@ fn table(port: u16) -> Value {
             _ => (32768, 1024),
         };
         json!({"alias":alias,"model":alias,"upstreams":upstreams,"context":context,"output":output,"limit":0,
-            "effort":(*alias=="review").then_some("low"),
+            "effort":(*alias=="record").then_some("low"),
             "prompt_micros_per_million":100000,"completion_micros_per_million":200000})
     }).collect();
     json!({"version":1,"routes":routes,"upstreams":[upstream("chat","chat-completions","v1"),
@@ -1121,7 +1121,7 @@ fn records(f: &Fixture) {
     let asked = |turn: i64| {
         [
             json!({"turn_begun":{"turn":turn}}),
-            json!({"turn_ended":{"turn":turn,"input":91,"output":9,"cents":0.0011}}),
+            json!({"turn_ended":{"turn":turn,"input":91,"output":9,"thinking":7,"cents":0.0011}}),
         ]
     };
     let called = |turn: i64, tool: &str, target: Value, ok: bool| {
@@ -1543,7 +1543,7 @@ fn main() {
         f.activity("deny")[1..],
         [
             json!({"turn_begun":{"turn":1}}),
-            json!({"turn_ended":{"turn":1,"input":91,"output":9,"cents":0.0011}}),
+            json!({"turn_ended":{"turn":1,"input":91,"output":9,"thinking":null,"cents":0.0011}}),
             json!({"tool_denied":{"turn":1,"call":1,"tool":"write_file","target":{"path":"forbidden.txt"},"fault":null,"reason":"tool-denied"}}),
             json!({"run_ended":{"reason":"tool-denied"}}),
         ]
@@ -1555,7 +1555,7 @@ fn main() {
     assert_eq!(f.outcome("usage", false)["cents"], Value::Null);
     assert_eq!(
         f.activity("usage")[2],
-        json!({"turn_ended":{"turn":1,"input":null,"output":null,"cents":null}})
+        json!({"turn_ended":{"turn":1,"input":null,"output":null,"thinking":null,"cents":null}})
     );
     let hold = f.task("hold", false);
     assert!(ok(f.worker("hold", "start", &hold)).is_empty());
@@ -1609,7 +1609,7 @@ fn main() {
     drop(gateway);
     let mut counted = String::new();
     log.read_to_string(&mut counted).unwrap();
-    let line = "usage review input 91 output 9 thinking 7\n";
+    let line = "usage record input 91 output 9 thinking 7\n";
     assert!(
         !counted.is_empty() && counted.replace(line, "").is_empty(),
         "{counted}"

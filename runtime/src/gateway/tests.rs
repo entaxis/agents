@@ -129,6 +129,7 @@ fn context_fits_the_encoded_packet_without_changing_the_request() {
     cfg.routes[0].output = 8192;
     let route = &cfg.routes[0];
     let request = Request {
+        thinking: false,
         version: 2,
         quote: cfg.quote("code").unwrap(),
         previous: vec![
@@ -254,6 +255,7 @@ fn begun(cfg: &mut Config) -> Request {
     cfg.routes[0].context = 65536;
     cfg.routes[0].output = 8192;
     Request {
+        thinking: false,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -476,6 +478,7 @@ fn the_oldest_rounds_go_with_their_results_when_calls_alone_are_too_large() {
 fn an_oversized_prompt_never_reaches_the_provider_or_holds_tokens() {
     let cfg = routes();
     let request = Request {
+        thinking: false,
         version: 1,
         quote: cfg.quote("a").unwrap(),
         previous: vec![],
@@ -495,6 +498,7 @@ fn an_oversized_prompt_never_reaches_the_provider_or_holds_tokens() {
 fn named_programs_match_the_grant_and_reject_arbitrary_arguments() {
     let cfg = example();
     let mut request = Request {
+        thinking: false,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -553,6 +557,7 @@ fn named_programs_match_the_grant_and_reject_arbitrary_arguments() {
 fn a_chat_reads_the_limits_of_its_tools_before_the_first_call() {
     let cfg = example();
     let request = Request {
+        thinking: false,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -622,6 +627,7 @@ fn a_note_stands_behind_the_tool_results() {
     cfg.routes[0].context = 16384;
     cfg.routes[0].output = 4096;
     let mut request = Request {
+        thinking: false,
         version: 2,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -674,6 +680,7 @@ fn a_note_stands_behind_the_tool_results() {
 fn a_read_without_a_range_takes_the_whole_file_on_every_wire() {
     let mut cfg = example();
     let mut request = Request {
+        thinking: false,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -737,6 +744,7 @@ fn final_worker_turn_only_offers_finish() {
     let cfg = example();
     let route = &cfg.routes[0];
     let request = Request {
+        thinking: false,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -1388,6 +1396,7 @@ fn gateway_delivers_preview_before_terminal_receipt() {
     cfg.upstreams[1].wire = Wire::ChatCompletions;
     cfg.upstreams[1].base_url = format!("http://{}/v1", http.local_addr().unwrap());
     let request = Request {
+        thinking: false,
         version: 1,
         quote: cfg.quote("a").unwrap(),
         previous: vec![],
@@ -1444,6 +1453,7 @@ fn credential() -> String {
 
 fn plain(quote: Quote) -> Request {
     Request {
+        thinking: false,
         version: 1,
         quote,
         previous: vec![],
@@ -2293,6 +2303,7 @@ fn every_wire_returns_a_result_under_the_id_of_its_call() {
     };
     let cfg = routes();
     let request = Request {
+        thinking: false,
         version: 2,
         tools: vec![Tool::ListFiles],
         history: vec![
@@ -2464,5 +2475,41 @@ fn an_odd_thinking_count_spoils_no_bill() {
         assert_eq!(usage.thinking(), read);
         let bill = wire::bill(&usage, &cfg.routes[0], &cfg.upstreams[0]).unwrap();
         assert_eq!((bill.input, bill.output, bill.units), (60, 9, 15));
+    }
+}
+
+/// A client from before the count refuses a bill that has it.
+#[test]
+fn only_a_client_that_asks_gets_the_thinking_count() {
+    let http = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut cfg = routes();
+    let upstream = &mut cfg.upstreams[1];
+    upstream.wire = Wire::Responses;
+    upstream.base_url = format!("http://{}/v1", http.local_addr().unwrap());
+    let quote = cfg.quote("a").unwrap();
+    let gateway = Gateway::new(cfg);
+    for (thinking, count, told) in [
+        (false, 2, None),
+        (true, 2, Some(2)),
+        // More than the output is no count.
+        (true, 4, None),
+        (true, -1, None),
+    ] {
+        let mut reply: Value = serde_json::from_str(&said(Wire::Responses, "Hello")).unwrap();
+        reply["usage"]["output_tokens_details"] = json!({"reasoning_tokens":count});
+        let mut request = plain(quote.clone());
+        request.thinking = thinking;
+        let sent = serde_json::to_value(&request).unwrap();
+        assert_eq!(sent.get("thinking").is_some(), thinking);
+        let response = std::thread::scope(|scope| {
+            scope.spawn(|| provide(&http, "200 OK", &reply.to_string()));
+            gateway.exchange(Inquiry::Native(request), None).unwrap()
+        });
+        let Response::Billed { bill, .. } = &response else {
+            panic!("{response:?}")
+        };
+        assert_eq!((bill.output, bill.thinking), (3, told));
+        let bill = serde_json::to_value(bill).unwrap();
+        assert_eq!(bill.get("thinking").is_some(), told.is_some());
     }
 }

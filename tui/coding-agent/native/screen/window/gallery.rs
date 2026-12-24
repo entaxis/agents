@@ -329,6 +329,7 @@ fn work(stage: Stage, log: &mut Vec<Message>) -> Activity {
             input: 5120 * turns,
             output: 640 * turns,
             turns,
+            thinking: None,
         }))
     };
     let call = |turn| Beat::Event(Progress::Reserved { turn, ceiling: 100 });

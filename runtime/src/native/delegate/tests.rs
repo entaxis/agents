@@ -24,6 +24,7 @@ fn quote() -> Quote {
 
 fn billed(units: i64, content: Content) -> Response {
     let bill = Bill {
+        thinking: None,
         input: 20,
         output: 4,
         units,
