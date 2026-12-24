@@ -629,7 +629,7 @@ fn repeated_draws_reuse_laid_out_sections() {
     let messages = [
         Message::Agent("## Part\n\n| A | B |\n|--|--|\n| 1 | 2 |\n".into()),
         Message::User("Next".into()),
-        Message::Tool("read_file a".into()),
+        Message::Tool("read_file a".to_owned().into()),
     ];
     let view = View {
         messages: &messages,

@@ -47,6 +47,16 @@ and the reason. After the first two, send `continue`: the next prompt knows
 what this one read and changed. The budget holds for the whole chat. Start a
 new one with `/new`, or raise the budget with `/settings` or `--budget-cents`.
 
+`@path` in a prompt adds that file of the project, such as `@README.md`: up
+to eight files, and the first 8 KiB of each. A name that the agent may not
+read and a link to one stay as typed. `/compact` replaces all but the two
+newest exchanges with a short summary. No model writes it, so it costs
+nothing. Ctrl+F finds text in the window.
+
+The client saves each chat with content below
+`~/.local/state/entaxis/agents/sessions`, readable for you alone. `--resume`
+opens the chats of the project again, up to 16 of them.
+
 Both show a reply as Markdown: headings, nested and numbered lists, task
 lists, tables, quotes, notes such as `> [!WARNING]`, links, rules and code
 with colors. A table that is too wide for the terminal turns into one

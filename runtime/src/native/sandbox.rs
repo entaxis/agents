@@ -116,6 +116,8 @@ struct EditSnapshot {
 
 /// Hash a workspace file without following a symlink. Both the content digest
 /// and the `(ino, mtime)` identity guard the gap between asking and writing.
+/// This runs outside the sandbox, so a path that the tool refuses stays closed,
+/// and opening never waits.
 fn edit_snapshot(directory: &Path, path: &str) -> EditSnapshot {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let target = directory.join(path);
@@ -123,9 +125,12 @@ fn edit_snapshot(directory: &Path, path: &str) -> EditSnapshot {
         digest: None,
         identity: None,
     };
+    if !super::paths::allowed(Path::new(path)) {
+        return absent;
+    }
     let mut file = match std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
         .open(&target)
     {
         Ok(file) => file,
@@ -315,10 +320,7 @@ impl Workspace {
                 | Action::Search { .. }
                 | Action::Outline { .. }
         ) {
-            // Checks run in a read-only mount, so opt-in checks do not need a
-            // writable workspace. Every other non-read action does.
-            let check = matches!(action, Action::RunCheck { .. });
-            if !self.writes && !check {
+            if !self.writes {
                 return Err("read-only".into());
             }
             if action.tool().needs_person() && !self.asks() {
@@ -646,6 +648,21 @@ mod tests {
             observation.output,
             "File changed on disk while awaiting approval. Re-read the file before editing."
         );
+    }
+
+    #[test]
+    fn a_path_that_the_tool_refuses_is_not_opened_before_the_question() {
+        let folder = tempfile::tempdir().unwrap();
+        let project = folder.path().join("project");
+        let outside = folder.path().join("outside");
+        fs::create_dir(&project).unwrap();
+        for file in [&outside, &project.join(".env"), &project.join("a")] {
+            fs::write(file, "text").unwrap();
+        }
+        for path in ["../outside", outside.to_str().unwrap(), ".env"] {
+            assert_eq!(edit_snapshot(&project, path).digest, None, "{path}");
+        }
+        assert!(edit_snapshot(&project, "a").digest.is_some());
     }
 
     #[test]

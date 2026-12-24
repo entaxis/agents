@@ -21,7 +21,7 @@ use crossterm::{
 };
 use std::{
     io::{self, BufRead, IsTerminal, Read},
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -471,7 +471,12 @@ fn read_mention(root: &Path, path: &str) -> Option<String> {
     if !allowed(canonical.strip_prefix(root).ok()?) {
         return None;
     }
-    let mut file = std::fs::File::open(&canonical).ok()?;
+    // Opening never waits, not even for a pipe.
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&canonical)
+        .ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.nlink() != 1 {
         return None;
