@@ -528,17 +528,23 @@ fn parallel_reads(
     execute: impl Fn(&Action) -> Result<Observation> + Sync,
     mut observed: impl FnMut(Observation) -> Result<()>,
 ) -> Result<Vec<Exchange>> {
-    if calls.len() <= 1 {
-        return calls
-            .iter()
-            .map(|call| {
-                let outcome = execute(&call.action).map(|result| Exchange {
-                    call: call.clone(),
-                    result,
-                });
-                observed(outcome.as_ref().is_ok_and(|entry| entry.result.ok)).and(outcome)
-            })
-            .collect();
+    let mut report = |call: &Call, outcome: Result<Observation>| {
+        let seen = match &outcome {
+            Ok(result) => result.clone(),
+            Err(reason) => Observation {
+                ok: false,
+                output: reason.clone(),
+            },
+        };
+        observed(seen)?;
+        outcome.map(|result| Exchange {
+            call: call.clone(),
+            result,
+        })
+    };
+    // One call needs no thread.
+    if let [call] = calls {
+        return Ok(vec![report(call, execute(&call.action))?]);
     }
     std::thread::scope(|scope| {
         let execute = &execute;
@@ -552,19 +558,8 @@ fn parallel_reads(
         for (call, job) in calls.iter().zip(jobs) {
             let outcome = job
                 .map_err(|_| String::from("read-unavailable"))
-                .and_then(|job| job.join().map_err(|_| String::from("read-interrupted"))?)
-                .map(|result| Exchange {
-                    call: call.clone(),
-                    result,
-                });
-            let seen = match &outcome {
-                Ok(entry) => entry.result.clone(),
-                Err(reason) => Observation {
-                    ok: false,
-                    output: reason.clone(),
-                },
-            };
-            results.push(observed(seen).and(outcome));
+                .and_then(|job| job.join().map_err(|_| String::from("read-interrupted"))?);
+            results.push(report(call, outcome));
         }
         results.into_iter().collect()
     })
