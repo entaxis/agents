@@ -14,7 +14,7 @@ use crossterm::{
     execute,
 };
 use std::{
-    io::{self, BufRead, IsTerminal},
+    io::{self, BufRead, IsTerminal, Read},
     path::PathBuf,
     sync::{
         Arc,
@@ -67,6 +67,9 @@ pub(super) struct NativeOptions {
     /// Total model turns allowed per prompt, including tool rounds.
     #[arg(long,requires="native",default_value_t=16,value_parser=clap::value_parser!(i64).range(1..=128))]
     max_turns: i64,
+    /// Restore live sessions saved for the attached workspace.
+    #[arg(long, requires = "native")]
+    resume: bool,
 }
 
 fn visible(text: &str) -> String {
@@ -81,13 +84,77 @@ fn visible(text: &str) -> String {
 fn dollars(micros: i64) -> String {
     format!("USD {}.{:06}", micros / 1_000_000, micros % 1_000_000)
 }
-fn usage(screen: &Screen, run: &Run) -> String {
+
+/// Rough token estimate: context is measured in characters over four.
+fn chars_as_tokens(chars: i64) -> i64 {
+    if chars == 0 { 0 } else { (chars + 3) / 4 }
+}
+
+fn compact_count(tokens: i64) -> String {
+    let tokens = tokens.max(0);
+    if tokens < 1000 {
+        tokens.to_string()
+    } else {
+        let whole = tokens / 1000;
+        let tenth = (tokens % 1000) / 100;
+        if tenth == 0 {
+            format!("{whole}k")
+        } else {
+            format!("{whole}.{tenth}k")
+        }
+    }
+}
+
+/// Characters that still reach the model: the pending prompt, every prior
+/// exchange and the fixed instructions.
+fn context_tokens(screen: &Screen, run: &Run) -> i64 {
+    let mut chars = run.instructions.chars().count() as i64;
+    if let Some(pending) = &screen.pending {
+        chars += pending.chars().count() as i64;
+    }
+    for round in &screen.previous {
+        chars += round.prompt.chars().count() as i64;
+        chars += round.answer.chars().count() as i64;
+    }
+    chars_as_tokens(chars)
+}
+
+fn context_meter(tokens: i64, quote: Option<&Quote>) -> String {
+    match quote {
+        Some(quote) => format!(
+            "~{} / {} ctx",
+            compact_count(tokens),
+            compact_count(quote.context)
+        ),
+        None => format!("~{} ctx", compact_count(tokens)),
+    }
+}
+
+fn usage(screen: &Screen, run: &Run, quote: Option<&Quote>) -> String {
     format!(
-        "{} spent of {} · {} exchanges in context",
+        "{} spent of {} · {} exchanges · {}",
         dollars(screen.spent),
         dollars(run.budget),
-        screen.previous.len()
+        screen.previous.len(),
+        context_meter(context_tokens(screen, run), quote)
     )
+}
+
+/// Ask the gateway for the current route's context window. Optional because
+/// the gateway may be offline while the terminal is still open.
+fn fetch_quote(run: &Run) -> Option<Quote> {
+    let mut socket = connect(&run.gateway).ok()?;
+    write_frame(
+        &mut socket,
+        &Command::Quote {
+            alias: run.model.clone(),
+        },
+    )
+    .ok()?;
+    match read_frame(&mut socket).ok()? {
+        Response::Quote(quote) if quote.alias == run.model => Some(quote),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -203,11 +270,15 @@ fn spoken(tool: Tool, target: &str) -> String {
 }
 
 mod activity;
+mod history;
 mod permission;
 mod screen;
 use activity::Activity;
 
-use agents_runtime::native::{RouteInfo, protocol::Round, routes, vendor};
+use agents_runtime::native::{
+    RouteInfo, connect, read_frame, routes, vendor, write_frame,
+    protocol::{Command, Quote, Response, Round},
+};
 use screen::{Message, Painter, Theme, View};
 
 fn perform(
@@ -230,15 +301,237 @@ fn perform(
     }
 }
 
+/// A relative path that a prompt mention may read: no leading slash, no
+/// `..`, no `.git`, no `.env` and no empty component.
+fn safe_relative(path: &str) -> bool {
+    if path.is_empty() || path.starts_with('/') {
+        return false;
+    }
+    !path.split(['/', '\\']).any(|part| {
+        part.is_empty()
+            || part == ".."
+            || part == ".git"
+            || part == ".env"
+            || part.starts_with(".env.")
+    })
+}
+
+fn mention_end(text: &str) -> usize {
+    text.find(|c: char| {
+        c.is_whitespace() || matches!(c, '\"' | '\'' | ',' | ';' | ')' | ']' | '>' | '`')
+    })
+    .unwrap_or(text.len())
+}
+
+const MENTION_LIMIT: usize = 8 * 1024;
+const MENTION_FILES: usize = 8;
+
+/// Bounded, validated file contents for one mention, or None to leave it
+/// verbatim. Symlinks are resolved and must stay inside the workspace.
+fn read_mention(workspace: &Workspace, path: &str) -> Option<String> {
+    if !safe_relative(path) {
+        return None;
+    }
+    let resolved = workspace.root().join(path);
+    let canonical = std::fs::canonicalize(&resolved).ok()?;
+    if !canonical.starts_with(workspace.root()) {
+        return None;
+    }
+    if !std::fs::metadata(&canonical).ok()?.is_file() {
+        return None;
+    }
+    let mut file = std::fs::File::open(&canonical).ok()?;
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take((MENTION_LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let cut = bytes.len() > MENTION_LIMIT;
+    bytes.truncate(MENTION_LIMIT);
+    let mut block = format!("<file path=\"{path}\">\n{}\n", String::from_utf8_lossy(&bytes));
+    if cut {
+        block.push_str("\n[file truncated]");
+    }
+    block.push_str("\n</file>");
+    Some(block)
+}
+
+/// Expand safe `@relative/path` mentions into bounded file contents before
+/// the prompt reaches a model. Only when a workspace is attached.
+fn expand_mentions(prompt: &str, workspace: Option<&Workspace>) -> String {
+    let Some(workspace) = workspace else {
+        return prompt.to_owned();
+    };
+    let mut out = String::with_capacity(prompt.len() + 128);
+    let mut rest = prompt;
+    let mut expanded = 0;
+    while expanded < MENTION_FILES {
+        let Some(at) = rest.find('@') else {
+            break;
+        };
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let end = mention_end(after);
+        let path = &after[..end];
+        match read_mention(workspace, path) {
+            Some(block) => {
+                out.push_str(&block);
+                expanded += 1;
+            }
+            None => {
+                out.push('@');
+                out.push_str(path);
+            }
+        }
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+const COMPACT_PROMPT: &str = "[Earlier exchanges compacted into this summary]";
+
+/// A deterministic, bounded digest of the collapsed exchanges. Compaction
+/// never calls a model, so the digest stands in for a summariser here.
+fn summarize(rounds: &[Round]) -> String {
+    const CAP: usize = 8 * 1024;
+    let mut text = String::new();
+    for round in rounds {
+        let prompt = round.prompt.lines().next().unwrap_or("").trim();
+        let answer = round.answer.lines().next().unwrap_or("").trim();
+        if prompt.is_empty() && answer.is_empty() {
+            continue;
+        }
+        let mut line = prompt.to_owned();
+        if !answer.is_empty() && prompt.chars().count() + answer.chars().count() + 3 <= 160 {
+            line.push_str(" → ");
+            line.push_str(answer);
+        }
+        let line: String = line.chars().take(200).collect();
+        text.push_str(&line);
+        text.push('\n');
+        if text.len() >= CAP {
+            break;
+        }
+    }
+    if text.is_empty() { "(no earlier content)".into() } else { text }
+}
+
+/// Condense all but the last two exchanges into one summary round in place.
+/// `/reset` drops the context without touching the spend, then replays add
+/// the summary and the two verbatim exchanges back at zero charge.
+fn compact(repl: &mut Repl) -> Result<String> {
+    let screen = repl.screen()?;
+    if screen.pending.is_some() {
+        return Err("busy".into());
+    }
+    let rounds = screen.previous;
+    if rounds.len() <= 2 {
+        return Ok("Nothing to compact · keep the two most recent exchanges".into());
+    }
+    let (older, keep) = rounds.split_at(rounds.len() - 2);
+    let before = older.iter().fold(0, |chars, round| {
+        chars + round.prompt.chars().count() as i64 + round.answer.chars().count() as i64
+    });
+    let summary = summarize(older);
+    repl.insert("/reset")?;
+    repl.enter()?;
+    repl.insert(COMPACT_PROMPT)?;
+    repl.enter()?;
+    repl.finish(Some(&summary), 0)?;
+    for round in keep {
+        repl.insert(&round.prompt)?;
+        repl.enter()?;
+        repl.finish(Some(&round.answer), 0)?;
+    }
+    let after = COMPACT_PROMPT.chars().count() as i64 + summary.chars().count() as i64;
+    let saved = (chars_as_tokens(before) - chars_as_tokens(after)).max(0);
+    Ok(format!(
+        "Compacted {} exchanges into one summary · ~{} tokens freed",
+        older.len(),
+        compact_count(saved)
+    ))
+}
+
+/// Keep the two latest user exchanges and replace the rest with one note.
+fn condensed_log(log: Vec<Message>, note: String) -> Vec<Message> {
+    let users = log
+        .iter()
+        .enumerate()
+        .filter_map(|(i, message)| matches!(message, Message::User(_)).then_some(i))
+        .collect::<Vec<_>>();
+    let keep_from = users.iter().rev().nth(1).copied().unwrap_or(0);
+    let mut out = vec![Message::Note(note)];
+    out.extend_from_slice(&log[keep_from..]);
+    out
+}
+
+/// Rebuild a Repl's model context and spend from a saved session. The text
+/// is replayed verbatim; only the last round carries the cumulative charge.
+fn restore(repl: &mut Repl, routes: &[RouteInfo], session: &history::Session) -> Result<()> {
+    repl.select(&session.agent, &session.model, routes)?;
+    repl.insert("/reset")?;
+    repl.enter()?;
+    let last = session.rounds.len();
+    for (i, round) in session.rounds.iter().enumerate() {
+        repl.insert(&round.prompt)?;
+        repl.enter()?;
+        repl.finish(Some(&round.answer), if i + 1 == last { session.spent } else { 0 })?;
+    }
+    Ok(())
+}
+
+fn persist(repl: &Repl, run: &Run, agent: &str, id: &str, messages: Option<&[Message]>) {
+    let Ok(screen) = repl.screen() else {
+        return;
+    };
+    let session = history::Session {
+        id: id.into(),
+        agent: agent.into(),
+        model: run.model.clone(),
+        workspace: run
+            .workspace
+            .as_ref()
+            .map(|workspace| workspace.root().to_string_lossy().into_owned()),
+        spent: screen.spent,
+        rounds: screen.previous.clone(),
+        messages: messages.map_or_else(Vec::new, <[Message]>::to_vec),
+        timestamp: history::now_millis(),
+    };
+    let _ = history::save(&session);
+}
+
 fn lines(
     mut run: Run,
     mut agent: String,
+    resume: bool,
     source: impl Iterator<Item = io::Result<String>>,
 ) -> Result<()> {
     let mut repl = Repl::default();
     let mut selected = false;
+    let workspace_key = run
+        .workspace
+        .as_ref()
+        .map(|workspace| workspace.root().to_string_lossy().into_owned());
+    let restored = resume
+        .then(|| history::list_for(workspace_key.as_deref()).into_iter().next())
+        .flatten();
+    let mut session_id = history::new_id();
+    if let Some(session) = restored
+        && restore(&mut repl, &routes(&run.gateway).unwrap_or_default(), &session).is_ok()
+    {
+        agent = session.agent.clone();
+        run.model = session.model.clone();
+        session_id = session.id.clone();
+        selected = true;
+    }
     for line in source {
         let line = line.map_err(|_| "stdin")?;
+        if line.trim() == "/compact" {
+            println!("{}", compact(&mut repl)?);
+            persist(&repl, &run, &agent, &session_id, None);
+            continue;
+        }
         if !selected && !line.trim().is_empty() && !line.trim_start().starts_with('/') {
             repl.select(&agent, &run.model, &routes(&run.gateway)?)?;
             selected = true;
@@ -246,8 +539,14 @@ fn lines(
         repl.insert(&line)?;
         let screen = repl.enter()?;
         match screen.intent {
-            Intent::Quit => break,
-            Intent::Usage => println!("{}", usage(&screen, &run)),
+            Intent::Quit => {
+                persist(&repl, &run, &agent, &session_id, None);
+                break;
+            }
+            Intent::Usage => println!(
+                "{}",
+                usage(&screen, &run, fetch_quote(&run).as_ref())
+            ),
             Intent::Help => println!("{HELP}"),
             Intent::Unknown => return Err("unknown-command".into()),
             Intent::Agent | Intent::Model => {
@@ -271,16 +570,21 @@ fn lines(
             Intent::Stats | Intent::Agents | Intent::Create | Intent::Theme => {
                 return Err("interactive-only".into());
             }
-            Intent::Idle | Intent::Clear => {}
+            Intent::Idle => {}
+            Intent::Clear => persist(&repl, &run, &agent, &session_id, None),
             Intent::Submit => {
                 let current = screen;
                 let mut next = run.clone();
                 next.budget -= current.spent;
                 let mut turn = Turn::default();
+                let prompt = expand_mentions(
+                    current.pending.as_deref().ok_or("no-prompt")?,
+                    run.workspace.as_ref(),
+                );
                 let result = perform(
                     &next,
                     &agent,
-                    current.pending.as_deref().ok_or("no-prompt")?,
+                    &prompt,
                     &current.previous,
                     &AtomicBool::new(false),
                     false,
@@ -292,6 +596,7 @@ fn lines(
                     },
                 );
                 println!("{}", turn.finish(&mut repl, result)?);
+                persist(&repl, &run, &agent, &session_id, None);
             }
         }
     }
@@ -353,6 +658,8 @@ struct Chat {
     catalog: Vec<RouteInfo>,
     log: Vec<Message>,
     status: String,
+    session: String,
+    quote: Option<Quote>,
     picker: Picker,
     selected: usize,
     scroll: usize,
@@ -377,6 +684,8 @@ impl Chat {
             catalog: Vec::new(),
             log: Vec::new(),
             status: String::new(),
+            session: history::new_id(),
+            quote: None,
             picker: Picker::Commands,
             selected: 0,
             scroll: 0,
@@ -400,7 +709,71 @@ impl Chat {
         {
             chat.status = problem(&e);
         }
+        chat.quote = fetch_quote(&chat.run);
         chat
+    }
+
+    /// Reopen a saved conversation as a chat, keeping its context and spend.
+    fn restored(run: &Run, session: history::Session) -> Result<Self> {
+        let mut run = run.clone();
+        run.model = session.model.clone();
+        let mut chat = Chat::new(run, session.agent.clone());
+        if restore(&mut chat.ui, &chat.catalog, &session).is_ok() {
+            chat.log = session.messages.clone();
+            chat.session = session.id.clone();
+            chat.status = "Restored session".into();
+            chat.quote = fetch_quote(&chat.run);
+        }
+        Ok(chat)
+    }
+
+    fn snapshot(&self) -> Option<history::Session> {
+        let state = self.ui.screen().ok()?;
+        Some(history::Session {
+            id: self.session.clone(),
+            agent: self.agent.clone(),
+            model: self.run.model.clone(),
+            workspace: self
+                .run
+                .workspace
+                .as_ref()
+                .map(|workspace| workspace.root().to_string_lossy().into_owned()),
+            spent: state.spent,
+            rounds: state.previous.clone(),
+            messages: self.log.clone(),
+            timestamp: history::now_millis(),
+        })
+    }
+
+    fn save(&self) {
+        if let Some(session) = self.snapshot() {
+            let _ = history::save(&session);
+        }
+    }
+
+    /// The always-on footer: spend plus a compact context meter.
+    fn usage_line(&self, spent: i64) -> String {
+        match self.ui.screen() {
+            Ok(state) => format!(
+                "{} · {}",
+                dollars(spent),
+                context_meter(context_tokens(&state, &self.run), self.quote.as_ref())
+            ),
+            Err(_) => dollars(spent),
+        }
+    }
+
+    fn compact(&mut self) -> Result<Intent> {
+        if self.ui.screen()?.pending.is_some() {
+            return Err("busy".into());
+        }
+        let note = compact(&mut self.ui)?;
+        self.log = condensed_log(std::mem::take(&mut self.log), note.clone());
+        self.status = note;
+        self.scroll = 0;
+        self.activity.clear();
+        self.save();
+        Ok(Intent::Idle)
     }
 
     fn refresh(&mut self) -> Result<()> {
@@ -421,6 +794,7 @@ impl Chat {
         let changed = self.agent != agent || self.run.model != alias;
         self.agent = agent;
         self.run.model = alias;
+        self.quote = fetch_quote(&self.run);
         self.reset_picker();
         self.status.clear();
         if changed {
@@ -560,6 +934,7 @@ impl Chat {
                 }
                 self.log.push(Message::Summary(self.activity.summary()));
                 self.status.clear();
+                self.save();
             }
         }
     }
@@ -624,6 +999,7 @@ impl Chat {
         let mut run = self.run.clone();
         let agent = self.agent.clone();
         let prompt = screen.pending.ok_or("no-prompt")?;
+        let sent = expand_mentions(&prompt, self.run.workspace.as_ref());
         self.activity.start(&prompt);
         self.log.push(Message::User(prompt.clone()));
         self.status = "Contacting gateway…".into();
@@ -646,7 +1022,7 @@ impl Chat {
             let result = perform(
                 &run,
                 &agent,
-                &prompt,
+                &sent,
                 &screen.previous,
                 &stop,
                 true,
@@ -684,6 +1060,9 @@ impl Chat {
         }
         self.selected = 0;
         let draft = self.ui.screen()?.draft;
+        if draft.trim() == "/compact" {
+            return self.compact();
+        }
         if !draft.trim().is_empty() && !draft.trim().starts_with('/') {
             // Validate before consuming the draft or sending the first byte.
             if self.catalog.is_empty() {
@@ -724,11 +1103,14 @@ impl Chat {
             }
             Intent::Unknown => return Err("Unknown command · /help for shortcuts".into()),
             Intent::Help => self.log.push(Message::Note(HELP.into())),
-            Intent::Usage => self.log.push(Message::Note(usage(&state, &self.run))),
+            Intent::Usage => self
+                .log
+                .push(Message::Note(usage(&state, &self.run, self.quote.as_ref()))),
             Intent::Clear => {
                 self.log.clear();
                 self.activity.clear();
-                self.status = usage(&state, &self.run);
+                self.status = usage(&state, &self.run, self.quote.as_ref());
+                self.save();
             }
             Intent::Idle | Intent::Stats => {}
             Intent::Submit => self.submit(state)?,
@@ -843,8 +1225,31 @@ fn set_theme(theme: &mut Theme, choice: Theme) -> String {
     status
 }
 
-fn interactive(run: Run, agent: String, print: bool, browse: bool) -> Result<()> {
-    let mut controller = Controller::new(run, agent, browse)?;
+/// Chats for a fresh run, or the saved sessions of its workspace on resume.
+fn initial_chats(run: Run, agent: String, resume: bool) -> Vec<Chat> {
+    if !resume {
+        return vec![Chat::new(run, agent)];
+    }
+    let workspace_key = run
+        .workspace
+        .as_ref()
+        .map(|workspace| workspace.root().to_string_lossy().into_owned());
+    let restored = history::list_for(workspace_key.as_deref());
+    if restored.is_empty() {
+        return vec![Chat::new(run, agent)];
+    }
+    let mut chats: Vec<Chat> = restored
+        .into_iter()
+        .filter_map(|session| Chat::restored(&run, session).ok())
+        .collect();
+    if chats.is_empty() {
+        chats.push(Chat::new(run, agent));
+    }
+    chats
+}
+
+fn interactive(run: Run, agent: String, print: bool, browse: bool, resume: bool) -> Result<()> {
+    let mut controller = Controller::new(run, agent, browse, resume)?;
     let _guard = if print {
         None
     } else {
@@ -912,21 +1317,24 @@ struct Controller {
     theme: Theme,
     themes: [String; Theme::ALL.len()],
     theme_picker: Option<usize>,
+    /// Wakes the window when a worker sends progress between frames.
+    wake: Option<Box<dyn Fn() + Send>>,
 }
 
 impl Controller {
-    fn new(run: Run, agent: String, browse: bool) -> Result<Self> {
+    fn new(run: Run, agent: String, browse: bool, resume: bool) -> Result<Self> {
         let mut sessions = Sessions::default();
         if browse {
             sessions.navigate("browse")?;
         }
         Ok(Self {
-            chats: vec![Chat::new(run, agent)],
+            chats: initial_chats(run, agent, resume),
             sessions,
             notice: String::new(),
             theme: Theme::load(),
             themes: Theme::ALL.map(|t| t.name().to_owned()),
             theme_picker: None,
+            wake: None,
         })
     }
 
@@ -940,6 +1348,7 @@ impl Controller {
             theme,
             themes,
             theme_picker,
+            wake,
         } = self;
         let mut redraw = true;
         let mut last_tick = Instant::now();
@@ -960,6 +1369,9 @@ impl Controller {
                     }
                     chat.update(at, update);
                     redraw = true;
+                    if let Some(wake) = wake.as_ref() {
+                        wake();
+                    }
                 }
             }
             if !focus.browsing {
@@ -983,7 +1395,7 @@ impl Controller {
                 chat.items(&models, themes)?
             };
             if redraw && painter.ready() {
-                let cost = dollars(state.spent + chat.turn.units);
+                let cost = chat.usage_line(state.spent + chat.turn.units);
                 let mut scroll = chat.scroll;
                 let mut view = chat.view(&state, &menu, &cost);
                 let rows;
@@ -1254,6 +1666,9 @@ impl Controller {
                 _ => {}
             }
         }
+        for chat in chats.iter() {
+            chat.save();
+        }
         Ok(false)
     }
 }
@@ -1307,17 +1722,27 @@ pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
     };
     #[cfg(feature = "gpu")]
     if options.gpu {
-        return screen::window::open(Controller::new(run, options.agent, options.agents)?);
+        return screen::window::open(Controller::new(
+            run,
+            options.agent,
+            options.agents,
+            options.resume,
+        )?);
     }
     if print {
-        return interactive(run, options.agent, true, options.agents);
+        return interactive(run, options.agent, true, options.agents, options.resume);
     }
     if let Some(prompt) = options.prompt {
-        return lines(run, options.agent, std::iter::once(Ok(prompt)));
+        return lines(
+            run,
+            options.agent,
+            options.resume,
+            std::iter::once(Ok(prompt)),
+        );
     }
     if terminal {
-        interactive(run, options.agent, false, options.agents)
+        interactive(run, options.agent, false, options.agents, options.resume)
     } else {
-        lines(run, options.agent, io::stdin().lock().lines())
+        lines(run, options.agent, options.resume, io::stdin().lock().lines())
     }
 }

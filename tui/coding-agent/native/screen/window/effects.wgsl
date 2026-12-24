@@ -49,25 +49,31 @@ fn backdrop(px: vec2f) -> vec4f {
     let energy = u.clock.y;
     let scale = u.pointer.z;
     let uv = px / u.area.zw;
-    let p = px / (560.0 * scale);
-    let warp = vec2f(cloud(p + time * 0.035), cloud(p + vec2f(7.3, 2.1) - time * 0.028));
-    let field = cloud(p * 0.8 + warp * 1.5 + vec2f(time * 0.02, 0.0));
-    let veil = smoothstep(0.24, 0.88, field);
-    let drift = smoothstep(0.28, 0.92, cloud(p * 0.7 - warp + 3.7));
 
     // The light stays near the top edge and the lower corners. Text keeps a
     // calm surface.
     let top = exp(-uv.y * 4.2);
     let corner = exp(-length((uv - vec2f(1.0, 1.05)) * vec2f(1.6, 2.6)) * 1.9);
     var color = u.base.rgb;
-    color = mix(color, u.first.rgb, veil * top * (0.13 + 0.15 * energy));
-    color = mix(color, u.second.rgb, drift * (top * 0.10 + corner * 0.10) * (1.0 + energy));
+    // The veil and drift only show where either factor is visible; in the
+    // calm center the four cloud() calls disappear entirely.
+    if top >= 0.005 || corner >= 0.005 {
+        let p = px / (560.0 * scale);
+        let warp = vec2f(cloud(p + time * 0.035), cloud(p + vec2f(7.3, 2.1) - time * 0.028));
+        let field = cloud(p * 0.8 + warp * 1.5 + vec2f(time * 0.02, 0.0));
+        let veil = smoothstep(0.24, 0.88, field);
+        let drift = smoothstep(0.28, 0.92, cloud(p * 0.7 - warp + 3.7));
+        color = mix(color, u.first.rgb, veil * top * (0.13 + 0.15 * energy));
+        color = mix(color, u.second.rgb, drift * (top * 0.10 + corner * 0.10) * (1.0 + energy));
+    }
 
     // A halo behind the mark on the welcome page.
     let away = distance(px, u.focus.xy);
     let halo = exp(-pow(away / max(u.focus.z, 1.0), 2.0)) * step(1.0, u.focus.z);
-    let rays = 0.72 + 0.28 * cloud(vec2f(atan2(px.y - u.focus.y, px.x - u.focus.x) * 1.4, time * 0.22));
-    color = mix(color, u.first.rgb, halo * rays * 0.17);
+    if halo >= 0.005 {
+        let rays = 0.72 + 0.28 * cloud(vec2f(atan2(px.y - u.focus.y, px.x - u.focus.x) * 1.4, time * 0.22));
+        color = mix(color, u.first.rgb, halo * rays * 0.17);
+    }
 
     // A lattice of points that answers the pointer.
     let cell = 28.0 * scale;

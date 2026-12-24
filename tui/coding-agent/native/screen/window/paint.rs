@@ -4,18 +4,20 @@ mod document;
 mod sessions;
 mod transcript;
 
+pub(super) use document::Section;
+
 use super::super::super::{activity::duration, describe, dollars};
 use super::super::{
     Activity, Button, Ink, Layout, LivePage, Message, PageFocus, ScreenAction, Theme, View, anchor,
     highlight, layout, markdown, overview, printable,
 };
 use super::effects::{self, Light, Shapes};
-use super::{Canvas, emoji, fonts};
+use super::{Canvas, Occurrence, emoji, fonts};
 use crossterm::event::{Event, KeyCode};
 use eframe::egui::{
     self, Align2, Color32 as Color, CornerRadius, CursorIcon, FontFamily, FontId, Galley, Id,
     Painter, Pos2, Rect, Response, Sense, Shadow, Shape, Stroke, StrokeKind, Ui, Vec2, lerp, pos2,
-    text::{LayoutJob, TextFormat},
+    text::{CCursor, LayoutJob, TextFormat},
     vec2,
 };
 use std::{io, sync::Arc, time::Duration};
@@ -224,6 +226,75 @@ fn runs(galley: &Galley, wanted: impl Fn(u32) -> bool) -> Vec<(u32, Rect)> {
     out
 }
 
+/// Case-insensitive matches in byte ranges of `text`. ASCII folding keeps the
+/// byte lengths of both strings, so the ranges stay valid for the source.
+pub(super) fn find_matches(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    if text.is_empty() || query.is_empty() {
+        return Vec::new();
+    }
+    let hay = text.to_ascii_lowercase();
+    let needle = query.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = hay.get(from..).and_then(|rest| rest.find(&needle)) {
+        let start = from + at;
+        out.push(start..start + needle.len());
+        from = start + needle.len().max(1);
+    }
+    out
+}
+
+/// The cells of the glyphs covered by a byte range of a galley's source text.
+fn glyph_rects(galley: &Galley, range: std::ops::Range<usize>) -> Vec<Rect> {
+    let mut out: Vec<Rect> = Vec::new();
+    let mut chars = galley.text().char_indices();
+    for row in &galley.rows {
+        for glyph in &row.glyphs {
+            let Some((index, _)) = chars.next() else {
+                return out;
+            };
+            if index >= range.start && index < range.end {
+                let part = cell(glyph);
+                match out.last_mut() {
+                    Some(last) if (last.right() - part.left()).abs() < 0.5 => {
+                        *last = last.union(part);
+                    }
+                    _ => out.push(part),
+                }
+            }
+        }
+        // The implicit newline between rows is in the text, but has no glyph.
+        if row.ends_with_newline {
+            chars.next();
+        }
+    }
+    out
+}
+
+/// The cells of a character range of a galley, for draft-selection painting.
+fn char_rects(galley: &Galley, start: usize, end: usize) -> Vec<Rect> {
+    let mut out: Vec<Rect> = Vec::new();
+    let mut index = 0usize;
+    for row in &galley.rows {
+        for glyph in &row.glyphs {
+            if index >= start && index < end {
+                let part = cell(glyph);
+                match out.last_mut() {
+                    Some(last) if (last.right() - part.left()).abs() < 0.5 => {
+                        *last = last.union(part);
+                    }
+                    _ => out.push(part),
+                }
+            }
+            index += 1;
+        }
+        if row.ends_with_newline {
+            index += 1;
+        }
+    }
+    out
+}
+
 struct Page<'a> {
     ui: &'a Ui,
     p: Painter,
@@ -231,6 +302,7 @@ struct Page<'a> {
     canvas: &'a mut Canvas,
     view: &'a View<'a>,
     layout: Layout,
+    theme: Theme,
     pulse: f32,
     strong: FontFamily,
     italic: FontFamily,
@@ -289,6 +361,7 @@ pub(super) fn draw(
         canvas,
         view,
         layout,
+        theme,
         pulse,
     };
     page.draw(rect, scroll, prior);
@@ -618,6 +691,7 @@ impl Page<'_> {
             } else {
                 self.transcript(body, scroll, prior);
             }
+            self.search_bar(body);
         }
         let open = self.layout.focus == PageFocus::Palette;
         let shown = self.ease("palette", open);
@@ -626,8 +700,9 @@ impl Page<'_> {
         }
     }
 
-    /// The agent and model of this chat, or the counts of the overview.
-    fn route(&self, info: Rect, board: bool) {
+    /// The agent and model of this chat, or the counts of the overview. In a
+    /// chat the pill is a clickable shortcut to the model menu.
+    fn route(&mut self, info: Rect, board: bool) {
         let c = self.colors;
         let route = if let Some(sessions) = self.view.sessions {
             overview::counts(sessions)
@@ -644,12 +719,23 @@ impl Page<'_> {
             (text.size().x + lead + 14.).min(info.width()),
             info.height(),
         );
+        let hit = if board {
+            None
+        } else {
+            Some(
+                self.hit("route", tag)
+                    .on_hover_cursor(CursorIcon::PointingHand),
+            )
+        };
+        let hover = hit
+            .as_ref()
+            .map_or(0., |response| self.ease(('r', 'o'), response.hovered()));
         shell(
             &self.p,
             tag,
             15,
-            c.blue.gamma_multiply(0.10),
-            c.blue.gamma_multiply(0.20),
+            c.blue.gamma_multiply(0.10 + 0.08 * hover),
+            c.blue.gamma_multiply(0.20 + 0.30 * hover),
         );
         if live {
             let dot = pos2(tag.left() + 14., tag.center().y);
@@ -686,6 +772,13 @@ impl Page<'_> {
                 FontId::proportional(14.),
                 c.muted,
             );
+        }
+        if let Some(hit) = hit {
+            let clicked = hit.clicked();
+            hit.on_hover_text("Open the model menu");
+            if clicked {
+                self.canvas.events.push_back(Event::Paste("/model ".into()));
+            }
         }
     }
 

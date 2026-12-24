@@ -1,11 +1,13 @@
 //! A message as measured sections. Each section holds what to draw, relative
 //! to its own top left corner, so that scrolling only moves an origin.
 use super::*;
+use super::super::super::super::permission;
 use egui::text::LayoutSection;
 use markdown::{Kind, Lead, Marker, Rich, columns, notice};
 use pulldown_cmark::Alignment;
 
-pub(super) enum Piece {
+#[derive(Clone)]
+pub(in crate::native::screen::window) enum Piece {
     Text {
         at: Vec2,
         galley: Arc<Galley>,
@@ -34,10 +36,21 @@ pub(super) enum Piece {
         /// Length of the line to the call above.
         rail: f32,
     },
+    /// The whole 30px surface of a tool row, for the expand/collapse click.
+    ToolRow {
+        rect: Rect,
+        open: bool,
+    },
+    /// A proposal header control with `Diff` on the left and `Raw` on the
+    /// right. `raw` says which half is selected.
+    RawToggle {
+        rect: Rect,
+        raw: bool,
+    },
 }
 
-#[derive(Default)]
-pub(super) struct Section {
+#[derive(Clone, Default)]
+pub(in crate::native::screen::window) struct Section {
     pub gap: f32,
     pub height: f32,
     pub pieces: Vec<Piece>,
@@ -72,6 +85,16 @@ fn rows(top: u8, bottom: u8) -> CornerRadius {
         sw: bottom,
         se: bottom,
     }
+}
+
+fn line_break(job: &mut LayoutJob, format: TextFormat) {
+    let start = job.text.len();
+    job.text.push('\n');
+    job.sections.push(LayoutSection {
+        leading_space: 0.,
+        byte_range: start..start + 1,
+        format,
+    });
 }
 
 impl Page<'_> {
@@ -144,6 +167,45 @@ impl Page<'_> {
 
     /// Code with a header and a copy button. Added and removed lines of a
     /// diff get a tint across the card.
+    /// Card head shared by code and proposal blocks: the header panel, its
+    /// name, the optional Diff/Raw switch and the copy button.
+    fn header(
+        &self,
+        x: f32,
+        title: &str,
+        text: &str,
+        width: f32,
+        toggle: Option<bool>,
+    ) -> (Vec<Piece>, f32) {
+        let c = self.colors;
+        let card = width - x;
+        let head = 31.;
+        let mut pieces = vec![
+            Piece::Fill {
+                rect: area(x + 1., 1., card - 2., head - 1.),
+                radius: rows(10, 0),
+                fill: c.panel,
+                edge: Color::TRANSPARENT,
+            },
+            fill(area(x + 1., head, card - 2., 1.), 0, c.edge, Color::TRANSPARENT),
+        ];
+        let name = self
+            .p
+            .layout_no_wrap(clean(title), FontId::monospace(12.5), c.muted);
+        pieces.push(plain(vec2(x + 14., (head - name.size().y) / 2.), name));
+        if let Some(raw) = toggle {
+            pieces.push(Piece::RawToggle {
+                rect: area(width - 178., 4., 104., head - 8.),
+                raw,
+            });
+        }
+        pieces.push(Piece::Copy {
+            rect: area(width - 64., 4., 58., head - 8.),
+            text: text.into(),
+        });
+        (pieces, head)
+    }
+
     fn code(
         &self,
         x: f32,
@@ -179,39 +241,23 @@ impl Page<'_> {
                 );
             }
             if n < last {
-                let format = TextFormat {
-                    font_id: FontId::monospace(14.5),
-                    line_height: Some(21.),
-                    ..Default::default()
-                };
-                let start = job.text.len();
-                job.text.push('\n');
-                job.sections.push(LayoutSection {
-                    leading_space: 0.,
-                    byte_range: start..start + 1,
-                    format,
-                });
+                line_break(
+                    &mut job,
+                    TextFormat {
+                        font_id: FontId::monospace(14.5),
+                        line_height: Some(21.),
+                        ..Default::default()
+                    },
+                );
             }
         }
         let galley = self.p.layout_job(job);
-        let (head, pad) = (31., 11.);
+        let pad = 11.;
+        let (header, head) = self.header(x, title, text, width, None);
         let height = head + pad * 2. + galley.size().y;
         let deep = mix(c.panel, c.base, 0.45);
-        let mut pieces = vec![
-            fill(area(x, 0., card, height), 11, deep, c.edge),
-            Piece::Fill {
-                rect: area(x + 1., 1., card - 2., head - 1.),
-                radius: rows(10, 0),
-                fill: c.panel,
-                edge: Color::TRANSPARENT,
-            },
-            fill(
-                area(x + 1., head, card - 2., 1.),
-                0,
-                c.edge,
-                Color::TRANSPARENT,
-            ),
-        ];
+        let mut pieces = vec![fill(area(x, 0., card, height), 11, deep, c.edge)];
+        pieces.extend(header);
         let mut line = 0;
         for row in &galley.rows {
             if let Some(tint) = marks.get(line).copied().flatten() {
@@ -229,15 +275,180 @@ impl Page<'_> {
             }
             line += usize::from(row.ends_with_newline);
         }
-        let name = self
-            .p
-            .layout_no_wrap(clean(title), FontId::monospace(12.5), c.muted);
-        pieces.push(plain(vec2(x + 14., (head - name.size().y) / 2.), name));
-        pieces.push(Piece::Copy {
-            rect: area(width - 64., 4., 58., head - 8.),
-            text: text.into(),
-        });
         pieces.push(plain(vec2(x + 14., head + pad), galley));
+        Section {
+            gap: 12.,
+            height,
+            pieces,
+        }
+    }
+
+    /// One decoded diff line, highlighted by the file language with glyphs
+    /// for tabs, trailing spaces and control characters.
+    fn diff_line(&self, job: &mut LayoutJob, line: &str, language: &str, font: FontId, row: f32) {
+        let c = self.colors;
+        let trailing = line.chars().rev().take_while(|ch| *ch == ' ').count();
+        let total = line.chars().count();
+        let mut at = 0;
+        for (part, ink) in highlight::lines(line, language).into_iter().flatten() {
+            for ch in part.chars() {
+                let base = c.ink(ink);
+                let (glyph, color) = if ch == '\t' {
+                    ('→', c.muted)
+                } else if ch == ' ' && total - at <= trailing {
+                    ('·', c.muted)
+                } else if ch.is_control()
+                    || matches!(
+                        ch,
+                        '\u{061c}'
+                            | '\u{200e}'..='\u{200f}'
+                            | '\u{2028}'..='\u{202e}'
+                            | '\u{2066}'..='\u{2069}'
+                    )
+                {
+                    ('�', c.warning)
+                } else {
+                    (ch, base)
+                };
+                job.append(
+                    &glyph.to_string(),
+                    0.,
+                    TextFormat {
+                        font_id: font.clone(),
+                        color,
+                        line_height: Some(row),
+                        ..Default::default()
+                    },
+                );
+                at += 1;
+            }
+        }
+    }
+
+    /// A proposal card showing decoded sides, line numbers and highlighting.
+    fn diff(&self, x: f32, parsed: &permission::ProposalParts, raw: &str, width: f32) -> Section {
+        let c = self.colors;
+        let card = width - x;
+        let pad = 11.;
+        let row = 21.;
+        let font = FontId::monospace(14.5);
+        let number_font = FontId::monospace(12.5);
+        let language = parsed
+            .footer
+            .as_ref()
+            .and_then(|footer| footer.path.as_deref())
+            .and_then(|path| path.rsplit_once('.'))
+            .map(|(_, ext)| ext)
+            .unwrap_or("");
+        let digits = parsed
+            .entries
+            .iter()
+            .map(|entry| entry.number)
+            .max()
+            .unwrap_or(0)
+            .to_string()
+            .len()
+            .max(1);
+        let number_break = TextFormat {
+            font_id: number_font.clone(),
+            line_height: Some(row),
+            ..Default::default()
+        };
+        let body_break = TextFormat {
+            font_id: font.clone(),
+            line_height: Some(row),
+            ..Default::default()
+        };
+
+        let mut numbers = LayoutJob::default();
+        let mut body = LayoutJob::default();
+        let mut marks = Vec::new();
+        let last = parsed.entries.len().saturating_sub(1);
+        for (n, entry) in parsed.entries.iter().enumerate() {
+            let tone = if entry.sign == '-' { c.error } else { c.literal };
+            marks.push(Some(tone));
+            numbers.append(
+                &format!("{:>width$}", entry.number, width = digits),
+                0.,
+                TextFormat {
+                    font_id: number_font.clone(),
+                    color: c.muted,
+                    line_height: Some(row),
+                    ..Default::default()
+                },
+            );
+            body.append(
+                &format!("{} ", entry.sign),
+                0.,
+                TextFormat {
+                    font_id: font.clone(),
+                    color: tone,
+                    line_height: Some(row),
+                    ..Default::default()
+                },
+            );
+            self.diff_line(&mut body, &entry.text, language, font.clone(), row);
+            if n < last {
+                line_break(&mut numbers, number_break.clone());
+                line_break(&mut body, body_break.clone());
+            }
+        }
+        if let Some(footer) = &parsed.footer {
+            if !parsed.entries.is_empty() {
+                line_break(&mut numbers, number_break.clone());
+                line_break(&mut body, body_break.clone());
+            }
+            numbers.append(
+                "",
+                0.,
+                TextFormat {
+                    font_id: number_font,
+                    color: c.muted,
+                    line_height: Some(row),
+                    ..Default::default()
+                },
+            );
+            body.append(
+                &clean(&footer.raw),
+                0.,
+                TextFormat {
+                    font_id: font,
+                    color: c.warning,
+                    line_height: Some(row),
+                    ..Default::default()
+                },
+            );
+            marks.push(None);
+        }
+        let number_galley = self.p.layout_job(numbers);
+        let body_galley = self.p.layout_job(body);
+        let galley_height = number_galley.size().y.max(body_galley.size().y);
+        let (header, head) = self.header(x, "Proposed change", raw, width, Some(false));
+        let height = head + pad * 2. + galley_height;
+        let deep = mix(c.panel, c.base, 0.45);
+        let mut pieces = vec![fill(area(x, 0., card, height), 11, deep, c.edge)];
+        pieces.extend(header);
+        let body_top = head + pad;
+        let mut line = 0;
+        for row in &body_galley.rows {
+            if let Some(tint) = marks.get(line).copied().flatten() {
+                pieces.push(fill(
+                    area(
+                        x + 1.,
+                        body_top + row.rect.top(),
+                        card - 2.,
+                        row.rect.height(),
+                    ),
+                    0,
+                    tint.gamma_multiply(0.10),
+                    Color::TRANSPARENT,
+                ));
+            }
+            line += usize::from(row.ends_with_newline);
+        }
+        let gutter = number_galley.size().x + 12.;
+        pieces.push(plain(vec2(x + 14., body_top), number_galley));
+        pieces.push(plain(vec2(x + 14. + gutter, body_top), body_galley));
         Section {
             gap: 12.,
             height,
@@ -508,6 +719,13 @@ impl Page<'_> {
             above = block.leads;
             out.push(section);
         }
+        if let Some(first) = out.first_mut() {
+            first.pieces.push(Piece::Copy {
+                rect: area(width - 64., 2., 58., 22.),
+                text: text.into(),
+            });
+            first.height = first.height.max(24.);
+        }
         out
     }
 
@@ -549,48 +767,85 @@ impl Page<'_> {
         }
     }
 
-    pub(super) fn proposal(&self, text: &str, width: f32) -> Section {
-        let lines = text
-            .lines()
-            .map(|part| vec![(part, super::super::super::proposal_ink(part))])
-            .collect();
-        self.code(GUTTER, "Proposed change", text, lines, width)
+    pub(super) fn proposal(&self, text: &str, raw: bool, width: f32) -> Section {
+        if raw {
+            let lines = text
+                .lines()
+                .map(|part| vec![(part, super::super::super::proposal_ink(part))])
+                .collect();
+            self.code(GUTTER, "Proposed change", text, lines, width)
+        } else {
+            let parsed = permission::parse_proposal(text);
+            self.diff(GUTTER, &parsed, text, width)
+        }
     }
 
     /// One tool call on one row. Calls that follow each other share a rail.
-    pub(super) fn tool(&self, text: &str, joined: bool, width: f32) -> Section {
+    /// Clicking toggles an expanded detail card; `group` badges the first row
+    /// of a parallel batch of two or more consecutive calls.
+    pub(super) fn tool(
+        &self,
+        text: &str,
+        joined: bool,
+        open: bool,
+        group: Option<usize>,
+        width: f32,
+    ) -> Section {
         let c = self.colors;
-        let (head, result) = if let Some((head, time)) = text.rsplit_once("  ✓  ") {
+        let (summary, detail) = super::super::super::tool_parts(text);
+        let (head, result) = if let Some((head, time)) = summary.rsplit_once("  ✓  ") {
             (head, Some((true, time)))
-        } else if let Some((head, time)) = text.rsplit_once("  failed  ") {
+        } else if let Some((head, time)) = summary.rsplit_once("  failed  ") {
             (head, Some((false, time)))
         } else {
-            (text, None)
+            (summary, None)
         };
         let (name, target) = head.split_once("  ").unwrap_or((head, ""));
-        let height = 30.;
-        let mid = |galley: &Galley| (height - galley.size().y) / 2.;
+        let row_h = 30.;
+        let mid = |galley: &Galley| (row_h - galley.size().y) / 2.;
         let mut pieces = Vec::new();
+        pieces.push(Piece::ToolRow {
+            rect: area(GUTTER - 4., 0., width - GUTTER + 4., row_h),
+            open,
+        });
         if let Some((false, _)) = result {
             pieces.push(fill(
-                area(GUTTER - 4., 1., width - GUTTER + 4., height - 2.),
+                area(GUTTER - 4., 1., width - GUTTER + 4., row_h - 2.),
                 8,
                 c.error.gamma_multiply(0.09),
                 Color::TRANSPARENT,
             ));
         }
         pieces.push(Piece::State {
-            at: pos2(13., height / 2.),
+            at: pos2(13., row_h / 2.),
             ok: result.map(|(ok, _)| ok),
-            rail: if joined { height - 14. } else { 0. },
+            rail: if joined { row_h - 14. } else { 0. },
         });
         let title = self
             .p
             .layout_no_wrap(clean(name), FontId::monospace(14.), c.text);
         let mut x = GUTTER + 4.;
         let at = vec2(x, mid(&title));
-        x += title.size().x + 14.;
+        x += title.size().x + 12.;
         pieces.push(plain(at, title));
+        if let Some(count) = group.filter(|&n| n >= 2) {
+            let badge = self.p.layout_no_wrap(
+                format!("{count} tools"),
+                FontId::proportional(11.5),
+                c.accent,
+            );
+            let bw = badge.size().x + 12.;
+            let bh = 18.;
+            let by = (row_h - bh) / 2.;
+            pieces.push(fill(
+                area(x, by, bw, bh),
+                9,
+                c.accent.gamma_multiply(0.12),
+                c.accent.gamma_multiply(0.32),
+            ));
+            pieces.push(plain(vec2(x + 6., (row_h - badge.size().y) / 2.), badge));
+            x += bw + 10.;
+        }
         let mut end = width - 10.;
         if let Some((ok, time)) = result {
             let note = if ok {
@@ -613,6 +868,27 @@ impl Page<'_> {
             job.wrap.max_rows = 1;
             let galley = self.p.layout_job(job);
             pieces.push(plain(vec2(x, mid(&galley)), galley));
+        }
+        let mut height = row_h;
+        if open {
+            let body = detail.filter(|d| !d.is_empty()).unwrap_or(summary);
+            let card_x = GUTTER;
+            let card_w = (width - card_x).max(40.);
+            let galley = self.p.layout(
+                clean(body),
+                FontId::monospace(13.),
+                c.muted,
+                (card_w - 22.).max(20.),
+            );
+            let card_h = galley.size().y + 18.;
+            pieces.push(fill(
+                area(card_x, row_h + 4., card_w, card_h),
+                8,
+                mix(c.panel, c.base, 0.45),
+                c.edge,
+            ));
+            pieces.push(plain(vec2(card_x + 11., row_h + 13.), galley));
+            height += card_h + 8.;
         }
         Section {
             gap: if joined { 0. } else { 12. },
@@ -640,13 +916,17 @@ impl Page<'_> {
         let mut y = 0.;
         if boxed {
             y = 9.;
-            height += 18.;
+            height = (height + 18.).max(26.);
             pieces.push(fill(
                 area(GUTTER - 4., 0., width - GUTTER + 4., height),
                 9,
                 tone.gamma_multiply(0.08),
                 tone.gamma_multiply(0.28),
             ));
+            pieces.push(Piece::Copy {
+                rect: area(width - 64., 4., 58., 22.),
+                text: text.into(),
+            });
         }
         pieces.push(plain(
             vec2(GUTTER + if boxed { 10. } else { 0. }, y),
@@ -664,7 +944,10 @@ impl Piece {
     fn lower(&mut self, by: f32) {
         match self {
             Self::Text { at, .. } => at.y += by,
-            Self::Fill { rect, .. } | Self::Copy { rect, .. } => {
+            Self::Fill { rect, .. }
+            | Self::Copy { rect, .. }
+            | Self::ToolRow { rect, .. }
+            | Self::RawToggle { rect, .. } => {
                 *rect = rect.translate(vec2(0., by));
             }
             Self::Task { at, .. } | Self::Mark(at) | Self::State { at, .. } => at.y += by,

@@ -20,11 +20,12 @@ use crossterm::{
 };
 pub(super) use overview::SessionRow;
 use scroll::Scrollbar;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
 pub(super) use theme::Theme;
 use unicode_width::UnicodeWidthChar;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Message {
     User(String),
     Agent(String),
@@ -363,12 +364,27 @@ fn transcript(messages: &[Message], width: usize) -> Vec<Line> {
             }
             Message::Tool(text) => {
                 let mut row = line("  ↳ ", Quiet);
-                row.add(text, Muted);
+                row.add(tool_head(text), Muted);
                 lines.push(row.clipped(width));
             }
         }
     }
     lines
+}
+
+/// A tool message may carry a bounded detail after a separator line. The
+/// summary before it keeps every single-line renderer unchanged.
+const TOOL_DETAIL: &str = "\n---\n";
+
+pub(super) fn tool_parts(text: &str) -> (&str, Option<&str>) {
+    match text.split_once(TOOL_DETAIL) {
+        Some((head, detail)) => (head, Some(detail)),
+        None => (text, None),
+    }
+}
+
+pub(super) fn tool_head(text: &str) -> &str {
+    tool_parts(text).0
 }
 
 fn proposal_ink(part: &str) -> Ink {

@@ -13,10 +13,12 @@ use super::super::{Controller, Surface};
 use super::{ScreenAction, Theme, View, scroll};
 use agents_runtime::native::Result;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-use eframe::egui::{self, Context, Id, Key, ViewportCommand};
+use eframe::egui::{self, Context, Id, Key, Rect, ViewportCommand};
+use paint::Section;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io,
+    sync::Arc,
     time::Duration,
 };
 
@@ -61,6 +63,24 @@ struct Window {
     closing: bool,
 }
 
+/// The in-transcript search overlay. The query and its active match live here;
+/// the matches themselves are recomputed from the transcript on every frame.
+#[derive(Default)]
+struct Search {
+    query: String,
+    cursor: usize,
+    active: usize,
+    total: usize,
+    /// Bring the active match into view on the next frame.
+    follow: bool,
+    /// One highlight list per match, in screen coordinates.
+    occurrences: Vec<Occurrence>,
+}
+
+struct Occurrence {
+    rects: Vec<Rect>,
+}
+
 impl eframe::App for Window {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         if ctx.input(|i| i.viewport().close_requested()) {
@@ -89,6 +109,8 @@ impl eframe::App for Window {
             ctx.set_zoom_factor(next);
         }
         let surface = Surface::Window(&mut self.canvas, ctx);
+        let wake_ctx = ctx.clone();
+        self.controller.wake = Some(Box::new(move || wake_ctx.request_repaint()));
         match self.controller.pump(surface, false) {
             Ok(true) => {}
             Ok(false) => self.closing = true,
@@ -105,9 +127,17 @@ impl eframe::App for Window {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         } else if running {
             // Progress comes in between frames. Motion needs a full rate, and
-            // only while somebody can see it.
+            // only while somebody can see it. A page at rest wakes on events
+            // and only ticks a slow clock for the elapsed time.
             let shown = ctx.input(|i| i.focused) && !self.canvas.still;
-            ctx.request_repaint_after(Duration::from_millis(if shown { 16 } else { 32 }));
+            let delay = if self.canvas.still {
+                Duration::from_millis(250)
+            } else if shown {
+                Duration::from_millis(16)
+            } else {
+                Duration::from_millis(32)
+            };
+            ctx.request_repaint_after(delay);
         }
     }
 
@@ -137,9 +167,18 @@ pub(in crate::native) struct Canvas {
     sent: Option<f64>,
     seen: HashMap<Id, (f64, u64)>,
     sizes: HashMap<Id, (f32, usize, u64)>,
+    sections: HashMap<Id, (Arc<Vec<Section>>, u64)>,
+    /// Tool message indices whose detail card is open.
+    pub(in crate::native) tool_open: HashSet<usize>,
+    /// Proposal message indices shown as their exact quoted text.
+    pub(in crate::native) proposal_raw: HashSet<usize>,
     offset: Option<f32>,
     followed: bool,
     copied: Option<(Id, f64)>,
+    search: Option<Search>,
+    draft_pick: Option<(usize, usize)>,
+    pick_anchor: Option<usize>,
+    pending_copy: bool,
 }
 
 impl Canvas {
@@ -165,19 +204,19 @@ impl Canvas {
         let frame = self.frame;
         self.seen.retain(|_, (_, last)| *last == frame);
         self.sizes.retain(|_, (_, _, last)| *last == frame);
+        self.sections.retain(|_, (_, last)| *last == frame);
         if !self.followed {
             self.offset = None;
         }
     }
 
-    fn size(&self, id: Id) -> Option<(f32, usize)> {
-        self.sizes
-            .get(&id)
-            .map(|(height, parts, _)| (*height, *parts))
+    fn section(&self, id: Id) -> Option<Arc<Vec<Section>>> {
+        self.sections.get(&id).map(|(sections, _)| sections.clone())
     }
 
-    fn keep(&mut self, id: Id, height: f32, parts: usize) {
+    fn keep(&mut self, id: Id, height: f32, parts: usize, sections: Arc<Vec<Section>>) {
         self.sizes.insert(id, (height, parts, self.frame));
+        self.sections.insert(id, (sections, self.frame));
     }
 
     fn clock(&self) -> f32 {
@@ -251,13 +290,31 @@ impl Canvas {
     }
 
     fn key(&mut self, input: &egui::Event) {
+        if self.search.is_some() {
+            self.search_key(input);
+            return;
+        }
         match input {
-            egui::Event::Copy => self.push(KeyCode::Char('c'), KeyModifiers::CONTROL),
-            egui::Event::Cut => self.push(KeyCode::Char('x'), KeyModifiers::CONTROL),
+            egui::Event::Copy => {
+                if self.draft_pick.is_some() {
+                    self.pending_copy = true;
+                } else {
+                    self.push(KeyCode::Char('c'), KeyModifiers::CONTROL);
+                }
+            }
+            egui::Event::Cut => {
+                self.draft_pick = None;
+                self.pick_anchor = None;
+                self.push(KeyCode::Char('x'), KeyModifiers::CONTROL);
+            }
             egui::Event::Paste(text) | egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
+                self.draft_pick = None;
+                self.pick_anchor = None;
                 self.events.push_back(Event::Paste(text.clone()));
             }
             egui::Event::Text(text) => {
+                self.draft_pick = None;
+                self.pick_anchor = None;
                 for c in text.chars().filter(|c| !c.is_control()) {
                     self.press(KeyCode::Char(c));
                 }
@@ -269,11 +326,27 @@ impl Canvas {
                 repeat,
                 ..
             } => {
+                let ctrl = modifiers.ctrl || modifiers.command;
+                if *key == Key::F && ctrl && !repeat {
+                    self.search = Some(Search::default());
+                    return;
+                }
+                if *key == Key::C && ctrl && !repeat && self.draft_pick.is_some() {
+                    self.pending_copy = true;
+                    return;
+                }
+                // GUI users add newlines with Shift+Enter, the same edit as Ctrl+J.
+                if *key == Key::Enter && modifiers.shift {
+                    self.draft_pick = None;
+                    self.pick_anchor = None;
+                    self.push(KeyCode::Char('j'), KeyModifiers::CONTROL);
+                    return;
+                }
                 let mut mods = KeyModifiers::NONE;
                 if modifiers.shift {
                     mods |= KeyModifiers::SHIFT;
                 }
-                if modifiers.ctrl || modifiers.command {
+                if ctrl {
                     mods |= KeyModifiers::CONTROL;
                 }
                 let code = match key {
@@ -309,10 +382,105 @@ impl Canvas {
                     }
                     _ => return,
                 };
+                self.draft_pick = None;
+                self.pick_anchor = None;
                 self.push(code, mods);
             }
             _ => {}
         }
+    }
+
+    /// While the search overlay is open every key edits the query, not the chat.
+    fn search_key(&mut self, input: &egui::Event) {
+        let Some(search) = self.search.as_mut() else {
+            return;
+        };
+        match input {
+            egui::Event::Paste(text) | egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
+                let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+                let at = search
+                    .query
+                    .char_indices()
+                    .nth(search.cursor)
+                    .map_or(search.query.len(), |(index, _)| index);
+                search.query.insert_str(at, &clean);
+                search.cursor += clean.chars().count();
+                search.active = 0;
+                search.follow = true;
+            }
+            egui::Event::Text(text) => {
+                let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+                let at = search
+                    .query
+                    .char_indices()
+                    .nth(search.cursor)
+                    .map_or(search.query.len(), |(index, _)| index);
+                search.query.insert_str(at, &clean);
+                search.cursor += clean.chars().count();
+                search.active = 0;
+                search.follow = true;
+            }
+            egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } => {
+                let ctrl = modifiers.ctrl || modifiers.command;
+                match key {
+                    Key::Escape => self.search = None,
+                    Key::F if ctrl => self.search = None,
+                    Key::Enter if modifiers.shift => self.search_prev(),
+                    Key::Enter | Key::ArrowDown => self.search_next(),
+                    Key::ArrowUp => self.search_prev(),
+                    Key::Backspace if search.cursor > 0 => {
+                        let at = search
+                            .query
+                            .char_indices()
+                            .nth(search.cursor - 1)
+                            .map_or(0, |(index, _)| index);
+                        search.query.remove(at);
+                        search.cursor -= 1;
+                        search.active = 0;
+                        search.follow = true;
+                    }
+                    Key::Delete if search.cursor < search.query.chars().count() => {
+                        let at = search
+                            .query
+                            .char_indices()
+                            .nth(search.cursor)
+                            .map_or(search.query.len(), |(index, _)| index);
+                        search.query.remove(at);
+                        search.active = 0;
+                        search.follow = true;
+                    }
+                    Key::ArrowLeft if search.cursor > 0 => search.cursor -= 1,
+                    Key::ArrowRight if search.cursor < search.query.chars().count() => {
+                        search.cursor += 1;
+                    }
+                    Key::Home => search.cursor = 0,
+                    Key::End => search.cursor = search.query.chars().count(),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn search_next(&mut self) {
+        let Some(search) = self.search.as_mut() else {
+            return;
+        };
+        search.active = (search.active + 1) % search.total.max(1);
+        search.follow = true;
+    }
+
+    fn search_prev(&mut self) {
+        let Some(search) = self.search.as_mut() else {
+            return;
+        };
+        search.active = (search.active + search.total.max(1) - 1) % search.total.max(1);
+        search.follow = true;
     }
 
     pub(in crate::native) fn draw(

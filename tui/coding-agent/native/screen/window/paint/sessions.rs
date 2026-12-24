@@ -142,7 +142,33 @@ impl Page<'_> {
                 13.5,
                 c.muted,
             );
-            if hit.clicked() && !palette {
+            let mut cancelled = false;
+            if s.activity.running() && !palette {
+                let cancel_rect = area(rect.right() - 84., rect.bottom() - 36., 66., 22.);
+                let cancel_hit = self.hit(("session-cancel", i), cancel_rect);
+                let cancel_lit = self.ease(("session-cancel-hover", i), cancel_hit.hovered());
+                shell(
+                    &p,
+                    cancel_rect,
+                    6,
+                    c.warning.gamma_multiply(0.12 + 0.14 * cancel_lit),
+                    c.warning.gamma_multiply(0.45 + 0.4 * cancel_lit),
+                );
+                label(
+                    &p,
+                    cancel_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "Cancel",
+                    12.5,
+                    c.warning,
+                );
+                if cancel_hit.clicked() {
+                    self.canvas.move_to(selected, i, KeyCode::Up, KeyCode::Down);
+                    self.canvas.press(KeyCode::Char('x'));
+                    cancelled = true;
+                }
+            }
+            if !cancelled && hit.clicked() && !palette {
                 self.canvas.move_to(selected, i, KeyCode::Up, KeyCode::Down);
                 self.canvas.action(self.layout.primary.action);
             }

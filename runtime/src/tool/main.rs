@@ -4,7 +4,7 @@ use agents_runtime::native::protocol::{Action, Observation, Task};
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, ResolveFlags};
 use std::{
     fs::File,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
@@ -23,27 +23,50 @@ fn allowed(path: &Path) -> bool {
                     return false;
                 };
                 let lower = name.to_ascii_lowercase();
-                !name.chars().any(char::is_control)
-                    && !matches!(
-                        lower.as_str(),
-                        ".git"
-                            | ".ssh"
-                            | ".gnupg"
-                            | ".netrc"
-                            | ".npmrc"
-                            | ".pypirc"
-                            | "credentials"
-                            | "secret"
-                            | "secrets"
-                            | "id_rsa"
-                            | "id_ed25519"
-                    )
-                    && !lower.starts_with(".env")
-                    && !lower.ends_with(".pem")
-                    && !lower.ends_with(".key")
+                !name.chars().any(char::is_control) && !denied(&lower)
             }
             _ => false,
         })
+}
+
+fn denied(lower: &str) -> bool {
+    let service_account = lower.starts_with("service-account") && lower.ends_with(".json");
+    matches!(
+        lower,
+        ".git"
+            | ".ssh"
+            | ".gnupg"
+            | ".netrc"
+            | ".npmrc"
+            | ".pypirc"
+            | "credentials"
+            | "secret"
+            | "secrets"
+            | "id_rsa"
+            | "id_ed25519"
+            | ".aws"
+            | ".kube"
+            | ".docker"
+            | ".git-credentials"
+            | ".htpasswd"
+            | "id_ecdsa"
+            | "id_dsa"
+            | "id_rsa.pub"
+            | "id_ed25519.pub"
+            | "kubeconfig"
+            | "terraform.tfvars"
+    ) || lower.starts_with(".env")
+        || lower.ends_with(".pem")
+        || lower.ends_with(".key")
+        || lower.ends_with(".p12")
+        || lower.ends_with(".pfx")
+        || lower.ends_with(".jks")
+        || lower.ends_with(".kdbx")
+        || lower.ends_with(".keystore")
+        || lower.ends_with(".tfstate")
+        || lower.ends_with(".tfstate.backup")
+        || lower.ends_with(".tfvars")
+        || service_account
 }
 
 fn confined(path: &Path, dir: bool) -> Result<File> {
@@ -173,10 +196,124 @@ fn scan(path: &Path, mut budget: Option<&mut usize>) -> Result<Vec<(PathBuf, boo
     Ok(items)
 }
 
-fn search(root: &Path, query: &str) -> Result<String> {
-    if query.is_empty() {
-        return Err("empty-query");
+/// The three accepted search shapes: a plain substring, a case-insensitive
+/// substring (`i:` prefix) and a filename glob plus a substring (`glob:` prefix).
+enum Query {
+    Plain(String),
+    Fold(String),
+    Glob { pattern: String, needle: String },
+}
+
+impl Query {
+    fn parse(raw: &str) -> Result<Query> {
+        if let Some(rest) = raw.strip_prefix("i:") {
+            if rest.is_empty() {
+                return Err("empty-query");
+            }
+            return Ok(Query::Fold(rest.to_lowercase()));
+        }
+        if let Some(rest) = raw.strip_prefix("glob:") {
+            let (pattern, needle) = rest.split_once(' ').ok_or("empty-query")?;
+            let needle = needle.trim();
+            if pattern.is_empty() || needle.is_empty() {
+                return Err("empty-query");
+            }
+            return Ok(Query::Glob {
+                pattern: pattern.to_owned(),
+                needle: needle.to_owned(),
+            });
+        }
+        if raw.is_empty() {
+            return Err("empty-query");
+        }
+        Ok(Query::Plain(raw.to_owned()))
     }
+
+    fn matches(&self, line: &str) -> bool {
+        match self {
+            Query::Plain(needle) => line.contains(needle.as_str()),
+            Query::Fold(needle) => line.to_lowercase().contains(needle.as_str()),
+            Query::Glob { needle, .. } => line.contains(needle.as_str()),
+        }
+    }
+}
+
+/// Simple `*` (any run) and `?` (one byte) filename wildcard match.
+fn glob_matches(pattern: &str, name: &str) -> bool {
+    let pattern = pattern.as_bytes();
+    let name = name.as_bytes();
+    let (mut pi, mut ni) = (0, 0);
+    let (mut star, mut mark) = (None, 0);
+    while ni < name.len() {
+        if pi < pattern.len() && (pattern[pi] == b'?' || pattern[pi] == name[ni]) {
+            pi += 1;
+            ni += 1;
+        } else if pi < pattern.len() && pattern[pi] == b'*' {
+            star = Some(pi);
+            pi += 1;
+            mark = ni;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            mark += 1;
+            ni = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < pattern.len() && pattern[pi] == b'*' {
+        pi += 1;
+    }
+    pi == pattern.len()
+}
+
+/// Streams one matching file line by line, appending hits to `output` and
+/// charging consumed bytes to `bytes`. `Ok(())` means the file was searched
+/// (or filtered out by a glob) regardless of how many lines matched.
+fn search_file(
+    path: &Path,
+    query: &Query,
+    bytes: &mut usize,
+    output: &mut String,
+) -> Result<()> {
+    if let Query::Glob { pattern, .. } = query {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("bad-input")?;
+        if !glob_matches(pattern, name) {
+            return Ok(());
+        }
+    }
+    let file = open(path, false)?;
+    let mut reader = BufReader::new(file);
+    let first = reader.fill_buf().map_err(|_| "not-text")?;
+    if first.contains(&0) {
+        return Err("not-a-small-text-file");
+    }
+    let mut line = String::new();
+    let mut number = 0usize;
+    loop {
+        line.clear();
+        let consumed = reader.read_line(&mut line).map_err(|_| "not-text")?;
+        if consumed == 0 {
+            break;
+        }
+        *bytes += consumed;
+        number += 1;
+        let text = line.strip_suffix('\n').unwrap_or(&line);
+        let text = text.strip_suffix('\r').unwrap_or(text);
+        if query.matches(text) {
+            output.push_str(&format!("{}:{}: {}\n", path.display(), number, text));
+            if output.len() >= MAX_OUTPUT {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn search(root: &Path, query: &str) -> Result<String> {
+    let query = Query::parse(query)?;
     let mut pending = vec![root.to_owned()];
     let mut examined = 0;
     let mut bytes = 0;
@@ -194,30 +331,39 @@ fn search(root: &Path, query: &str) -> Result<String> {
         if let Ok(items) = entries(&path) {
             for (p, dir) in items.into_iter().rev() {
                 if dir
-                    && matches!(
-                        p.file_name().and_then(|n| n.to_str()),
-                        Some("target" | "node_modules" | ".cache")
-                    )
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(skipped_directory)
                 {
                     continue;
                 }
                 pending.push(p);
             }
-        } else if let Ok((text, _)) = read(&path) {
-            bytes += text.len();
-            for (n, line) in text.lines().enumerate() {
-                if line.contains(query) {
-                    output.push_str(&format!("{}:{}: {}\n", path.display(), n + 1, line));
-                    if output.len() >= MAX_OUTPUT {
-                        break;
-                    }
-                }
-            }
-        } else if path == root {
+        } else if search_file(&path, &query, &mut bytes, &mut output).is_err() && path == root {
             return Err("not-accessible");
         }
     }
     Ok(output)
+}
+
+/// Directories that build and output directories skip in both `copy_inputs`
+/// and `search`, so a search never wanders into generated or hidden VCS trees.
+fn skipped_directory(name: &str) -> bool {
+    matches!(
+        name,
+        "target"
+            | "build"
+            | "dist"
+            | "node_modules"
+            | ".cache"
+            | ".task"
+            | ".venv"
+            | "__pycache__"
+            | ".hg"
+            | ".svn"
+            | ".bzr"
+            | ".jj"
+    )
 }
 
 fn capture(mut input: impl Read) -> Vec<u8> {
@@ -403,6 +549,47 @@ mod tests {
     use std::{fs, os::unix::fs::symlink};
 
     #[test]
+    fn allowed_denies_credentials_and_admits_project_files() {
+        for denied in [
+            ".aws",
+            ".kube",
+            ".docker",
+            ".git-credentials",
+            ".htpasswd",
+            "id_ecdsa",
+            "id_dsa",
+            "id_rsa.pub",
+            "id_ed25519.pub",
+            "kubeconfig",
+            "terraform.tfvars",
+            ".aws/credentials",
+            ".AWS/credentials",
+            "deploy/prod.tfstate",
+            "certs/app.p12",
+            "certs/app.pfx",
+            "certs/app.jks",
+            "Certs/App.P12",
+            "keys/service-account-prod.json",
+            "service-account.json",
+            "vault/master.kdbx",
+            "certs/signer.keystore",
+            "state/backend.tfstate.backup",
+            "env/prod.tfvars",
+        ] {
+            assert!(!allowed(Path::new(denied)), "{denied}");
+        }
+        for admitted in [
+            "src/main.rs",
+            "Cargo.toml",
+            "README.md",
+            ".spec",
+            "docs/env.md",
+        ] {
+            assert!(allowed(Path::new(admitted)), "{admitted}");
+        }
+    }
+
+    #[test]
     fn fixed_slot_programs() {
         assert_eq!(program(Task::Check), ["task", "check"]);
         assert_eq!(program(Task::Test), ["task", "test"]);
@@ -461,5 +648,87 @@ mod tests {
             .set_len(MAX_FILE as u64 + 1)
             .unwrap();
         assert_eq!(copy_inputs(input, out), Err("build-input-too-large"));
+    }
+
+    fn workspace(files: &[(&str, &str)]) -> (std::path::PathBuf, tempfile::TempDir) {
+        let base = std::env::current_dir().unwrap();
+        let dir = tempfile::tempdir_in(&base).unwrap();
+        for (name, content) in files {
+            let path = dir.path().join(name);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).unwrap();
+            }
+            fs::write(path, content).unwrap();
+        }
+        (dir.path().strip_prefix(&base).unwrap().to_owned(), dir)
+    }
+
+    #[test]
+    fn search_skips_blacklisted_directories_and_binaries() {
+        let (root, keep) = workspace(&[
+            ("src/keep.txt", "needle here\n"),
+            ("src/binary.bin", "needle\0junk\n"),
+            ("src/plain.txt", "nothing\n"),
+        ]);
+        let skipped = [
+            "target",
+            "build",
+            "dist",
+            "node_modules",
+            ".cache",
+            ".task",
+            ".venv",
+            "__pycache__",
+            ".hg",
+            ".svn",
+            ".bzr",
+            ".jj",
+        ];
+        for dir in skipped {
+            let path = keep.path().join(dir);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("needle.txt"), "needle here\n").unwrap();
+        }
+        let result = search(&root, "needle").unwrap();
+        assert!(result.contains("src/keep.txt:1: needle here"), "{result}");
+        for dir in skipped {
+            assert!(!result.contains(&format!("{dir}/")), "{dir}: {result}");
+        }
+        assert!(!result.contains("binary.bin"), "{result}");
+        assert!(!result.contains("plain.txt"), "{result}");
+    }
+
+    #[test]
+    fn search_supports_case_insensitive_and_glob_queries() {
+        let (root, _keep) = workspace(&[
+            ("src/a.rs", "fn main() {}\n"),
+            ("src/b.rs", "let Needle = 1;\n"),
+            ("src/c.txt", "fn main() {}\n"),
+        ]);
+
+        let folded = search(&root, "i:needle").unwrap();
+        assert!(folded.contains("src/b.rs:1: let Needle = 1;"), "{folded}");
+        assert!(!folded.contains("a.rs"), "{folded}");
+
+        let globbed = search(&root, "glob:*.rs fn main").unwrap();
+        assert!(globbed.contains("src/a.rs:1: fn main() {}"), "{globbed}");
+        assert!(!globbed.contains("c.txt"), "{globbed}");
+
+        let globbed = search(&root, "glob:c.??? fn main").unwrap();
+        assert!(globbed.contains("c.txt"), "{globbed}");
+        assert!(!globbed.contains("a.rs"), "{globbed}");
+    }
+
+    #[test]
+    fn search_plain_substring_keeps_line_numbers() {
+        let (root, _keep) = workspace(&[("src/x.txt", "hello world\nsecond line\n")]);
+        let result = search(&root, "world").unwrap();
+        let expected = format!("{}:1: hello world\n", root.join("src/x.txt").display());
+        assert_eq!(result, expected);
+
+        assert_eq!(search(&root, "missing").unwrap(), "");
+        assert_eq!(search(&root, ""), Err("empty-query"));
+        assert_eq!(search(&root, "i:"), Err("empty-query"));
+        assert_eq!(search(&root, "glob:*.rs"), Err("empty-query"));
     }
 }

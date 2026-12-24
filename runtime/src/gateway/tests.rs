@@ -308,6 +308,45 @@ fn final_worker_turn_only_offers_finish() {
 }
 
 #[test]
+fn provider_refusals_are_classified_without_echoing_provider_text() {
+    for (needle, code) in [
+        ("guardrail", "guardrail"),
+        ("data policy", "data-policy"),
+        ("privacy", "privacy"),
+        ("retention", "retention"),
+        ("pricing", "price"),
+        ("price", "price"),
+        ("parameter", "parameters"),
+        ("tool", "tools"),
+        ("region", "region"),
+        ("max_tokens", "max-tokens"),
+        ("provider routing", "provider-filter"),
+        ("no endpoints", "no-endpoints"),
+        ("model", "model"),
+        ("credit", "credits"),
+        ("auth", "auth"),
+    ] {
+        let body = format!(r#"{{"error":{{"message":"refused by {needle}"}}}}"#);
+        assert_eq!(
+            rejection(400, body.as_bytes()),
+            format!("provider-http-400-{code}"),
+            "{needle}"
+        );
+    }
+    // Provider prose is reduced to a stable code, never copied to the client.
+    assert_eq!(
+        rejection(400, br#"{"error":{"message":"sk-secret leaked here"}}"#),
+        "provider-http-400"
+    );
+    assert_eq!(rejection(401, br#"not-json"#), "provider-http-401");
+    // Matching is case-insensitive and whitespace-tolerant.
+    assert_eq!(
+        rejection(403, br#"{"error":{"message":"AUTH  failed"}}"#),
+        "provider-http-403-auth"
+    );
+}
+
+#[test]
 fn settle_before_rejecting_unsafe_results() {
     let cfg = example();
     let route = &cfg.routes[0];

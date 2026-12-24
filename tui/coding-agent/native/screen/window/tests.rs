@@ -178,6 +178,26 @@ fn approval_shortcuts_ignore_repeats_and_paste_stays_inert() {
 }
 
 #[test]
+fn text_input_strips_control_characters_and_keeps_letters_only() {
+    let mut canvas = Canvas::default();
+    // Terminal escapes, tabs and break keys must never become editor keys.
+    canvas.key(&egui::Event::Text("\u{1b}\u{8}\n\r\t\u{7f}".into()));
+    assert!(canvas.events.is_empty());
+    canvas.key(&egui::Event::Text("sk-\u{1b}key".into()));
+    let mut typed = String::new();
+    while let Some(event) = canvas.events.pop_front() {
+        let Event::Key(key) = event else {
+            panic!("unexpected non-key event");
+        };
+        let KeyCode::Char(c) = key.code else {
+            panic!("a control character reached the editor");
+        };
+        typed.push(c);
+    }
+    assert_eq!(typed, "sk-key");
+}
+
+#[test]
 fn keyboard_tab_and_enter_do_not_also_click_a_toolbar_button() {
     let ctx = Context::default();
     let mut canvas = Canvas::default();
@@ -267,4 +287,45 @@ fn a_page_at_rest_asks_for_no_frames() {
         assert!(if still { taken == 2 } else { taken > 5 }, "{taken}");
         assert_eq!(canvas.offset, Some(canvas.overflow as f32));
     }
+}
+
+#[test]
+fn repeated_draws_reuse_laid_out_sections() {
+    let messages = [
+        Message::Agent("## Part\n\n| A | B |\n|--|--|\n| 1 | 2 |\n".into()),
+        Message::User("Next".into()),
+        Message::Tool("read_file a".into()),
+    ];
+    let view = View {
+        messages: &messages,
+        ..sample()
+    };
+    let ctx = Context::default();
+    let mut canvas = Canvas::default();
+    let draw = |ctx: &Context, canvas: &mut Canvas| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                Default::default(),
+                Vec2::new(900., 500.),
+            )),
+            ..RawInput::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            canvas.draw(ctx, &view, &mut 0, 0, Theme::Terminal).unwrap();
+        });
+    };
+    draw(&ctx, &mut canvas);
+    assert_eq!(canvas.sections.len(), messages.len());
+    // Hold the first layout so a recompute cannot reuse its address.
+    let first: Vec<_> = canvas.sections.values().map(|(s, _)| s.clone()).collect();
+    let mut first: Vec<usize> = first.iter().map(|s| Arc::as_ptr(s) as usize).collect();
+    first.sort_unstable();
+    draw(&ctx, &mut canvas);
+    let mut after: Vec<usize> = canvas
+        .sections
+        .values()
+        .map(|(s, _)| Arc::as_ptr(s) as usize)
+        .collect();
+    after.sort_unstable();
+    assert_eq!(first, after);
 }

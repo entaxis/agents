@@ -456,6 +456,18 @@ fn parallel_reads(
     execute: impl Fn(&Action) -> Result<Observation> + Sync,
     mut observed: impl FnMut(bool) -> Result<()>,
 ) -> Result<Vec<Exchange>> {
+    if calls.len() <= 1 {
+        return calls
+            .iter()
+            .map(|call| {
+                let outcome = execute(&call.action).map(|result| Exchange {
+                    call: call.clone(),
+                    result,
+                });
+                observed(outcome.as_ref().is_ok_and(|entry| entry.result.ok)).and(outcome)
+            })
+            .collect();
+    }
     std::thread::scope(|scope| {
         let execute = &execute;
         let jobs = calls

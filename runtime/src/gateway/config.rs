@@ -10,7 +10,7 @@ use rustix::{
 };
 use serde::Deserialize;
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{File, OpenOptions},
     io::{Read, Seek},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
@@ -258,7 +258,16 @@ impl Route {
 
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {
-        let meta = fs::symlink_metadata(path).map_err(|_| "config-not-found")?;
+        // Open once and read from the same descriptor. `O_NOFOLLOW` keeps a
+        // symlink from being swapped in between the metadata check and the
+        // read, and `O_NONBLOCK` avoids blocking on anything but a regular
+        // file. The descriptor, not the path, is the authority for both.
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .map_err(|_| "config-not-found")?;
+        let meta = file.metadata().map_err(|_| "config-not-found")?;
         if !meta.is_file()
             || meta.len() > 1024 * 1024
             || meta.mode() & 0o022 != 0
@@ -266,9 +275,14 @@ impl Config {
         {
             return Err("unsafe-config".into());
         }
-        let mut cfg: Self =
-            serde_json::from_slice(&fs::read(path).map_err(|_| "config-unreadable")?)
-                .map_err(|_| "bad-config")?;
+        let mut bytes = Vec::new();
+        file.take(1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "config-unreadable")?;
+        if bytes.len() > 1024 * 1024 {
+            return Err("unsafe-config".into());
+        }
+        let mut cfg: Self = serde_json::from_slice(&bytes).map_err(|_| "bad-config")?;
         cfg.validate()?;
         let mut id = [0; 4];
         getrandom::getrandom(&mut id).map_err(|_| "no-revision")?;

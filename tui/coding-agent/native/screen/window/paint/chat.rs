@@ -17,11 +17,6 @@ impl Page<'_> {
             let mut p = p.clone();
             p.multiply_opacity(shown);
             mark(&p, focus, 21. + 5. * shown, c.accent, self.pulse);
-            if !self.canvas.still && self.ui.input(|i| i.focused) {
-                self.ui
-                    .ctx()
-                    .request_repaint_after(Duration::from_millis(33));
-            }
         }
         let title_size = (body.width() / 14.).min(33.);
         let shown = self.appear("greeting", 0.05);
@@ -274,12 +269,43 @@ impl Page<'_> {
         if !view.busy && !palette {
             let hit = self
                 .ui
-                .interact(draft_area, Id::new("editor"), Sense::CLICK)
+                .interact(draft_area, Id::new("editor"), Sense::CLICK | Sense::DRAG)
                 .on_hover_cursor(CursorIcon::Text);
-            if hit.clicked()
+            let len = view.draft.chars().count();
+            if hit.double_clicked()
                 && let Some(at) = hit.interact_pointer_pos()
             {
-                let len = view.draft.chars().count();
+                let idx = draft.cursor_from_pos(at - origin).ccursor.index.min(len);
+                let chars: Vec<char> = view.draft.chars().collect();
+                let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+                let mut start = idx;
+                while start > 0 && is_word(chars[start - 1]) {
+                    start -= 1;
+                }
+                let mut end = idx;
+                while end < chars.len() && is_word(chars[end]) {
+                    end += 1;
+                }
+                self.canvas.draft_pick = (start < end).then_some((start, end));
+                self.canvas.pick_anchor = Some(start);
+            } else if hit.drag_started()
+                && let Some(at) = hit.interact_pointer_pos()
+            {
+                let idx = draft.cursor_from_pos(at - origin).ccursor.index.min(len);
+                self.canvas.pick_anchor = Some(idx);
+                self.canvas.draft_pick = None;
+            } else if hit.dragged()
+                && let Some(anchor) = self.canvas.pick_anchor
+                && let Some(at) = hit.interact_pointer_pos()
+            {
+                let idx = draft.cursor_from_pos(at - origin).ccursor.index.min(len);
+                let (lo, hi) = (anchor.min(idx), anchor.max(idx));
+                self.canvas.draft_pick = (lo < hi).then_some((lo, hi));
+            } else if hit.clicked()
+                && let Some(at) = hit.interact_pointer_pos()
+            {
+                self.canvas.draft_pick = None;
+                self.canvas.pick_anchor = None;
                 let to = draft.cursor_from_pos(at - origin).ccursor.index.min(len);
                 let mut from = view.cursor;
                 if to < from.abs_diff(to) {
@@ -292,6 +318,31 @@ impl Page<'_> {
                 }
                 self.canvas.move_to(from, to, KeyCode::Left, KeyCode::Right);
             }
+            if let Some((start, end)) = self.canvas.draft_pick {
+                let (start, end) = (start.min(len), end.min(len));
+                if start < end {
+                    if self.canvas.pending_copy {
+                        self.canvas.pending_copy = false;
+                        let selected: String = view
+                            .draft
+                            .chars()
+                            .skip(start)
+                            .take(end - start)
+                            .collect();
+                        self.ui.ctx().copy_text(selected);
+                    }
+                    for r in char_rects(&draft, start, end) {
+                        clip.rect_filled(
+                            r.translate(origin.to_vec2()),
+                            2,
+                            c.accent.gamma_multiply(0.24),
+                        );
+                    }
+                } else {
+                    self.canvas.draft_pick = None;
+                }
+            }
+            self.canvas.pending_copy = false;
             let x = origin.x + self.glide("caret-x", caret.left(), 0.05) - 1.;
             let y = origin.y + self.glide("caret-y", caret.top(), 0.05) + 2.;
             glow(&clip, pos2(x, y + 10.), 13., c.accent.gamma_multiply(0.30));

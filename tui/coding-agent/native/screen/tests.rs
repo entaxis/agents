@@ -342,3 +342,12 @@ fn streaming_keeps_scrollback_and_repaints_only_changed_rows() {
     painter.paint(&mut bytes, (40, 12), frame).unwrap();
     assert!(bytes.is_empty());
 }
+
+#[test]
+fn tool_detail_is_split_off_so_single_line_rendering_stays_put() {
+    let text = "read_file  src\n---\nfn main() {}";
+    assert_eq!(tool_parts(text), ("read_file  src", Some("fn main() {}")));
+    assert_eq!(tool_head(text), "read_file  src");
+    assert_eq!(tool_head("unchanged"), "unchanged");
+    assert_eq!(tool_parts("unchanged"), ("unchanged", None));
+}

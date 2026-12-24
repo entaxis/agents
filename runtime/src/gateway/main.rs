@@ -196,16 +196,29 @@ impl Gateway {
         }
         if sse
             && let Some(client) = client
-            && upstream.wire == Wire::ChatCompletions
         {
             let reader = reply
                 .body_mut()
                 .with_config()
                 .limit(2 * 1024 * 1024)
                 .reader();
-            return Attempt::Done(stream::chat(route, upstream, reader, parallel, |delta| {
-                write_frame(client, &Response::Delta(delta))
-            }));
+            return Attempt::Done(match upstream.wire {
+                Wire::ChatCompletions => {
+                    stream::chat(route, upstream, reader, parallel, |delta| {
+                        write_frame(client, &Response::Delta(delta))
+                    })
+                }
+                Wire::Responses => {
+                    stream::responses(route, upstream, reader, parallel, |delta| {
+                        write_frame(client, &Response::Delta(delta))
+                    })
+                }
+                Wire::Messages => {
+                    stream::messages(route, upstream, reader, parallel, |delta| {
+                        write_frame(client, &Response::Delta(delta))
+                    })
+                }
+            });
         }
         let Ok(bytes) = reply
             .body_mut()

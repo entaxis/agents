@@ -5,6 +5,7 @@ use super::{
     protocol::{Action, Observation, Task},
     work,
 };
+use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     io::{BufRead, BufReader, Read, Write},
@@ -39,12 +40,59 @@ pub struct Workspace {
     program: PathBuf,
     pub(crate) writes: bool,
     approval: Option<Arc<dyn Approval>>,
+    allow_checks: bool,
 }
 
 fn path(p: &Path) -> Result<&str> {
     p.to_str()
         .filter(|s| !s.chars().any(char::is_control))
         .ok_or_else(|| "invalid-path".into())
+}
+
+/// The identity of the file an edit targets, taken before the person approves
+/// the write. A missing or non-regular target snapshots as absent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct EditSnapshot {
+    digest: Option<[u8; 32]>,
+    identity: Option<(u64, i64)>,
+}
+
+/// Hash a workspace file without following a symlink. Both the content digest
+/// and the `(ino, mtime)` identity guard the gap between asking and writing.
+fn edit_snapshot(directory: &Path, path: &str) -> EditSnapshot {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let target = directory.join(path);
+    let absent = EditSnapshot {
+        digest: None,
+        identity: None,
+    };
+    let mut file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&target)
+    {
+        Ok(file) => file,
+        Err(_) => return absent,
+    };
+    let Ok(metadata) = file.metadata() else {
+        return absent;
+    };
+    if !metadata.is_file() {
+        return absent;
+    }
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 8192];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => hasher.update(&buffer[..read]),
+            Err(_) => return absent,
+        }
+    }
+    EditSnapshot {
+        digest: Some(hasher.finalize().into()),
+        identity: Some((metadata.ino(), metadata.mtime())),
+    }
 }
 
 struct Gate {
@@ -118,6 +166,7 @@ impl Workspace {
             program,
             writes,
             approval: None,
+            allow_checks: false,
         };
         if writes && !workspace.can_write() {
             return Err("use-tools-outside-the-workspace".into());
@@ -134,6 +183,7 @@ impl Workspace {
             program: PathBuf::new(),
             writes: true,
             approval: None,
+            allow_checks: false,
         }
     }
 
@@ -154,12 +204,21 @@ impl Workspace {
         })
     }
 
+    /// Run checks in the sandbox through the slot gate instead of handing the
+    /// command back to the person. The default keeps checks non-executing.
+    pub fn with_checks(mut self, allow: bool) -> Self {
+        self.allow_checks = allow;
+        self
+    }
+
     pub fn root(&self) -> &Path {
         &self.directory
     }
 
     pub fn execute(&self, action: &Action) -> Result<Observation> {
-        if let Action::RunCheck { task } = action {
+        if let Action::RunCheck { task } = action
+            && !self.allow_checks
+        {
             return Ok(Observation {
                 ok: false,
                 output: command_for(*task),
@@ -169,15 +228,36 @@ impl Workspace {
             action,
             Action::ListFiles { .. } | Action::ReadFile { .. } | Action::Search { .. }
         ) {
-            if !self.writes {
+            // Checks run in a read-only mount, so opt-in checks do not need a
+            // writable workspace. Every other non-read action does.
+            let check = matches!(action, Action::RunCheck { .. });
+            if !self.writes && !check {
                 return Err("read-only".into());
             }
+            // An approved edit must not write over a file that changed while
+            // the person was reading the prompt.
+            let snapshot = match action {
+                Action::EditFile { path, .. } if self.approval.is_some() => {
+                    Some(edit_snapshot(&self.directory, path))
+                }
+                _ => None,
+            };
             if let Some(approval) = &self.approval
                 && !approval.confirm(action)?
             {
                 return Ok(Observation {
                     ok: false,
                     output: "User denied this action. Do not retry it.".into(),
+                });
+            }
+            if let Some(snapshot) = snapshot
+                && let Action::EditFile { path, .. } = action
+                && edit_snapshot(&self.directory, path) != snapshot
+            {
+                return Ok(Observation {
+                    ok: false,
+                    output: "File changed on disk while awaiting approval. Re-read the file before editing."
+                        .into(),
                 });
             }
         }
@@ -196,8 +276,9 @@ impl Workspace {
         let gate = ways.path().join("gate");
         fs::create_dir(&gate).map_err(|_| "no-gate")?;
         let tool = path(&self.program)?.to_owned();
+        let is_check = matches!(action, Action::RunCheck { .. });
         let mut command = vec![tool.clone()];
-        let _gate = if matches!(action, Action::RunCheck { .. }) {
+        let _gate = if is_check {
             let slot = home.join(".local/bin/slot");
             let server = Gate::open(&slot, &gate)?;
             // Admit the trusted runner itself so it can check its job before
@@ -213,7 +294,7 @@ impl Workspace {
         } else {
             None
         };
-        let words = work::sandbox(
+        let sandbox_words = work::sandbox(
             path(&home)?,
             path(&self.directory)?,
             path(&self.directory.join(".git"))?,
@@ -222,7 +303,15 @@ impl Workspace {
             std::slice::from_ref(&tool),
             &command,
         )?;
-        let mut child = Command::new("/usr/bin/bwrap")
+        // `timeout` guards every bwrap so a hung sandboxed process, or a hung
+        // bwrap itself, is always reaped: 30s for tools, 300s for checks.
+        let mut words = vec![
+            "--kill-after=3".into(),
+            if is_check { "300" } else { "30" }.into(),
+            "/usr/bin/bwrap".into(),
+        ];
+        words.extend(sandbox_words);
+        let mut child = Command::new("/usr/bin/timeout")
             .args(words)
             .env_clear()
             .stdin(Stdio::piped())
@@ -256,6 +345,11 @@ impl Workspace {
         }
         let status = child.wait().map_err(|_| "tool-exit-unknown")?;
         result?;
+        // GNU timeout exits 124 after its deadline and 137 when --kill-after
+        // had to send SIGKILL.
+        if matches!(status.code(), Some(124 | 137)) {
+            return Err("tool-timeout".into());
+        }
         if !status.success() {
             return Err("sandbox-failed".into());
         }
@@ -294,5 +388,65 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn with_checks_asks_approval_instead_of_short_circuiting() {
+        #[derive(Debug)]
+        struct Denied;
+        impl Approval for Denied {
+            fn confirm(&self, action: &Action) -> Result<bool> {
+                assert!(matches!(action, Action::RunCheck { task: Task::Test }));
+                Ok(false)
+            }
+        }
+        let workspace = Workspace::without_tools(Path::new("/nowhere"))
+            .with_checks(true)
+            .with_approval(Denied)
+            .unwrap();
+        let observation = workspace
+            .execute(&Action::RunCheck { task: Task::Test })
+            .unwrap();
+        assert!(!observation.ok);
+        assert_eq!(
+            observation.output,
+            "User denied this action. Do not retry it."
+        );
+    }
+
+    #[test]
+    fn edit_refuses_a_file_that_changes_while_approving() {
+        #[derive(Debug)]
+        struct Clobber {
+            directory: PathBuf,
+        }
+        impl Approval for Clobber {
+            fn confirm(&self, action: &Action) -> Result<bool> {
+                if let Action::EditFile { path, .. } = action {
+                    fs::write(self.directory.join(path), "changed").unwrap();
+                }
+                Ok(true)
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let path = "sample.txt".to_owned();
+        fs::write(directory.path().join(&path), "original").unwrap();
+        let workspace = Workspace::without_tools(directory.path())
+            .with_approval(Clobber {
+                directory: directory.path().to_owned(),
+            })
+            .unwrap();
+        let observation = workspace
+            .execute(&Action::EditFile {
+                path,
+                before: "original".into(),
+                after: "edited".into(),
+            })
+            .unwrap();
+        assert!(!observation.ok);
+        assert_eq!(
+            observation.output,
+            "File changed on disk while awaiting approval. Re-read the file before editing."
+        );
     }
 }

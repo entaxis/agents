@@ -8,9 +8,11 @@ use eframe::egui::{
 };
 use std::{
     collections::HashMap,
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, Mutex},
 };
-use ttf_parser::{Face, GlyphId, RasterImageFormat, gsub::SubstitutionSubtable};
+use ttf_parser::{
+    Face, GlyphId, RasterImageFormat, gsub::SubstitutionSubtable, opentype_layout::Coverage,
+};
 use unicode_width::UnicodeWidthChar;
 
 const FILES: [&str; 4] = [
@@ -46,6 +48,54 @@ pub(super) fn is_joint(c: char) -> bool {
     matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{200d}' | '\u{20e3}' | '\u{e0020}'..='\u{e007f}')
 }
 
+/// All GSUB ligatures that start with one glyph, sorted longest first.
+type LigatureMap = HashMap<GlyphId, Vec<(Vec<GlyphId>, GlyphId)>>;
+static LIGATURES: LazyLock<LigatureMap> = LazyLock::new(|| {
+    let mut index: HashMap<GlyphId, Vec<(Vec<GlyphId>, GlyphId)>> = HashMap::new();
+    let Some(face) = FONT.as_ref() else {
+        return index;
+    };
+    for lookup in face.tables().gsub.into_iter().flat_map(|table| table.lookups) {
+        for subtable in lookup.subtables.into_iter::<SubstitutionSubtable>() {
+            let SubstitutionSubtable::Ligature(ligature_table) = subtable else {
+                continue;
+            };
+            let mut covered: Vec<(GlyphId, u16)> = Vec::new();
+            match ligature_table.coverage {
+                Coverage::Format1 { glyphs } => {
+                    covered.extend(glyphs.into_iter().enumerate().map(|(at, glyph)| (glyph, at as u16)));
+                }
+                Coverage::Format2 { records } => {
+                    for record in records {
+                        for glyph in record.start.0..=record.end.0 {
+                            let Some(at) = record.value.checked_add(glyph - record.start.0) else {
+                                break;
+                            };
+                            covered.push((GlyphId(glyph), at));
+                        }
+                    }
+                }
+            }
+            for (first, set_index) in covered {
+                let Some(set) = ligature_table.ligature_sets.get(set_index) else {
+                    continue;
+                };
+                for ligature in set {
+                    let components: Vec<GlyphId> = ligature.components.into_iter().collect();
+                    index
+                        .entry(first)
+                        .or_default()
+                        .push((components, ligature.glyph));
+                }
+            }
+        }
+    }
+    for list in index.values_mut() {
+        list.sort_by_key(|(components, _)| std::cmp::Reverse(components.len()));
+    }
+    index
+});
+
 /// The glyph for the emoji at the start of `text`, and its length.
 fn glyph(face: &Face<'_>, text: &[char]) -> Option<(GlyphId, usize)> {
     let first = *text.first()?;
@@ -60,32 +110,19 @@ fn glyph(face: &Face<'_>, text: &[char]) -> Option<(GlyphId, usize)> {
         .map_while(|(at, c)| Some((at, face.glyph_index(*c)?)))
         .collect();
     let selected = |len: usize| len + usize::from(text.get(len) == Some(&'\u{fe0f}'));
-    let joined = face
-        .tables()
-        .gsub
-        .into_iter()
-        .flat_map(|table| table.lookups)
-        .flat_map(|lookup| lookup.subtables.into_iter::<SubstitutionSubtable>())
-        .filter_map(|table| match table {
-            SubstitutionSubtable::Ligature(table) => {
-                table.ligature_sets.get(table.coverage.get(id)?)
-            }
-            _ => None,
+    let joined = LIGATURES.get(&id).and_then(|ligatures| {
+        ligatures.iter().find(|(components, _)| {
+            !components.is_empty()
+                && components.len() <= rest.len()
+                && components
+                    .iter()
+                    .copied()
+                    .eq(rest[..components.len()].iter().map(|r| r.1))
         })
-        .flatten()
-        .filter(|joined| {
-            let count = usize::from(joined.components.len());
-            count > 0
-                && count <= rest.len()
-                && joined
-                    .components
-                    .into_iter()
-                    .eq(rest[..count].iter().map(|r| r.1))
-        })
-        .max_by_key(|joined| joined.components.len());
-    if let Some(joined) = joined {
-        let last = rest[usize::from(joined.components.len()) - 1].0;
-        return Some((joined.glyph, selected(last + 1)));
+    });
+    if let Some((components, joined)) = joined {
+        let last = rest[components.len() - 1].0;
+        return Some((*joined, selected(last + 1)));
     }
     // Digits, arrows and signs are text until a selector asks for the emoji.
     let picture = match text.get(1) {
@@ -190,15 +227,15 @@ pub(super) fn paint(p: &Painter, at: Pos2, galley: Arc<Galley>, color: Color32) 
     }
 }
 
-type Pictures = Arc<HashMap<(u16, u32), Option<TextureHandle>>>;
+type Pictures = Arc<Mutex<HashMap<(u16, u32), Option<TextureHandle>>>>;
 
 /// The picture of a glyph in the size that the screen needs.
 fn picture(p: &Painter, id: GlyphId, width: u32) -> Option<TextureHandle> {
     let (ctx, store) = (p.ctx(), Id::new("emoji"));
     let key = (id.0, width);
     let known: Pictures = ctx.data(|data| data.get_temp(store)).unwrap_or_default();
-    if let Some(known) = known.get(&key) {
-        return known.clone();
+    if let Some(entry) = known.lock().unwrap().get(&key) {
+        return entry.clone();
     }
     let texture = pixels(id, width).map(|image| {
         ctx.load_texture(
@@ -207,9 +244,8 @@ fn picture(p: &Painter, id: GlyphId, width: u32) -> Option<TextureHandle> {
             TextureOptions::LINEAR,
         )
     });
-    let mut known = Arc::unwrap_or_clone(known);
-    known.insert(key, texture.clone());
-    ctx.data_mut(|data| data.insert_temp::<Pictures>(store, Arc::new(known)));
+    known.lock().unwrap().insert(key, texture.clone());
+    ctx.data_mut(|data| data.insert_temp::<Pictures>(store, known));
     texture
 }
 
@@ -230,7 +266,7 @@ fn pixels(id: GlyphId, width: u32) -> Option<ColorImage> {
     let height = (width * image.height())
         .div_ceil(image.width().max(1))
         .max(1);
-    let filter = image::imageops::FilterType::Lanczos3;
+    let filter = image::imageops::FilterType::Triangle;
     let image = image::imageops::resize(&image, width, height, filter);
     Some(ColorImage::from_rgba_premultiplied(
         [width as usize, height as usize],
@@ -275,5 +311,67 @@ mod tests {
             assert_eq!(split(text), [(false, text.to_owned())], "{text}");
         }
         assert_eq!(split("🚀🚀").len(), 1);
+    }
+
+    #[test]
+    fn preindexed_ligatures_match_the_font() {
+        let Some(face) = FONT.as_ref() else {
+            eprintln!("skipped: this machine has no color emoji font");
+            return;
+        };
+        for emoji in ["👩‍💻", "🏳️‍🌈", "🇩🇪", "1️⃣", "❤️‍🔥", "👨‍👩‍👧‍👦"] {
+            let chars: Vec<char> = emoji.chars().collect();
+            let (got, _) = glyph(face, &chars).unwrap_or_else(|| panic!("{emoji} did not join"));
+            let first = face
+                .glyph_index(chars[0])
+                .unwrap_or_else(|| panic!("{emoji}: no glyph for first character"));
+            let rest: Vec<GlyphId> = chars[1..]
+                .iter()
+                .filter(|c| **c != '\u{fe0f}')
+                .map(|c| {
+                    face.glyph_index(*c)
+                        .unwrap_or_else(|| panic!("{emoji}: no glyph for a component"))
+                })
+                .collect();
+            let expected = face
+                .tables()
+                .gsub
+                .into_iter()
+                .flat_map(|table| table.lookups)
+                .flat_map(|lookup| lookup.subtables.into_iter::<SubstitutionSubtable>())
+                .filter_map(|table| match table {
+                    SubstitutionSubtable::Ligature(table) => {
+                        table.ligature_sets.get(table.coverage.get(first)?)
+                    }
+                    _ => None,
+                })
+                .flatten()
+                .filter(|joined| {
+                    let count = usize::from(joined.components.len());
+                    count > 0
+                        && count <= rest.len()
+                        && joined
+                            .components
+                            .into_iter()
+                            .eq(rest[..count].iter().copied())
+                })
+                .max_by_key(|joined| joined.components.len())
+                .unwrap_or_else(|| panic!("{emoji}: font has no joining ligature"));
+            assert_eq!(got, expected.glyph, "{emoji}");
+
+            let list = LIGATURES
+                .get(&first)
+                .unwrap_or_else(|| panic!("{emoji}: first glyph is not pre-indexed"));
+            let lengths: Vec<usize> = list.iter().map(|(components, _)| components.len()).collect();
+            let mut sorted = lengths.clone();
+            sorted.sort();
+            sorted.reverse();
+            assert_eq!(lengths, sorted, "{emoji}: ligatures are not longest first");
+            let components: Vec<GlyphId> = expected.components.into_iter().collect();
+            assert!(
+                list.contains(&(components, got)),
+                "{emoji}: pre-index is missing the join"
+            );
+        }
     }
 }

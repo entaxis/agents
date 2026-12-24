@@ -45,7 +45,7 @@ name = "native_check"
 required-features = ["gateway", "worker"]
 
 [features]
-gpu = ["native", "dep:eframe", "dep:image", "dep:ttf-parser"]
+gpu = ["native", "dep:eframe", "dep:image", "dep:ttf-parser", "dep:url"]
 native = ["dep:live-model", "dep:work-model", "dep:rustix", "dep:tempfile", "dep:unicode-width", "dep:pulldown-cmark"]
 worker = ["native", "dep:shlex"]
 gateway = ["native", "dep:routing-model", "dep:ureq", "dep:url", "dep:zeroize"]
