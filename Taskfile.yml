@@ -56,6 +56,14 @@ tasks:
       - '{{.SPEC | shellQuote}} test --no-properties --json > build/tests.json'
       - jq -e '.fail == 0 and .waiting == 0' build/tests.json > /dev/null
 
+  files:check:
+    desc: Refuse Python files and calls of Python with the rule of a Spec Formats checkout
+    requires:
+      vars: [FORMATS_SOURCE]
+    cmds:
+      - cargo install --quiet --path {{.FORMATS_SOURCE | shellQuote}}/git --locked --root target/files-tool
+      - target/files-tool/bin/git-observer files --repository agents HEAD
+
   states:
     desc: Visit every reachable state of the bounded systems and judge their rules
     deps:
