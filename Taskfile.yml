@@ -935,18 +935,21 @@ tasks:
       OUT: build/derived/run
       SOURCES: runtime/model/run.spec cases/run/setups.spec
       TRACE: '{{.OUT}}/cases/run'
+      MODEL: '{{.OUT}}/model.v2.json'
     cmds:
       - mkdir -p {{.TRACE}}
       - '{{.SPEC}} model --v2 {{.SOURCES}} > {{.TRACE}}/model.v2.json'
       - >-
-        {{.SPEC}} derive {{.SOURCES}} --instance runtime::recorded --domains cases/run/domains.json
+        jq '.systems |= sort_by(.name | startswith("runtime::") | not)' {{.TRACE}}/model.v2.json > {{.MODEL}}
+      - >-
+        {{.SPEC}} derive {{.MODEL}} --instance runtime::recorded --domains cases/run/domains.json
         --event start --event resume --event cancel --event interrupt --event lost --event readBack --event advance
         --depth 6 --max-states 1200 --max-ms 240000 > {{.OUT}}/recorded.json
       - >-
-        {{.SPEC}} derive {{.SOURCES}} --instance runtime::changed --domains cases/run/domains.json
+        {{.SPEC}} derive {{.MODEL}} --instance runtime::changed --domains cases/run/domains.json
         --event start --depth 1 > {{.OUT}}/changed.json
       - >-
-        {{.SPEC}} derive {{.SOURCES}} --instance runtime::recorded --scenario cases/run/nearEnd.json
+        {{.SPEC}} derive {{.MODEL}} --instance runtime::recorded --scenario cases/run/nearEnd.json
         --domains cases/run/domains.json --event resume --event cancel --event interrupt --event lost --event readBack
         --event advance --depth 6 > {{.OUT}}/late.json
       - >-
