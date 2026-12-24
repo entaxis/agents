@@ -63,16 +63,16 @@ fn resumedDispatch(first: ProcessTrace, second: ProcessTrace) -> Bool {
         && occurrences(second, "delivery.support", "audit") == 1
 }
 
-/// The first process hears five right answers, the second one the other eleven. The two repeated starts in the second one make no new worker.
-/// The last start asks for too long a task. It is the only refused step of the two processes.
+/// The first process hears five right answers, the second one the other thirteen. The two repeated starts in the second one make no new worker.
+/// The last three starts ask for too long a task, for a tool that the role does not have and for a known key with another content. No other step of the two processes is refused.
 fn resumedCrew(first: ProcessTrace, second: ProcessTrace) -> Bool {
     let users = "workforce::rehearsal";
     let crew = users + ".service.crew";
     contains(second.loaded, users) && contains(second.loaded, crew)
-        && occurrences(first, users, "hear") == 5 && occurrences(second, users, "hear") == 11
+        && occurrences(first, users, "hear") == 5 && occurrences(second, users, "hear") == 13
         && occurrences(first, crew, "start") == 2 && occurrences(second, crew, "start") == 2
         && occurrences(first, users, "complete") == 0 && occurrences(second, users, "complete") == 1
-        && len(first.refusals) == 0 && second.refusals == ["over-duration"]
+        && len(first.refusals) == 0 && second.refusals == ["over-duration", "tool-not-allowed", "conflict"]
 }
 
 fn runs(trace: ProcessTrace, event: OperationName) -> List<agents::RunId> {

@@ -51,10 +51,24 @@
         "secret": false,
         "listeners": {
           "caller": {
-            "address": "127.0.0.1:7541"
+            "address": "127.0.0.1:7541",
+            "tls": [
+              {
+                "certificate": "program.pem",
+                "key": "program-key.pem"
+              }
+            ],
+            "clientCa": "caller-root.pem"
           },
           "supervisor": {
-            "address": "127.0.0.1:7542"
+            "address": "127.0.0.1:7542",
+            "tls": [
+              {
+                "certificate": "program.pem",
+                "key": "program-key.pem"
+              }
+            ],
+            "clientCa": "supervisor-root.pem"
           }
         }
       }
@@ -68,7 +82,18 @@
         ]
       },
       "settings": {
-        "secret": false
+        "secret": false,
+        "ca": "program-root.pem",
+        "peers": {
+          "127.0.0.1:7541": {
+            "certificate": "caller.pem",
+            "key": "caller-key.pem"
+          },
+          "127.0.0.1:7542": {
+            "certificate": "supervisor.pem",
+            "key": "supervisor-key.pem"
+          }
+        }
       }
     }
   },

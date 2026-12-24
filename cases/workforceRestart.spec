@@ -5,9 +5,11 @@ package workforce;
 /// One question to an entry of the program, and the line that has to come back.
 struct Question { caller: Bool; request: String; answer: String; }
 
-fn starting(key: String, duration: Int) -> String {
+fn starting(key: String, duration: Int) -> String { startingWith(key, "", duration) }
+
+fn startingWith(key: String, tools: String, duration: Int) -> String {
     "{\"start\":{\"key\":\"" + key + "\",\"task\":{\"role\":\"implementer\",\"goal\":\"Fix the retry rule.\",\"workspace\":\"copy-1\","
-        + "\"tools\":[],\"fields\":[{\"name\":\"summary\",\"kind\":\"text\",\"required\":true}],\"ceiling\":500,\"duration\":" + str(duration) + "}}}"
+        + "\"tools\":[" + tools + "],\"fields\":[{\"name\":\"summary\",\"kind\":\"text\",\"required\":true}],\"ceiling\":500,\"duration\":" + str(duration) + "}}}"
 }
 
 /// The order of members has no meaning, so two lines are compared by what they say.
@@ -53,6 +55,8 @@ fn questions() -> List<Question> {
         },
         Question {caller: true, request: starting("k1", 3000), answer: "\"done\""},
         Question {caller: true, request: starting("k3", 3001), answer: "{\"refused\":\"over-duration\"}"},
+        Question {caller: true, request: startingWith("k3", "\"edit_file\"", 3000), answer: "{\"refused\":\"tool-not-allowed\"}"},
+        Question {caller: true, request: starting("k2", 60), answer: "{\"refused\":\"conflict\"}"},
     ]
 }
 
@@ -94,7 +98,7 @@ system Wire {
 system CallerWire {
     #[on([{system: Rehearsal, event: Ready}])]
     operation dial() answers { stream: StreamHandle?, failure: String }
-        via boundary::tcp_open { address: "127.0.0.1:7541", secure: false, timeout_ms: 2000 }
+        via boundary::tcp_open { address: "127.0.0.1:7541", secure: true, timeout_ms: 2000 }
     {
         require answer.failure == "" else disconnected;
         update { stream: answer.stream, input: "", output: "" };
@@ -110,7 +114,7 @@ system CallerWire {
 system SupervisorWire {
     #[on([{system: Rehearsal, event: Ready}])]
     operation dial() answers { stream: StreamHandle?, failure: String }
-        via boundary::tcp_open { address: "127.0.0.1:7542", secure: false, timeout_ms: 2000 }
+        via boundary::tcp_open { address: "127.0.0.1:7542", secure: true, timeout_ms: 2000 }
     {
         require answer.failure == "" else disconnected;
         update { stream: answer.stream, input: "", output: "" };

@@ -185,6 +185,8 @@ system Door {
         listener: ListenerHandle? = null;
         bound: String = "";
         stream: StreamHandle? = null;
+        /// The host has checked a certificate of the other side. Nothing is read before.
+        known: Bool = false;
         input: String = "";
         output: String = "";
         /// The pieces of the answer after `output`. A long answer leaves piece by piece.
@@ -204,11 +206,21 @@ system Door {
         via boundary::tcp_try_accept { listener: if state.stream == null { state.listener } else { null } }
     {
         require answer.failure == "" else failed;
-        update { stream: answer.stream, input: "", output: "", rest: [], open: false, ending: false, skipping: false };
+        update { stream: answer.stream, known: false, input: "", output: "", rest: [], open: false, ending: false, skipping: false };
+    }
+
+    /// The host names a fingerprint only for a certificate whose issuer it has checked. Without one the connection closes unread.
+    #[auto(true)]
+    operation identify() answers { secure: Bool, peer_fingerprint: String }
+        via boundary::tcp_info { stream: state.stream }
+    {
+        require state.stream != null && !state.known && !state.ending;
+        let known = answer.secure && answer.peer_fingerprint != "";
+        update { known: known, ending: !known };
     }
 
     operation receive() answers { data: String, closed: Bool, failure: String }
-        via boundary::tcp_try_recv { stream: if end >= 0 || state.ending { null } else { state.stream }, size: 0 }
+        via boundary::tcp_try_recv { stream: if end >= 0 || state.ending || !state.known { null } else { state.stream }, size: 0 }
     {
         update {
             ending: answer.closed || answer.failure != "",
@@ -267,7 +279,7 @@ system Door {
         via boundary::tcp_close { stream: state.stream }
     {
         require state.ending && !state.open && end < 0 && octets_len(state.output) == 0;
-        update { stream: null, input: "", output: "", rest: [], open: false, ending: false, skipping: false };
+        update { stream: null, known: false, input: "", output: "", rest: [], open: false, ending: false, skipping: false };
     }
 }
 

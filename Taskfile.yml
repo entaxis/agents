@@ -551,13 +551,53 @@ tasks:
         vars: {MODULE: 'build/{{.NAME}}/cir/agents.wasm', NAME: '{{.NAME}}', TRACE: '{{index .REFERENCES .NAME}}'}
 
   rehearsal:
-    desc: Run the workforce program twice on one store and check every answer
+    desc: Run the workforce program twice on one store, check every answer and turn away callers without its certificate
     deps: [spec:tool]
     cmds:
       - '{{.SPEC | shellQuote}} build --profile rehearsal --entry service --target Cir/WasiWasm32'
       - mkdir -p "$HOME/.cache"
+      - mkdir -p -m 700 build/rehearsal/tls
+      - for: [program, caller, supervisor]
+        cmd: >-
+          cd build/rehearsal/tls
+          && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj '/CN={{.ITEM}} root'
+          -keyout {{.ITEM}}-root-key.pem -out {{.ITEM}}-root.pem
+          && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj '/CN={{.ITEM}}'
+          -CA {{.ITEM}}-root.pem -CAkey {{.ITEM}}-root-key.pem -addext basicConstraints=critical,CA:FALSE
+          -addext subjectAltName=IP:127.0.0.1 -keyout {{.ITEM}}-key.pem -out {{.ITEM}}.pem
+          && chmod 600 {{.ITEM}}*.pem
+      - >-
+        jq --arg tls "$PWD/build/rehearsal/tls/" '(..|objects|(.certificate,.key,.ca,.clientCa)|strings)|=$tls+.'
+        cases/rehearsal-bindings.json > build/rehearsal/bindings.json
       - task: host:pair
-        vars: {MODULE: build/rehearsal/cir/agents.wasm, NAME: rehearsal, BINDINGS: cases/rehearsal-bindings.json}
+        vars: {MODULE: build/rehearsal/cir/agents.wasm, NAME: rehearsal, BINDINGS: build/rehearsal/bindings.json}
+      - for: [none, foreign, optional, unasked]
+        task: rehearsal:stranger
+        vars: {KIND: '{{.ITEM}}'}
+
+  rehearsal:stranger:
+    internal: true
+    vars:
+      STORE: {sh: 'mktemp -d "$HOME/.cache/agents-stranger-{{.KIND}}.XXXXXXXX"'}
+      D: '{{.STORE | shellQuote}}'
+      DIGEST: {sh: 'sha256sum build/rehearsal/cir/agents.wasm'}
+    cmds:
+      - mkdir -m 700 {{.D}}/store
+      - >-
+        jq --arg dir {{.D}} --arg digest {{.DIGEST | shellQuote}} --arg kind {{.KIND}}
+        '.digest=("sha256:"+($digest|split(" ")[0])) | .owner.dir=$dir | .capabilities.records.settings.root=($dir+"/store")
+        | .capabilities.streamOut.settings.peers as $peers
+        | .capabilities.streamOut.settings.peers["127.0.0.1:7541"]=(if $kind=="foreign" then $peers["127.0.0.1:7542"] else {} end)
+        | .capabilities.streamIn.settings.listeners.caller|=(if $kind=="optional" then .clientCertificate="optional"
+        elif $kind=="unasked" then del(.clientCa) else . end)'
+        build/rehearsal/bindings.json > {{.D}}/bindings.json
+      - entaxis-host-run --bindings {{.D}}/bindings.json build/rehearsal/cir/agents.wasm > {{.D}}/trace
+      - >-
+        jq -se --arg kind {{.KIND}} 'def moved($part;$event): any(.[]; (.instance|endswith($part)) and .event==$event and .outcome=="moved");
+        moved("rehearsal.caller";"dial") and moved("rehearsal.caller";"say")
+        and (moved("service.caller";"identify")==($kind|IN("optional","unasked")))
+        and (moved("service.caller";"receive") or moved("rehearsal.caller";"hear")|not)' {{.D}}/trace
+      - rm -r {{.D}}
 
   host:pair:
     internal: true

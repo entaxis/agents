@@ -15,8 +15,23 @@ entaxis-host-run --bindings bindings.json build/workforce/cir/agents.wasm
 The bindings need the capability `streamIn` with the listeners `caller` and
 `supervisor`, `streamOut` without peers, and `records`.
 [`rehearsal-bindings.json`](../cases/rehearsal-bindings.json) is an example with
-both listeners on localhost. The program checks no identity: who reaches a
-listener may use its entry.
+both listeners on localhost.
+
+## Who may ask
+
+An entry reads nothing from a connection until the host has checked a client
+certificate of the other side. Without one the program closes the connection and
+takes the next. No setting of the program turns this off.
+
+In the bindings give each listener `tls` and a `clientCa` of its own. A listener
+without them opens for nobody:
+
+- Who holds a certificate from the `clientCa` of `caller` may order, stop and read
+  every worker of this program. Sign nothing else with that root.
+- Take another root for `supervisor`. Its entry decides how a worker ended and what
+  it cost.
+- The program sees that a certificate was checked, not whose it is. To take the
+  right away from one of two callers, give the other one a new root.
 
 ## Limits
 
@@ -245,7 +260,9 @@ The units of a place:
   needs two starts at most, the second for a request that was written twice, so
   ten workers can follow each other in a minute. The five quick starts of the trial
   pass, which the default of 5 in 10 seconds refused. A place whose files cannot be
-  moved stops after 20 starts and answers no more.
+  moved stops after 20 starts and answers no more. This bound is for a request that
+  nobody can take away. It is no limit for all runs of a caller: that is `total`, a
+  person sets it, and without it the entry `caller` does not open.
 - **The longest run.** `longestTask` and 60 seconds.
 
 A place that gives no answer for `patience`, 30 seconds, is `silent`. Its run reads
@@ -368,10 +385,20 @@ task rehearsal
 ```
 
 This task runs the program twice on one store, with a caller and a supervisor on
-real connections. The second process answers with the result that the first one
-stored. The [questions and answers](../cases/workforceRestart.spec) and the
-[recorded scenarios](../cases/workforceService.spec) are in `cases/`. The task
-needs `entaxis-host-run` on the path and the ports 7541 and 7542.
+real connections with certificates. The second process answers with the result that
+the first one stored. Then it starts the program four more times, each with a caller
+that gets no answer:
+
+- without a certificate;
+- with one from the root of the supervisor;
+- without one, and `clientCertificate` is `optional`;
+- without one, and the listener has no `clientCa`.
+
+The host turns the first two away, the program the others. The [questions and
+answers](../cases/workforceRestart.spec) and the
+[recorded scenarios](../cases/workforceService.spec) are in `cases/`. The task needs
+`entaxis-host-run` and `openssl` on the path and the ports 7541 and 7542. It makes
+its certificates below `build/`, and they expire after a day.
 
 ## The native worker
 

@@ -56,7 +56,9 @@ extend system Service {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step supervisor.identify(secure: true, peer_fingerprint: "5e");
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); len(parts.crew.workers) == 1; };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: line("{\"running\":{}}"), closed: false, failure: "") expect { parts.caller.output == line("{\"running\":[\"k1\"]}"); };
@@ -76,7 +78,9 @@ extend system Service {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step supervisor.identify(secure: true, peer_fingerprint: "5e");
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: line("{\"release\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"unfinished\"}"); };
@@ -96,7 +100,9 @@ extend system Service {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step supervisor.identify(secure: true, peer_fingerprint: "5e");
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step supervisor.receive(data: answered("{\"text\":\"Two files changed.\"}"), closed: false, failure: "") expect { parts.supervisor.output == line("{\"refused\":\"unconfined\"}"); };
@@ -115,7 +121,9 @@ extend system Service {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step supervisor.identify(secure: true, peer_fingerprint: "5e");
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step supervisor.receive(data: line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"stopped\":false},\"used\":null}}"), closed: false, failure: "") expect { parts.supervisor.output == line("{\"refused\":\"unreadable\"}"); };
@@ -130,7 +138,9 @@ extend system Service {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step supervisor.identify(secure: true, peer_fingerprint: "5e");
         step supervisor.receive(data: line("{\"open\":{}}"), closed: false, failure: "") expect { parts.supervisor.output == line("{\"open\":[]}"); };
         step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
@@ -149,7 +159,9 @@ extend system Service {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step supervisor.identify(secure: true, peer_fingerprint: "5e");
         step caller.receive(data: octets(long(begin("k1", "copy-1")), "utf8"), closed: false, failure: "");
         step supervisor.receive(data: line("{\"open\":{}}"), closed: false, failure: "") expect { parts.supervisor.output == octets(slice(long(listed(null)), 0, 16384), "utf8"); };
         step supervisor.send(sent: 16000, failure: "", pending: false) expect { parts.supervisor.output == octets(slice(long(listed(null)), 16000, 16384), "utf8"); };
@@ -162,6 +174,7 @@ extend system Service {
     scenario tooLong {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step caller.receive(data: octets(join_with(map(range(4000), |i| "0123456789"), ""), "utf8"), closed: false, failure: "") expect { parts.caller.output == ""; !parts.caller.skipping; };
         step caller.receive(data: octets(join_with(map(range(4000), |i| "0123456789"), ""), "utf8"), closed: false, failure: "") expect { parts.caller.output == ""; parts.caller.skipping; octets_len(parts.caller.input) == 0; };
         step caller.receive(data: octets("0\n{\"running\":{}}\n", "utf8"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"too-long\"}"); !parts.caller.skipping; };
@@ -173,6 +186,7 @@ extend system Service {
     scenario inParts {
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
         step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step supervisor.identify(secure: true, peer_fingerprint: "5e");
         step supervisor.receive(data: bytes_octets(slice(octets_bytes(line("{\"lost\":{\"key\":\"ü\"}}")), 0, 17)), closed: false, failure: "") expect { parts.supervisor.output == ""; };
         step supervisor.receive(data: bytes_octets(slice(octets_bytes(line("{\"lost\":{\"key\":\"ü\"}}")), 17, 22)), closed: false, failure: "") expect { parts.supervisor.output == line("{\"refused\":\"unknown-key\"}"); };
     }
@@ -183,7 +197,9 @@ extend system Service {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step supervisor.identify(secure: true, peer_fingerprint: "5e");
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: begin("k2", "copy-2"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"busy\"}"); len(parts.crew.workers) == 1; };
@@ -201,6 +217,7 @@ extend system Service {
     scenario recordIsUnavailable {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step caller.receive(data: line("{\"record\":{\"key\":\"k1\",\"from\":0}}"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"unknown-key\"}"); };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
@@ -215,6 +232,7 @@ extend system Service {
     scenario pieces {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step caller.receive(data: octets("{\"runn", "utf8"), closed: false, failure: "") expect { octets_len(parts.caller.output) == 0; };
         step caller.receive(data: octets("ing\":{}}\n{\"stop\":", "utf8"), closed: false, failure: "") expect { parts.caller.output == line("{\"running\":[]}"); };
         step caller.receive(data: line("{\"key\":\"k1\"}}"), closed: false, failure: "");
@@ -227,11 +245,13 @@ extend system Service {
     scenario callerLeaves {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
         step caller.receive(data: "", closed: true, failure: "") expect { parts.caller.stream == 11; parts.caller.output == line("\"done\""); };
         step caller.send(sent: 7, failure: "", pending: false);
         step caller.close(ok: true) expect { parts.caller.stream == null; len(parts.crew.workers) == 1; };
         step caller.accept(stream: 13, peer: "127.0.0.1:5", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); len(parts.crew.workers) == 1; };
     }
 
@@ -240,11 +260,13 @@ extend system Service {
     scenario callerBreaks {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
         step caller.receive(data: "", closed: false, failure: "reset");
         step caller.send(sent: 0, failure: "reset", pending: false);
         step caller.close(ok: true) expect { parts.caller.stream == null; octets_len(parts.caller.output) == 0; len(parts.crew.workers) == 1; };
         step caller.accept(stream: 13, peer: "127.0.0.1:5", failure: "") expect { parts.caller.stream == 13; !parts.caller.ending; };
+        step caller.identify(secure: true, peer_fingerprint: "c1");
     }
 
     /// The user of the program sets the roles, their limits and the number of workers.
@@ -252,6 +274,7 @@ extend system Service {
     scenario ownLimits {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: begin("k2", "copy-2"), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); len(parts.crew.workers) == 2; };
@@ -266,7 +289,9 @@ extend system Service {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step supervisor.identify(secure: true, peer_fingerprint: "5e");
         step caller.receive(data: reviewing("k1", "\"edit_file\""), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"tool-not-allowed\"}"); };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: reviewing("k1", "\"read_file\",\"search\""), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); };
@@ -289,7 +314,9 @@ extend system Service {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step supervisor.identify(secure: true, peer_fingerprint: "5e");
         step caller.receive(data: reviewing("k1", ""), closed: false, failure: "");
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step supervisor.receive(data: line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"failed\":\"outputLimit\"},\"used\":300}}"), closed: false, failure: "") expect { parts.supervisor.output == line("\"done\""); };
@@ -302,13 +329,38 @@ extend system Service {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step supervisor.identify(secure: true, peer_fingerprint: "5e");
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step supervisor.receive(data: line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"lost\":{\"run\":\"k2\",\"restarted\":true}}}}"), closed: false, failure: "") expect { parts.supervisor.output == line("{\"refused\":\"no-proof\"}"); };
         step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
         step supervisor.receive(data: line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"lost\":{\"run\":\"k1\",\"boots\":{\"before\":\"b1\",\"now\":\"b2\"}}}}}"), closed: false, failure: "") expect { parts.supervisor.output == line("\"done\""); };
         step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(0, false, End.lost); };
+    }
+
+    /// Who shows no certificate that the host has checked gets nothing. Its line stays unread, and the next caller is served.
+    #[cases([{name: "paid", params: {total: 100000}}])]
+    scenario callerWithoutACertificate {
+        step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
+        step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "") expect { !parts.caller.known; parts.caller.ending; };
+        step caller.close(ok: true) expect { parts.caller.stream == null; octets_len(parts.caller.output) == 0; };
+        step caller.accept(stream: 13, peer: "127.0.0.1:5", failure: "") expect { !parts.caller.known; };
+        step caller.identify(secure: true, peer_fingerprint: "c1") expect { parts.caller.known; };
+        step caller.receive(data: line("{\"running\":{}}"), closed: false, failure: "") expect { parts.caller.output == line("{\"running\":[]}"); };
+        step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
+        step caller.receive(data: "", closed: true, failure: "");
+        step caller.close(ok: true) expect { !parts.caller.known; };
+    }
+
+    /// Without TLS there is no certificate. The entry of the supervisor has the same rule.
+    scenario supervisorWithoutTls {
+        step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
+        step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step supervisor.identify(secure: false, peer_fingerprint: "") expect { !parts.supervisor.known; parts.supervisor.ending; };
+        step supervisor.close(ok: true) expect { parts.supervisor.stream == null; };
     }
 
     /// The program opens no entry for the caller before somebody has set the limit of all its runs. The supervisor can still report.
@@ -321,6 +373,7 @@ extend system Service {
     scenario limitOfAllRunsInTheProgram {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"over-total\"}"); parts.crew.workers == []; };
     }
 
@@ -329,6 +382,7 @@ extend system Service {
     scenario toolsInTheRequest {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step caller.receive(data: octets(replace(octets_text(begin("k1", "copy-1"), "utf8"), "\"tools\":[]", "\"tools\":[\"run_check\"]"), "utf8"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"tool-not-allowed\"}"); parts.crew.workers == []; };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: octets(replace(octets_text(begin("k1", "copy-1"), "utf8"), "\"tools\":[],", ""), "utf8"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"unreadable\"}"); parts.crew.workers == []; };
@@ -339,6 +393,7 @@ extend system Service {
     scenario deadline {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step caller.identify(secure: true, peer_fingerprint: "c1");
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
         step crew.running() at 98 expect { parts.crew.workers[0].cause == null; };
         step crew.running() at 100 expect { parts.crew.workers[0].cause == Cause.deadline; };
@@ -354,6 +409,7 @@ system LongestTask {
     scenario longestTask {
         step service.caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step service.caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step service.caller.identify(secure: true, peer_fingerprint: "c1");
         step service.caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "") expect { parts.service.parts.caller.output == line(params.answer); };
     }
 }
@@ -367,6 +423,7 @@ system WideLimits {
     scenario heldIsBounded {
         step service.caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step service.caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step service.caller.identify(secure: true, peer_fingerprint: "c1");
         step service.caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "") expect { parts.service.parts.caller.output == line(params.answer); };
     }
 }
@@ -387,6 +444,7 @@ system ForeignRequests {
     scenario supervisorOnly {
         step service.caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step service.caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step service.caller.identify(secure: true, peer_fingerprint: "c1");
         step service.caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
         step service.caller.send(sent: octets_len(parts.service.parts.caller.output), failure: "", pending: false);
         step service.caller.receive(data: line(params.text), closed: false, failure: "") expect { parts.service.parts.caller.output == line("{\"refused\":\"supervisor-only\"}"); parts.service.parts.crew.workers[0].end == null; !parts.service.parts.crew.workers[0].measured; };
@@ -403,6 +461,7 @@ system ForeignRequests {
     scenario callerOnly {
         step service.supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
         step service.supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step service.supervisor.identify(secure: true, peer_fingerprint: "5e");
         step service.supervisor.receive(data: line(params.text), closed: false, failure: "") expect { parts.service.parts.supervisor.output == line("{\"refused\":\"caller-only\"}"); len(parts.service.parts.crew.workers) == 0; };
     }
 }
@@ -424,6 +483,7 @@ system UnreadLines {
     scenario unreadable {
         step service.caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step service.caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step service.caller.identify(secure: true, peer_fingerprint: "c1");
         step service.caller.receive(data: line(params.text), closed: false, failure: "") expect { parts.service.parts.caller.output == line("{\"refused\":\"unreadable\"}"); len(parts.service.parts.crew.workers) == 0; !parts.service.parts.caller.open; };
         step service.caller.send(sent: octets_len(parts.service.parts.caller.output), failure: "", pending: false);
         step service.caller.receive(data: line("{\"running\":{}}"), closed: false, failure: "") expect { parts.service.parts.caller.output == line("{\"running\":[]}"); };
@@ -438,7 +498,9 @@ system UnreadLines {
         step service.caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step service.supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
         step service.caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
+        step service.caller.identify(secure: true, peer_fingerprint: "c1");
         step service.supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
+        step service.supervisor.identify(secure: true, peer_fingerprint: "5e");
         step service.caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
         step service.supervisor.receive(data: answered(params.value), closed: false, failure: "") expect { parts.service.parts.supervisor.output == line("{\"refused\":\"unreadable\"}"); parts.service.parts.crew.workers[0].reply == null; };
     }
