@@ -1930,12 +1930,13 @@ fn stopped(key: &str, reason: &str, calls: &[&str]) -> Result<Response> {
         json!({"type":"message_start","message":{"model":"thing","usage":{"input_tokens":12}}}),
     ];
     for (index, args) in calls.iter().enumerate() {
-        items.extend([
-            json!({"type":"content_block_start","index":index,
-                "content_block":{"type":"tool_use","id":"c","name":"write_file","input":{}}}),
-            json!({"type":"content_block_delta","index":index,
-                "delta":{"type":"input_json_delta","partial_json":args}}),
-        ]);
+        items.push(json!({"type":"content_block_start","index":index,
+            "content_block":{"type":"tool_use","id":"c","name":"write_file","input":{}}}));
+        // A call that has only begun has no piece of its arguments yet.
+        if !args.is_empty() {
+            items.push(json!({"type":"content_block_delta","index":index,
+                "delta":{"type":"input_json_delta","partial_json":args}}));
+        }
     }
     items.extend([
         json!({"type":"message_delta","delta":{"stop_reason":reason},"usage":{"output_tokens":3}}),
@@ -1957,7 +1958,7 @@ fn a_call_cut_at_the_output_limit_passes_as_it_is() {
             panic!("{args}: {response:?}")
         };
         assert_eq!((bill.input, bill.output), (12, 3));
-        assert!(body.contains(&json!(args).to_string()));
+        assert!(args.is_empty() || body.contains(&json!(args).to_string()));
         assert!(body.contains(r#""stop_reason":"max_tokens""#));
     }
 }
