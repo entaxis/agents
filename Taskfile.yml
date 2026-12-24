@@ -586,7 +586,7 @@ tasks:
           ($calls[]|select(.primitive|IN("rec_commit","rec_get","rec_stage"))|{event:.primitive,
             args:((.input+.output)|{collection,id,found,writes,conflict,failure,unknown,delete}|with_entries(select(.value!=null)))}),
           ($trace[] as $s|$s|{event:"observed",args:{step,instance,event,outcome,at:{kind:"number",value:(.t|tonumber)},
-            run:(.set.run//"null"|fromjson//{kind:"null"}),version:(.set.deadlineVersion//"null"|fromjson//{kind:"null"})}},
+            run:(.set.run//"null"|fromjson//{kind:"null"}),version:(.set.deadlineVersion//"null"|fromjson//{kind:"null"}),refusal:(.refusal//{kind:"null"})}},
             (.emitted[]?|select(.data.run)|{event:"signalled",args:{event,step:$s.step,cause:$s.event,run:(.data.run|fromjson)}}))])
         | .[0] + [{event:"restart"}] + .[1] + [{event:"verify",args:{service:"{{.NAME}}"}}]
         | {name:"restart",steps:map(.instance="audit")}' > {{.D}}/restart.json
