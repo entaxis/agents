@@ -443,7 +443,7 @@ system Service {
     event Waits { one: Open; at: Tick; }
     event Blind { place: Place; }
     event Put { path: String; text: String; }
-    event Noted { path: String; stands: String?; failed: Bool; at: Tick; }
+    event Noted { path: String; foreign: Bool; failed: Bool; at: Tick; }
 
     /// The place that was looked at last, and when.
     state { turn: Place = 0; looked: Time = 0; }
@@ -535,17 +535,19 @@ system Service {
         emit Blind {place: place};
     }
 
-    /// The next file goes out as soon as the one before is saved as written.
+    /// The next file goes out as soon as the one before is saved as written. The order has the form of the content of `start`.
     #[auto(true)]
     operation write() {
         require parts.places.let.next != null && !parts.folders.let.writing;
         let next: Write = parts.places.let.next;
-        emit Put {path: next.path, text: next.text};
+        let one: Worker? = first(filter(parts.crew.workers, |worker| worker.key == next.key));
+        require next.text != null || one != null;
+        emit Put {path: next.path, text: if next.text != null { next.text } else { to_json(Begin {key: one.key, task: one.task}) }};
     }
 
     /// When a stop came in between, another file is the next one, and `Places` refuses the report.
     #[on([{system: Folders, event: Wrote}])]
-    operation note(path: String, stands: String?, failed: Bool) {
-        emit Noted {path: path, stands: stands, failed: failed, at: second};
+    operation note(path: String, foreign: Bool, failed: Bool) {
+        emit Noted {path: path, foreign: foreign, failed: failed, at: second};
     }
 }

@@ -8,8 +8,8 @@ use harness;
 /// The bindings give the folder and hold the program to the same rule.
 
 /// What a worker leaves about its run in `workers/<key>/left.json`. It replaces the file as a whole. `used` is the measured cost so far,
-/// null when nobody knows it. `reply` is there once the worker has ended by itself.
-struct LeftForm { model: RouteName?; used: Cost?; reply: ReplyForm?; }
+/// null when nobody knows it. Once the worker has ended by itself it has one of the last two: `reply`, or `reason` as the last line of its record names it.
+struct LeftForm { model: RouteName?; used: Cost?; reply: ReplyForm?; reason: String?; }
 
 /// The files of one place in the order in which they are read. A unit writes the later one before it takes the earlier one away.
 fn placeFiles() -> List<String> {
@@ -30,14 +30,14 @@ fn leftIn(text: String) -> Left? {
     let read = parse_json_result(text);
     let form: LeftForm? = if read.ok { read.value } else { null };
     if form == null { null } else {
-        let reply = if form.reply == null { null } else { replyOf(form.reply) };
+        let reply = if form.reply != null { replyOf(form.reply) } else if form.reason != null { endFor(form.reason) } else { null };
         let counts = match reply { Reply.answered(result) => form.used != null, Reply.failed(failure) => true, _ => false };
         Left {model: form.model, used: form.used, reply: if counts { reply } else { null }}
     }
 }
 
-/// How a write ended. `stands` is the text that was there already, null when the write went through.
-struct Written { stands: String?; failed: Bool; }
+/// How a write ended. `foreign`: another text stands there, so nothing was written.
+struct Written { foreign: Bool; failed: Bool; }
 
 /// Reads one place after the other and writes one file after the other. A look at a place is one step, so a kill leaves no half of it.
 /// A write is saved before it starts. After a kill it starts again, finds its own text and is through.
@@ -50,7 +50,7 @@ system Folders {
     event Looked { place: Place; files: Files; left: Left?; }
     /// A file of the place could not be read.
     event Unread { place: Place; }
-    event Wrote { path: String; stands: String?; failed: Bool; }
+    event Wrote { path: String; foreign: Bool; failed: Bool; }
 
     state {
         path: String = "";
@@ -99,7 +99,7 @@ system Folders {
         update {
             putAt: null,
             readAt: if answer.conflict { now } else { null },
-            written: if answer.conflict { null } else { Written {stands: null, failed: answer.failure != ""} },
+            written: if answer.conflict { null } else { Written {foreign: false, failed: answer.failure != ""} },
         };
     }
 
@@ -110,11 +110,11 @@ system Folders {
         via boundary::fs_get { path: state.path }
     {
         let gone = answer.failure == "" && answer.version == "";
-        let stands = if utf8_valid(answer.content) { octets_text(answer.content, "utf8") } else { "" };
+        let own = utf8_valid(answer.content) && octets_text(answer.content, "utf8") == state.text;
         update {
             readAt: null,
             putAt: if gone { now } else { null },
-            written: if gone { null } else { Written {stands: stands, failed: answer.failure != ""} },
+            written: if gone { null } else { Written {foreign: answer.failure == "" && !own, failed: answer.failure != ""} },
         };
     }
 
@@ -122,7 +122,7 @@ system Folders {
     #[auto(true)]
     operation report() {
         require state.written != null;
-        emit Wrote {path: state.path, stands: state.written.stands, failed: state.written.failed};
+        emit Wrote {path: state.path, foreign: state.written.foreign, failed: state.written.failed};
         update { written: null };
     }
 }

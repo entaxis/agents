@@ -7,10 +7,12 @@ use harness;
 /// Workers run in places that are installed beforehand. The service has no right on the process manager and orders a worker with files alone.
 /// A place has a unit that begins a worker when a request appears, one that stops it and one that notes its end.
 ///
-/// For the place 1 the service writes three files, each of them only where nothing stands:
+/// For the run k1 in the place 1 the service writes four files, each of them only where nothing stands and after the one before is saved as written:
+/// `may/order-k1` is the order with the goal and the tools. The worker reads it, and the units take it away at the end of the run.
 /// `may/start-1` is the permit. It names the run and its workspace, never a credential and never a path.
-/// `ask/start-1` is the request, written after the permit is saved as written. `ask/stop-1` names the run to stop.
-/// The units take them away and write `done/ready-1`, `done/stop-1`, `done/start-1`, `done/gone-1` and `done/ended-1`.
+/// `ask/start-1` is the request. `ask/stop-1` names the run to stop.
+/// The name of an order has the key, so an old one never stands in the way of the next run.
+/// The units write `done/ready-1`, `done/stop-1`, `done/start-1`, `done/gone-1` and `done/ended-1`.
 ///
 /// The claim: the unit takes the permit away before its worker begins, and the worker itself refuses a key that was used. So a key begins at most once.
 /// The lock: a place has one unit. The process manager runs it once at a time and not before the last end is noted.
@@ -21,7 +23,7 @@ type Place = Int;
 enum Fault { silent, unwritable, unreadable, foreign }
 
 /// The next thing to write for a start, or `asked` when there is nothing left to write.
-enum Step { permit, request, asked }
+enum Step { order, permit, request, asked }
 enum Halting { none, wanted, asked }
 
 /// `since` is the tick of the last question to the place. `closed`: the end of the run is saved, so nothing more is written for it.
@@ -30,7 +32,8 @@ struct Order { place: Place; key: Key; workspace: Workspace; step: Step; halting
 /// `ready` is what the place wrote about itself when the process manager started, another text at each start. Null means that it is not installed.
 struct Station { place: Place; ready: String?; fault: Fault?; }
 
-struct Write { place: Place; path: String; text: String; }
+/// `text` is null for the order: `Places` does not have the task, so the service adds its text.
+struct Write { place: Place; key: Key; path: String; text: String?; }
 
 /// The words of the process manager: the result of the service and the code of its main process.
 struct Ended { key: Key; result: String; code: String; }
@@ -41,6 +44,11 @@ struct Files { ready: String?; halted: Key?; begun: Key?; gone: Key?; ended: End
 
 /// What the worker itself left. `reply` is its answer or the reason in its record.
 struct Left { model: RouteName?; used: Cost?; reply: Reply?; }
+
+/// Nothing of the run can have begun. A later step has written a permit.
+fn early(step: Step) -> Bool {
+    step == Step.order || step == Step.permit
+}
 
 fn permitText(key: Key, workspace: Workspace) -> String {
     "KEY=" + key + "\nTREE=" + workspace + "\n"
@@ -83,7 +91,7 @@ fn sightAt(order: Order, files: Files, left: Reply?, memory: Bool, overdue: Bool
     else if files.gone == order.key { Sight.ended(Reply.lost(Proof {run: order.key, restarted: true, boots: null})) }
     else if files.halted == order.key && (files.begun != order.key || overdue) { Sight.ended(Reply.stopped) }
     else if files.begun == order.key { Sight.runs }
-    else if overdue && (order.step != Step.permit || order.halting != Halting.none) { Sight.unknown }
+    else if overdue && (!early(order.step) || order.halting != Halting.none) { Sight.unknown }
     else { Sight.absent }
 }
 
@@ -91,9 +99,10 @@ fn sightAt(order: Order, files: Files, left: Reply?, memory: Bool, overdue: Bool
 fn writesFor(order: Order) -> List<Write> {
     let place = str(order.place);
     if order.closed || order.halting == Halting.asked { [] }
-    else if order.halting == Halting.wanted { [Write {place: order.place, path: "ask/stop-" + place, text: stopText(order.key)}] }
-    else if order.step == Step.permit { [Write {place: order.place, path: "may/start-" + place, text: permitText(order.key, order.workspace)}] }
-    else if order.step == Step.request { [Write {place: order.place, path: "ask/start-" + place, text: stopText(order.key)}] }
+    else if order.halting == Halting.wanted { [Write {place: order.place, key: order.key, path: "ask/stop-" + place, text: stopText(order.key)}] }
+    else if order.step == Step.order { [Write {place: order.place, key: order.key, path: "may/order-" + order.key, text: null}] }
+    else if order.step == Step.permit { [Write {place: order.place, key: order.key, path: "may/start-" + place, text: permitText(order.key, order.workspace)}] }
+    else if order.step == Step.request { [Write {place: order.place, key: order.key, path: "ask/start-" + place, text: stopText(order.key)}] }
     else { [] }
 }
 
@@ -135,7 +144,7 @@ system Places {
         emit Closed {key: key, reply: Reply.failed(harness::Failure.unavailable), used: 0, at: at} when !mine && len(let.usable) == 0 && len(state.stations) == let.count;
         update {
             orders: if mine || len(let.free) == 0 { state.orders } else {
-                state.orders + [Order {place: min(let.free), key: key, workspace: workspace, step: Step.permit, halting: Halting.none, since: at, closed: false}]
+                state.orders + [Order {place: min(let.free), key: key, workspace: workspace, step: Step.order, halting: Halting.none, since: at, closed: false}]
             },
         };
     }
@@ -150,16 +159,16 @@ system Places {
         };
     }
 
-    /// `stands` is the text that was there already, null when the write went through. After a kill the service writes again and finds its own text.
-    /// A run whose permit could not be written has begun nowhere and gets another place.
-    operation wrote(path: String, stands: String?, failed: Bool, at: Tick) {
+    /// `foreign`: another text stands there. After a kill the service writes again and finds its own text, and that is none.
+    /// A run whose order or permit could not be written has begun nowhere and gets another place.
+    operation wrote(path: String, foreign: Bool, failed: Bool, at: Tick) {
         require let.next != null && let.next.path == path else not-asked;
         let place = let.next.place;
-        let fault = if failed { Fault.unwritable } else if stands == null || stands == let.next.text { null } else { Fault.foreign };
+        let fault = if failed { Fault.unwritable } else if foreign { Fault.foreign } else { null };
         update {
-            orders: map(filter(state.orders, |order| order.place != place || fault == null || order.step != Step.permit || order.halting != Halting.none), |order| if order.place != place { order }
+            orders: map(filter(state.orders, |order| order.place != place || fault == null || !early(order.step) || order.halting != Halting.none), |order| if order.place != place { order }
                 else if order.halting == Halting.wanted { Order {place: place, key: order.key, workspace: order.workspace, step: order.step, halting: if fault == null { Halting.asked } else { Halting.wanted }, since: if fault == null { at } else { order.since }, closed: false} }
-                else { Order {place: place, key: order.key, workspace: order.workspace, step: if order.step == Step.permit { Step.request } else { Step.asked }, halting: order.halting, since: at, closed: false} }),
+                else { Order {place: place, key: order.key, workspace: order.workspace, step: if order.step == Step.order { Step.permit } else if order.step == Step.permit { Step.request } else { Step.asked }, halting: order.halting, since: at, closed: false} }),
             stations: map(state.stations, |station| if station.place == place && fault != null { Station {place: place, ready: station.ready, fault: fault} } else { station }),
         };
     }

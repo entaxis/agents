@@ -11,6 +11,7 @@ StartLimitBurst=20
 Type=exec
 Restart=no
 UMask=0077
+Environment=WORKER_PLACES=%S/entaxis/agents/workforce
 EnvironmentFile=-%S/entaxis/agents/workforce/done/start-%i
 ExecStartPre=/usr/bin/mv -T %S/entaxis/agents/workforce/ask/start-%i %S/entaxis/agents/workforce/done/asked-%i
 ExecStartPre=/usr/bin/mv -T %S/entaxis/agents/workforce/may/start-%i %S/entaxis/agents/workforce/done/start-%i

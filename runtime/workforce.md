@@ -225,9 +225,8 @@ right on the process manager: it orders a worker with files alone.
 names the next file to write and compares each place with its run.
 [`Folders`](workforce/folders.spec) reads and writes the files.
 
-**Not done:** no place is installed anywhere, and no unit names the program of a
-worker. The files name a run and its workspace, so a worker in a place does not get
-its goal and its tools yet.
+**Not done:** no place is installed anywhere, and no worker in a place has asked a
+real model.
 
 `places` is the number of places. It has no default. With it the entry `supervisor`
 does not open, because nobody else may say how a worker ended. `capacity` does not
@@ -248,7 +247,8 @@ The files of the place 1:
 
 | File | Written by | Content |
 |---|---|---|
-| `may/start-1` | program | the permit: `KEY=` and `TREE=`, one line each |
+| `may/order-k1` | program, first | the order: the content of `start` with the goal and the tools |
+| `may/start-1` | program, after the order is saved | the permit: `KEY=` and `TREE=`, one line each |
 | `ask/start-1` | program, after the permit is saved | `KEY=` |
 | `ask/stop-1` | program | `KEY=` |
 | `done/ready-1` | unit | another text at each start of the process manager |
@@ -258,17 +258,25 @@ The files of the place 1:
 | `done/gone-1` | unit | the permit of a run that had no end when the process manager started |
 | `workers/k1/left.json` | worker | the model, the cost so far and at its end the reply |
 
+The name of an order has the key of its run, so an old one never stands in the way of
+the next run in the place. The units take it away at the end of the run. When the
+program is killed while it writes, a file with a hidden name (`.….new`) can stay in
+`may` or in `ask`. Nobody reads it.
+
 A worker replaces `left.json` as a whole. Its reply has the form of `finished` and is
 `answered` or `failed`. How a unit ended is for the units to say, so any other reply
-counts as none, and so does an answer without a cost:
+counts as none, and so does an answer without a cost. A run without an answer can
+leave a `reason` instead, the one of the last line of its record. `deadline`,
+`output-limit` and `tool-denied` are then a `failed`, any other counts as no reply:
 
 ```json
 {"model":"code","used":300,"reply":{"answered":{"fields":[{"name":"summary","value":{"text":"Two files changed."}}]}}}
 ```
 
-A file of the program holds the name of a run and of its workspace, never a path and
-never a credential. A run that needs the gateway gets the gateway's ticket for that
-run, never the key of the provider. Only the user of the program can read the folders.
+The permit and the requests hold names, never a path. The order holds what the caller
+sent, so nobody may put a credential into a goal. A run that needs the gateway gets the
+gateway's ticket for that run, never the key of the provider. Only the user of the
+program can read the folders.
 
 The [units](workforce/units) are templates for the process manager of one user. The
 name of the place stands after the `@`. The files are in
@@ -277,14 +285,15 @@ name of the place stands after the `@`. The files are in
 
 | Unit | Begins | Does |
 |---|---|---|
-| `agents-place-open@` | once, with the process manager | moves `done/start` to `done/gone`, writes `done/ready` |
+| `agents-place-open@` | once, with the process manager | removes the order of `done/start`, moves `done/start` to `done/gone`, writes `done/ready` |
 | `agents-place@` | when `ask/start` appears | takes `ask/start` away, moves `may/start` to `done/start`, runs the worker |
-| `agents-place-ended@`, `agents-place-failed@` | after every end of the worker's unit | writes `done/ended`, then removes `done/start` |
-| `agents-place-halt@` | when `ask/stop` appears | removes `ask/start` and `may/start`, stops the worker's unit, moves `ask/stop` to `done/stop` |
+| `agents-place-ended@`, `agents-place-failed@` | after every end of the worker's unit | writes `done/ended`, then removes the order and `done/start` |
+| `agents-place-halt@` | when `ask/stop` appears | removes `ask/start` and `may/start`, stops the worker's unit, removes the order, moves `ask/stop` to `done/stop` |
 
 - **The program.** `agents-place@.service` names none, so the process manager refuses
   to load it. Whoever installs a place names the program in a drop-in with
-  `ExecStart=`. It finds `KEY` and `TREE` in its environment.
+  `ExecStart=`. It finds `KEY`, `TREE` and `WORKER_PLACES`, the folder of the files,
+  in its environment. For the [native worker](#in-a-place) the drop-in is below.
 - **The claim.** Without a permit the worker's unit begins nothing, and it takes the
   permit away first. A program that was killed can write the request twice, and the
   second one finds no permit. The worker itself refuses a key that was used.
@@ -316,8 +325,9 @@ After a start of the program the 30 seconds begin with the first connection at `
 Before it the program makes up for the looks that it missed, all at once, and in that
 time a place could not answer. Without a caller no place becomes `silent`.
 
-A place where the program cannot write is `unwritable`. A place with a file that no
-run of the program has is `foreign`, until that file is gone. Both get no other run,
+A place where the program cannot write is `unwritable`. When the order was already
+there, it stays in `may` until somebody removes it. A place with a file that no run of
+the program has is `foreign`, until that file is gone. Both get no other run,
 and a start of the units takes both faults away. A place with a file that cannot be
 read is `unreadable` until a look goes through. The request `broken` lists each of
 these places, also one that is not installed: its `ready` is `null`.
@@ -344,7 +354,8 @@ of the worker, three times with the same result:
 `task errand:placed` runs the served program and its caller with these units.
 
 Not tried: a reboot of the machine, a folder that cannot be written, the longest run,
-and the real worker in a place. The [scenarios and the
+and a real model. `task native:host-check` runs the native worker with an order and a
+local model, without the units. The [scenarios and the
 search](../cases/workforcePlaces.spec) take these rules as given and put a kill of the
 program between any two steps.
 
@@ -475,8 +486,8 @@ once. It needs `strace`. `task errand:killed ONLY=renameat2:1` runs one kill.
 
 ## The native worker
 
-`agents-worker` runs one task of Work in a systemd user unit. `Crew` and the
-program above do not use it.
+`agents-worker` runs one task of Work in a systemd user unit, or one order of the
+program above [in a place](#in-a-place).
 
 | Command | What it does |
 |---|---|
@@ -487,6 +498,7 @@ program above do not use it.
 | `outcome <key>` | prints the state or the result |
 | `activity <key>` | prints what the worker did so far |
 | `stop <key>` | stops the worker |
+| `place` | runs the order of a place, only as the program of its unit |
 
 `activity` prints one line of JSON for each event, in order. [Its
 specification](native/activity.spec) sets the form and the limits. `at` is the
@@ -579,3 +591,44 @@ A key is used once: a second `start` answers `already-started`, and the record
 stays as it is. No command removes an outcome. Removing the directory of an ended
 worker removes the outcome and the record together. The key is then free, and
 its next run starts a new record.
+
+### In a place
+
+The drop-in of `agents-place@.service` for this worker, with the paths of the machine:
+
+```ini
+[Service]
+ExecStart=/opt/agents/bin/agents-worker place
+Environment=WORKER_ROLES=/etc/agents/worker-roles.json
+Environment=WORKER_TREES=/srv/agents/trees
+Environment=AGENTS_GATEWAY=/run/user/1000/agents/gateway.sock
+MemoryMax=8G
+MemorySwapMax=0
+CPUQuota=400%
+TasksMax=2048
+```
+
+- `WORKER_TREES` is the folder of the workspaces. `TREE` is the name of one of them.
+- `WORKER_ROLES` gives each role its model, its tools and its highest limits, as in
+  [`worker-roles.json`](../cases/worker-roles.json). Its names are `agent` and
+  `reviewer`. The limits of memory, processor and processes in it do not count here:
+  the unit sets them.
+- The run gets the tools of its order and `finish`, no other. Without a tool that
+  writes, its sandbox cannot write in the workspace.
+- `ceiling` is in millionths of a dollar and `duration` in seconds.
+
+The worker first creates `workers/<key>`. When that folder is there, the key was used:
+it ends without a change. An order that it cannot run ends as `unavailable` with the
+cost 0, and no model was asked. The journal of the unit has the reason:
+
+| Reason | The order |
+|---|---|
+| `missing-input`, `invalid-input` | is not there, or has another form. A field of the kind `texts` is one. |
+| `wrong-task` | is for another run or another workspace. |
+| `unknown-role`, `unknown-tool` | names a role that `WORKER_ROLES` does not have, or a tool that the role does not have. |
+| `over-ceiling`, `over-deadline` | asks for more than the role may use, or for less than one model call can cost. |
+| `not-a-worktree` | names a workspace that is not there or no worktree. |
+| `no-gateway`, `model-unknown` | finds no gateway, or no route for the model of the role. |
+
+An answer never has a `change`: the caller takes it from the workspace. A worker that
+was killed adds no `run_ended` to its record. The end is the one of the run.

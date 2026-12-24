@@ -1,6 +1,7 @@
 //! WORK_FORCE for the native loop. The caller owns the task, role,
 //! initialized directory and continuation. Only finish can supply fields.
 mod activity;
+mod order;
 
 use activity::Activity;
 use agents_runtime::native::{
@@ -330,6 +331,64 @@ fn start(root: &Path, file: &Path, wait: bool) -> Result<()> {
     Err("unavailable".into())
 }
 
+/// What a run has cost so far. `units` is none while a request is open.
+struct Spent {
+    turns: i64,
+    units: Option<i64>,
+}
+
+/// The model loop of one task. `note` hears of the cost before a request can
+/// cost anything and after its charge is known.
+fn perform(
+    task: &Task,
+    role: &Role,
+    socket: PathBuf,
+    budget: i64,
+    activity: &mut Activity,
+    mut note: impl FnMut(Spent) -> Result<()>,
+) -> Result<Fields> {
+    let run = Run {
+        gateway: socket,
+        model: role.model.clone(),
+        instructions: work::instructions()?,
+        workspace: Some(Workspace::open(&task.directory, role.writes)?),
+        allowed: Some(role.workspace_tools()?),
+        task: Some(task.clone()),
+        reviewer: task.reviewer()?,
+        delegates: false,
+        max_turns: TURNS,
+        budget,
+        timeout: Duration::from_secs(task.deadline.try_into().map_err(|_| "over-deadline")?),
+    };
+    let (mut turns, mut fields) = (0, None);
+    run.perform_stream(&task.goal, &[], &AtomicBool::new(false), |event| {
+        let noted = activity.note(&event);
+        match event {
+            Progress::Reserved { turn, .. } => {
+                turns = turn;
+                note(Spent { turns, units: None })?;
+            }
+            Progress::Charged(usage) => note(Spent {
+                turns,
+                units: Some(usage.units),
+            })?,
+            Progress::Completed(answer) => fields = Some(answer),
+            _ => {}
+        }
+        noted
+    })?;
+    fields.ok_or("missing-finish".into())
+}
+
+/// The name that an outcome has for the reason of the model loop.
+fn ended(reason: String) -> String {
+    if reason == "expired" {
+        "deadline".into()
+    } else {
+        reason
+    }
+}
+
 fn supervise(place: &Place) -> Result<()> {
     let Binding {
         task, role, socket, ..
@@ -337,54 +396,21 @@ fn supervise(place: &Place) -> Result<()> {
     save(&place.file("attempt"), &task.key, false)?;
     let mut activity = Activity::create(&place.record(), &role.model, TURNS, &task)?;
     let mut meter = place.meter()?;
-    let mut fields = None;
-    let result = (|| -> Result<()> {
-        let run = Run {
-            gateway: socket,
-            model: role.model.clone(),
-            instructions: work::instructions()?,
-            workspace: Some(Workspace::open(&task.directory, role.writes)?),
-            allowed: Some(role.workspace_tools()?),
-            task: Some(task.clone()),
-            reviewer: task.reviewer()?,
-            delegates: false,
-            max_turns: TURNS,
-            budget: task.budget(0)?,
-            timeout: Duration::from_secs(task.deadline.try_into().map_err(|_| "over-deadline")?),
-        };
-        run.perform_stream(&task.goal, &[], &AtomicBool::new(false), |event| {
-            let noted = activity.note(&event);
-            match event {
-                Progress::Reserved { turn, .. } => {
-                    meter.turns = turn;
-                    meter.cents = None;
-                }
-                Progress::Charged(usage) => {
-                    meter.cents = Some(work::cents(usage.units)?);
-                }
-                Progress::Completed(answer) => {
-                    fields = Some(answer);
-                    return noted;
-                }
-                _ => return noted,
-            }
-            save(&place.file("spent"), &meter, true)?;
-            noted
-        })?;
-        Ok(())
-    })();
-    let end = match (result, fields) {
-        (Ok(()), Some(fields)) => Outcome::Completed { fields, meter },
-        (result, _) => {
-            let mut reason = result.err().unwrap_or_else(|| "missing-finish".into());
+    let result = task.budget(0).and_then(|budget| {
+        perform(&task, &role, socket, budget, &mut activity, |spent| {
+            meter.turns = spent.turns;
+            meter.cents = spent.units.map(work::cents).transpose()?;
+            save(&place.file("spent"), &meter, true)
+        })
+    });
+    let end = match result {
+        Ok(fields) => Outcome::Completed { fields, meter },
+        Err(reason) => {
             if reason == "tool-denied" {
                 meter.denied += 1;
             }
-            if reason == "expired" {
-                reason = "deadline".into();
-            }
             Outcome::Failed {
-                reason,
+                reason: ended(reason),
                 memory: None,
                 meter,
             }
@@ -449,6 +475,9 @@ fn execute(args: &[String]) -> Result<()> {
     if args == ["probe"] {
         return probe();
     }
+    if args == ["place"] {
+        return order::run();
+    }
     let state = PathBuf::from(env::var_os("WORKER_STATE").ok_or("no-state-directory")?);
     let root = private_dir(&state, true)?;
     match args {
@@ -496,7 +525,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     if args == ["--help"] {
         println!(
-            "agents-worker probe | start|run <task.json> | running | stop|outcome|activity <key>\nSet WORKER_STATE, WORKER_ROLES and AGENTS_GATEWAY. AGENTS_MODEL overrides the role's alias."
+            "agents-worker probe | start|run <task.json> | running | stop|outcome|activity <key> | place\nSet WORKER_STATE, WORKER_ROLES and AGENTS_GATEWAY. AGENTS_MODEL overrides the role's alias.\nplace runs the order of KEY in the workspace TREE. Set WORKER_PLACES, WORKER_TREES, WORKER_ROLES and AGENTS_GATEWAY."
         );
         return ExitCode::SUCCESS;
     }

@@ -10,13 +10,16 @@ enum Phase { idle, opening, claimed, running, ending }
 /// The unit that stops: it takes request and permit away, then stops the worker's unit, then answers.
 enum Halter { idle, cleared, quiet }
 
-struct Tried { path: String; stands: String?; failed: Bool; }
+/// `foreign`: another text stood there, so nothing was written.
+struct Tried { path: String; foreign: Bool; failed: Bool; }
 
 /// The files and the units of place 1, as the probe with real units showed them. They outlive the service.
 system Site {
     state {
         writable: Bool = true;
         ready: String? = "start 1";
+        /// The run whose order stands in `may`.
+        order: Key? = null;
         permit: String? = null;
         start: String? = null;
         stop: String? = null;
@@ -35,6 +38,7 @@ system Site {
     /// Writes only where nothing stands.
     operation put(path: String, text: String) {
         update {
+            order: if startswith(path, "may/order-") && state.order == null && state.writable { slice(path, 10, len(path)) } else { state.order },
             permit: if path == "may/start-1" && state.permit == null && state.writable { text } else { state.permit },
             start: if path == "ask/start-1" && state.start == null && state.writable { text } else { state.start },
             stop: if path == "ask/stop-1" && state.stop == null && state.writable { text } else { state.stop },
@@ -69,10 +73,10 @@ system Site {
         update { phase: Phase.ending, how: "RESULT=" + result + "\nCODE=" + code + "\n" };
     }
 
-    /// The unit that notes the end. The worker's unit does not begin again before it.
+    /// The unit that notes the end and takes the order away. The worker's unit does not begin again before it.
     operation note() {
         require state.phase == Phase.ending else nothing-ended;
-        update { ended: "KEY=" + valueIn(state.started, "KEY") + "\n" + state.how, started: null, phase: Phase.idle };
+        update { ended: "KEY=" + valueIn(state.started, "KEY") + "\n" + state.how, started: null, order: null, phase: Phase.idle };
     }
 
     operation clear() {
@@ -90,17 +94,19 @@ system Site {
         };
     }
 
+    /// The worker is gone, so nobody reads the order any more.
     operation answer() {
         require state.halter == Halter.quiet else nothing-asked;
-        update { halted: state.stop, stop: null, halter: Halter.idle };
+        update { halted: state.stop, stop: null, order: null, halter: Halter.idle };
     }
 
-    /// The process manager starts again and no process of a unit is left. What stands as started without an end is gone. One time is enough here.
+    /// The process manager starts again and no process of a unit is left. What stands as started without an end is gone, and its order goes with it. One time is enough here.
     operation reboot() {
         require state.ready == "start 1" else enough;
         update {
             ready: "start 2",
             gone: if state.started == null { state.gone } else { state.started },
+            order: if state.started == null { state.order } else { null },
             started: null, phase: Phase.idle, halter: Halter.idle,
         };
     }
@@ -142,7 +148,7 @@ system Installed {
     event Stopped { key: Key; }
     event Read { key: Key; }
     event Put { path: String; text: String; }
-    event Wrote { path: String; stands: String?; failed: Bool; at: Tick; }
+    event Wrote { path: String; foreign: Bool; failed: Bool; at: Tick; }
     event Looked { files: Files; left: Left?; open: List<Open>; at: Tick; }
     event Waits { one: Open; at: Tick; }
 
@@ -204,13 +210,15 @@ system Installed {
     operation write() {
         require parts.places.let.next != null else nothing-to-write;
         let next: Write = parts.places.let.next;
-        emit Put {path: next.path, text: next.text};
-        update { tried: Tried {path: next.path, stands: if next.path == "may/start-1" { parts.site.permit } else if next.path == "ask/start-1" { parts.site.start } else { parts.site.stop }, failed: !parts.site.writable} };
+        let text = if next.text == null { next.key } else { next.text };
+        let there: String? = if next.text == null { parts.site.order } else if next.path == "may/start-1" { parts.site.permit } else if next.path == "ask/start-1" { parts.site.start } else { parts.site.stop };
+        emit Put {path: next.path, text: text};
+        update { tried: Tried {path: next.path, foreign: there != null && there != text, failed: !parts.site.writable} };
     }
 
     operation save() {
         require state.tried != null else nothing-written;
-        emit Wrote {path: state.tried.path, stands: state.tried.stands, failed: state.tried.failed, at: state.clock} when parts.places.let.next != null && parts.places.let.next.path == state.tried.path;
+        emit Wrote {path: state.tried.path, foreign: state.tried.foreign, failed: state.tried.failed, at: state.clock} when parts.places.let.next != null && parts.places.let.next.path == state.tried.path;
         update { tried: null };
     }
 
@@ -232,7 +240,11 @@ system Placed {
     scenario killedBeforeTheSave {
         step start(key: "k1");
         step look();
-        step act() expect { parts.places.let.next == Write {place: 1, path: "may/start-1", text: "KEY=k1\nTREE=copy-1\n"}; };
+        step act() expect { parts.places.let.next == Write {place: 1, key: "k1", path: "may/order-k1", text: null}; };
+        step write() expect { parts.site.order == "k1"; };
+        step kill() expect { parts.places.let.next.path == "may/order-k1"; };
+        step write();
+        step save() expect { parts.places.let.next == Write {place: 1, key: "k1", path: "may/start-1", text: "KEY=k1\nTREE=copy-1\n"}; };
         step write() expect { parts.site.permit == "KEY=k1\nTREE=copy-1\n"; };
         step kill() expect { parts.places.let.next.path == "may/start-1"; };
         step site.take() refused(nothing-asked);
@@ -241,7 +253,7 @@ system Placed {
         step write();
         step site.take();
         step site.claim();
-        step site.begin() expect { let.process == "k1"; };
+        step site.begin() expect { let.process == "k1"; parts.site.order == "k1"; };
         step kill();
         step write() expect { parts.site.start != null; };
         step save() expect { parts.places.let.next == null; };
@@ -249,7 +261,7 @@ system Placed {
         step act() expect { let.one.end == null; len(parts.places.orders) == 1; };
         step site.fall(result: "success", code: "exited");
         step site.take() refused(nothing-asked);
-        step site.note();
+        step site.note() expect { parts.site.order == null; };
         step look();
         step act() expect { match let.one.end { End.completed(result) => true, _ => false }; };
         step look();
@@ -272,6 +284,8 @@ system Placed {
         step save();
         step write();
         step save();
+        step write();
+        step save();
         step site.take();
         step site.claim();
         step site.begin();
@@ -285,6 +299,8 @@ system Placed {
         step act() expect { map(parts.places.orders, |order| order.key) == ["k1"]; };
         step look();
         step act() expect { map(parts.places.orders, |order| order.key) == ["k2"]; };
+        step write();
+        step save();
         step write();
         step save();
         step write();
@@ -306,9 +322,11 @@ system Placed {
         step save();
         step write();
         step save();
+        step write();
+        step save();
         step stop(key: "k1");
         step look();
-        step act() expect { parts.places.let.next == Write {place: 1, path: "ask/stop-1", text: "KEY=k1\n"}; };
+        step act() expect { parts.places.let.next == Write {place: 1, key: "k1", path: "ask/stop-1", text: "KEY=k1\n"}; };
         step write();
         step kill();
         step write();
@@ -323,7 +341,7 @@ system Placed {
         step act();
         step look();
         step act() expect { parts.places.orders == []; };
-        expect { parts.site.begun == []; }
+        expect { parts.site.begun == []; parts.site.order == null; }
     }
 
     /// The caller stops a worker that runs. The end is noted by the unit that sees it.
@@ -331,6 +349,8 @@ system Placed {
         step start(key: "k1");
         step look();
         step act();
+        step write();
+        step save();
         step write();
         step save();
         step write();
@@ -363,6 +383,8 @@ system Placed {
         step save();
         step write();
         step save();
+        step write();
+        step save();
         step site.take();
         step site.claim();
         step site.begin();
@@ -379,6 +401,8 @@ system Placed {
         step start(key: "k1");
         step look();
         step act();
+        step write();
+        step save();
         step write();
         step save();
         step write();
@@ -403,6 +427,8 @@ system Placed {
         step save();
         step write();
         step save();
+        step write();
+        step save();
         step site.take();
         step site.claim();
         step site.begin();
@@ -423,6 +449,8 @@ system Placed {
         step start(key: "k1");
         step look();
         step act();
+        step write();
+        step save();
         step write();
         step save();
         step write();
@@ -471,6 +499,8 @@ system Placed {
         step start(key: "k1");
         step look();
         step act();
+        step write();
+        step save();
         step write();
         step save();
         step site.lock(writable: false);
@@ -523,6 +553,14 @@ system PlacedStart {
         formula: "AG {(parts.places.orders != [] || !let.files.waiting) && all(parts.places.stations, |station| station.fault == null)}";
     }
 
+    property a-running-worker-has-its-order {
+        formula: "AG {let.process == null || parts.site.order == let.process}";
+    }
+
+    property no-order-stands-without-a-run {
+        formula: "AG {parts.places.orders != [] || parts.site.order == null}";
+    }
+
     property a-place-becomes-free {
         formula: "AG ({let.settled} -> EF {parts.places.orders == []})";
     }
@@ -557,6 +595,14 @@ system PlacedStop {
 
     property every-run-can-be-ended {
         formula: "AG ({let.one != null} -> EF {let.settled})";
+    }
+
+    property a-running-worker-has-its-order {
+        formula: "AG {let.process == null || parts.site.order == let.process}";
+    }
+
+    property no-order-stands-without-a-run {
+        formula: "AG {parts.places.orders != [] || parts.site.order == null}";
     }
 
     property a-place-becomes-free {
@@ -594,6 +640,14 @@ system PlacedLate {
         formula: "AG ({let.one != null} -> EF {let.settled})";
     }
 
+    property a-running-worker-has-its-order {
+        formula: "AG {let.process == null || parts.site.order == let.process}";
+    }
+
+    property no-order-stands-without-a-run {
+        formula: "AG {parts.places.orders != [] || parts.site.order == null}";
+    }
+
     property a-place-becomes-free {
         formula: "AG ({let.settled} -> EF {parts.places.orders == []})";
     }
@@ -620,6 +674,8 @@ system PlacedSlow {
         step look();
         step act();
         step kill();
+        step write();
+        step save();
         step write();
         step save();
         step write();
@@ -704,11 +760,13 @@ extend system Places {
     scenario anotherPlaceForTheRun {
         step look(1, quiet("a"), null, [], 0, 0);
         step look(2, quiet("a"), null, [], 0, 0);
-        step order("k1", "copy-1", 0) expect { let.next.path == "may/start-1"; };
-        step wrote("may/start-2", null, false, 0) refused(not-asked);
-        step wrote("may/start-1", "KEY=k0\nTREE=copy-1\n", false, 0) expect { state.orders == []; let.broken == [Station {place: 1, ready: "a", fault: Fault.foreign}]; };
-        step order("k1", "copy-1", 1) expect { let.next.path == "may/start-2"; };
-        step wrote("may/start-2", "KEY=k1\nTREE=copy-1\n", false, 1);
+        step order("k1", "copy-1", 0) expect { let.next.path == "may/order-k1"; };
+        step wrote("may/order-k1", false, false, 0) expect { let.next.path == "may/start-1"; };
+        step wrote("may/start-2", false, false, 0) refused(not-asked);
+        step wrote("may/start-1", true, false, 0) expect { state.orders == []; let.broken == [Station {place: 1, ready: "a", fault: Fault.foreign}]; };
+        step order("k1", "copy-1", 1) expect { let.next.path == "may/order-k1"; };
+        step wrote("may/order-k1", false, false, 1) expect { let.next.path == "may/start-2"; };
+        step wrote("may/start-2", false, false, 1);
         expect { let.next.path == "ask/start-2"; }
     }
 }

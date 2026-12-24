@@ -7,6 +7,8 @@ StartLimitBurst=20
 [Service]
 Type=oneshot
 UMask=0077
+EnvironmentFile=%S/entaxis/agents/workforce/ask/stop-%i
 ExecStart=/usr/bin/rm -f %S/entaxis/agents/workforce/ask/start-%i %S/entaxis/agents/workforce/may/start-%i
 ExecStart=/usr/bin/systemctl --user stop agents-place@%i.service
+ExecStart=/usr/bin/rm -f %S/entaxis/agents/workforce/may/order-${KEY}
 ExecStart=/usr/bin/mv -T %S/entaxis/agents/workforce/ask/stop-%i %S/entaxis/agents/workforce/done/stop-%i

@@ -31,11 +31,11 @@ extend system Service {
         step crew.running() at 6.5 expect { parts.places.orders == []; };
     }
 
-    /// The program was killed after a write and before its save. It writes again, reads its own text and goes on. The second write finds the file gone and writes anew.
+    /// The program was killed after a write and before its save. It writes again, reads its own text and goes on, for the order and for the permit. The third write finds the file gone and writes anew.
     #[cases([{name: "placed", params: {total: 100000, places: 1}}])]
     #[host({"folders.read": [
         {content: "c3RhcnQgMQo", version: "v", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""},
-    ], "folders.leave": [{content: "", version: "", failure: ""}], "folders.put": [{version: "", conflict: true, failure: ""}, {version: "", conflict: true, failure: ""}, {version: "v", conflict: false, failure: ""}], "folders.compare": [{content: "S0VZPWsxClRSRUU9Y29weS0xCg", version: "v", failure: ""}, {content: "", version: "", failure: ""}]})]
+    ], "folders.leave": [{content: "", version: "", failure: ""}], "folders.put": [{version: "", conflict: true, failure: ""}, {version: "", conflict: true, failure: ""}, {version: "", conflict: true, failure: ""}, {version: "v", conflict: false, failure: ""}], "folders.compare": [{content: "eyJrZXkiOiJrMSIsInRhc2siOnsiY2VpbGluZyI6NTAwLCJkdXJhdGlvbiI6OTksImZpZWxkcyI6W3sia2luZCI6InRleHQiLCJuYW1lIjoic3VtbWFyeSIsInJlcXVpcmVkIjp0cnVlfV0sImdvYWwiOiJGaXggdGhlIHJldHJ5IHJ1bGUuIiwicm9sZSI6ImltcGxlbWVudGVyIiwidG9vbHMiOltdLCJ3b3Jrc3BhY2UiOiJjb3B5LTEifX0", version: "v", failure: ""}, {content: "S0VZPWsxClRSRUU9Y29weS0xCg", version: "v", failure: ""}, {content: "", version: "", failure: ""}]})]
     scenario writtenTwice {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
@@ -50,7 +50,7 @@ extend system Service {
     #[host({"folders.read": [
         {content: "c3RhcnQgMQo", version: "v", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""},
         {content: "c3RhcnQgMQo", version: "v", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "S0VZPWs3ClRSRUU9Y29weS03Cg", version: "v", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""},
-    ], "folders.leave": [{content: "", version: "", failure: ""}], "folders.put": [{version: "", conflict: true, failure: ""}], "folders.compare": [{content: "S0VZPWs3ClRSRUU9Y29weS03Cg", version: "v", failure: ""}]})]
+    ], "folders.leave": [{content: "", version: "", failure: ""}], "folders.put": [{version: "v", conflict: false, failure: ""}, {version: "", conflict: true, failure: ""}], "folders.compare": [{content: "S0VZPWs3ClRSRUU9Y29weS03Cg", version: "v", failure: ""}]})]
     scenario foreignFile {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
@@ -62,7 +62,7 @@ extend system Service {
         step crew.running() at 2.5 expect { parts.places.orders == []; parts.crew.workers[0].end == End.failed(harness::Failure.unavailable); parts.crew.workers[0].used == 0; };
     }
 
-    /// The folder cannot be written. The same rule holds.
+    /// The folder cannot be written, so not even the order gets there. The same rule holds.
     #[cases([{name: "placed", params: {total: 100000, places: 1}}])]
     #[host({"folders.read": [
         {content: "c3RhcnQgMQo", version: "v", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""}, {content: "", version: "", failure: ""},
@@ -75,7 +75,7 @@ extend system Service {
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: line("{\"broken\":{}}"), closed: false, failure: "") at 1.5 expect { parts.caller.output == line(to_json_nulls(Told.broken([Station {place: 1, ready: "start 1\n", fault: Fault.unwritable}]))); };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
-        step crew.running() at 2.5 expect { parts.crew.workers[0].end == End.failed(harness::Failure.unavailable); parts.crew.workers[0].used == 0; parts.crew.workers[0].measured; };
+        step crew.running() at 2.5 expect { parts.folders.path == "may/order-k1"; parts.folders.text == "{\"key\":\"k1\",\"task\":{\"ceiling\":500,\"duration\":99,\"fields\":[{\"kind\":\"text\",\"name\":\"summary\",\"required\":true}],\"goal\":\"Fix the retry rule.\",\"role\":\"implementer\",\"tools\":[],\"workspace\":\"copy-1\"}}"; parts.crew.workers[0].end == End.failed(harness::Failure.unavailable); parts.crew.workers[0].used == 0; parts.crew.workers[0].measured; };
     }
 
     /// A file of the place cannot be read. Nobody guesses what it says: the place takes no run, and the start ends as `unavailable`.
@@ -154,6 +154,7 @@ system Leaving {
     query leaves(text: String) -> Left? { leftIn(text) }
 
     /// An answer without a cost is no answer. A worker cannot say that it was stopped, limited or lost. A file that nobody can read says nothing.
+    /// A reason is read as the last line of the record is.
     scenario leaves {
         step leaves("{\"model\":\"code\",\"used\":3}") expect { result == Left {model: "code", used: 3, reply: null}; };
         step leaves("{\"used\":3,\"reply\":{\"answered\":{\"fields\":[]}}}") expect { result == Left {model: null, used: 3, reply: Reply.answered(Result {fields: [], change: null})}; };
@@ -162,6 +163,8 @@ system Leaving {
         step leaves("{\"used\":3,\"reply\":{\"stopped\":true}}") expect { result == Left {model: null, used: 3, reply: null}; };
         step leaves("{\"used\":3,\"reply\":{\"limited\":\"memory\"}}") expect { result == Left {model: null, used: 3, reply: null}; };
         step leaves("{\"used\":3,\"reply\":{\"lost\":{\"run\":\"k1\",\"restarted\":true}}}") expect { result == Left {model: null, used: 3, reply: null}; };
+        step leaves("{\"model\":\"code\",\"used\":3,\"reply\":null,\"reason\":\"deadline\"}") expect { result == Left {model: "code", used: 3, reply: Reply.failed(harness::Failure.timeout)}; };
+        step leaves("{\"used\":3,\"reason\":\"turn-limit\"}") expect { result == Left {model: null, used: 3, reply: null}; };
         step leaves("{\"used\":") expect { result == null; };
         step leaves("") expect { result == null; };
     }

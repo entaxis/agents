@@ -10,4 +10,5 @@ UMask=0077
 EnvironmentFile=%S/entaxis/agents/workforce/done/start-%i
 ExecStart=/usr/bin/awk "BEGIN { f = ARGV[1]; print \"KEY=\" ENVIRON[\"KEY\"] > f; print \"RESULT=\" ENVIRON[\"MONITOR_SERVICE_RESULT\"] > f; print \"CODE=\" ENVIRON[\"MONITOR_EXIT_CODE\"] > f; exit close(f) }" %S/entaxis/agents/workforce/done/.ended-%i
 ExecStart=/usr/bin/mv -T %S/entaxis/agents/workforce/done/.ended-%i %S/entaxis/agents/workforce/done/ended-%i
+ExecStart=/usr/bin/rm -f %S/entaxis/agents/workforce/may/order-${KEY}
 ExecStart=/usr/bin/rm %S/entaxis/agents/workforce/done/start-%i

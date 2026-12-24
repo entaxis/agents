@@ -5,7 +5,7 @@ use std::{
     env, fs,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::{
@@ -563,6 +563,7 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
             }
         }
         "review" | "narrow" => {
+            assert!(body.to_string().contains(PLANTED), "the goal is missing");
             if model == "review" {
                 assert_eq!(names, ["list_files", "read_file", "search", "finish"]);
             } else {
@@ -1139,6 +1140,71 @@ fn records(f: &Fixture) {
     println!("activity of a read, a failed edit and a finish");
 }
 
+/// Runs in a place, started as the unit of a place starts them.
+fn placed(f: &Fixture) {
+    let places = f.base.join("places");
+    for dir in ["", "may", "workers"] {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(places.join(dir))
+            .unwrap();
+    }
+    let run = |model: &str, key: &str, tools: &[&str]| {
+        let order = json!({"key":key,"task":{"role":"reviewer","goal":format!("Use only offered tools. {PLANTED}"),
+            "workspace":"workspace","tools":tools,"ceiling":10_000,"duration":45,
+            "fields":[{"name":"passed","kind":"flag","required":true},{"name":"note","kind":"text","required":true}]}});
+        fs::write(places.join(format!("may/order-{key}")), order.to_string()).unwrap();
+        let done = f
+            .program("agents-worker", model)
+            .arg("place")
+            .env("KEY", key)
+            .env("TREE", "workspace")
+            .env("WORKER_PLACES", &places)
+            .env("WORKER_TREES", &f.base)
+            .env_remove("WORKER_STATE")
+            .output()
+            .unwrap();
+        let left = fs::read(places.join(format!("workers/{key}/left.json"))).unwrap();
+        let left: Value = serde_json::from_slice(&left).unwrap();
+        (done, left)
+    };
+    let reads = ["list_files", "read_file", "search"];
+    let (done, first) = run("review", "Run_1", &reads);
+    assert_eq!(ok(done), "");
+    assert_eq!(
+        first,
+        json!({"model":"review","used":22,"reason":null,"reply":{"answered":{"change":null,"fields":[
+            {"name":"note","value":{"text":"observed"}},{"name":"passed","value":{"flag":true}}]}}})
+    );
+    let record = fs::read_to_string(places.join("workers/Run_1/activity.jsonl")).unwrap();
+    assert!(!record.contains(SAMPLE) && !record.contains(PLANTED));
+    assert!(record.ends_with("\"event\":{\"run_ended\":{\"reason\":\"completed\"}}}\n"));
+    let refused = |done: Output, reason: &str| {
+        assert_eq!(done.status.code(), Some(1), "{done:?}");
+        assert_eq!(String::from_utf8(done.stdout).unwrap().trim(), reason);
+    };
+    let (again, left) = run("review", "Run_1", &reads);
+    refused(again, "already-started");
+    assert_eq!(left, first);
+    // The role has three tools, the order one of them.
+    let (done, left) = run("narrow", "k2", &["read_file"]);
+    assert_eq!(ok(done), "");
+    assert_eq!(left["reply"], first["reply"]);
+    let (done, left) = run("deny", "k3", &reads);
+    refused(done, "tool-denied");
+    assert_eq!(
+        left,
+        json!({"model":"deny","used":11,"reason":"tool-denied","reply":null})
+    );
+    let (done, left) = run("review", "k4", &["read_file", "write_file"]);
+    refused(done, "unknown-tool");
+    assert_eq!(
+        left,
+        json!({"model":null,"used":0,"reason":null,"reply":{"failed":"unavailable"}})
+    );
+    println!("runs in a place: goal, tools, answer, a used key and a refused order");
+}
+
 fn main() {
     let args: Vec<_> = env::args_os().skip(1).map(PathBuf::from).collect();
     let [bin, roles] = args.as_slice() else {
@@ -1519,6 +1585,7 @@ fn main() {
         "[]"
     );
     println!("start, running, in-flight stop, outcome, activity");
+    placed(&f);
     let mut narrow: Value = serde_json::from_slice(&fs::read(&f.roles).unwrap()).unwrap();
     f.roles = base.join("narrow-roles.json");
     narrow["reviewer"]["tools"] = json!(["finish", "read_file"]);

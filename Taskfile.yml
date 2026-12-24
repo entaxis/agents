@@ -594,7 +594,7 @@ tasks:
   errand:killed:
     desc: The same after `task errand`, with a kill of the program before one rename after the other, in the store and in the folders (needs strace)
     vars:
-      KILLS: {sh: 'echo {{.ONLY | default "renameat2:1 renameat2:2 $(seq -f rename:%g 40)"}}'}
+      KILLS: {sh: 'echo {{.ONLY | default "$(seq -f renameat2:%g 3) $(seq -f rename:%g 44)"}}'}
     cmds:
       - rm -f build/errand/killed-at
       - for: {var: KILLS}
@@ -624,6 +624,7 @@ tasks:
         task: errand:part
         vars: {D: '{{.D}}', KILL: '{{.KILL}}', PART: '{{.ITEM}}'}
       - printf 'KEY=k1\nTREE=copy-1\nKEY=k2\nTREE=copy-1\n' | cmp - {{.D}}/begun
+      - test -z "$(ls {{.D}}/may)"
       - >-
         jq -nRe 'any(inputs|fromjson?; .event=="complete" and .outcome=="moved")' {{.D}}/trace
         {{if ne .KILL "0"}}{{.D}}/killed{{end}}
@@ -648,17 +649,21 @@ tasks:
     internal: true
     silent: true
     dir: '{{.D}}'
+    vars:
+      ORDERED: "'.task | .workspace == \"copy-1\" and .goal != \"\" and (.fields | length) > 0'"
     cmds:
       - >-
         if test ! -e done/start-1 && test -e ask/start-1 && mv ask/start-1 done/asked-1 && test -e may/start-1 && mv may/start-1 done/start-1; then
         cat done/start-1 >> begun;
         if grep -qx KEY=k1 done/start-1; then
+        jq -e {{.ORDERED}} may/order-k1 > /dev/null || exit 1;
         printf '{"model":"code","used":200}' > workers/k1/left.json;
         head -n 2 {{.TASKFILE_DIR | shellQuote}}/cases/rehearsal-activity.jsonl > workers/k1/activity.jsonl;
         else
+        jq -e {{.ORDERED}} may/order-k2 > /dev/null || exit 1;
         printf '{"model":"code","used":300,"reply":{"answered":{"fields":[{"name":"summary","value":{"text":"Zwei Dateien geändert."}}]}}}' > workers/k2/left.json;
         printf 'KEY=k2\nRESULT=success\nCODE=exited\n' > done/ended-1;
-        rm done/start-1;
+        rm may/order-k2 done/start-1;
         fi; fi
       - >-
         if test -e ask/stop-1; then
@@ -667,6 +672,7 @@ tasks:
         printf 'KEY=k1\nRESULT=success\nCODE=killed\n' > done/ended-1;
         rm done/start-1;
         fi;
+        rm -f may/order-k1;
         mv ask/stop-1 done/stop-1;
         fi
 
@@ -695,7 +701,7 @@ tasks:
       - printf '{"model":"code","used":300,"reply":{"answered":{"fields":[{"name":"summary","value":{"text":"Zwei Dateien geändert."}}]}}}' > {{.AT}}/k2.json
       - head -n 2 cases/rehearsal-activity.jsonl > {{.AT}}/workers/k1/activity.jsonl
       - >-
-        printf '%s\n' '[Service]' 'WorkingDirectory={{.AT}}' 'ExecStart=/usr/bin/sh -c "echo $$KEY $$TREE >> begun; cp $$KEY.json workers/$$KEY/left.json; test $$KEY = k2 || exec tail -f /dev/null"'
+        printf '%s\n' '[Service]' 'WorkingDirectory={{.AT}}' 'ExecStart=/usr/bin/sh -c "grep -q goal may/order-$$KEY || exit 1; echo $$KEY $$TREE >> begun; cp $$KEY.json workers/$$KEY/left.json; test $$KEY = k2 || exec tail -f /dev/null"'
         > {{.D}}/units/agents-place@.service.d/program.conf
       - >-
         printf '%s\n' '[Unit]' 'Requires=basic.target agents-place-open@1.service' 'After=basic.target agents-place-open@1.service' 'SuccessAction=exit' 'FailureAction=exit' 'FailureActionExitStatus=1'
@@ -705,6 +711,7 @@ tasks:
         systemd-run --user --scope -q -p Delegate=yes env -i PATH=/usr/bin HOME={{.D}} XDG_STATE_HOME={{.D}} XDG_RUNTIME_DIR={{.RUN | shellQuote}} SYSTEMD_UNIT_PATH={{.D}}/units
         SYSTEMD_GENERATOR_PATH={{.D}}/none SYSTEMD_ENVIRONMENT_GENERATOR_PATH={{.D}}/none /usr/lib/systemd/systemd --user --unit=errand.service --log-target=console
       - printf 'k1 copy-1\nk2 copy-1\n' | cmp - {{.AT}}/begun
+      - rmdir {{.AT}}/may
       - jq -se 'any(.[]; .event=="complete" and .outcome=="moved")' {{.D}}/trace
       - chmod -R u+rwX {{.RUN | shellQuote}} && rm -r {{.RUN | shellQuote}} {{.D}}
 
