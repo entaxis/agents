@@ -1783,6 +1783,44 @@ fn escaped_letters_in_arguments_never_hide_the_credential() {
     assert_eq!(ways, [vec![], vec![], vec!["Messages relayed".to_owned()]]);
 }
 
+/// The page shows the words beside a call, so they are searched as a reader
+/// sees them, in both spellings.
+#[test]
+fn escaped_letters_beside_a_call_never_hide_the_credential() {
+    let key = credential();
+    let written = json!(key).to_string();
+    let beside = |wire: Wire, text: &str| {
+        let mut reply: Value = serde_json::from_str(&called(wire, "c", "file")).unwrap();
+        match wire {
+            Wire::ChatCompletions => reply["choices"][0]["message"]["content"] = json!("@"),
+            Wire::Responses => reply["output"].as_array_mut().unwrap().insert(
+                0,
+                json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"@"}]}),
+            ),
+            Wire::Messages => {
+                let blocks = reply["content"].as_array_mut().unwrap();
+                blocks.insert(0, json!({"type":"text","text":"@"}));
+            }
+        }
+        let escaped: String = text.bytes().map(|c| format!("\\u{c:04x}")).collect();
+        ask(wire, &key, &reply.to_string().replace('@', &escaped)).0
+    };
+    for wire in WIRES {
+        let shown = beside(wire, "I list it.");
+        assert!(matches!(
+            shown,
+            Response::Billed {
+                content: Content::Call(_),
+                ..
+            }
+        ));
+        for private in [key.as_str(), written.trim_matches('"')] {
+            let hidden = beside(wire, private);
+            assert!(matches!(hidden, Response::Uncertain(s) if s == "private-provider-reply"));
+        }
+    }
+}
+
 #[test]
 fn arguments_that_are_no_json_never_leave() {
     let key = credential();
