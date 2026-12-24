@@ -1062,7 +1062,7 @@ fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>
             writer.write_all(b"seconX\x7fd\r").unwrap();
             frame("remembered");
             writer.write_all(b"/reset\r").unwrap();
-            frame("0 exchanges in context");
+            frame("0 exchanges · ~");
             writer.write_all(b"/model hold\r").unwrap();
             frame("New chat");
             writer.write_all(b"wait\r").unwrap();
