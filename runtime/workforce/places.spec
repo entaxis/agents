@@ -17,8 +17,8 @@ use harness;
 
 type Place = Int;
 
-/// `silent`: no answer in time. `unwritable`: the service could not write there. `foreign`: a file stands there that belongs to no run of the service.
-enum Fault { silent, unwritable, foreign }
+/// `silent`: no answer in time. `unwritable`, `unreadable`: the service could not write or read there. `foreign`: a file stands there that belongs to no run of the service.
+enum Fault { silent, unwritable, unreadable, foreign }
 
 /// The next thing to write for a start, or `asked` when there is nothing left to write.
 enum Step { permit, request, asked }
@@ -98,7 +98,7 @@ fn writesFor(order: Order) -> List<Write> {
 }
 
 /// The service's side of the places. It keeps which run has which place and what it has written.
-/// It touches no file itself. Whoever does writes `next` and reports it with `wrote`.
+/// It touches no file itself. `Folders` writes `next`, and the service reports it with `wrote`.
 system Places {
     port work: requires Supervision;
 
@@ -168,12 +168,14 @@ system Places {
     /// So a file that was written between a look and its use cannot reach the next run. After `unknown` the request is not written again.
     /// A worker that left neither an answer nor a reason was cut off, so its cost is not measured.
     /// `silent` goes away with a late answer, `foreign` with the file, and every fault when the units start anew and say so in `ready`.
-    operation look(place: Place, files: Files, left: Left?, open: List<Open>, at: Tick) {
+    /// `met` is the first time that is known to be real since the program started, null before. After a start the looks that were missed come at once,
+    /// each at its own time, so between them a place had no time to answer.
+    operation look(place: Place, files: Files, left: Left?, open: List<Open>, at: Tick, met: Tick?) {
         require place >= 1 && place <= let.count else no-place;
         let order = first(filter(state.orders, |order| order.place == place));
         let one = if order == null { null } else { first(filter(open, |entry| entry.key == order.key)) };
         let station = first(filter(state.stations, |station| station.place == place));
-        let overdue = if order == null { false } else { at - order.since > params.patience };
+        let overdue = if order == null || met == null { false } else { at - max([order.since, met]) > params.patience };
         let reply = if left == null { null } else { left.reply };
         let memory = if one == null { false } else { one.confined && contains(one.bounds, "memory") };
         let sight = if order == null { Sight.absent } else { sightAt(order, files, reply, memory, overdue) };
@@ -193,6 +195,12 @@ system Places {
                 else { order }),
             stations: filter(state.stations, |station| station.place != place) + [Station {place: place, ready: files.ready, fault: fault}],
         };
+    }
+
+    /// A file of the place could not be read. It gets no run until a look goes through, and a run that has it stays there.
+    operation unread(place: Place) {
+        require place >= 1 && place <= let.count else no-place;
+        update { stations: filter(state.stations, |station| station.place != place) + [Station {place: place, ready: null, fault: Fault.unreadable}] };
     }
 
     /// A worker in the list that has no place yet.

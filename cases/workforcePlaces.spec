@@ -152,11 +152,12 @@ system Installed {
         Read: [crew.release];
         Put: [site.put];
         Wrote: [places.wrote];
-        Looked: [{to: places.look, with: {place: 1, files: event.files, left: event.left, open: event.open, at: event.at}}];
+        Looked: [{to: places.look, with: {place: 1, files: event.files, left: event.left, open: event.open, at: event.at, met: state.met}}];
         Waits: [places.unplaced];
     }
 
-    state { clock: Tick = 0; seen: Files? = null; tried: Tried? = null; }
+    /// `met`: when the service met its first caller after its start.
+    state { clock: Tick = 0; seen: Files? = null; tried: Tried? = null; met: Tick? = 0; }
 
     let open: List<Open> = openOf(parts.crew.workers, [], []);
     let one: Worker? = first(filter(parts.crew.workers, |worker| worker.key == "k1"));
@@ -598,6 +599,65 @@ system PlacedLate {
     }
 }
 
+/// A service that needs a while to start. After a kill the clock runs on, and nothing of that time counts before the service has met a caller again.
+#[extends(Installed)]
+system PlacedSlow {
+    #[override]
+    #[restart(true)]
+    operation kill() {
+        update { seen: null, tried: null, met: null };
+    }
+
+    operation meet() {
+        require state.met == null else met;
+        update { met: state.clock };
+    }
+
+    /// The program needs a minute to start and then takes every look that it missed at once. The place had no time to answer, so it is not silent.
+    /// From the first caller on the time counts.
+    scenario aSlowStart {
+        step start(key: "k1");
+        step look();
+        step act();
+        step kill();
+        step write();
+        step save();
+        step write();
+        step save() expect { parts.places.orders[0].step == Step.asked; };
+        step wait(ticks: 5);
+        step wait(ticks: 60);
+        step look();
+        step act() expect { let.one.end == null; parts.places.let.broken == []; };
+        step meet();
+        step look();
+        step act() expect { let.one.end == null; parts.places.let.broken == []; };
+        step site.take();
+        step site.claim();
+        step site.begin();
+        step look();
+        step act() expect { let.one.end == null; parts.places.let.broken == []; parts.site.begun == ["k1"]; };
+    }
+
+    explore {
+        actions: ["start", "look", "act", "write", "save", "kill", "meet", "wait", "site.take", "site.claim", "site.begin"];
+        inputs: {start: {key: ["k1"]}, wait: {ticks: [6]}};
+    }
+
+    property places-stay-valid { formula: "AG invariants"; }
+
+    property a-key-begins-at-most-once {
+        formula: "AG {len(set(parts.site.begun)) == len(parts.site.begun) && !parts.site.refused}";
+    }
+
+    property no-place-becomes-silent-before-a-caller {
+        formula: "AG ({state.met == null && all(parts.places.stations, |station| station.fault != Fault.silent)} -> AX {all(parts.places.stations, |station| station.fault != Fault.silent)})";
+    }
+
+    property a-place-can-be-silent-after-a-start {
+        formula: "EF ({state.met == null && all(parts.places.stations, |station| station.fault != Fault.silent)} && EF {any(parts.places.stations, |station| station.fault == Fault.silent)})";
+    }
+}
+
 fn quiet(ready: String?) -> Files {
     Files {ready: ready, halted: null, begun: null, gone: null, ended: null, waiting: false}
 }
@@ -606,10 +666,10 @@ extend system Places {
     /// Two places take two runs. The third one waits, and a place that is not installed takes none.
     #[cases([{name: "three", params: {count: 3}}])]
     scenario oneRunInAPlace {
-        step look(1, quiet("a"), null, [], 0);
-        step look(2, quiet("a"), null, [], 0);
-        step look(3, quiet(null), null, [], 0) expect { let.broken == [Station {place: 3, ready: null, fault: null}]; };
-        step look(4, quiet("a"), null, [], 0) refused(no-place);
+        step look(1, quiet("a"), null, [], 0, 0);
+        step look(2, quiet("a"), null, [], 0, 0);
+        step look(3, quiet(null), null, [], 0, 0) expect { let.broken == [Station {place: 3, ready: null, fault: null}]; };
+        step look(4, quiet("a"), null, [], 0, 0) refused(no-place);
         step order("k1", "copy-1", 0);
         step order("k1", "copy-1", 0);
         step order("k2", "copy-2", 0);
@@ -620,7 +680,7 @@ extend system Places {
     /// A place that is not installed is not waited for.
     #[cases([{name: "none", params: {}}, {name: "one", params: {count: 1}}])]
     scenario noPlaceIsInstalled {
-        step look(1, quiet(null), null, [], 0) when params.count != null;
+        step look(1, quiet(null), null, [], 0, 0) when params.count != null;
         step order("k1", "copy-1", 7);
         expect { state.orders == []; map(events, |e| e.data.reply) == [Reply.failed(harness::Failure.unavailable)]; map(events, |e| e.data.used) == [0]; }
     }
@@ -642,8 +702,8 @@ extend system Places {
     /// The permit of an old store stands in place 1. The run goes to place 2, and nobody overwrites the old file.
     #[cases([{name: "two", params: {count: 2}}])]
     scenario anotherPlaceForTheRun {
-        step look(1, quiet("a"), null, [], 0);
-        step look(2, quiet("a"), null, [], 0);
+        step look(1, quiet("a"), null, [], 0, 0);
+        step look(2, quiet("a"), null, [], 0, 0);
         step order("k1", "copy-1", 0) expect { let.next.path == "may/start-1"; };
         step wrote("may/start-2", null, false, 0) refused(not-asked);
         step wrote("may/start-1", "KEY=k0\nTREE=copy-1\n", false, 0) expect { state.orders == []; let.broken == [Station {place: 1, ready: "a", fault: Fault.foreign}]; };

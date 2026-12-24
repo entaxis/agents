@@ -117,7 +117,10 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   on the path. For support reservations use `task support durability` and
   `task dispatch` to check recovery across two Host processes.
   For the receive-only worker run `task worker`. For the workforce program run
-  `task rehearsal`. Keep
+  `task rehearsal` and `task errand`, and after a change to how it reads or
+  writes the files of a place also `task errand:killed`. A change to what a unit
+  of a place does also changes `Site` in `cases/workforcePlaces.spec` and
+  `errand:units` in `Taskfile.yml`; then run `task states`. Keep
   file-backed demonstrations bounded and synthetic.
 - `task test` compiles the Rust crate without the features `gateway`,
   `worker` and `gpu`. For a change to the gateway, native sessions, the

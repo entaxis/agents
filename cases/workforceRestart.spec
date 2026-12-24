@@ -194,5 +194,3 @@ system Comparison {
         step same("{", "{") expect { result == false; };
     }
 }
-
-instance rehearsal { system: Rehearsal; }

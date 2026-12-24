@@ -5,7 +5,8 @@ package workforce;
 use harness;
 
 /// The program around `Crew`. It has one entry for the caller and one for the supervisor.
-/// It keeps the records of `Crew`, reads what a worker wrote about its run, and starts no process.
+/// It keeps the records of `Crew`, reads what a worker wrote about its run, and starts no process. With `places` it orders each worker through
+/// files and learns its end from files. Without, a supervisor outside starts the workers and reports at its entry.
 /// Each entry is a stream. A request is one line of JSON, and its answer is one line of JSON.
 ///
 /// A tick is one second of the program's own clock, counted from 1970. No request carries a time.
@@ -33,11 +34,11 @@ struct Closing { key: Key; reply: ReplyForm; used: Cost?; }
 
 /// Both entries read every request, so each can refuse by name what belongs to the other one.
 struct Form {
-    start: Begin?; stop: Named?; running: Nothing?; result: Named?; release: Named?; record: Following?;
+    start: Begin?; stop: Named?; running: Nothing?; result: Named?; release: Named?; record: Following?; broken: Nothing?;
     confined: Confining?; routed: Routing?; spent: Spending?; finished: Closing?; lost: Named?; open: Nothing?;
 }
 
-enum Told { done, refused(String), running(List<Key>), status(Status), record(Page), open(List<Open>) }
+enum Told { done, refused(String), running(List<Key>), status(Status), record(Page), broken(List<Station>), open(List<Open>) }
 
 fn given(flags: List<Bool>) -> Bool {
     len(filter(flags, |flag| flag)) == 1
@@ -54,7 +55,7 @@ fn formOf(text: String) -> Form? {
 }
 
 fn planned(form: Form) -> List<Bool> {
-    [form.start != null, form.stop != null, form.running != null, form.result != null, form.release != null, form.record != null]
+    [form.start != null, form.stop != null, form.running != null, form.result != null, form.release != null, form.record != null, form.broken != null]
 }
 
 fn supervised(form: Form) -> List<Bool> {
@@ -173,7 +174,7 @@ system AnsweringCrew {
 
 /// One entry. It holds one connection and one request at a time; other callers wait in the listener's queue.
 system Door {
-    effects network;
+    effects network, clock;
 
     params { longest: Int = 65536; }
 
@@ -182,6 +183,8 @@ system Door {
     state {
         listener: ListenerHandle? = null;
         bound: String = "";
+        /// When the first connection arrived since the program started. A connection arrives after the program has made up for the looks that it missed.
+        met: Time? = null;
         stream: StreamHandle? = null;
         /// The host has checked a certificate of the other side. Nothing is read before.
         known: Bool = false;
@@ -204,7 +207,7 @@ system Door {
         via boundary::tcp_try_accept { listener: if state.stream == null { state.listener } else { null } }
     {
         require answer.failure == "" else failed;
-        update { stream: answer.stream, known: false, input: "", output: "", rest: [], open: false, ending: false, skipping: false };
+        update { stream: answer.stream, known: false, input: "", output: "", rest: [], open: false, ending: false, skipping: false, met: if state.met == null { now } else { state.met } };
     }
 
     /// The host names a fingerprint only for a certificate whose issuer it has checked. Without one the connection closes unread.
@@ -292,10 +295,10 @@ system CallerDoor {
         require params.total != null else no-total;
         require state.listener == null;
         require answer.failure == "";
-        update { listener: answer.listener, bound: answer.bound };
+        update { listener: answer.listener, bound: answer.bound, met: null };
     }
 
-    #[on([{system: AnsweringCrew, event: Planned, with: {told: event.told}}, {system: AnsweringCrew, event: PlanRefused, with: {told: Told.refused(event.reason)}}, {system: Records, event: Followed, with: {told: event.told}}, {system: Service, event: SupervisorOnly, with: {told: Told.refused("supervisor-only")}}])]
+    #[on([{system: AnsweringCrew, event: Planned, with: {told: event.told}}, {system: AnsweringCrew, event: PlanRefused, with: {told: Told.refused(event.reason)}}, {system: Records, event: Followed, with: {told: event.told}}, {system: Service, event: Listing, with: {told: event.told}}, {system: Service, event: SupervisorOnly, with: {told: Told.refused("supervisor-only")}}])]
     operation reply(told: Told) {
         require state.open;
         let all = pieces(to_json_nulls(told) + "\n");
@@ -305,13 +308,17 @@ system CallerDoor {
 
 #[extends(Door)]
 system SupervisorDoor {
+    /// The program has places of its own, and nobody else may say how a worker in them ended.
+    params { shut: Bool = false; }
+
     #[auto(true)]
     operation listen() answers { listener: ListenerHandle?, bound: String, failure: String }
         via boundary::tcp_listen { name: "supervisor" }
     {
+        require !params.shut else own-places;
         require state.listener == null;
         require answer.failure == "";
-        update { listener: answer.listener, bound: answer.bound };
+        update { listener: answer.listener, bound: answer.bound, met: null };
     }
 
     #[on([{system: AnsweringCrew, event: Supervised, with: {told: event.told}}, {system: AnsweringCrew, event: ReportRefused, with: {told: Told.refused(event.reason)}}, {system: Service, event: CallerOnly, with: {told: Told.refused("caller-only")}}])]
@@ -326,7 +333,7 @@ system SupervisorDoor {
 /// A key is a name without a slash, so no key leads to the file of another run.
 system Records {
     effects fs;
-    confine { roots: ["workers"]; }
+    confine { roots: ["ask", "done", "may", "workers"]; }
 
     event Followed { told: Told; }
 
@@ -353,12 +360,43 @@ system Service {
         mode: harness::Mode = harness::Mode.recorded;
         hazards: List<Hazard> = [];
         bounds: List<Bound> = [];
+        /// How many places are installed for workers. Null means none. Then a supervisor outside starts them.
+        /// With places `capacity` does not count: a worker has a place or the start is refused as `busy`.
+        places: Int? = null;
+        /// How long a place may take to answer, in seconds.
+        patience: Tick = 30;
+        /// What the units of the places stop and which limits they set. Empty as long as nobody has shown it, and then no worker starts under `supervised`.
+        stops: List<Hazard> = [];
+        sets: List<Bound> = [];
     }
 
-    part crew: AnsweringCrew { total: params.total, limits: params.limits, longestTask: params.longestTask, capacity: params.capacity, held: params.held, mode: params.mode, hazards: params.hazards, bounds: params.bounds };
+    part crew: AnsweringCrew { total: params.total, limits: params.limits, longestTask: params.longestTask, capacity: if params.places == null { params.capacity } else { params.places }, held: params.held, mode: params.mode, hazards: params.hazards, bounds: params.bounds };
     part records: Records;
     part caller: CallerDoor { total: params.total };
-    part supervisor: SupervisorDoor { longest: 262144 };
+    part supervisor: SupervisorDoor { longest: 262144, shut: params.places != null };
+    part keeper: Supervisor { stops: params.stops, sets: params.sets };
+    part places: Places { count: params.places, patience: params.patience };
+    part folders: Folders;
+
+    /// A report that `Crew` refuses changes nothing. The next look compares again.
+    link reports: keeper.work -> crew.supervisor {
+        deliver keeper.Confined => crew.confined;
+        deliver keeper.Routed => crew.routed;
+        deliver keeper.Spent => crew.spent;
+        deliver keeper.Finished => crew.finished;
+        deliver keeper.Lost => crew.lost;
+    };
+
+    link ends: places.work -> crew.supervisor {
+        deliver places.Closed => crew.finished;
+    };
+
+    deliver {
+        Compared: [places.look];
+        Waits: [places.unplaced];
+        Blind: [places.unread];
+        Noted: [places.wrote];
+    }
 
     event Asked { form: Form; }
     event Reported { form: Form; }
@@ -377,8 +415,32 @@ system Service {
     event SupervisorOnly {}
     event CallerOnly {}
     event Passed { at: Tick; }
+    event Listing { told: Told; }
+    event Visit { place: Place; key: Key?; }
+    event Compared { place: Place; files: Files; left: Left?; open: List<Open>; at: Tick; met: Tick?; }
+    event Waits { one: Open; at: Tick; }
+    event Blind { place: Place; }
+    event Put { path: String; text: String; }
+    event Noted { path: String; stands: String?; failed: Bool; at: Tick; }
+
+    /// The place that was looked at last, and when.
+    state { turn: Place = 0; looked: Time = 0; }
 
     let second: Tick = floor(now);
+    let open: List<Open> = openOf(parts.crew.workers, if params.mode == harness::Mode.supervised { params.hazards } else { [] }, if params.mode == harness::Mode.supervised { params.bounds } else { [] });
+    let installed: List<Place> = map(range(if params.places == null { 0 } else { params.places }), |i| i + 1);
+    /// The places with a run and those that nobody has looked at. When there are none, each place has its turn, so a fault shows without a run.
+    let urgent: List<Place> = filter(let.installed, |place| any(parts.places.orders, |order| order.place == place) || all(parts.places.stations, |station| station.place != place));
+    let due: List<Place> = if len(let.urgent) == 0 { let.installed } else { let.urgent };
+    /// When something was last asked of a place, or a worker was ordered. A stop that no place has heard of is new at each look.
+    let asked: List<Tick> = flatten([
+        map(parts.places.orders, |order| order.since),
+        map(let.open, |one| one.due - one.task.duration),
+        map(filter(let.open, |one| one.stop != null && any(parts.places.orders, |order| order.key == one.key && order.halting == Halting.none && !order.closed)), |one| floor(state.looked)),
+    ]);
+    /// Seconds to the next look: one in the first two minutes after a question. Later each place has its turn within a sixtieth of the time since. After a night in which nobody ran it,
+    /// the program makes up for every look that it missed, and no operation can read how late it is. So there must be few of them.
+    let pause: Int = if len(let.asked) > 0 { max([1, floor((floor(state.looked) - max(let.asked)) / (60 * max([1, len(let.due)])))]) } else if len(let.urgent) > 0 { 1 } else { 60 };
     let dues: List<Tick> = map(filter(parts.crew.workers, |worker| worker.end == null && worker.cause == null), |worker| worker.due);
 
     #[on([{system: CallerDoor, event: Line, with: {text: event.text}}])]
@@ -397,6 +459,7 @@ system Service {
         emit Look {key: form.result.key} when form.result != null;
         emit Release {key: form.release.key} when form.release != null;
         emit Follow {key: form.record.key, from: form.record.from} when form.record != null;
+        emit Listing {told: Told.broken(parts.places.let.broken)} when form.broken != null;
         emit SupervisorOnly {} when given(supervised(form));
     }
 
@@ -425,5 +488,41 @@ system Service {
     #[at(if len(dues) == 0 { null } else { min(dues) })]
     operation expire() {
         emit Passed {at: second};
+    }
+
+    /// One place at a time.
+    #[at(if len(let.installed) == 0 { null } else { state.looked + let.pause })]
+    operation round() {
+        let later = filter(let.due, |place| place > state.turn);
+        let place: Place = min(if len(later) == 0 { let.due } else { later });
+        let order: Order? = first(filter(parts.places.orders, |order| order.place == place));
+        emit Visit {place: place, key: if order == null { null } else { order.key }};
+        update { turn: place, looked: now };
+    }
+
+    #[on([{system: Folders, event: Looked}])]
+    operation compare(place: Place, files: Files, left: Left?) {
+        let waits = first(filter(let.open, |one| all(parts.places.orders, |order| order.key != one.key)));
+        emit Compared {place: place, files: files, left: left, open: let.open, at: second, met: if parts.caller.listener == null || parts.caller.met == null { null } else { floor(parts.caller.met) }};
+        emit Waits {one: waits, at: second} when waits != null;
+    }
+
+    #[on([{system: Folders, event: Unread}])]
+    operation blind(place: Place) {
+        emit Blind {place: place};
+    }
+
+    /// The next file goes out as soon as the one before is saved as written.
+    #[auto(true)]
+    operation write() {
+        require parts.places.let.next != null && !parts.folders.let.writing;
+        let next: Write = parts.places.let.next;
+        emit Put {path: next.path, text: next.text};
+    }
+
+    /// When a stop came in between, another file is the next one, and `Places` refuses the report.
+    #[on([{system: Folders, event: Wrote}])]
+    operation note(path: String, stands: String?, failed: Bool) {
+        emit Noted {path: path, stands: stands, failed: failed, at: second};
     }
 }

@@ -65,9 +65,16 @@ amend agents {
 
 #[context(build, rehearsal)]
 amend agents {
-    sources: ["spec", "sdk/harness.spec", "sdk/workforce.spec", "runtime/workforce/service.spec", "cases/workforceRestart.spec"];
+    sources: ["spec", "sdk/harness.spec", "sdk/workforce.spec", "runtime/workforce/service.spec", "runtime/workforce/supervisor.spec", "runtime/workforce/places.spec", "runtime/workforce/folders.spec", "cases/workforceRestart.spec", "cases/workforceRehearsal.spec"];
     languages: [Language.Cir];
     out: "build/rehearsal";
+}
+
+#[context(build, errand)]
+amend agents {
+    sources: ["spec", "sdk/harness.spec", "sdk/workforce.spec", "runtime/workforce/service.spec", "runtime/workforce/supervisor.spec", "runtime/workforce/places.spec", "runtime/workforce/folders.spec", "cases/workforceRestart.spec", "cases/workforceErrand.spec"];
+    languages: [Language.Cir];
+    out: "build/errand";
 }
 
 #[context(build, workforce)]

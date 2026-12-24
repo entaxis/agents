@@ -17,7 +17,7 @@ vars:
     agents::AgentSession inbound::MentionInbox outboxSearch::OutboxSearch outboxSearch::OutboxPairSearch
     deskSearch::DeskSearch deskSearch::HandoverSearch native::NativeSearch native::BrokerSearch native::RouterSearch
     team::ReviewedSearch team::GrowingSearch team::SlowSearch fleet::WorkSearch fleet::ReleaseSearch
-    harness::SessionSearch workforce::CrewSearch workforce::ConfinedSearch workforce::Outage workforce::Shift workforce::PlacedStart workforce::PlacedStop workforce::PlacedLate runtime::RecordedRun
+    harness::SessionSearch workforce::CrewSearch workforce::ConfinedSearch workforce::Outage workforce::Shift workforce::PlacedStart workforce::PlacedStop workforce::PlacedLate workforce::PlacedSlow runtime::RecordedRun
     coding::Terminal limits::Coder limits::Reviewer limits::LimitHost
   WORKER: '{{.PROVIDER}} sdk/inbox.spec sdk/responder.spec cases/mentions.spec cases/responses.spec cases/triage.spec cases/prior.spec'
 
@@ -35,7 +35,7 @@ tasks:
     deps: [spec:tool]
     cmds:
       - '{{.SPEC | shellQuote}} check'
-      - for: [authority, demo, local, interactive, resident, dispatch, worker, workforce, rehearsal]
+      - for: [authority, demo, local, interactive, resident, dispatch, worker, workforce, rehearsal, errand]
         cmd: '{{.SPEC | shellQuote}} check --phase build --profile {{.ITEM}} .spec'
       - '{{.SPEC | shellQuote}} fmt --check {{.PROFILE}}'
       - mkdir -p build
@@ -555,18 +555,10 @@ tasks:
     deps: [spec:tool]
     cmds:
       - '{{.SPEC | shellQuote}} build --profile rehearsal --entry service --target Cir/WasiWasm32'
-      - mkdir -p "$HOME/.cache"
-      - mkdir -p -m 700 build/rehearsal/tls
+      - task: certificates
+        vars: {OUT: build/rehearsal}
+      - mkdir -p "$HOME/.cache" build/rehearsal/ask build/rehearsal/done build/rehearsal/may
       - install -D -m 600 cases/rehearsal-activity.jsonl build/rehearsal/workers/k1/activity.jsonl
-      - for: [program, caller, supervisor]
-        cmd: >-
-          cd build/rehearsal/tls
-          && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj '/CN={{.ITEM}} root'
-          -keyout {{.ITEM}}-root-key.pem -out {{.ITEM}}-root.pem
-          && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj '/CN={{.ITEM}}'
-          -CA {{.ITEM}}-root.pem -CAkey {{.ITEM}}-root-key.pem -addext basicConstraints=critical,CA:FALSE
-          -addext subjectAltName=IP:127.0.0.1 -keyout {{.ITEM}}-key.pem -out {{.ITEM}}.pem
-          && chmod 600 {{.ITEM}}*.pem
       - >-
         jq --arg base "$PWD/build/rehearsal" '((..|objects|(.certificate,.key,.ca,.clientCa)|strings)|=$base+"/tls/"+.)
         | .capabilities.files.settings.base=$base'
@@ -576,6 +568,107 @@ tasks:
       - for: [none, foreign, optional, unasked]
         task: rehearsal:stranger
         vars: {KIND: '{{.ITEM}}'}
+
+  certificates:
+    internal: true
+    cmds:
+      - mkdir -p -m 700 {{.OUT}}/tls
+      - for: [program, caller, supervisor]
+        cmd: >-
+          cd {{.OUT}}/tls
+          && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj '/CN={{.ITEM}} root'
+          -keyout {{.ITEM}}-root-key.pem -out {{.ITEM}}-root.pem
+          && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj '/CN={{.ITEM}}'
+          -CA {{.ITEM}}-root.pem -CAkey {{.ITEM}}-root-key.pem -addext basicConstraints=critical,CA:FALSE
+          -addext subjectAltName=IP:127.0.0.1 -keyout {{.ITEM}}-key.pem -out {{.ITEM}}.pem
+          && chmod 600 {{.ITEM}}*.pem
+
+  errand:
+    desc: Order two workers through the files of one place, over real connections and with real files
+    deps: [spec:tool]
+    cmds:
+      - '{{.SPEC | shellQuote}} build --profile errand --entry service --target Cir/WasiWasm32'
+      - task: errand:course
+        vars: {KILL: "0"}
+
+  errand:killed:
+    desc: The same after `task errand`, with a kill of the program before one rename after the other, in the store and in the folders (needs strace)
+    vars:
+      KILLS: {sh: 'echo {{.ONLY | default "renameat2:1 renameat2:2 $(seq -f rename:%g 40)"}}'}
+    cmds:
+      - rm -f build/errand/killed-at
+      - for: {var: KILLS}
+        task: errand:course
+        vars: {KILL: '{{.ITEM}}'}
+      - for: [may>, ask>, store/]
+        cmd: "{{if .ONLY}}test -s{{else}}grep -c '/{{.ITEM}}'{{end}} build/errand/killed-at"
+
+  errand:course:
+    internal: true
+    vars:
+      STORE: {sh: 'mktemp -d "$HOME/.cache/agents-errand-{{.KILL | replace ":" "-"}}.XXXXXXXX"'}
+      D: '{{.STORE | shellQuote}}'
+      DIGEST: {sh: 'sha256sum build/errand/cir/agents.wasm'}
+    cmds:
+      - task: certificates
+        vars: {OUT: '{{.D}}'}
+      - cd {{.D}} && mkdir -m 700 ask done may store workers workers/k1 workers/k2
+      - >-
+        jq --arg dir {{.D}} --arg digest {{.DIGEST | shellQuote}}
+        '((..|objects|(.certificate,.key,.ca,.clientCa)|strings)|=$dir+"/tls/"+.) | .capabilities.files.settings.base=$dir
+        | .digest=("sha256:"+($digest|split(" ")[0])) | .owner.dir=$dir | .capabilities.records.settings.root=($dir+"/store")
+        | .args=["--for","5"]'
+        cases/rehearsal-bindings.json > {{.D}}/bindings.json
+      - printf 'start 1\n' > {{.D}}/done/ready-1
+      - for: [order, stop, order-again, answer]
+        task: errand:part
+        vars: {D: '{{.D}}', KILL: '{{.KILL}}', PART: '{{.ITEM}}'}
+      - printf 'KEY=k1\nTREE=copy-1\nKEY=k2\nTREE=copy-1\n' | cmp - {{.D}}/begun
+      - >-
+        jq -nRe 'any(inputs|fromjson?; .event=="complete" and .outcome=="moved")' {{.D}}/trace
+        {{if ne .KILL "0"}}{{.D}}/killed{{end}}
+      - rm -r {{.D}}
+
+  errand:part:
+    internal: true
+    vars:
+      RUN: 'entaxis-host-run --bindings {{.D}}/bindings.json build/errand/cir/agents.wasm'
+      CALL: '{{index (splitList ":" .KILL) 0}}'
+    cmds:
+      - cmd: >-
+          {{if eq .KILL "0"}}true{{else}}strace -f -y -qq -o {{.D}}/calls -e trace={{.CALL}} -e inject={{.CALL}}:signal=SIGKILL:when={{last (splitList ":" .KILL)}}
+          {{.RUN}} >> {{.D}}/killed || { test $? -eq 137 && grep '{{.CALL}}(' {{.D}}/calls | tail -n 1 >> build/errand/killed-at; }{{end}}
+      - task: errand:units
+        vars: {D: '{{.D}}'}
+      - '{{.RUN}} >> {{.D}}/trace'
+      - task: errand:units
+        vars: {D: '{{.D}}'}
+
+  errand:units:
+    internal: true
+    silent: true
+    dir: '{{.D}}'
+    cmds:
+      - >-
+        if test ! -e done/start-1 && test -e ask/start-1 && mv ask/start-1 done/asked-1 && test -e may/start-1 && mv may/start-1 done/start-1; then
+        cat done/start-1 >> begun;
+        if grep -qx KEY=k1 done/start-1; then
+        printf '{"model":"code","used":200}' > workers/k1/left.json;
+        head -n 2 {{.TASKFILE_DIR | shellQuote}}/cases/rehearsal-activity.jsonl > workers/k1/activity.jsonl;
+        else
+        printf '{"model":"code","used":300,"reply":{"answered":{"fields":[{"name":"summary","value":{"text":"Zwei Dateien geändert."}}]}}}' > workers/k2/left.json;
+        printf 'KEY=k2\nRESULT=success\nCODE=exited\n' > done/ended-1;
+        rm done/start-1;
+        fi; fi
+      - >-
+        if test -e ask/stop-1; then
+        rm -f ask/start-1 may/start-1;
+        if test -e done/start-1; then
+        printf 'KEY=k1\nRESULT=success\nCODE=killed\n' > done/ended-1;
+        rm done/start-1;
+        fi;
+        mv ask/stop-1 done/stop-1;
+        fi
 
   rehearsal:stranger:
     internal: true

@@ -3,9 +3,10 @@
 [`Service`](workforce/service.spec) serves the contracts `Workforce` and
 `Supervision` of the [bounded workers](../sdk/peers.md#bounded-workers) as a
 program of its own. It keeps the records of `Crew` in a store, so its state
-outlives the process. It starts no worker process. The supervisor reports what
-happened to a worker. The default mode is `recorded`. See
-[supervised workers](#supervised-workers) for the other one.
+outlives the process. It starts no worker process. With [places](#places) it orders
+a worker through files and reads its end from files. Without them a supervisor
+outside starts the workers and reports what happened. The default mode is
+`recorded`. See [supervised workers](#supervised-workers) for the other one.
 
 ```sh
 spec build --profile workforce --entry service --target Cir/WasiWasm32
@@ -13,8 +14,10 @@ entaxis-host-run --bindings bindings.json build/workforce/cir/agents.wasm
 ```
 
 The bindings need the capability `streamIn` with the listeners `caller` and
-`supervisor`, `streamOut` without peers, `records`, and `files` with the root
-`workers` to read.
+`supervisor`, `streamOut` without peers, `records`, and `files` with the provider
+`local-versioned`. Its roots are `ask`, `done`, `may` and `workers`, and only `ask`
+and `may` are `writable`. All four folders have to be there before the start, also
+without places. The format is `entaxis-bindings/11`.
 [`rehearsal-bindings.json`](../cases/rehearsal-bindings.json) is an example with
 both listeners on localhost.
 
@@ -98,6 +101,7 @@ connection at a time, and other connections wait.
 | `caller` | `{"result":{"key":"k1"}}` | `{"status":{…}}` |
 | `caller` | `{"release":{"key":"k1"}}` | `"done"` |
 | `caller` | `{"record":{"key":"k1","from":0}}` | `{"record":{"ended":false,"lines":[…],"next":7}}` |
+| `caller` | `{"broken":{}}` | `{"broken":[{"place":1,"ready":null,"fault":"silent"}]}` |
 | `supervisor` | `{"confined":{"key":"k1","confinement":{…}}}` | `"done"` |
 | `supervisor` | `{"routed":{"key":"k1","model":"code"}}` | `"done"` |
 | `supervisor` | `{"spent":{"key":"k1","used":200}}` | `"done"` |
@@ -218,15 +222,26 @@ A worker runs in a place that the owner installs beforehand. The program has no
 right on the process manager: it orders a worker with files alone.
 [`Places`](workforce/places.spec) is the rule. It keeps which run has which place,
 names the next file to write and compares each place with its run.
+[`Folders`](workforce/folders.spec) reads and writes the files.
 
-**Not done:** the served program does not use this rule yet, so it still starts no
-worker. It can neither read nor write a file until the compiler is a newer one. No
-place is installed anywhere.
+**Not done:** the units are not in this repository, and no place is installed
+anywhere. The files name a run and its workspace, so a worker in a place does not
+get its goal and its tools yet.
 
-`count` is the number of places. It has no default, and without it no worker
-starts. Set `capacity` to the same number: when all places are taken, a start is
-refused as `busy`. A place that is not installed gets no run. When none can be used,
-a run ends as `unavailable` with the cost 0.
+`places` is the number of places. It has no default. With it the entry `supervisor`
+does not open, because nobody else may say how a worker ended. `capacity` does not
+count then: when all places are taken, a start is refused as `busy`. A place that is
+not installed gets no run. When none can be used, a run ends as `unavailable` with
+the cost 0. In the mode `supervised` name with `stops` and `sets` what the units
+stop and which limits they set. Both are empty, so no worker starts until somebody
+has shown it.
+
+The program looks at one place at a time: every second in the first two minutes after
+a start or a stop. Later each place has its turn within a sixtieth of the time since,
+so the end of a worker that ran for 30 minutes is seen after 30 seconds at most.
+Without an open worker it looks once a minute. After a time in which it did not run,
+the program first makes up for the looks that it missed. After ten hours these were
+477 looks in 3 seconds.
 
 The files of the place 1:
 
@@ -240,10 +255,19 @@ The files of the place 1:
 | `done/ended-1` | unit | `KEY=`, `RESULT=` and `CODE=`, the words of the process manager |
 | `done/stop-1` | unit | the stop that was carried out |
 | `done/gone-1` | unit | the permit of a run that had no end when the process manager started |
+| `workers/k1/left.json` | worker | the model, the cost so far and at its end the reply |
 
-A file holds the name of a run and of its workspace, never a path and never a
-credential. A run that needs the gateway gets the gateway's ticket for that run,
-never the key of the provider. Only the user of the program can read the folders.
+A worker replaces `left.json` as a whole. Its reply has the form of `finished` and is
+`answered` or `failed`. How a unit ended is for the units to say, so any other reply
+counts as none, and so does an answer without a cost:
+
+```json
+{"model":"code","used":300,"reply":{"answered":{"fields":[{"name":"summary","value":{"text":"Two files changed."}}]}}}
+```
+
+A file of the program holds the name of a run and of its workspace, never a path and
+never a credential. A run that needs the gateway gets the gateway's ticket for that
+run, never the key of the provider. Only the user of the program can read the folders.
 
 The units of a place:
 
@@ -276,10 +300,17 @@ The units of a place:
 A place that gives no answer for `patience`, 30 seconds, is `silent`. Its run reads
 `unknown`, the request is not written again, and the workspace stays taken. A late
 answer settles both, and so does the answer to a `stop`. This is also the end when the
-process manager dies after it took the request and before it took the permit. A place where the program cannot write is `unwritable`. A
-place with a file that no run of the program has is `foreign`, until that file is gone.
-Both get no other run. A start of the units takes both faults away. `broken` lists
-each of these places by its name, also one that is not installed.
+process manager dies after it took the request and before it took the permit.
+
+After a start of the program the 30 seconds begin with the first connection at `caller`.
+Before it the program makes up for the looks that it missed, all at once, and in that
+time a place could not answer. Without a caller no place becomes `silent`.
+
+A place where the program cannot write is `unwritable`. A place with a file that no
+run of the program has is `foreign`, until that file is gone. Both get no other run,
+and a start of the units takes both faults away. A place with a file that cannot be
+read is `unreadable` until a look goes through. The request `broken` lists each of
+these places, also one that is not installed: its `ready` is `null`.
 
 A kill of the worker's unit from outside reads `stopped`, also with `KILL`: the unit
 `ended` saw the end. A worker that was killed together with the process manager reads
@@ -407,6 +438,19 @@ answers](../cases/workforceRestart.spec) and the
 [recorded scenarios](../cases/workforceService.spec) are in `cases/`. The task needs
 `entaxis-host-run` and `openssl` on the path and the ports 7541 and 7542. It makes
 its certificates below `build/`, and they expire after a day.
+
+```sh
+task errand
+task errand:killed
+```
+
+`errand` runs the program with one place and a [caller](../cases/workforceErrand.spec)
+on a real connection. The caller orders a worker, reads its state and its record while
+it runs, stops it and releases it. Then it orders a second worker in the same place
+and reads its answer. File moves in the task take the part of the units.
+`errand:killed` does the same with a kill of the program at one rename after the
+other, in its store and in the folders of the place, and checks that each worker began
+once. It needs `strace`. `task errand:killed ONLY=renameat2:1` runs one kill.
 
 ## The native worker
 

@@ -1,5 +1,5 @@
 {
-  "format": "entaxis-bindings/10",
+  "format": "entaxis-bindings/11",
   "name": "agents",
   "role": "run",
   "args": [
@@ -97,15 +97,22 @@
       }
     },
     "files": {
-      "provider": "local",
+      "provider": "local-versioned",
       "scope": {
         "roots": [
+          "ask",
+          "done",
+          "may",
           "workers"
         ],
-        "mode": "Read"
+        "mode": "ReadWrite"
       },
       "settings": {
         "base": "/srv/agents",
+        "writable": [
+          "ask",
+          "may"
+        ],
         "secret": false
       }
     }
