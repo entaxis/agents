@@ -170,6 +170,7 @@ system ModelClient {
         step objection(agents::WorkspaceAction.write_file(agents::WriteFile {path: "/etc/../a", content: ""})) expect { result.fault == Fault.absolute_path; };
         step objection(agents::WorkspaceAction.read_file(agents::ReadFile {path: "a/../../b", offset: 0, limit: 1})) expect { result.fault == Fault.parent_folder; };
         step objection(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "a/.git/config"})) expect { result.fault == Fault.protected_folder; };
+        step objection(agents::WorkspaceAction.outline(agents::Outline {path: "../a"})) expect { result.fault == Fault.parent_folder; };
         step objection(agents::WorkspaceAction.search(agents::Search {path: "src/", query: "a"})) expect { result.fault == Fault.extra_slash; };
         step objection(agents::WorkspaceAction.edit_file(agents::EditFile {path: "a//b", before: "", after: ""}))
             expect { result == Objection {fault: Fault.extra_slash, why: "the path has a slash at its end or two in a row"}; };
