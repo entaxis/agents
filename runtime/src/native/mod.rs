@@ -1,4 +1,5 @@
 //! Linux I/O for the native SDK. Only the gateway binary has an upstream client.
+pub mod audio;
 pub mod context;
 pub mod drive;
 mod engine;
@@ -11,6 +12,8 @@ mod stream;
 #[cfg(test)]
 mod tests;
 pub mod vendor;
+#[cfg(test)]
+mod walls;
 pub mod work;
 
 pub use engine::{Progress, Run, Usage};

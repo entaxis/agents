@@ -483,6 +483,49 @@ fn frames(ctx: &Context, canvas: &mut Canvas, view: &View<'_>) -> usize {
 }
 
 #[test]
+fn an_open_microphone_shows_its_row_and_stop_beside_the_primary_button() {
+    use super::super::super::audio::tests::{recorded, recording};
+    let (open, kept) = (recording(), recorded());
+    for (width, height) in [(1140., 780.), (480., 420.)] {
+        for (busy, approval) in [(false, false), (true, false), (true, true)] {
+            let view = View {
+                audio: Some(&open),
+                busy,
+                approval,
+                ..sample()
+            };
+            let (text, mut canvas) = paint(&view, width, height);
+            assert!(text.lines().any(|line| line == "Stop"), "{text}");
+            assert!(text.contains("Recording 0:07"), "{text}");
+            canvas.action(ScreenAction::Record);
+            canvas.key(&egui::Event::Key {
+                key: Key::R,
+                physical_key: None,
+                pressed: true,
+                repeat: true,
+                modifiers: Modifiers::CTRL,
+            });
+            assert_eq!(
+                canvas.events,
+                [Event::Key(KeyEvent::new(
+                    KeyCode::Char('r'),
+                    KeyModifiers::CONTROL
+                ))]
+            );
+        }
+    }
+    let view = View {
+        audio: Some(&kept),
+        ..sample()
+    };
+    let (text, _) = paint(&view, 1140., 780.);
+    assert!(text.lines().any(|line| line == "Record"), "{text}");
+    assert!(text.contains("Recorded 0:07"), "{text}");
+    let mut canvas = Canvas::default();
+    frames(&Context::default(), &mut canvas, &view);
+}
+
+#[test]
 fn a_page_at_rest_asks_for_no_frames() {
     let messages: Vec<_> = (0..9)
         .map(|n| Message::Agent(format!("## Part {n}\n\n| A | B |\n|--|--|\n| 1 | 2 |\n")))

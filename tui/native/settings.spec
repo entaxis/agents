@@ -4,7 +4,7 @@ package live;
 
 /// What a person can change on the settings page. Access has two choices: no
 /// setting lets an agent change a file without asking.
-enum Setting { calls, budget, agent, model, access, theme, effects, motion, text }
+enum Setting { calls, budget, agent, model, access, theme, effects, motion, text, microphone, output }
 
 /// Where a value comes from. A start option wins over a stored value. The
 /// default stands in for a stored value that is not valid.
@@ -82,6 +82,14 @@ fn rules() -> List<Rule> {
             span: Span {least: 70, most: 250}, choices: ["70", "80", "90", "100", "110", "125", "150", "175", "200", "250"],
             when: "at once in the window",
         },
+        Rule {
+            setting: Setting.microphone, name: "microphone", label: "Microphone", standard: systemDevice(),
+            span: null, choices: [], when: "from the next recording",
+        },
+        Rule {
+            setting: Setting.output, name: "output", label: "Sound output", standard: systemDevice(),
+            span: null, choices: [], when: "from the next sound",
+        },
     ]
 }
 
@@ -93,9 +101,16 @@ fn number(text: String) -> Int {
     parse_number(text)
 }
 
+fn takesDevice(setting: Setting) -> Bool {
+    setting == Setting.microphone || setting == Setting.output
+}
+
+/// The name of a device is whatever its maker chose. It has to fit in one line
+/// of the settings file.
 fn wellFormed(rule: Rule, text: String) -> Bool {
     if rule.span != null { matches_regex(text, "^[1-9][0-9]{0,6}$") && number(text) >= rule.span.least && number(text) <= rule.span.most }
     else if rule.setting == Setting.model { matches_regex(text, "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$") }
+    else if takesDevice(rule.setting) { matches_regex(text, "^[^\\p{C}\\p{Z}]([^\\p{C}\\p{Zl}\\p{Zp}]{0,198}[^\\p{C}\\p{Z}])?$") }
     else { contains(rule.choices, text) }
 }
 
@@ -181,11 +196,15 @@ system Settings {
     }
 
     /// The value next to the present one. A number stops at its ends.
-    query next(setting: Setting, up: Bool, routes: List<RouteInfo>) -> String? {
+    query next(setting: Setting, up: Bool, facts: Facts) -> String? {
         let rule = ruleOf(setting);
         let text = textOf(state.choices, setting);
         let agent = textOf(state.choices, Setting.agent);
-        let steps: List<String> = if setting == Setting.model { map(filter(routes, |r| compatible(agent, r)), |r| r.alias) } else { rule.choices };
+        let found = devicesOf(setting, facts);
+        let steps: List<String> = if setting == Setting.model { map(filter(facts.routes, |r| compatible(agent, r)), |r| r.alias) }
+            else if !takesDevice(setting) { rule.choices }
+            else if len(found) == 0 && text == rule.standard { [] }
+            else { [rule.standard] + map(found, |d| d.name) };
         let above = if rule.span == null { [] } else { filter(steps, |s| number(s) > number(text)) };
         let under = if rule.span == null { [] } else { filter(steps, |s| number(s) < number(text)) };
         let place: Int = if contains(steps, text) { index_of(steps, text) } else { -1 };
@@ -249,7 +268,7 @@ system Settings {
 
     query page(facts: Facts) -> SettingsPage {
         SettingsPage {
-            sections: [SettingsSection {title: "You can change", rows: map(state.choices, |c| settingRow(c, facts.writable))}] + factSections(facts),
+            sections: [SettingsSection {title: "You can change", rows: map(state.choices, |c| settingRow(c, facts))}] + factSections(facts),
             asks: state.asks,
             notice: if state.asks { "Reset all settings to their defaults? " + resetKey() + " again resets them, Esc keeps them" }
                 else if len(state.unknown) == 0 { "" }
@@ -291,17 +310,17 @@ system Settings {
     }
 
     scenario steps-of-a-value {
-        step next(Setting.calls, true, []) expect { result == "96"; };
-        step next(Setting.calls, false, []) expect { result == "48"; };
+        step next(Setting.calls, true, noFacts()) expect { result == "96"; };
+        step next(Setting.calls, false, noFacts()) expect { result == "48"; };
         step change(Setting.calls, "20", plain(0));
-        step next(Setting.calls, true, []) expect { result == "24"; };
-        step next(Setting.calls, false, []) expect { result == "16"; };
+        step next(Setting.calls, true, noFacts()) expect { result == "24"; };
+        step next(Setting.calls, false, noFacts()) expect { result == "16"; };
         step change(Setting.calls, "128", plain(0));
-        step next(Setting.calls, true, []) expect { result == null; };
-        step next(Setting.motion, true, []) expect { result == "off"; };
-        step next(Setting.theme, false, []) expect { result == "mono"; };
-        step next(Setting.model, true, []) expect { result == null; };
-        step next(Setting.model, true, plain(0).routes) expect { result == "large"; };
+        step next(Setting.calls, true, noFacts()) expect { result == null; };
+        step next(Setting.motion, true, noFacts()) expect { result == "off"; };
+        step next(Setting.theme, false, noFacts()) expect { result == "mono"; };
+        step next(Setting.model, true, noFacts()) expect { result == null; };
+        step next(Setting.model, true, merge(noFacts(), {routes: plain(0).routes})) expect { result == "large"; };
     }
 
     /// The budget covers what a chat has spent and what a running turn holds.
@@ -372,6 +391,31 @@ system Settings {
         step change(Setting.agent, "native", merge(plain(0), {routes: []})) refused(no-route);
         step change(Setting.agent, "native", plain(0)) expect { textOf(view.choices, Setting.model) == "large"; };
         step change(Setting.model, "code", plain(0));
+    }
+
+    /// The file holds the name of a device and the page shows its label. A
+    /// chosen device that is not there keeps its place.
+    scenario a-chosen-device-keeps-its-name {
+        step next(Setting.microphone, true, noFacts()) expect { result == null; };
+        step next(Setting.microphone, true, desk()) expect { result == "pci"; };
+        step next(Setting.microphone, false, desk()) expect { result == "usb"; };
+        step page(desk()) expect {
+            result.sections[0].rows[9].value == "System default";
+            result.sections[0].rows[9].note == "Default Built-in, from the next recording";
+        };
+        step change(Setting.microphone, "usb", plain(0));
+        step change(Setting.output, "old hall", plain(0));
+        step change(Setting.output, "hall\naccess ask", plain(0)) refused(invalid-setting);
+        step change(Setting.output, "", plain(0)) refused(invalid-setting);
+        step kept() expect { result == [Entry {name: "microphone", text: "usb"}, Entry {name: "output", text: "old hall"}]; };
+        step page(desk()) expect {
+            result.sections[0].rows[9].value == "Desk";
+            result.sections[0].rows[10].value == "old hall, not found";
+            result.sections[0].rows[10].note == "Default of the system, from the next sound";
+        };
+        step next(Setting.output, true, desk()) expect { result == "default"; };
+        step askReset();
+        step reset(plain(0)) expect { textOf(view.choices, Setting.microphone) == "default"; };
     }
 
     /// A program lowers a limit in any client. It raises one only in a client
@@ -462,6 +506,8 @@ struct Facts {
     agent: Engine;
     alias: String;
     routes: List<RouteInfo>;
+    microphones: List<AudioDevice>;
+    outputs: List<AudioDevice>;
     socket: String;
     quote: Quote?;
     tools: List<String>?;
@@ -506,11 +552,29 @@ fn worded(setting: Setting, text: String) -> String {
     else { text }
 }
 
+fn devicesOf(setting: Setting, facts: Facts) -> List<AudioDevice> {
+    if setting == Setting.microphone { facts.microphones } else { facts.outputs }
+}
+
+fn deviceLabel(name: String, devices: List<AudioDevice>) -> String {
+    let found = filter(devices, |d| d.name == name);
+    if name == systemDevice() { "System default" } else if len(found) == 0 { name + ", not found" } else { found[0].label }
+}
+
+/// The default in the words of the page. For a device it is the one that the
+/// system uses now.
+fn usual(rule: Rule, facts: Facts) -> String {
+    let preferred = filter(devicesOf(rule.setting, facts), |d| d.preferred);
+    if !takesDevice(rule.setting) { worded(rule.setting, rule.standard) }
+    else if len(preferred) == 0 { "of the system" }
+    else { preferred[0].label }
+}
+
 /// A project that holds the running tools stays read only whatever the
 /// setting says, and the row shows what counts.
-fn settingRow(choice: Choice, writable: Bool) -> SettingsRow {
+fn settingRow(choice: Choice, facts: Facts) -> SettingsRow {
     let rule = ruleOf(choice.setting);
-    let locked = choice.setting == Setting.access && !writable && choice.text == "ask";
+    let locked = choice.setting == Setting.access && !facts.writable && choice.text == "ask";
     let origin = if locked { "This project cannot take changes. " }
         else if choice.origin == Origin.start { "Set at start. " }
         else if choice.origin == Origin.dropped { "The stored value is not valid. " }
@@ -518,8 +582,10 @@ fn settingRow(choice: Choice, writable: Bool) -> SettingsRow {
     SettingsRow {
         setting: choice.setting,
         label: rule.label,
-        value: if locked { "Read only" } else { worded(choice.setting, choice.text) },
-        note: origin + "Default " + worded(choice.setting, rule.standard) + ", " + rule.when,
+        value: if locked { "Read only" }
+            else if takesDevice(choice.setting) { deviceLabel(choice.text, devicesOf(choice.setting, facts)) }
+            else { worded(choice.setting, choice.text) },
+        note: origin + "Default " + usual(rule, facts) + ", " + rule.when,
     }
 }
 
@@ -609,7 +675,14 @@ fn engineName(agent: Engine) -> String {
 fn noFacts() -> Facts {
     Facts {
         project: null, writable: true, asks: false, reading: null, changing: null, vendor: null, check: null,
-        agent: Engine.native, alias: "code", routes: [], socket: "/run/agents.sock", quote: null, tools: null, detail: null,
+        agent: Engine.native, alias: "code", routes: [], microphones: [], outputs: [], socket: "/run/agents.sock", quote: null, tools: null, detail: null,
         version: "1", renderer: "Terminal", remote: null, trial: false,
     }
+}
+
+fn desk() -> Facts {
+    merge(noFacts(), {
+        microphones: [AudioDevice {name: "pci", label: "Built-in", preferred: true}, AudioDevice {name: "usb", label: "Desk", preferred: false}],
+        outputs: [AudioDevice {name: "hdmi", label: "Screen", preferred: false}],
+    })
 }

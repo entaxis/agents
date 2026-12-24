@@ -400,12 +400,42 @@ tasks:
       - cargo test --locked --manifest-path runtime/Cargo.toml --features gateway,worker,gpu --bin coding-agent
       - cargo clippy --locked --manifest-path runtime/Cargo.toml --features gateway,worker,gpu --bin coding-agent --tests -- -D warnings
 
+  tests:compile:
+    desc: Compile the test programs that audio:test and gpu:gallery start
+    set: [pipefail]
+    cmds:
+      - mkdir -p build/bin
+      - >-
+        cargo test --locked --manifest-path runtime/Cargo.toml --features gateway,worker,gpu --lib --bin coding-agent --no-run --message-format=json
+        | jq -r 'select(.executable and .profile.test) | "build/bin/\(.target.kind[0])-tests", .executable'
+        | xargs -n 2 strip -o
+
+  tests:compiled:
+    internal: true
+    silent: true
+    preconditions:
+      - sh: test -x build/bin/lib-tests && test -x build/bin/bin-tests
+        msg: 'The test programs are missing: run task tests:compile'
+      - sh: test -z "$(find runtime/src tui -type f -newer build/bin/bin-tests -print -quit)"
+        msg: 'The test programs are older than the source: run task tests:compile'
+
+  audio:test:
+    desc: Record and play a tone in a sound service of its own, and check that no program of the agent reaches a sound device
+    deps: [tests:compiled]
+    set: [pipefail]
+    cmds:
+      - rm -f build/audio.log
+      - defer: grep -s '^not run:' build/audio.log || true
+      - build/bin/lib-tests --ignored --nocapture --test-threads=1 reaches_no_sound_device
+      - build/bin/bin-tests --ignored --nocapture --test-threads=1 virtual_ 2>&1 | tee build/audio.log
+
   gpu:gallery:
     desc: Draw the window's pages as pictures without a display
+    deps: [tests:compiled]
     env:
       ENTAXIS_GALLERY: '{{.TASKFILE_DIR}}/build/gallery'
     cmds:
-      - cargo test --locked --manifest-path runtime/Cargo.toml --features gateway,worker,gpu --bin coding-agent -- --ignored --nocapture pages_as_pictures
+      - build/bin/bin-tests --ignored --nocapture pages_as_pictures
 
   gpu:preview:
     desc: Try the native window against a local sample model

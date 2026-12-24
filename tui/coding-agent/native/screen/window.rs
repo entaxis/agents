@@ -169,11 +169,14 @@ impl eframe::App for Window {
             }
         }
         self.announce(ctx, working);
+        if self.closing {
+            self.controller.voice.close();
+        }
         remote::sign(ctx);
         let running = self.controller.chats.iter().any(|c| c.activity.running());
         if self.closing && !running {
             ctx.send_viewport_cmd(ViewportCommand::Close);
-        } else if running {
+        } else if running || self.controller.voice.open() {
             // Progress comes in between frames. Motion needs a full rate, and
             // only while somebody can see it.
             let shown = ctx.input(|i| i.focused) && !self.canvas.still;
@@ -182,6 +185,7 @@ impl eframe::App for Window {
     }
 
     fn on_exit(&mut self) {
+        self.controller.voice.close();
         for chat in &mut self.controller.chats {
             chat.cancel();
         }
@@ -329,6 +333,7 @@ impl Canvas {
             ScreenAction::Approve => self.push(KeyCode::Char('y'), KeyModifiers::CONTROL),
             ScreenAction::Deny => self.push(KeyCode::Char('x'), KeyModifiers::CONTROL),
             ScreenAction::Attend => self.push(KeyCode::Char('g'), KeyModifiers::CONTROL),
+            ScreenAction::Record => self.push(KeyCode::Char('r'), KeyModifiers::CONTROL),
             ScreenAction::Select | ScreenAction::Send | ScreenAction::Save => {
                 self.press(KeyCode::Enter)
             }
@@ -394,6 +399,7 @@ impl Canvas {
                     | Key::L
                     | Key::N
                     | Key::O
+                    | Key::R
                     | Key::T
                     | Key::U
                     | Key::X

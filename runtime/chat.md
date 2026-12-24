@@ -223,7 +223,8 @@ ENTAXIS_MOTION=off task gpu
 ```
 
 `task gpu:gallery` draws the pages as pictures into `build/gallery`
-without opening a window. It needs a GPU.
+without opening a window. It needs a GPU and the programs of
+`task tests:compile`.
 
 ## Settings
 
@@ -240,6 +241,7 @@ every setting. Esc goes back.
 | Agent, Model route | the routes the gateway names | Native, `code` | in the next chat |
 | Access | Ask before changes, Read only | Ask before changes | in the next chat |
 | Theme, Effects, Motion, Text size | | `terminal`, on, on, 100 % | at once |
+| Microphone, Sound output | the connected devices | the system's default | from the next recording or sound |
 
 The budget cannot go below what a chat has spent and reserved. No value lets
 an agent change a file without asking. Effects, motion and text size belong to
@@ -257,6 +259,48 @@ agents and their routes, the gateway, and the app itself. The rules of the
 sandbox come from the words that start it. A gateway from before this page does
 not report the provider, the prices and the limit of a route. The page says so
 until that gateway is restarted with a newer build.
+
+## Record and play sound
+
+In an open chat, in the window or the terminal:
+
+1. Enter `/audio` and choose a microphone and an output. Without a choice the
+   client uses the system's default. The [settings](#settings) keep the choice.
+2. Press Ctrl+R, or click `Record` beside `Send`, and speak.
+3. Press Ctrl+R again, or click `Stop`.
+4. Enter `/audio` and choose `Play the recording`. `Play a test tone` tries the
+   output without a recording.
+
+A red mark, the length and a moving level stay on the page while the
+microphone is open. The first recording of a client also says that it stays in
+memory and never leaves this computer. When the microphone is muted or turned
+down, the row says after three seconds that there is almost no sound. The client
+never changes a volume. A chosen device that is not connected is named and never
+replaced by a different one.
+
+The microphone also closes after two minutes, when the device goes away, when
+you open the overview, the settings or the theme list, when the window is
+minimized and when the client ends.
+
+The recording is mono, 16 kHz, 16 bit. It is only in the memory of the client,
+never in a file. It is not sent anywhere and not shown to the agent, and nothing
+turns it into text yet. `/audio` deletes it, the next recording replaces it, and
+it is gone when the client ends.
+
+No reply, tool or pasted text can start a recording. A client that was started
+with `--drive` does not record at all: the keys of a program look like those of
+a person.
+
+This needs PipeWire and its tools `pw-record`, `pw-play` and `pw-dump`.
+[The plan for voice](../design/audio.md) names what comes next.
+
+Two tasks test it. `task tests:compile` builds the test programs, here or on a
+build server. `task audio:test` compiles nothing: it starts these programs on a
+machine that runs the clients. Each test starts a PipeWire of its own and
+checks both directions with a tone there. It never connects to your sound
+service. The task also checks that a program of the agent reaches no sound
+device. A tone with holes is reported as `device ran dry`: the computer gave
+the test too little CPU.
 
 ## Work with several agents
 

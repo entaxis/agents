@@ -233,7 +233,8 @@ impl Page<'_> {
         let view = self.view;
         let palette = self.layout.focus == PageFocus::Palette;
         let review = self.layout.focus == PageFocus::Review;
-        let editor_width = (body.width() - if review { 314. } else { 140. }).max(40.);
+        let record = self.record_width();
+        let editor_width = (body.width() - if review { 314. } else { 140. } - record).max(40.);
         let mut job = LayoutJob::default();
         job.wrap.max_width = editor_width;
         let ghost = if view.draft.is_empty() {
@@ -344,6 +345,7 @@ impl Page<'_> {
                 self.canvas.action(choice.action);
             }
         }
+        self.record(area(x - record, sent.top(), record - 4., sent.height()));
         let meta = area(
             rect.left() + 19.,
             rect.bottom() - 30.,

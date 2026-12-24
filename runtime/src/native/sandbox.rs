@@ -10,7 +10,7 @@ use std::{
     env, fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
 };
 
@@ -103,6 +103,15 @@ impl Workspace {
         }
     }
 
+    /// A workspace whose tool is a program of the test.
+    #[cfg(test)]
+    pub(super) fn with_tool(root: &Path, program: &Path) -> Self {
+        Self {
+            program: program.into(),
+            ..Self::without_tools(root)
+        }
+    }
+
     pub fn can_write(&self) -> bool {
         !self.program.starts_with(&self.directory)
     }
@@ -153,11 +162,11 @@ impl Workspace {
         home: &Path,
         ways: &Path,
         changes: bool,
-        version: Option<String>,
+        rest: impl IntoIterator<Item = String>,
     ) -> Result<Vec<String>> {
         let tool = path(&self.program)?.to_owned();
         let mut command = vec![tool.clone()];
-        command.extend(version);
+        command.extend(rest);
         work::sandbox(
             path(home)?,
             path(&self.directory)?,
@@ -175,6 +184,27 @@ impl Workspace {
         let home = home()?;
         let ways = home.join(".local/state/ways-…");
         Walls::of(&self.words(&home, &ways, changes, None)?)
+    }
+
+    /// Start the tool in the sandbox of this action. `rest` is its command line.
+    pub(super) fn start(
+        &self,
+        action: &Action,
+        ways: &Path,
+        rest: impl IntoIterator<Item = String>,
+    ) -> Result<Child> {
+        let changes = matches!(
+            action,
+            Action::EditFile { .. } | Action::WriteFile { .. } | Action::DeleteFile { .. }
+        );
+        Command::new("/usr/bin/bwrap")
+            .args(self.words(&home()?, ways, changes, rest)?)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "sandbox-unavailable".into())
     }
 
     pub fn execute(&self, action: &Action) -> Result<Observation> {
@@ -219,19 +249,7 @@ impl Workspace {
             fs::write(&empty, [])
         }
         .map_err(|_| "no-cover")?;
-        let changes = matches!(
-            action,
-            Action::EditFile { .. } | Action::WriteFile { .. } | Action::DeleteFile { .. }
-        );
-        let words = self.words(&home, ways.path(), changes, version)?;
-        let mut child = Command::new("/usr/bin/bwrap")
-            .args(words)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "sandbox-unavailable")?;
+        let mut child = self.start(action, ways.path(), version)?;
         let mut output = Vec::new();
         let result = (|| -> Result<()> {
             let bytes = serde_json::to_vec(action).map_err(|_| "invalid-tool-input")?;
