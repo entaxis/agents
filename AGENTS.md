@@ -119,8 +119,9 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   For the receive-only worker run `task worker`. For the workforce program run
   `task rehearsal` and `task errand`, and after a change to how it reads or
   writes the files of a place also `task errand:killed`. A change to what a unit
-  of a place does also changes `Site` in `cases/workforcePlaces.spec` and
-  `errand:units` in `Taskfile.yml`; then run `task states`. Keep
+  in `runtime/workforce/units` does also changes `Site` in
+  `cases/workforcePlaces.spec` and `errand:units` in `Taskfile.yml`; then run
+  `task states` and `task errand:placed`. Keep
   file-backed demonstrations bounded and synthetic.
 - `task test` compiles the Rust crate without the features `gateway`,
   `worker` and `gpu`. For a change to the gateway, native sessions, the

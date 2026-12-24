@@ -224,9 +224,9 @@ right on the process manager: it orders a worker with files alone.
 names the next file to write and compares each place with its run.
 [`Folders`](workforce/folders.spec) reads and writes the files.
 
-**Not done:** the units are not in this repository, and no place is installed
-anywhere. The files name a run and its workspace, so a worker in a place does not
-get its goal and its tools yet.
+**Not done:** no place is installed anywhere, and no unit names the program of a
+worker. The files name a run and its workspace, so a worker in a place does not get
+its goal and its tools yet.
 
 `places` is the number of places. It has no default. With it the entry `supervisor`
 does not open, because nobody else may say how a worker ended. `capacity` does not
@@ -269,15 +269,21 @@ A file of the program holds the name of a run and of its workspace, never a path
 never a credential. A run that needs the gateway gets the gateway's ticket for that
 run, never the key of the provider. Only the user of the program can read the folders.
 
-The units of a place:
+The [units](workforce/units) are templates for the process manager of one user. The
+name of the place stands after the `@`. The files are in
+`entaxis/agents/workforce` below the user's folder for state (`XDG_STATE_HOME`), and
+`base` of the capability `files` names the same folder.
 
 | Unit | Begins | Does |
 |---|---|---|
-| open | once, with the process manager | moves `done/start` to `done/gone`, writes `done/ready` |
-| worker | when `ask/start` appears | takes `ask/start` away, moves `may/start` to `done/start`, runs the worker |
-| ended | after every end of the worker's unit | writes `done/ended`, then removes `done/start` |
-| halt | when `ask/stop` appears | removes `ask/start` and `may/start`, stops the worker's unit, moves `ask/stop` to `done/stop` |
+| `agents-place-open@` | once, with the process manager | moves `done/start` to `done/gone`, writes `done/ready` |
+| `agents-place@` | when `ask/start` appears | takes `ask/start` away, moves `may/start` to `done/start`, runs the worker |
+| `agents-place-ended@`, `agents-place-failed@` | after every end of the worker's unit | writes `done/ended`, then removes `done/start` |
+| `agents-place-halt@` | when `ask/stop` appears | removes `ask/start` and `may/start`, stops the worker's unit, moves `ask/stop` to `done/stop` |
 
+- **The program.** `agents-place@.service` names none, so the process manager refuses
+  to load it. Whoever installs a place names the program in a drop-in with
+  `ExecStart=`. It finds `KEY` and `TREE` in its environment.
 - **The claim.** Without a permit the worker's unit begins nothing, and it takes the
   permit away first. A program that was killed can write the request twice, and the
   second one finds no permit. The worker itself refuses a key that was used.
@@ -287,14 +293,17 @@ The units of a place:
 - **The mark.** A restart of the unit `open` has to stop the worker first. Otherwise
   it would call a running worker gone.
 - **The end.** It comes from the unit `ended`. The last command of the worker's own
-  unit (`ExecStopPost=`) does not run after a kill of the whole unit.
-- **The limit of starts.** 20 in 60 seconds for each unit, never none. One worker
-  needs two starts at most, the second for a request that was written twice, so
-  ten workers can follow each other in a minute. The five quick starts of the trial
-  pass, which the default of 5 in 10 seconds refused. A place whose files cannot be
-  moved stops after 20 starts and answers no more. This bound is for a request that
-  nobody can take away. It is no limit for all runs of a caller: that is `total`, a
-  person sets it, and without it the entry `caller` does not open.
+  unit (`ExecStopPost=`) does not run after a kill of the whole unit. There are two
+  units for it with the same content: with one unit for success and failure the
+  process manager does not say how the worker ended.
+- **The limit of starts.** 20 in 60 seconds for each unit, also for those that wait
+  for a file, never none. One worker needs two starts at most, the second for a
+  request that was written twice, so ten workers can follow each other in a minute.
+  The default of 5 in 10 seconds refused some of them. A place whose files cannot be
+  moved stops after 20 starts and answers no more. After the repair it needs `systemctl --user reset-failed` for its units and a
+  restart of `agents-place-open@`. This bound is for a request that nobody can take
+  away. It is no limit for all runs of a caller: that is `total`, a person sets it,
+  and without it the entry `caller` does not open.
 - **The longest run.** `longestTask` and 60 seconds.
 
 A place that gives no answer for `patience`, 30 seconds, is `silent`. Its run reads
@@ -316,17 +325,27 @@ A kill of the worker's unit from outside reads `stopped`, also with `KILL`: the 
 `ended` saw the end. A worker that was killed together with the process manager reads
 `lost` after the next start.
 
-Tried with real units and a harmless program in place of the worker: ten requests at
-once began one worker, ten times out of ten. A unit after the end ran after each of
-twenty kills of a whole unit. Each of twelve stops was answered and left nothing
-running, also when a start came in the same moment. A process manager that was
-killed left the mark at its next start.
+Tried with these units, a process manager of its own and a harmless program in place
+of the worker, three times with the same result:
 
-Not tried with real units: a reboot of the machine, the limit of 20 starts, a folder
-that cannot be written, how `done/ended` is written, that the worker's unit waits for
-`ended`, that a restart of `open` stops the worker first, and the real worker in a
-place. The [scenarios and the search](../cases/workforcePlaces.spec) take these rules
-as given and put a kill of the program between any two steps.
+- A request began the worker of its permit. A request without a permit began nothing.
+- 10 of 10 stops ended a running worker. 20 of 20 stops in the same moment as their
+  request left nothing running and no file behind.
+- 10 of 10 kills of the whole unit with `KILL` gave an end.
+- 20 of 20 workers waited until the end of the one before was written.
+- 5 of 5 restarts of `agents-place-open@` stopped the worker first, and its end was
+  written.
+- A request that nobody can take away began 20 starts and no more. After the repair
+  the place worked again.
+- After a kill of the process manager and the worker the next start called the run
+  gone.
+
+`task errand:placed` runs the served program and its caller with these units.
+
+Not tried: a reboot of the machine, a folder that cannot be written, the longest run,
+and the real worker in a place. The [scenarios and the
+search](../cases/workforcePlaces.spec) take these rules as given and put a kill of the
+program between any two steps.
 
 ## Supervised workers
 

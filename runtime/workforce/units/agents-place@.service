@@ -1,0 +1,18 @@
+[Unit]
+Description=Worker in the place %i
+PartOf=agents-place-open@%i.service
+After=agents-place-open@%i.service agents-place-ended@%i.service agents-place-failed@%i.service
+OnSuccess=agents-place-ended@%i.service
+OnFailure=agents-place-failed@%i.service
+StartLimitIntervalSec=60
+StartLimitBurst=20
+
+[Service]
+Type=exec
+Restart=no
+UMask=0077
+EnvironmentFile=-%S/entaxis/agents/workforce/done/start-%i
+ExecStartPre=/usr/bin/mv -T %S/entaxis/agents/workforce/ask/start-%i %S/entaxis/agents/workforce/done/asked-%i
+ExecStartPre=/usr/bin/mv -T %S/entaxis/agents/workforce/may/start-%i %S/entaxis/agents/workforce/done/start-%i
+RuntimeMaxSec=3060
+TimeoutStopSec=10

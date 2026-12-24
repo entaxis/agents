@@ -1,0 +1,12 @@
+[Unit]
+Description=Stops the worker in the place %i
+After=agents-place-open@%i.service
+StartLimitIntervalSec=60
+StartLimitBurst=20
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/rm -f %S/entaxis/agents/workforce/ask/start-%i %S/entaxis/agents/workforce/may/start-%i
+ExecStart=/usr/bin/systemctl --user stop agents-place@%i.service
+ExecStart=/usr/bin/mv -T %S/entaxis/agents/workforce/ask/stop-%i %S/entaxis/agents/workforce/done/stop-%i

@@ -1,0 +1,18 @@
+[Unit]
+Description=Place %i for a worker of the agents
+Documentation=https://github.com/entaxis/agents/blob/main/runtime/workforce.md#places
+Wants=agents-place@%i.path agents-place-halt@%i.path
+After=agents-place-ended@%i.service agents-place-failed@%i.service
+StartLimitIntervalSec=60
+StartLimitBurst=20
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+UMask=0077
+ExecStart=-/usr/bin/mv -T %S/entaxis/agents/workforce/done/start-%i %S/entaxis/agents/workforce/done/gone-%i
+ExecStart=/usr/bin/cp /proc/sys/kernel/random/uuid %S/entaxis/agents/workforce/done/.ready-%i
+ExecStart=/usr/bin/mv -T %S/entaxis/agents/workforce/done/.ready-%i %S/entaxis/agents/workforce/done/ready-%i
+
+[Install]
+WantedBy=default.target

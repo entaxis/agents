@@ -1,0 +1,12 @@
+[Unit]
+Description=Request for a worker in the place %i
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+PartOf=agents-place-open@%i.service
+After=agents-place-open@%i.service
+StartLimitIntervalSec=60
+StartLimitBurst=20
+
+[Path]
+PathExists=%S/entaxis/agents/workforce/ask/start-%i
