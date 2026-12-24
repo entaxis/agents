@@ -1,7 +1,7 @@
 //! The private protocol between trusted local processes, never the upstream wire.
 use super::{
     Result,
-    context::{EXCHANGE, Room, calls, cost, packed},
+    context::{EXCHANGE, Room, Touched, calls, cost, packed},
     live::*,
     sandbox::Found,
     work::{Field, Fields},
@@ -799,9 +799,9 @@ impl Request {
         quote: &Quote,
         prior: &[Round],
         fields: &[Field],
-        call: i64,
-        limit: i64,
+        (call, limit): (i64, i64),
         refusal: &str,
+        touched: &Touched,
     ) -> Result<Self> {
         let sent = recent(prior);
         let mut fields = client(
@@ -833,7 +833,7 @@ impl Request {
             .map(|k| fields.remove(k).ok_or("missing-projection".into()))
             .collect::<Result<Vec<_>>>()?;
         decode::<Self>(&V2_RecOf(&key("live::Request"), &names, &values))?
-            .framed(sent.len() < prior.len())
+            .framed(sent.len() < prior.len(), touched)
     }
 
     /// The bytes that this request can fill on its route. The gateway defines
@@ -862,7 +862,8 @@ impl Request {
     /// the rule that the gateway applies. A gateway from before that rule cuts
     /// every result to one short length, so it must get a request that fits.
     /// `older` says that the chat has exchanges before those of this request.
-    pub fn framed(mut self, older: bool) -> Result<Self> {
+    /// Only the client knows what sub-agents have `touched`.
+    pub fn framed(mut self, older: bool, touched: &Touched) -> Result<Self> {
         if !self.fields.is_empty() {
             return Ok(self);
         }
@@ -882,6 +883,7 @@ impl Request {
                 .iter()
                 .map(|round| Ok(cost(round)? + EXCHANGE))
                 .collect::<Result<_>>()?,
+            touched,
         };
         let mut size = room.base + room.earlier.iter().sum::<usize>();
         for round in &history {

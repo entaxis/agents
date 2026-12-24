@@ -423,7 +423,7 @@ and says why the text is gone. It is never cut in the middle. The rule is
 
 1. The newest results stay whole. These go first, in this order: a result
    that a later call of the same kind replaces, a read of a file that
-   changed after it, then the oldest result.
+   changed after it, also through a sub-agent, then the oldest result.
 2. Changes, failures and refusals keep their text, and so does a result
    that is no longer than its line.
 3. A result that has no room even alone says so. The model then asks for

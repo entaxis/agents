@@ -3,11 +3,18 @@
 //! line that takes the place of one.
 use super::{
     Result,
+    delegate::Act,
     live::*,
-    protocol::{Action, Exchange, Observation, ToolRound, answer, held, structure},
+    protocol::{Action, Exchange, Observation, Tool, ToolRound, answer, held, structure},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+/// What the sub-agents of a call changed, by the ID of the call.
+pub type Touched = HashMap<String, Vec<Act>>;
+
+/// A tool with its path, and the new path of a move.
+type Deed<'a> = (Tool, &'a str, Option<&'a str>);
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -81,21 +88,13 @@ pub struct Fit {
 }
 
 /// The file that a call changes.
-fn change(action: &Action) -> Option<&str> {
-    match action {
-        Action::EditFile { path, .. } | Action::WriteFile { path, .. } => Some(path),
-        _ => None,
-    }
+fn change((tool, path, _): Deed<'_>) -> Option<&str> {
+    matches!(tool, Tool::EditFile | Tool::WriteFile).then_some(path)
 }
 
 /// The path that is empty after this call, with all that was below it.
-fn emptied(action: &Action) -> Option<Vec<&str>> {
-    match action {
-        Action::DeleteFile { path }
-        | Action::DeleteFolder { path }
-        | Action::MoveFile { path, .. } => Some(parts(path)),
-        _ => None,
-    }
+fn emptied((tool, path, _): Deed<'_>) -> Option<Vec<&str>> {
+    matches!(tool, Tool::DeleteFile | Tool::DeleteFolder | Tool::MoveFile).then(|| parts(path))
 }
 
 /// The parts of a path. It can start with `.`.
@@ -104,20 +103,20 @@ fn parts(path: &str) -> Vec<&str> {
 }
 
 /// Every folder above a path that a call creates, moves or deletes.
-fn above(action: &Action) -> Vec<Vec<&str>> {
-    let paths = match action {
-        Action::WriteFile { path, .. }
-        | Action::DeleteFile { path }
-        | Action::CreateFolder { path }
-        | Action::DeleteFolder { path } => vec![path.as_str()],
-        Action::MoveFile { path, to } => vec![path.as_str(), to.as_str()],
-        _ => Vec::new(),
+fn above((tool, path, to): Deed<'_>) -> Vec<Vec<&str>> {
+    let path = match tool {
+        Tool::WriteFile
+        | Tool::DeleteFile
+        | Tool::CreateFolder
+        | Tool::DeleteFolder
+        | Tool::MoveFile => Some(path),
+        _ => None,
     };
     let folders = |path| {
         let parts = parts(path);
         (0..parts.len()).map(move |n| parts[..n].to_vec())
     };
-    paths.into_iter().flat_map(folders).collect()
+    path.into_iter().chain(to).flat_map(folders).collect()
 }
 
 /// The bytes that a value adds to a JSON array.
@@ -149,14 +148,15 @@ pub fn calls(round: &ToolRound) -> Result<usize> {
 
 /// The room of a dialogue and what already takes a part of it: `base` always,
 /// `note` when a round goes, and each earlier exchange.
-pub struct Room {
+pub struct Room<'a> {
     pub budget: usize,
     pub base: usize,
     pub note: usize,
     pub earlier: Vec<usize>,
+    pub touched: &'a Touched,
 }
 
-impl Room {
+impl Room<'_> {
     /// `calls` weighs a round without its results and `result` weighs one.
     pub fn fit(
         &self,
@@ -200,9 +200,15 @@ impl Room {
                 ));
                 if ok {
                     calls_after.insert(action);
-                    changed_after.extend(change(action));
-                    moved_after.extend(above(action));
-                    emptied_after.extend(emptied(action));
+                }
+                // A sub-agent can have changed a file in a call that failed.
+                let own = ok.then_some((action.tool(), action.target(), action.to()));
+                let others = self.touched.get(&entry.call.id).into_iter().flatten();
+                let others = others.map(|act| (act.tool, &*act.target, act.to.as_deref()));
+                for deed in own.into_iter().chain(others) {
+                    changed_after.extend(change(deed));
+                    moved_after.extend(above(deed));
+                    emptied_after.extend(emptied(deed));
                 }
                 all += whole;
                 age += 1;

@@ -1,7 +1,8 @@
 //! Drive the generated NativeSession and its AgentSession part. Only
 //! settled, delivered workspace intents can reach the private tool runner.
 use super::{
-    Result, connect, delegate, live::*, protocol::*, read_frame, sandbox::Workspace, write_frame,
+    Result, connect, context::Touched, delegate, live::*, protocol::*, read_frame,
+    sandbox::Workspace, write_frame,
 };
 use std::{
     path::PathBuf,
@@ -141,6 +142,7 @@ struct Engine {
     run: Val,
     revision: Val,
     started: Instant,
+    touched: Touched,
 }
 
 impl Engine {
@@ -240,6 +242,7 @@ impl Engine {
             run: text(&format!("r{:032x}", u128::from_be_bytes(bytes))),
             revision: V2_Int(quote.revision),
             started: Instant::now(),
+            touched: Touched::new(),
         };
         engine.verify()?;
         Ok(engine)
@@ -498,7 +501,9 @@ impl Engine {
     ) -> Result<Observation> {
         let rest = chat.budget - self.paid();
         let deadline = self.started + chat.timeout;
-        let (units, report) = delegate::run(chat, tasks, (rest, kept), deadline, cancel, emit)?;
+        let (units, report, changes) =
+            delegate::run(chat, tasks, (rest, kept), deadline, cancel, emit)?;
+        self.touched.insert(call.to_owned(), changes);
         self.step(
             "bookDelegated",
             &[
@@ -754,7 +759,9 @@ impl Run {
             let fields = &[];
             let asked = engine.field("modelRequest");
             let limit = self.max_turns;
-            let body = Request::project(asked, &quote, prior, fields, turn, limit, &refusal)?;
+            let touched = &engine.touched;
+            let call = (turn, limit);
+            let body = Request::project(asked, &quote, prior, fields, call, &refusal, touched)?;
             refusal.clear();
             if !forgotten && body.previous.len() < prior.len() {
                 forgotten = true;

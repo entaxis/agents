@@ -1,4 +1,9 @@
-use super::{context::Shown, protocol::*, *};
+use super::{
+    context::{Shown, Touched},
+    delegate::Act,
+    protocol::*,
+    *,
+};
 use std::{path::Path, sync::atomic::AtomicBool};
 
 fn quote() -> Quote {
@@ -765,7 +770,7 @@ fn a_chat_larger_than_its_route_gives_up_its_oldest_results() {
     let within = |request: &Request, room: i64| {
         let mut request = request.clone();
         request.quote.context = room + 512 + 1024 + 1024 + 512;
-        request.framed(false).unwrap()
+        request.framed(false, &Touched::new()).unwrap()
     };
 
     let same = within(&request, 20_000);
@@ -783,9 +788,23 @@ fn a_chat_larger_than_its_route_gives_up_its_oldest_results() {
     // A chat with more of them than a request takes says so without a cut here.
     let mut many = request.clone();
     many.history.clear();
-    let many = many.framed(true).unwrap();
+    let many = many.framed(true, &Touched::new()).unwrap();
     assert_eq!(many.previous.len(), 1);
     assert_eq!(many.prompt, format!("Go on\n\n{gone}"));
+
+    // A sub-agent of the last call changed the first file.
+    let act = Act {
+        tool: Tool::EditFile,
+        target: "0.txt".into(),
+        to: None,
+    };
+    let touched = Touched::from([("read8".into(), vec![act])]);
+    let mut cut = request.clone();
+    cut.quote.context = 8000 + 512 + 1024 + 1024 + 512;
+    assert_eq!(
+        outputs(&cut.framed(false, &touched).unwrap())[0],
+        "[Removed to save room: read_file 0.txt, lines 1 to 9 of 9. A later call changed this file. Call it again if you need the new text.]"
+    );
 
     // The gateway removes more by the same rule. A line stays as it is.
     let again = within(&less, 6000);
@@ -862,10 +881,15 @@ fn a_removed_outline_or_listing_says_what_it_held() {
 
 /// How a history of calls is shown when `less` bytes of it have no room.
 fn fitted(calls: &[(Action, bool)], less: usize) -> Vec<Shown> {
-    let entry = |(action, ok): &(Action, bool)| {
+    fitted_after(calls, &Touched::new(), less)
+}
+
+/// The ID of a call is its place. `touched` tells what its sub-agents changed.
+fn fitted_after(calls: &[(Action, bool)], touched: &Touched, less: usize) -> Vec<Shown> {
+    let entry = |(i, (action, ok)): (usize, &(Action, bool))| {
         ToolRound::Single(Exchange {
             call: Call {
-                id: "call".into(),
+                id: i.to_string(),
                 action: action.clone(),
             },
             result: Observation {
@@ -874,7 +898,7 @@ fn fitted(calls: &[(Action, bool)], less: usize) -> Vec<Shown> {
             },
         })
     };
-    let history: Vec<_> = calls.iter().map(entry).collect();
+    let history: Vec<_> = calls.iter().enumerate().map(entry).collect();
     let all = history
         .iter()
         .map(|round| context::cost(round).unwrap())
@@ -884,6 +908,7 @@ fn fitted(calls: &[(Action, bool)], less: usize) -> Vec<Shown> {
         base: 0,
         note: 0,
         earlier: vec![],
+        touched,
     };
     let calls = |round: &ToolRound| {
         let own = context::cost(&round.entries()[0].result)?;
@@ -929,6 +954,54 @@ fn a_later_read_replaces_the_same_call_and_a_change_the_reads_of_its_file() {
     assert_eq!(shown(1500), expected);
     expected[1] = Shown::Room;
     assert_eq!(shown(2400), expected);
+}
+
+/// The same rule for what a sub-agent changed. A read after it stays.
+#[test]
+fn a_change_of_a_sub_agent_makes_the_reads_of_its_chat_old() {
+    use Shown::{Changed, Newer, Room, Whole};
+    let act = |tool, target: &str, to: Option<&str>| Act {
+        tool,
+        target: target.into(),
+        to: to.map(str::to_owned),
+    };
+    let read = |path: &str| {
+        let path = path.into();
+        let (offset, limit) = (0, 9);
+        (
+            Action::ReadFile {
+                path,
+                offset,
+                limit,
+            },
+            true,
+        )
+    };
+    let list = |path: &str| (Action::ListFiles { path: path.into() }, true);
+    let shown = |first, act: Act, ok, last| {
+        let calls = [first, (Action::Delegate { tasks: vec![] }, ok), last];
+        fitted_after(&calls, &Touched::from([("1".into(), vec![act])]), 1)
+    };
+    let edit = || act(Tool::EditFile, "a", None);
+    let moved = || act(Tool::MoveFile, "src/a", Some("docs/a"));
+    for ok in [true, false] {
+        for (first, by, how) in [
+            (read("a"), edit(), Changed),
+            (read("a"), act(Tool::DeleteFile, "a", None), Changed),
+            (read("src/a"), moved(), Changed),
+            (list("src"), moved(), Changed),
+            (list("docs"), moved(), Changed),
+            (read("b"), edit(), Room),
+            (list("."), edit(), Room),
+        ] {
+            assert_eq!(shown(first, by, ok, read("c")), [how, Whole, Whole]);
+        }
+        // The new text stays and the old one goes.
+        assert_eq!(
+            shown(read("a"), edit(), ok, read("a")),
+            [Newer, Whole, Whole]
+        );
+    }
 }
 
 #[test]

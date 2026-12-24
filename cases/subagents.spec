@@ -233,6 +233,26 @@ extend system Delegation {
         expect { ended; }
     }
 
+    /// The call failed as a whole, and the chat still learns what is different.
+    scenario changes-of-those-that-failed {
+        step begin([part("One"), part("Two")], 100, 0);
+        step start(0);
+        step start(1);
+        step act(0, on(agents::Tool.edit_file, "a.md"));
+        step acted(0, true);
+        step act(1, moving("b.md", "c.md"));
+        step acted(1, true);
+        step act(1, on(agents::Tool.delete_file, "d.md"));
+        step acted(1, false);
+        step act(1, on(agents::Tool.read_file, "e.md"));
+        step acted(1, true);
+        step fail(0, "invalid-provider-result");
+        step changes() refused(not-ended);
+        step fail(1, "turn-limit");
+        step report() expect { !result.ok; };
+        step changes() expect { result == [on(agents::Tool.edit_file, "a.md"), moving("b.md", "c.md")]; };
+    }
+
     /// A bill still comes for the call that was open. A file stays.
     scenario cancelled {
         step begin(map(range(4), |i| part("Part " + str(i))), 100, 0);

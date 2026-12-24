@@ -355,6 +355,13 @@ system Delegation {
         floor(answerRoom() / len(state.members))
     }
 
+    /// All that ran, also in a sub-agent that failed or was stopped. What the
+    /// chat read of these files before is old.
+    query changes() -> List<Act> {
+        require ended else not-ended;
+        flatten(map(state.members, |m| m.changed))
+    }
+
     /// What the agent of the chat reads. It went well when one answer came.
     query report() -> agents::WorkspaceResult {
         require ended else not-ended;

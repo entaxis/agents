@@ -5,11 +5,13 @@ package live;
 use agents;
 
 /// Small sizes for the rule in `runtime/native/context.spec`. Each round has
-/// one call of 10. The line that takes the place of a result has 5.
+/// one call of 10. The line that takes the place of a result has 5. `made`
+/// holds what the sub-agents of the call changed.
 struct Done {
     action: agents::WorkspaceAction;
     ok: Bool;
     size: Int;
+    made: List<agents::WorkspaceAction>;
 }
 
 struct Past {
@@ -18,7 +20,7 @@ struct Past {
 }
 
 fn weighed(action: agents::WorkspaceAction, size: Int) -> Past {
-    Past {calls: 10, results: [Done {action: action, ok: true, size: size}]}
+    Past {calls: 10, results: [Done {action: action, ok: true, size: size, made: []}]}
 }
 
 fn partOf(path: String, offset: Int, size: Int) -> Past {
@@ -59,9 +61,18 @@ fn folderOf(path: String) -> Past {
     weighed(agents::WorkspaceAction.create_folder(agents::CreateFolder {path: path}), 10)
 }
 
+/// Sub-agents did in this call what the given rounds do.
+fn handedOn(rounds: List<Past>) -> Past {
+    let tasks = [agents::DelegatedTask {title: "Part", instruction: "Work."}];
+    Past {calls: 10, results: [Done {
+        action: agents::WorkspaceAction.delegate(agents::Delegate {tasks: tasks}), ok: true, size: 10,
+        made: map(rounds, |r| r.results[0].action),
+    }]}
+}
+
 fn failedCall(round: Past) -> Past {
     let entry = round.results[0];
-    Past {calls: round.calls, results: [Done {action: entry.action, ok: false, size: entry.size}]}
+    Past {calls: round.calls, results: [Done {action: entry.action, ok: false, size: entry.size, made: entry.made}]}
 }
 
 fn grouped(rounds: List<Past>) -> Past {
@@ -118,14 +129,19 @@ fn makesOld(by: agents::WorkspaceAction, action: agents::WorkspaceAction) -> Boo
         }
 }
 
+/// What is different after this call. A sub-agent can have changed a file in a
+/// call that failed.
+fn changesOf(done: Done) -> List<agents::WorkspaceAction> {
+    (if done.ok && !contains(agents::readTools(), agents::workspaceTool(done.action)) { [done.action] } else { [] }) + done.made
+}
+
 /// `later` holds the results after this one. This is what `again` and
 /// `changed` mean. `Room::fit` finds the same in one pass.
 fn piece(entry: Done, later: List<Done>) -> Piece {
     Piece {
         tool: agents::workspaceTool(entry.action), ok: entry.ok, saves: entry.size - 5, age: len(later),
         again: any(later, |d| d.ok && d.action == entry.action),
-        changed: any(later, |d| d.ok && !contains(agents::readTools(), agents::workspaceTool(d.action))
-            && makesOld(d.action, entry.action)),
+        changed: any(later, |d| any(changesOf(d), |by| makesOld(by, entry.action))),
     }
 }
 
@@ -242,6 +258,38 @@ extend system ModelIngress {
             expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
         step fit(165, 10, 5, [], told([readOf("b", 50), readOf("src/a", 50), moveOf("src", "lib"), readOf("c", 50)]))
             expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+    }
+
+    /// What the chat read before is as old as after a change of its own.
+    scenario a-change-of-a-sub-agent-makes-the-reads-of-its-chat-old {
+        step fit(165, 10, 5, [], told([readOf("b", 50), readOf("a", 50), handedOn([editOf("a", 10)]), readOf("c", 50)]))
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], told([readOf("b", 50), readOf("a", 50), handedOn([createOf("d"), deleteOf("a")]), readOf("c", 50)]))
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], told([readOf("b", 50), readOf("src/a", 50), handedOn([moveOf("src", "lib")]), readOf("c", 50)]))
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], told([readOf("b", 50), listOf("docs", 50), handedOn([moveOf("a", "docs/a")]), readOf("c", 50)]))
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+        // No sub-agent answered, and one of them had changed the file.
+        step fit(165, 10, 5, [], told([readOf("b", 50), readOf("a", 50), failedCall(handedOn([editOf("a", 10)])), readOf("c", 50)]))
+            expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], told([readOf("b", 50), readOf("a", 50), handedOn([editOf("d", 10)]), readOf("c", 50)]))
+            expect { result.shown == [Shown.room, Shown.whole, Shown.whole, Shown.whole]; };
+    }
+
+    /// The same read after the sub-agents holds the new text. It stays, and the
+    /// old text goes. A read from before them never takes its place.
+    scenario a-read-after-the-sub-agents-stays {
+        step fit(145, 10, 5, [], told([readOf("a", 50), handedOn([editOf("a", 10)]), readOf("a", 50)]))
+            expect { result.shown == [Shown.newer, Shown.whole, Shown.whole]; };
+        step fit(165, 10, 5, [], told([readOf("a", 50), readOf("a", 50), handedOn([editOf("a", 10)]), readOf("a", 50)]))
+            expect { result.shown == [Shown.newer, Shown.newer, Shown.whole, Shown.whole]; };
+        // The chat did not read it again: only the newest old text is left.
+        step fit(120, 10, 5, [], told([readOf("a", 50), readOf("a", 50), handedOn([editOf("a", 10)]), readOf("b", 50)]))
+            expect { result.shown == [Shown.newer, Shown.changed, Shown.whole, Shown.whole]; };
+        // Another part of the file holds new text too, and it stays.
+        step fit(125, 10, 5, [], told([readOf("a", 50), handedOn([editOf("a", 10)]), partOf("a", 50, 50)]))
+            expect { result.shown == [Shown.changed, Shown.whole, Shown.whole]; };
     }
 
     /// The agent reads that it has to ask for less, and does not ask again.

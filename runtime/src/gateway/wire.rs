@@ -1,7 +1,7 @@
 //! Encode one normalized dialogue on the wire selected by agentic-dev.
 //! Provider bodies end here. Never forward a raw message or provider error.
 use super::config::{Route, Upstream, Wire};
-use agents_runtime::native::context::{Fit, Room, Shown, cost};
+use agents_runtime::native::context::{Fit, Room, Shown, Touched, cost};
 use agents_runtime::native::work::{Field, Fields, Given, Kind};
 use agents_runtime::native::{Result, delegate, protocol::*};
 use serde::{
@@ -245,6 +245,8 @@ pub fn encode(r: &Route, u: &Upstream, request: &Request, streaming: bool) -> Re
         base: render(&bare)?.len() - note,
         note,
         earlier: earlier.collect::<Result<_>>()?,
+        // The client knows them and has made room before.
+        touched: &Touched::new(),
     };
     let fit = room.fit(&request.history, |round| calls(u.wire, round), weight)?;
     let packet = render(&fit)?;

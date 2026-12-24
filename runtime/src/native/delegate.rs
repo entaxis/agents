@@ -29,6 +29,15 @@ pub const PART: &str = "Do this part: ";
 /// How soon a cancelled prompt reaches the sub-agents.
 const TICK: Duration = Duration::from_millis(100);
 
+/// One change that a sub-agent made. `to` is the new path of a move.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Act {
+    pub tool: Tool,
+    pub target: String,
+    pub to: Option<String>,
+}
+
 /// The tool that a sub-agent runs or wants to run now. For a move the target
 /// names both paths.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -149,6 +158,11 @@ impl Rules {
     fn part(&self) -> Result<i64> {
         let answer = self.ask("part")?;
         decode(answer.get(b"returns".as_slice()).ok_or("missing-part")?)
+    }
+
+    fn changes(&self) -> Result<Vec<Act>> {
+        let answer = self.ask("changes")?;
+        decode(answer.get(b"returns".as_slice()).ok_or("missing-changes")?)
     }
 
     fn report(&self) -> Result<Observation> {
@@ -352,8 +366,9 @@ impl Desk<'_> {
     }
 }
 
-/// Run all tasks and return what they cost, with the text for the chat. `rest`
-/// is what the chat has left, and `kept` is what one more call of it can cost.
+/// Run all tasks and return what they cost, with the text for the chat and all
+/// that they changed. `rest` is what the chat has left, and `kept` is what one
+/// more call of it can cost.
 pub(super) fn run(
     chat: &Run,
     tasks: &[DelegatedTask],
@@ -361,7 +376,7 @@ pub(super) fn run(
     deadline: Instant,
     cancel: &AtomicBool,
     emit: &mut dyn FnMut(Progress) -> Result<()>,
-) -> Result<(i64, Observation)> {
+) -> Result<(i64, Observation, Vec<Act>)> {
     let mut rules = Rules::new();
     rules.fire(
         "begin",
@@ -462,7 +477,8 @@ pub(super) fn run(
         ended
     });
     ended?;
-    Ok((desk.rows.spent + desk.rows.held, desk.rules.report()?))
+    let units = desk.rows.spent + desk.rows.held;
+    Ok((units, desk.rules.report()?, desk.rules.changes()?))
 }
 
 #[cfg(test)]
