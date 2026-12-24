@@ -230,10 +230,11 @@ time in milliseconds since 1970.
 ```json
 {"at":1766480000000,"event":{"run_begun":{"limits":{"cents":100,"deadline":1800,"turns":64},"model":"code"}}}
 {"at":1766480000010,"event":{"turn_begun":{"turn":1}}}
+{"at":1766480002300,"event":{"remarked":{"turn":1}}}
 {"at":1766480002310,"event":{"turn_ended":{"cents":0.0011,"input":91,"output":9,"turn":1}}}
 {"at":1766480002320,"event":{"tool_begun":{"call":1,"target":{"path":"src/main.rs"},"tool":"read_file","turn":1}}}
 {"at":1766480002480,"event":{"tool_ended":{"call":1,"exit":null,"ok":true,"target":{"path":"src/main.rs"},"tool":"read_file","turn":1}}}
-{"at":1766480004100,"event":{"tool_denied":{"call":2,"reason":"invalid-call","target":"outside","tool":"write_file","turn":2}}}
+{"at":1766480004100,"event":{"tool_denied":{"call":2,"fault":"absolute_path","reason":"invalid-call","target":"outside","tool":"write_file","turn":2}}}
 {"at":1766480004200,"event":"full"}
 {"at":1766480004300,"event":{"run_ended":{"reason":"completed"}}}
 ```
@@ -248,17 +249,43 @@ time in milliseconds since 1970.
 - `turn_begun` asks the model and `turn_ended` has its reply. The tokens and the
   cost are those of this turn. The cost can be a fraction of a cent. `outcome`
   rounds the cost of the whole run up.
+- `remarked` tells that the model wrote text beside the call of this turn. The
+  call runs as it would without the text, and the record does not hold the text.
 - `null` is what nobody measured. When a charge is lost, all three numbers are
   `null`. When a request is refused before it is billed, the cost is 0 and the
   tokens are `null`.
 - `tool_ended` with `"ok":false` is an error of the tool. `ok` is `null` when the
   run ended before the worker had the result.
-- `tool_denied` is a call that the session refused: a tool the role does not
-  have, a path outside the project or an invalid call. No tool ran, so none
-  failed. A reply without a single call has `null` as `call`, `tool` and `target`.
-  Its `reason` is a name: `tool-denied` is a limit of the role, and any other,
-  such as `invalid-call`, is a wrong call of the model. A reason that is no name
-  becomes `refused`.
+- `tool_denied` is a reply that the session refused: a tool the role does not
+  have, a path outside the project, another invalid call or a reply that nobody
+  could read. No tool ran, so none failed. A reply that nobody could read has
+  `null` as `call`, `tool` and `target`.
+- The `reason` of `tool_denied` is a name. `tool-denied` is a limit of the role
+  and ends the run at once, and so does `reused-id`. `invalid-call` is a wrong
+  call of the model, and `output-limit` a reply that was cut off because it used
+  all the output tokens of the route. After these two, and after any other reply
+  that nobody could read, the model reads why and replies again. It gets three
+  such replies in a run, whatever the reasons are, and the next refused reply ends
+  the run. Each refused reply is charged and is one of the model calls. A reason
+  that is no name becomes `refused`.
+- The `fault` of `tool_denied` names what is wrong with the arguments of an
+  `invalid-call`. The model reads the same reason in words:
+
+  | `fault` | The argument |
+  | --- | --- |
+  | `empty_path` | An empty path. |
+  | `absolute_path` | A path with a slash at its start. |
+  | `parent_folder` | A path with `..` in it. |
+  | `protected_folder` | A path with `.git` in it. |
+  | `extra_slash` | A path with a slash at its end or two in a row. |
+  | `line_range` | A read of no line, of more than 1,000 lines or from before the first line. |
+  | `empty_query` | A search without a text. |
+  | `empty_text` | An edit without a text to replace. |
+  | `same_text` | An edit whose old and new text are the same. |
+  | `other` | Anything else, such as an ID that is not valid. |
+
+  A path with more than one fault has the first name of this table. `fault` is
+  `null` for every other `reason`. A record of an earlier version has no `fault`.
 - `target` is `{"path":"…"}`, for a search the folder. It is `"outside"` for a
   path that leaves the project or enters `.git`. It is `"unprintable"` for a path
   with more than 512 characters, a control character, a line break or an invisible

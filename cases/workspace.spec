@@ -222,6 +222,7 @@ extend system NativeSession {
         step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.write_file(agents::WriteFile {path: "file", content: "value"})), 7, 4) refused(tool-denied);
         step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.edit_file(agents::EditFile {path: "file", before: "a", after: "b"})), 7, 4) refused(tool-denied);
         step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.run_check(agents::RunCheck {task: agents::CheckTask.test})), 7, 4) refused(tool-denied);
+        step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.write_file(agents::WriteFile {path: "../file", content: "value"})), 7, 4) refused(tool-denied);
         step receiveWorkspace(workspaceReply(1, "c1", agents::WorkspaceAction.list_files(agents::ListFiles {path: ".."})), 7, 4) refused(invalid-call);
         step receiveWorkspace(workspaceReply(1, "c1", listRoot()), 7, 4);
         step expect { phase == agents::Phase.waitingTool; state.workspacePending.stage == ToolStage.prepared; };
@@ -590,6 +591,25 @@ extend system NativeSession {
             state.reservation == null; reserved == 0; state.attempts == 2; state.spent == 2;
             modelRequest == null; phase == agents::Phase.waitingModel; turn == 3;
         }
+    }
+
+    /// A discarded reply uses one of the calls of a task.
+    scenario worker-pays-a-discarded-reply {
+        given { params: {
+            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read,
+            allowedWorkspace: [agents::Tool.read_file], maxTurns: 2, repairs: 3,
+        } }
+        step start("r", "Read then stop.", 1);
+        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step sendModel(attempt(1, 1), 7, 3);
+        step settle(charge(attempt(1, 1), Route.primary, 1));
+        step discard(attempt(1, 1), 7, 4) expect { turn == 1; modelCall == 2; };
+        step reserve("r", 1, workspaceOffers(Role.coder), 5);
+        step sendModel(attempt(1, 2), 7, 6);
+        step settle(charge(attempt(1, 2), Route.primary, 1));
+        step discard(attempt(1, 2), 7, 7);
+        step reserve("r", 1, workspaceOffers(Role.coder), 8) refused(turn-limit);
+        expect { state.reservation == null; reserved == 0; state.attempts == 2; state.spent == 2; }
     }
 
     scenario worker-finishes-in-its-last-turn {

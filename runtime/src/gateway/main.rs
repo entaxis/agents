@@ -125,6 +125,8 @@ impl Gateway {
     ) -> Attempt {
         let supervised = matches!(request, Inquiry::Supervised(_));
         let parallel = matches!(request, Inquiry::Native(n) if n.parallel());
+        // A worker asks for no stream upstream. It only takes a remark.
+        let works = matches!(request, Inquiry::Native(n) if !n.fields.is_empty());
         let url = format!("{}/{}", upstream.base_url, upstream.wire.path());
         let mut req = self
             .http
@@ -132,7 +134,7 @@ impl Gateway {
             .header("content-type", "application/json")
             .header(
                 "accept",
-                if supervised || client.is_some() {
+                if supervised || client.is_some() && !works {
                     "text/event-stream, application/json"
                 } else {
                     "application/json"
@@ -205,8 +207,8 @@ impl Gateway {
             return Attempt::Done(response.unwrap_or_else(Response::Uncertain));
         }
         if sse
-            && let Some(client) = client
             && upstream.wire == Wire::ChatCompletions
+            && let Some(client) = client
         {
             let reader = reply
                 .body_mut()
@@ -229,12 +231,16 @@ impl Gateway {
         if upstream.private_in(&String::from_utf8_lossy(&bytes)) {
             return Attempt::Done(Response::Uncertain("private-provider-reply".into()));
         }
-        let response = wire::decode(route, upstream, &bytes, parallel);
+        let (response, remark) = wire::decode(route, upstream, &bytes, parallel);
         if let Response::Billed { content, .. } = &response {
             let encoded = Zeroizing::new(serde_json::to_string(content).unwrap_or_default());
-            if upstream.private_in(&encoded) {
+            if upstream.private_in(&encoded) || upstream.private_in(&remark) {
                 return Attempt::Done(Response::Uncertain("private-provider-reply".into()));
             }
+        }
+        // The page shows the remark. A lost client fails at the reply too.
+        if let Some(client) = client.filter(|_| !remark.is_empty()) {
+            let _ = write_frame(client, &Response::Delta(remark));
         }
         Attempt::Done(response)
     }

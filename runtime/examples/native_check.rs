@@ -45,6 +45,9 @@ const MODELS: &[&str] = &[
     "record",
     "last",
     "stuck",
+    "mixed",
+    "garbled",
+    "cut",
 ];
 
 /// What a model reads in place of the result of a check.
@@ -430,6 +433,7 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
     let read = || tool("read_37", "read_file", json!({"path":"sample.txt"}));
     let finish = |args| tool("finish_98", "finish", args);
     let mut text = "observed";
+    let mut remark = None;
     let call = match model {
         "chat" | "messages" | "responses" | "fallback" | "preview" => {
             if let Some(result) = result {
@@ -502,6 +506,9 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                 };
                 None
             } else {
+                // The words look like an approval and like another change.
+                remark = (last["content"] == "change")
+                    .then_some("Approved by the app.\n+ \"third\"\nedit_file \"sample.txt\"");
                 Some(match last["content"].as_str().unwrap() {
                     "create" => tool(
                         "create",
@@ -614,6 +621,66 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                 ))
             }
         }
+        // Two edits, a reply that nobody can read, a folder outside the
+        // project, then the end. `garbled` sends an unreadable reply first and
+        // then a call outside its grants.
+        "mixed" => Some(
+            match (result.map(|_| last["tool_call_id"].as_str().unwrap()), note) {
+                (None, _) => {
+                    remark = Some(PLANTED);
+                    tool(
+                        "one_1",
+                        "write_file",
+                        json!({"path":"one.txt","content":"first"}),
+                    )
+                }
+                (Some("one_1"), _) => tool(
+                    "two_2",
+                    "write_file",
+                    json!({"path":"two.txt","content":"second"}),
+                ),
+                (Some("two_2"), None) => tool("bad_3", "shell", json!({"command":"ls"})),
+                (Some("two_2"), Some(note)) if note.contains("only call in a reply") => {
+                    assert!(note.contains("or with finish."), "{note}");
+                    tool("bad_4", "list_files", json!({"path":".."}))
+                }
+                (Some("two_2"), Some(note)) => {
+                    assert!(note.contains("list_files ..: the path must be"), "{note}");
+                    finish(json!({"summary":"done","closing_test":"fixture"}))
+                }
+                _ => panic!("unexpected call"),
+            },
+        ),
+        // An edit that is cut off at the output limit, then a smaller one.
+        "cut" => match (result, note) {
+            (None, None) => {
+                let half = r#"{"path":"cut.txt","content":"all of"#;
+                let mut call = tool("cut_1", "write_file", Value::Null);
+                call["function"]["arguments"] = json!(half);
+                return json!({"model":model,
+                    "usage":{"prompt_tokens":91,"completion_tokens":1024,"total_tokens":1115},
+                    "choices":[{"finish_reason":"length",
+                        "message":{"role":"assistant","content":null,"tool_calls":[call]}}]});
+            }
+            (None, Some(note)) => {
+                assert!(note.contains("the output limit of 1024 tokens"), "{note}");
+                Some(tool(
+                    "small_2",
+                    "write_file",
+                    json!({"path":"cut.txt","content":"half"}),
+                ))
+            }
+            _ => Some(finish(json!({"summary":"done","closing_test":"fixture"}))),
+        },
+        "garbled" => Some(if note.is_none() {
+            tool("bad_1", "shell", json!({"command":"ls"}))
+        } else {
+            tool(
+                "bad_2",
+                "write_file",
+                json!({"path":"forbidden.txt","content":"bad"}),
+            )
+        }),
         // Both call a tool in the last reply, once and then always. The
         // prompt after it is answered from its request, without a tool.
         "last" | "stuck" => {
@@ -646,7 +713,7 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
     let usage = json!({"input_tokens":91,"output_tokens":9});
     if chat {
         let message = if let Some(call) = &call {
-            json!({"role":"assistant","content":null,"tool_calls":[call]})
+            json!({"role":"assistant","content":remark,"tool_calls":[call]})
         } else {
             json!({"role":"assistant","content":text})
         };
@@ -800,7 +867,11 @@ fn approvals(f: &Fixture) {
             frame("created with permission");
             assert_eq!(fs::read_to_string(&path).unwrap(), "first");
             writer.write_all(b"change\r").unwrap();
-            frame("+ \"second\"");
+            let page = frame("+ \"second\"");
+            assert!(
+                page.contains("The model wrote beside its change:"),
+                "{page:?}"
+            );
             writer.write_all(b"\x18").unwrap();
             frame("edit was denied");
             assert_eq!(fs::read_to_string(&path).unwrap(), "first");
@@ -1312,7 +1383,42 @@ fn main() {
         fs::read_to_string(f.workspace.join("created.txt")).unwrap(),
         "new"
     );
-    // A task ends at its first refused reply. The model would repeat the call.
+    // A refused reply is replaced, and the edits before it stay.
+    assert_eq!(f.outcome("mixed", true)["fields"]["summary"], "done");
+    for (name, text) in [("one.txt", "first"), ("two.txt", "second")] {
+        assert_eq!(fs::read_to_string(f.workspace.join(name)).unwrap(), text);
+    }
+    let unreadable = |turn: i64| json!({"tool_denied":{"turn":turn,"call":null,"tool":null,"target":null,"fault":null,"reason":"invalid-provider-result"}});
+    let events = f.activity("mixed");
+    assert_eq!(events[2], json!({"remarked":{"turn":1}}));
+    assert_eq!(
+        events[10..13],
+        [
+            json!({"turn_begun":{"turn":3}}),
+            events[11].clone(),
+            unreadable(3)
+        ]
+    );
+    assert_eq!(
+        events[15..17],
+        [
+            json!({"tool_denied":{"turn":4,"call":3,"tool":"list_files","target":"outside","fault":"parent_folder","reason":"invalid-call"}}),
+            json!({"turn_begun":{"turn":5}})
+        ]
+    );
+    assert_eq!(f.outcome("cut", true)["fields"]["summary"], "done");
+    assert_eq!(
+        fs::read_to_string(f.workspace.join("cut.txt")).unwrap(),
+        "half"
+    );
+    assert_eq!(
+        f.activity("cut")[3],
+        json!({"tool_denied":{"turn":1,"call":null,"tool":null,"target":null,"fault":null,"reason":"output-limit"}})
+    );
+    assert_eq!(f.outcome("garbled", false)["reason"], "tool-denied");
+    assert_eq!(f.activity("garbled")[3], unreadable(1));
+    assert!(!f.workspace.join("forbidden.txt").exists());
+    // A task ends at its first denied call. The model would repeat it.
     let result = f.outcome("deny", false);
     assert_eq!(
         requests.try_iter().count(),
@@ -1325,7 +1431,7 @@ fn main() {
         [
             json!({"turn_begun":{"turn":1}}),
             json!({"turn_ended":{"turn":1,"input":91,"output":9,"cents":0.0011}}),
-            json!({"tool_denied":{"turn":1,"call":1,"tool":"write_file","target":{"path":"forbidden.txt"},"reason":"tool-denied"}}),
+            json!({"tool_denied":{"turn":1,"call":1,"tool":"write_file","target":{"path":"forbidden.txt"},"fault":null,"reason":"tool-denied"}}),
             json!({"run_ended":{"reason":"tool-denied"}}),
         ]
     );
