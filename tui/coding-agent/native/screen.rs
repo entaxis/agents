@@ -40,6 +40,9 @@ pub(super) struct Call {
     pub reason: Option<String>,
     /// The sub-agent that this row is about, counted over all of the chat.
     pub subagent: Option<usize>,
+    /// The row is about a sub-agent of a saved chat, which has no page.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub past: bool,
 }
 
 /// What a click on a row opens. Both count from 0.
@@ -67,6 +70,12 @@ impl Call {
 
     fn refused(&self) -> bool {
         self.text.contains("  refused  ")
+    }
+
+    /// The row is about a sub-agent, not about a call.
+    #[cfg(feature = "gpu")]
+    fn delegated(&self) -> bool {
+        self.subagent.is_some() || self.past
     }
 
     /// `outputs` is the number of calls above this one that have an output.

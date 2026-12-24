@@ -6,6 +6,23 @@ use egui::text::LayoutSection;
 use markdown::{Kind, Lead, Marker, Rich, columns, notice};
 use pulldown_cmark::Alignment;
 
+/// A character that takes no room or turns the text around. Whoever approves a
+/// change has to see that it is there.
+fn unseen(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{00ad}'
+                | '\u{061c}'
+                | '\u{180e}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{feff}'
+                | '\u{e0000}'..='\u{e007f}'
+        )
+}
+
 /// How a tool call ended.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::native::screen::window) enum End {
@@ -351,15 +368,7 @@ impl Page<'_> {
                     ('→', c.muted)
                 } else if ch == ' ' && total - at <= trailing {
                     ('·', c.muted)
-                } else if ch.is_control()
-                    || matches!(
-                        ch,
-                        '\u{061c}'
-                            | '\u{200e}'..='\u{200f}'
-                            | '\u{2028}'..='\u{202e}'
-                            | '\u{2066}'..='\u{2069}'
-                    )
-                {
+                } else if unseen(ch) {
                     ('�', c.warning)
                 } else {
                     (ch, base)
@@ -827,7 +836,7 @@ impl Page<'_> {
         let c = self.colors;
         let text = call.text.as_str();
         let mut doing = "";
-        let (head, end, note) = if call.subagent.is_some() {
+        let (head, end, note) = if call.delegated() {
             let mut parts = text.splitn(5, "  ");
             let mut part = || parts.next().unwrap_or_default();
             let (title, state) = (part(), part());
@@ -836,6 +845,8 @@ impl Page<'_> {
                 "failed" => Some(End::Failed),
                 "stopped" => Some(End::Refused),
                 "cancelled" => Some(End::Denied),
+                // It ended with the app.
+                _ if call.past => Some(End::Denied),
                 _ => None,
             };
             let note = format!("{state}  ·  {}  ·  {}", part(), part());
@@ -927,27 +938,6 @@ impl Page<'_> {
             let galley = self.p.layout_job(job);
             pieces.push(plain(vec2(x, mid(&galley)), galley));
         }
-        let mut height = row_h;
-        if open {
-            let body = detail.filter(|d| !d.is_empty()).unwrap_or(summary);
-            let card_x = GUTTER;
-            let card_w = (width - card_x).max(40.);
-            let galley = self.p.layout(
-                clean(body),
-                FontId::monospace(13.),
-                c.muted,
-                (card_w - 22.).max(20.),
-            );
-            let card_h = galley.size().y + 18.;
-            pieces.push(fill(
-                area(card_x, row_h + 4., card_w, card_h),
-                8,
-                mix(c.panel, c.base, 0.45),
-                c.edge,
-            ));
-            pieces.push(plain(vec2(card_x + 11., row_h + 13.), galley));
-            height += card_h + 8.;
-        }
         Section {
             gap: if joined { 0. } else { 12. },
             height,
@@ -1011,4 +1001,12 @@ impl Piece {
             Self::Task { at, .. } | Self::Mark(at) | Self::State { at, .. } => at.y += by,
         }
     }
+}
+
+#[test]
+fn a_change_marks_every_character_that_cannot_be_seen() {
+    for ch in "\u{0}\u{1b}\u{7f}\u{ad}\u{200b}\u{200d}\u{202e}\u{2060}\u{2066}\u{feff}".chars() {
+        assert!(unseen(ch), "{ch:?}");
+    }
+    assert!(!"a é ß 漢 🚀 — “”".chars().any(unseen));
 }

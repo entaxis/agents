@@ -18,6 +18,38 @@ struct Place {
 
 type Measure = (Place, f32, usize, Arc<Vec<Section>>);
 
+/// How many calls follow each other from here on. The rows of sub-agents
+/// between them are no calls.
+fn batch(log: &[Message]) -> usize {
+    log.iter()
+        .map_while(|message| match message {
+            Message::Tool(call) => Some(call),
+            _ => None,
+        })
+        .filter(|call| !call.delegated())
+        .count()
+}
+
+#[test]
+fn sub_agents_are_no_calls_of_a_batch() {
+    let call = |subagent, past| {
+        Message::Tool(Call {
+            subagent,
+            past,
+            ..Call::default()
+        })
+    };
+    let log = [
+        call(None, false),
+        call(Some(0), false),
+        call(None, true),
+        call(None, false),
+        Message::User("Next".into()),
+        call(None, false),
+    ];
+    assert_eq!((batch(&log), batch(&log[4..]), batch(&log[5..])), (2, 0, 1));
+}
+
 impl Page<'_> {
     fn sections(&self, message: &Message, place: Place, width: f32) -> Vec<Section> {
         let c = self.colors;
@@ -63,7 +95,7 @@ impl Page<'_> {
                 // The first of the calls that follow each other counts them.
                 let is_tool = |m: &Message| matches!(m, Message::Tool(_));
                 let first = is_tool(message) && (n == 0 || !is_tool(&log[n - 1]));
-                let group = first.then(|| log[n..].iter().take_while(|m| is_tool(m)).count());
+                let group = first.then(|| batch(&log[n..]));
                 let place = Place {
                     joined: std::mem::replace(&mut tool, row && !open),
                     open,
@@ -86,7 +118,7 @@ impl Page<'_> {
                 };
                 let more = match message {
                     Message::Tool(call) => Some((
-                        call.subagent.is_some(),
+                        (call.subagent.is_some(), call.past),
                         call.command.as_deref(),
                         call.output.is_some(),
                         call.output.as_deref().filter(|_| open),

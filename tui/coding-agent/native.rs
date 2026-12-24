@@ -616,19 +616,19 @@ fn condensed_log(log: Vec<Message>, note: String) -> Vec<Message> {
 }
 
 /// Rebuild a Repl's model context and spend from a saved session. The text
-/// is replayed verbatim; only the last round carries the cumulative charge.
+/// is replayed verbatim. What the chat has spent comes first, as a turn that
+/// left nothing, since a cancelled turn costs money and has no exchange.
 fn restore(repl: &mut Repl, routes: &[RouteInfo], session: &history::Session) -> Result<()> {
     repl.select(&session.agent, &session.model, routes)?;
     repl.insert("/reset")?;
     repl.enter()?;
-    let last = session.rounds.len();
-    for (i, round) in session.rounds.iter().enumerate() {
+    repl.insert("restored")?;
+    repl.enter()?;
+    repl.finish(None, session.spent)?;
+    for round in &session.rounds {
         repl.insert(&round.prompt)?;
         repl.enter()?;
-        repl.finish(
-            Some(&round.answer),
-            if i + 1 == last { session.spent } else { 0 },
-        )?;
+        repl.finish(Some(&round.answer), 0)?;
     }
     Ok(())
 }
@@ -899,12 +899,16 @@ impl Chat {
     /// Reopen a saved conversation as a chat, keeping its context and spend.
     fn restored(base: &Run, now: &Values, session: history::Session) -> Self {
         let mut chat = Chat::start(base, now, &session.agent, &session.model);
-        if restore(&mut chat.ui, &chat.catalog, &session).is_ok() {
+        if let Err(error) = restore(&mut chat.ui, &chat.catalog, &session) {
+            chat.status = format!("A saved chat did not open · {}", problem(&error));
+        } else {
             chat.log = session.messages.clone();
             // The pages of its sub-agents are not saved.
             for message in &mut chat.log {
-                if let Message::Tool(call) = message {
-                    call.subagent = None;
+                if let Message::Tool(call) = message
+                    && call.subagent.take().is_some()
+                {
+                    call.past = true;
                 }
             }
             chat.session = session.id.clone();
@@ -951,15 +955,18 @@ impl Chat {
     }
 
     fn compact(&mut self) -> Result<Intent> {
-        if self.ui.screen()?.pending.is_some() {
+        let screen = self.ui.screen()?;
+        if screen.pending.is_some() {
             return Err("busy".into());
         }
+        self.leave()?;
         let note = compact(&mut self.ui)?;
-        self.log = condensed_log(std::mem::take(&mut self.log), note.clone());
-        self.crew = Crew::default();
+        if screen.previous.len() > 2 {
+            self.log = condensed_log(std::mem::take(&mut self.log), note.clone());
+            self.activity.clear();
+        }
         self.status = note;
-        self.scroll = 0;
-        self.activity.clear();
+        self.latest();
         self.save();
         Ok(Intent::Idle)
     }
@@ -1574,6 +1581,37 @@ fn saved_chats_open_again_with_the_newest_on_the_page() {
     let most = (0..40).map(|n| saved(&n.to_string())).collect();
     assert_eq!(initial_chats(&sample(), &now, most).len(), REOPENED);
     assert_eq!(initial_chats(&sample(), &now, Vec::new()).len(), 1);
+}
+
+/// A chat whose only turn was cancelled has a cost and no exchange.
+#[test]
+fn a_saved_chat_keeps_what_it_spent() {
+    let routes = [RouteInfo {
+        alias: "code".into(),
+        codex: false,
+        claude: false,
+    }];
+    for rounds in 0..3 {
+        let round = |n| Round {
+            prompt: format!("Question {n}"),
+            answer: "Answer".into(),
+        };
+        let session = history::Session {
+            id: "saved".into(),
+            agent: "native".into(),
+            model: "code".into(),
+            workspace: None,
+            spent: 5,
+            rounds: (0..rounds).map(round).collect(),
+            messages: Vec::new(),
+            timestamp: 0,
+        };
+        let mut repl = Repl::default();
+        restore(&mut repl, &routes, &session).unwrap();
+        let screen = repl.screen().unwrap();
+        assert_eq!((screen.spent, screen.previous), (5, session.rounds));
+        assert_eq!((screen.draft.as_str(), screen.pending), ("", None));
+    }
 }
 
 /// A prompt takes in no file that the workspace tool would refuse, neither by

@@ -396,6 +396,29 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn compact_on_the_page_of_a_sub_agent_gives_the_chat_back() {
+        let mut chat = chat();
+        let ended = vec![row("Start", "done", 1), row("Limits", "done", 1)];
+        chat.update(Instant::now(), rows(ended, 0));
+        for rounds in [1, 3] {
+            while chat.ui.screen().unwrap().previous.len() < rounds {
+                chat.ui.insert("Go on").unwrap();
+                chat.ui.enter().unwrap();
+                chat.ui.finish(Some("Done"), 1).unwrap();
+            }
+            chat.visit(Some(1)).unwrap();
+            assert!(chat.visiting());
+            chat.ui.insert("/compact").unwrap();
+            chat.enter(false, &[], &[]).unwrap();
+            assert!(!chat.visiting());
+            assert_eq!(chat.ui.screen().unwrap().visited, None);
+            // Its rows stay, and each one still opens its own page.
+            assert!(texts(&chat.log).contains(&"Limits  done  1 call  USD 0.000030"));
+            assert_eq!(page(&chat, 1), ["Do this part: Limits\n\nLook."]);
+        }
+    }
+
+    #[test]
     fn a_question_of_a_sub_agent_waits_in_the_chat() {
         let mut chat = chat();
         let asks = |state: &str, asks| {

@@ -5,8 +5,9 @@ use super::{
     protocol::{Action, Observation, Task},
     work::{self, Walls},
 };
-use sha2::{Digest, Sha256};
+use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     io::{Read, Write},
@@ -114,27 +115,30 @@ struct EditSnapshot {
     identity: Option<(u64, i64)>,
 }
 
-/// Hash a workspace file without following a symlink. Both the content digest
-/// and the `(ino, mtime)` identity guard the gap between asking and writing.
-/// This runs outside the sandbox, so a path that the tool refuses stays closed,
+/// Open a file of the project as the workspace tool does. This runs outside the
+/// sandbox, so a path that the tool refuses stays closed, no link is followed
 /// and opening never waits.
+fn reach(directory: &Path, path: &str) -> Option<fs::File> {
+    if !super::paths::allowed(Path::new(path)) {
+        return None;
+    }
+    let root = fs::File::open(directory).ok()?;
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK;
+    let within = ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV;
+    let file = openat2(&root, path, flags, Mode::empty(), within).ok()?;
+    Some(file.into())
+}
+
+/// Hash a workspace file. Both the content digest and the `(ino, mtime)`
+/// identity guard the gap between asking and writing.
 fn edit_snapshot(directory: &Path, path: &str) -> EditSnapshot {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    let target = directory.join(path);
+    use std::os::unix::fs::MetadataExt;
     let absent = EditSnapshot {
         digest: None,
         identity: None,
     };
-    if !super::paths::allowed(Path::new(path)) {
+    let Some(mut file) = reach(directory, path) else {
         return absent;
-    }
-    let mut file = match std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(&target)
-    {
-        Ok(file) => file,
-        Err(_) => return absent,
     };
     let Ok(metadata) = file.metadata() else {
         return absent;
@@ -440,9 +444,13 @@ impl Workspace {
         let status = child.wait().map_err(|_| "tool-exit-unknown")?;
         result?;
         // GNU timeout exits 124 after its deadline and 137 when --kill-after
-        // had to send SIGKILL.
+        // had to send SIGKILL. The agent goes on, so it has to know.
         if matches!(status.code(), Some(124 | 137)) {
-            return Err("tool-timeout".into());
+            return Ok(refused(
+                "The tool took longer than 30 s and was stopped. If it was a change, \
+                 a part of it may be done. Look at the path, and beside it for a name \
+                 with `.deleted-by-agent-`.",
+            ));
         }
         if !status.success() {
             return Err("sandbox-failed".into());
@@ -659,7 +667,15 @@ mod tests {
         for file in [&outside, &project.join(".env"), &project.join("a")] {
             fs::write(file, "text").unwrap();
         }
-        for path in ["../outside", outside.to_str().unwrap(), ".env"] {
+        std::os::unix::fs::symlink(folder.path(), project.join("above")).unwrap();
+        std::os::unix::fs::symlink("a", project.join("link")).unwrap();
+        for path in [
+            "../outside",
+            outside.to_str().unwrap(),
+            ".env",
+            "above/outside",
+            "link",
+        ] {
             assert_eq!(edit_snapshot(&project, path).digest, None, "{path}");
         }
         assert!(edit_snapshot(&project, "a").digest.is_some());
