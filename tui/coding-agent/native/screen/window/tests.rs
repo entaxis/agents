@@ -7,8 +7,11 @@ use agents_runtime::native::repl::Need;
 use egui::{Modifiers, RawInput, Rect, Shape, Vec2};
 
 fn paint(view: &View<'_>, width: f32, height: f32) -> (String, Canvas) {
+    paint_on(Canvas::default(), view, width, height)
+}
+
+fn paint_on(mut canvas: Canvas, view: &View<'_>, width: f32, height: f32) -> (String, Canvas) {
     let ctx = Context::default();
-    let mut canvas = Canvas::default();
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(
             Default::default(),
@@ -206,7 +209,12 @@ fn a_sub_agent_has_a_row_and_a_way_back_at_every_size() {
             busy: true,
             ..sample()
         };
-        let (window, canvas) = paint(&view, width, height);
+        // Only a canvas for a program keeps the places of its parts.
+        let canvas = Canvas {
+            hand: remote::Hand::new(true),
+            ..Canvas::default()
+        };
+        let (window, canvas) = paint_on(canvas, &view, width, height);
         for part in [
             "Guide",
             "asks you  ·  3 calls  ·  USD 0.0021",
