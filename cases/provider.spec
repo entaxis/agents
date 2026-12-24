@@ -1,21 +1,18 @@
 systems 2
 
-use agents;
-use native;
-
 /// Exercise the generated controller with typed observations. The driver has no transport.
 system ProviderCase {
-    part host: native::NativeSession {
-        needs: native::testPolicy(), maxTurns: 3, grants: [native::issueGrant(7), native::orderGrant()],
+    part host: agentic-sdk::NativeSession {
+        needs: native::testPolicy(), max_turns: 3, grants: [native::issueGrant(7), native::orderGrant()],
     };
 
-    event Offers { run: agents::RunId; forTurn: agents::Turn; offers: List<native::Offer>; at: native::Instant; }
-    event Send { id: native::AttemptId; revision: native::Revision; at: native::Instant; }
-    event Missing { id: native::AttemptId; }
-    event Billed { charge: native::Charge; }
-    event Reply { reply: native::Completion; revision: native::Revision; at: native::Instant; }
-    event Read { id: native::AttemptId; call: native::FunctionId; current: native::Grant; at: native::Instant; }
-    event Observed { receipt: native::ToolReceipt; at: native::Instant; }
+    event Offers { run: agentic-sdk::RunId; forTurn: agentic-sdk::Turn; offers: List<agentic-sdk::Offer>; at: agentic-sdk::TimePoint; }
+    event Send { id: agentic-sdk::AttemptId; revision: agentic-sdk::PolicyRevision; at: agentic-sdk::TimePoint; }
+    event Missing { id: agentic-sdk::AttemptId; }
+    event Billed { charge: agentic-sdk::Charge; }
+    event Reply { reply: agentic-sdk::ModelCompletion; revision: agentic-sdk::PolicyRevision; at: agentic-sdk::TimePoint; }
+    event Read { id: agentic-sdk::AttemptId; call: agentic-sdk::FunctionId; current: agentic-sdk::AccessGrant; at: agentic-sdk::TimePoint; }
+    event Observed { receipt: agentic-sdk::ToolReceipt; at: agentic-sdk::TimePoint; }
 
     deliver {
         Offers: [host.reserve];
@@ -27,12 +24,12 @@ system ProviderCase {
         Observed: [host.observe];
     }
 
-    operation offer(turn: agents::Turn, at: native::Instant) {
+    operation offer(turn: agentic-sdk::Turn, at: agentic-sdk::TimePoint) {
         emit Offers {run: "r", forTurn: turn, offers: native::routes(), at: at};
         update {};
     }
 
-    operation send(turn: agents::Turn, at: native::Instant) {
+    operation send(turn: agentic-sdk::Turn, at: agentic-sdk::TimePoint) {
         emit Send {id: native::attempt(turn, turn), revision: 7, at: at};
         update {};
     }
@@ -42,13 +39,13 @@ system ProviderCase {
         update {};
     }
 
-    operation billed(turn: agents::Turn, route: native::Route, units: native::Units) {
+    operation billed(turn: agentic-sdk::Turn, route: agentic-sdk::RouteTier, units: agentic-sdk::CostUnits) {
         emit Billed {charge: native::charge(native::attempt(turn, turn), route, units)};
         update {};
     }
 
-    operation propose(issue: agents::IssueNumber) {
-        emit Reply {reply: native::proposal(native::attempt(1, 1), "c1", native::Read.issue(issue)), revision: 7, at: 4};
+    operation propose(issue: agentic-sdk::IssueNumber) {
+        emit Reply {reply: native::proposal(native::attempt(1, 1), "c1", agentic-sdk::Read.issue(issue)), revision: 7, at: 4};
         update {};
     }
 
@@ -57,10 +54,10 @@ system ProviderCase {
         update {};
     }
 
-    operation receive(call: native::FunctionId, revision: native::Revision, status: agents::IssueStatus) {
+    operation receive(call: agentic-sdk::FunctionId, revision: agentic-sdk::PolicyRevision, status: agentic-sdk::IssueStatus) {
         emit Observed {
             receipt: native::observed(native::attempt(1, 1), call, native::issueGrant(revision),
-                native::Projection.accepted, native::Result.issue(status)),
+                agentic-sdk::Projection.accepted, agentic-sdk::LookupResult.issue(status)),
             at: 6,
         };
         update {};

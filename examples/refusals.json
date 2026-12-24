@@ -5,7 +5,7 @@
     {"instance": "session", "event": "requestLookup", "args": {"run": "demo", "turn": 1, "order": {"kind": "decimal", "value": "42.5"}}},
     {"instance": "session", "event": "requestLookup", "args": {"run": "demo", "turn": 1, "order": "42"}},
     {"instance": "session", "event": "requestLookup", "args": {"run": "demo", "turn": 1, "order": {"kind": "int", "value": 42}}},
-    {"instance": "session", "event": "reportLookup", "args": {"run": "demo", "turn": 1, "status": {"kind": "member", "type": "agents::IssueStatus", "name": "open"}}},
-    {"instance": "session", "event": "reportLookup", "args": {"run": "demo", "turn": 1, "status": {"kind": "member", "type": "agents::OrderStatus", "name": "shipped"}}}
+    {"instance": "session", "event": "reportLookup", "args": {"run": "demo", "turn": 1, "status": {"kind": "member", "type": "agentic-sdk::IssueStatus", "name": "open"}}},
+    {"instance": "session", "event": "reportLookup", "args": {"run": "demo", "turn": 1, "status": {"kind": "member", "type": "agentic-sdk::OrderStatus", "name": "shipped"}}}
   ]
 }

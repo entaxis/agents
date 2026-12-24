@@ -2,8 +2,8 @@ systems 2
 
 package coding;
 
-use agents;
 use runtime;
+use agentic-sdk;
 
 /// Only the recording's prompt starts a task. Follow-ups inspect its public status.
 /// Unrecognised input never leaves the terminal or enters its history.
@@ -71,9 +71,9 @@ fn introduction(snapshot: runtime::Status?) -> List<Row> {
     }
 }
 
-fn retryBehavior(rule: agents::RetryRule, code: Int) -> String {
-    if agents::retryDecision(rule, 0, code) == agents::RetryDecision.stop { "stops" }
-    else if agents::retryDecision(rule, 1, code) == agents::RetryDecision.stop { "retries once" }
+fn retryBehavior(rule: agentic-sdk::RetryRule, code: Int) -> String {
+    if agentic-sdk::retry_decision(rule, 0, code) == agentic-sdk::RetryDecision.stop { "stops" }
+    else if agentic-sdk::retry_decision(rule, 1, code) == agentic-sdk::RetryDecision.stop { "retries once" }
     else { "retries again" }
 }
 
@@ -99,7 +99,7 @@ fn reply(question: Topic, snapshot: runtime::Status?) -> String {
             + " tool replies. All recorded. No charges."
     } else if question == Topic.reason {
         if len(snapshot.checks) == 0 { "The baseline check is pending." }
-        else if snapshot.checks[0].results.first404 == agents::RetryDecision.retry {
+        else if snapshot.checks[0].results.first404 == agentic-sdk::RetryDecision.retry {
             "The original rule retried 404. The task requires stopping on the first 404."
         } else { "The baseline stopped on 404." }
     } else if question == Topic.change {

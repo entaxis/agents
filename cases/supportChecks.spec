@@ -1,8 +1,5 @@
 systems 2
 
-use agents;
-use desk;
-
 extend system EscalationCase {
     scenario reconcileOnce {
         step receive();
@@ -10,7 +7,7 @@ extend system EscalationCase {
         step escalation.read_ticket(ticket: 7) expect { result.number == 7; };
         step propose();
         step report() expect {
-            result.distinct; result.issue == desk::Stage.proposed; result.reply == result.issue;
+            result.distinct; result.issue == agentic-sdk::TicketStage.proposed; result.reply == result.issue;
             result.creates == 0; result.posts == 0; result.created == null; result.sent == null;
         };
         step review(true);
@@ -27,7 +24,7 @@ extend system EscalationCase {
         step outbox.totals() expect { result.issued == 2; result.unresolved == 2; result.confirmed == 0; };
         step propose();
         step report() expect {
-            result.distinct; result.issue == desk::Stage.uncertain; result.reply == result.issue;
+            result.distinct; result.issue == agentic-sdk::TicketStage.uncertain; result.reply == result.issue;
             result.creates == 1; result.posts == 1; result.created == null; result.sent == null;
         };
         step escalation.created_issue() refused(unresolved);
@@ -37,7 +34,7 @@ extend system EscalationCase {
         step escalation.created_issue() expect { result == desk::issue("OPS", 43); };
         step conversation.posted() expect { result == "10.300"; };
         step report() expect {
-            result.distinct; result.issue == desk::Stage.confirmed; result.reply == result.issue;
+            result.distinct; result.issue == agentic-sdk::TicketStage.confirmed; result.reply == result.issue;
             result.creates == 1; result.posts == 1; result.created == 43; result.sent == "10.300";
         };
         step outbox.totals() expect {
@@ -51,7 +48,7 @@ extend system EscalationCase {
         step propose();
         step review(false);
         step report() expect {
-            result.distinct; result.issue == desk::Stage.declined; result.reply == result.issue;
+            result.distinct; result.issue == agentic-sdk::TicketStage.declined; result.reply == result.issue;
             result.creates == 0; result.posts == 0; result.created == null; result.sent == null;
         };
         step issue() refused(missing);
@@ -64,7 +61,7 @@ extend system EscalationCase {
         step receive();
         step bind();
         step conversation.read_issue(issue: desk::issue("OPS", 42)) expect {
-            result.reference == desk::issue("OPS", 42); result.status == agents::IssueStatus.open;
+            result.reference == desk::issue("OPS", 42); result.status == agentic-sdk::IssueStatus.open;
         };
         step inbox.revoke(revision: 7);
         step escalation.read_ticket(ticket: 7) refused(denied);
@@ -77,9 +74,9 @@ extend system EscalationCase {
         step receive();
         step bind();
         step conversation.read_issue(issue: desk::issue("OPS", 42)) expect {
-            result.reference == desk::issue("OPS", 42); result.status == agents::IssueStatus.open;
+            result.reference == desk::issue("OPS", 42); result.status == agentic-sdk::IssueStatus.open;
         };
-        step inbox.finish(event: "E1", worker: "triage", generation: 1, revision: 7, at: 2, status: agents::IssueStatus.open);
+        step inbox.finish(event: "E1", worker: "triage", generation: 1, revision: 7, at: 2, status: agentic-sdk::IssueStatus.open);
         step escalation.read_ticket(ticket: 7) refused(denied);
         step conversation.read_issue(issue: desk::issue("OPS", 42)) refused(denied);
         step propose() refused(denied);
@@ -90,7 +87,7 @@ extend system EscalationCase {
         step receive();
         step bind();
         step conversation.read_issue(issue: desk::issue("OPS", 42)) expect {
-            result.reference == desk::issue("OPS", 42); result.status == agents::IssueStatus.open;
+            result.reference == desk::issue("OPS", 42); result.status == agentic-sdk::IssueStatus.open;
         };
         step inbox.claim(event: "E1", root: "10.100", revision: 7, worker: "other", at: 6);
         step escalation.read_ticket(ticket: 7) refused(denied);

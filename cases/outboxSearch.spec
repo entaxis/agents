@@ -2,22 +2,22 @@ systems 2
 
 package outboxSearch;
 
-use agents;
 use desk;
 use inbound;
+use agentic-sdk;
 
 enum Offer { short, long, successor, refused }
 enum Answer { unknown, failed, made, other }
 enum Loss { lease, neighbour, installation }
 
-fn receipt(reply: Answer, intent: desk::Intent) -> desk::Receipt {
-    desk::Receipt {
+fn receipt(reply: Answer, intent: agentic-sdk::Intent) -> agentic-sdk::TicketReceipt {
+    agentic-sdk::TicketReceipt {
         intent: intent,
         outcome: match reply {
-            Answer.unknown => desk::Outcome.unknown,
-            Answer.failed => desk::Outcome.failed,
-            Answer.made => desk::Outcome.success(desk::Proof.created(desk::issue("OPS", 43))),
-            Answer.other => desk::Outcome.success(desk::Proof.created(desk::issue("OPS", 44))),
+            Answer.unknown => agentic-sdk::TicketOutcome.unknown,
+            Answer.failed => agentic-sdk::TicketOutcome.failed,
+            Answer.made => agentic-sdk::TicketOutcome.success(agentic-sdk::Proof.created(desk::issue("OPS", 43))),
+            Answer.other => agentic-sdk::TicketOutcome.success(agentic-sdk::Proof.created(desk::issue("OPS", 44))),
         },
     }
 }
@@ -26,31 +26,31 @@ fn receipt(reply: Answer, intent: desk::Intent) -> desk::Receipt {
 /// It keeps its own record of what was sent and stopped, and never reads that from the outbox.
 /// The review ends at 5, the first lease at 6 and the binding at 40.
 system OutboxSearch {
-    part outbox: desk::Outbox { subscription: inbound::support(), capacity: 2 };
+    part outbox: agentic-sdk::Outbox { subscription: inbound::support(), capacity: 2 };
 
     state {
         reserved: Bool = false;
         sent: Int = 0;
         stopped: Bool = false;
         late: Bool = false;
-        clock: inbound::Instant = 0;
+        clock: agentic-sdk::InboundInstant = 0;
     }
 
-    let action: desk::Action = desk::creation("OPS", desk::IssueKind.bug);
-    let first: desk::Intent = desk::gate(desk::support(), action, true).intent;
-    let second: desk::Intent = desk::intent(desk::context(desk::snapshot(2), "E1", "other", 7, 6, desk::support()), action);
+    let action: agentic-sdk::Action = desk::creation("OPS", agentic-sdk::IssueKind.bug);
+    let first: agentic-sdk::Intent = desk::gate(desk::support(), action, true).intent;
+    let second: agentic-sdk::Intent = agentic-sdk::intent(agentic-sdk::context(desk::snapshot(2), "E1", "other", 7, 6, desk::support()), action);
     let journal: Bool = len(parts.outbox.issued) == 1;
     let open: Bool = parts.outbox.let.outstanding == 1;
     let confirmed: Bool = parts.outbox.let.verified == 1;
     let failed: Bool = parts.outbox.let.failed == 1;
 
-    event Reserving { source: inbound::EventId; review: desk::Review; snapshot: inbound::Snapshot; at: inbound::Instant; }
-    event Issuing { id: desk::EffectId; snapshot: inbound::Snapshot; binding: desk::Binding; at: inbound::Instant; }
-    event Recording { receipt: desk::Receipt; }
-    event Returning { receipt: desk::Receipt; }
-    event Confirming { receipt: desk::Receipt; binding: desk::Binding; at: inbound::Instant; }
-    event Losing { change: inbound::Change; }
-    event Restricting { id: desk::EffectId; at: inbound::Instant; withdraw: Bool; }
+    event Reserving { source: agentic-sdk::EventId; review: agentic-sdk::TicketReview; snapshot: agentic-sdk::Snapshot; at: agentic-sdk::InboundInstant; }
+    event Issuing { id: agentic-sdk::EffectId; snapshot: agentic-sdk::Snapshot; binding: agentic-sdk::TicketBinding; at: agentic-sdk::InboundInstant; }
+    event Recording { receipt: agentic-sdk::TicketReceipt; }
+    event Returning { receipt: agentic-sdk::TicketReceipt; }
+    event Confirming { receipt: agentic-sdk::TicketReceipt; binding: agentic-sdk::TicketBinding; at: agentic-sdk::InboundInstant; }
+    event Losing { change: agentic-sdk::InboundChange; }
+    event Restricting { id: agentic-sdk::EffectId; at: agentic-sdk::InboundInstant; withdraw: Bool; }
 
     deliver {
         Reserving: [outbox.reserve];
@@ -62,8 +62,8 @@ system OutboxSearch {
         Restricting: [outbox.restrict];
     }
 
-    operation reserve(offer: Offer, at: inbound::Instant) {
-        let review = desk::Review {
+    operation reserve(offer: Offer, at: agentic-sdk::InboundInstant) {
+        let review = agentic-sdk::TicketReview {
             intent: if offer == Offer.successor { second } else { first },
             allowed: offer != Offer.refused,
             expires: if offer == Offer.short { 5 } else { 50 },
@@ -73,7 +73,7 @@ system OutboxSearch {
     }
 
     /// Accepted means that the outbox released the action to the connector.
-    operation issue(generation: inbound::Epoch, reduced: Bool, at: inbound::Instant) {
+    operation issue(generation: agentic-sdk::Epoch, reduced: Bool, at: agentic-sdk::InboundInstant) {
         emit Issuing {
             id: first.id, snapshot: desk::snapshot(generation), binding: if reduced { desk::readOnly() } else { desk::support() }, at: at,
         };
@@ -90,14 +90,14 @@ system OutboxSearch {
         update {};
     }
 
-    operation confirm(reply: Answer, later: Bool, at: inbound::Instant) {
+    operation confirm(reply: Answer, later: Bool, at: agentic-sdk::InboundInstant) {
         emit Confirming {receipt: receipt(reply, if later { second } else { first }), binding: desk::support(), at: at};
         update { clock: at };
     }
 
-    operation lose(loss: Loss, at: inbound::Instant) {
+    operation lose(loss: Loss, at: agentic-sdk::InboundInstant) {
         emit Losing {
-            change: inbound::Change {
+            change: agentic-sdk::InboundChange {
                 at: at, released: if loss == Loss.lease { "E1" } else { if loss == Loss.neighbour { "E2" } else { null } },
                 disabled: loss == Loss.installation,
             },
@@ -105,7 +105,7 @@ system OutboxSearch {
         update { stopped: state.stopped || loss == Loss.installation || loss == Loss.lease && state.reserved, clock: if at > state.clock { at } else { state.clock } };
     }
 
-    operation restrict(withdraw: Bool, at: inbound::Instant) {
+    operation restrict(withdraw: Bool, at: agentic-sdk::InboundInstant) {
         emit Restricting {id: first.id, at: at, withdraw: withdraw};
         update { stopped: state.stopped || withdraw && state.reserved, clock: if at > state.clock { at } else { state.clock } };
     }
@@ -148,42 +148,42 @@ system OutboxSearch {
     property successor-can-reserve { formula: "EF {any(parts.outbox.reservations, |held| held.review.intent == let.second)}"; }
 }
 
-fn deskOf(event: inbound::EventId) -> inbound::Snapshot {
-    let messages = [desk::incoming(), inbound::mention("E2", "U1", inbound::Origin.member, "11.000", null)];
-    inbound::Snapshot {
+fn deskOf(event: agentic-sdk::EventId) -> agentic-sdk::Snapshot {
+    let messages = [desk::incoming(), inbound::mention("E2", "U1", agentic-sdk::InboundOrigin.member, "11.000", null)];
+    agentic-sdk::Snapshot {
         subscription: inbound::support(),
-        entries: map(messages, |m| inbound::Entry {message: m, position: if m.event == "E1" { 1 } else { 2 }, run: inbound::runId(inbound::support(), m)}),
-        claims: map(messages, |m| inbound::Lease {event: m.event, worker: "triage", generation: 1, expires: 6}),
+        entries: map(messages, |m| agentic-sdk::InboundEntry {message: m, position: if m.event == "E1" { 1 } else { 2 }, run: agentic-sdk::route_run_id(inbound::support(), m)}),
+        claims: map(messages, |m| agentic-sdk::InboundLease {event: m.event, worker: "triage", generation: 1, expires: 6}),
         results: [], clock: 1, expired: 0, revoked: false,
     }
 }
 
-fn effectOf(event: inbound::EventId) -> desk::Intent {
-    desk::intent(desk::context(deskOf(event), event, "triage", 7, 1, desk::support()), desk::creation("OPS", desk::IssueKind.bug))
+fn effectOf(event: agentic-sdk::EventId) -> agentic-sdk::Intent {
+    agentic-sdk::intent(agentic-sdk::context(deskOf(event), event, "triage", 7, 1, desk::support()), desk::creation("OPS", agentic-sdk::IssueKind.bug))
 }
 
 /// Two effects of two mentions share one journal. What happens to one never moves the other.
 system OutboxPairSearch {
     params { capacity: Int = 2; }
-    part outbox: desk::Outbox { subscription: inbound::support(), capacity: params.capacity };
+    part outbox: agentic-sdk::Outbox { subscription: inbound::support(), capacity: params.capacity };
 
     state {
-        sent: List<inbound::EventId> = [];
-        held: List<inbound::EventId> = [];
-        stopped: List<inbound::EventId> = [];
+        sent: List<agentic-sdk::EventId> = [];
+        held: List<agentic-sdk::EventId> = [];
+        stopped: List<agentic-sdk::EventId> = [];
         late: Bool = false;
     }
 
     let totals: List<Int> = [parts.outbox.let.outstanding, parts.outbox.let.verified, parts.outbox.let.failed];
-    let one: desk::EffectId = effectOf("E1").id;
-    let two: desk::EffectId = effectOf("E2").id;
+    let one: agentic-sdk::EffectId = effectOf("E1").id;
+    let two: agentic-sdk::EffectId = effectOf("E2").id;
 
-    event Reserving { source: inbound::EventId; review: desk::Review; snapshot: inbound::Snapshot; at: inbound::Instant; }
-    event Issuing { id: desk::EffectId; snapshot: inbound::Snapshot; binding: desk::Binding; at: inbound::Instant; }
-    event Recording { receipt: desk::Receipt; }
-    event Returning { receipt: desk::Receipt; }
-    event Losing { change: inbound::Change; }
-    event Restricting { id: desk::EffectId; at: inbound::Instant; withdraw: Bool; }
+    event Reserving { source: agentic-sdk::EventId; review: agentic-sdk::TicketReview; snapshot: agentic-sdk::Snapshot; at: agentic-sdk::InboundInstant; }
+    event Issuing { id: agentic-sdk::EffectId; snapshot: agentic-sdk::Snapshot; binding: agentic-sdk::TicketBinding; at: agentic-sdk::InboundInstant; }
+    event Recording { receipt: agentic-sdk::TicketReceipt; }
+    event Returning { receipt: agentic-sdk::TicketReceipt; }
+    event Losing { change: agentic-sdk::InboundChange; }
+    event Restricting { id: agentic-sdk::EffectId; at: agentic-sdk::InboundInstant; withdraw: Bool; }
 
     deliver {
         Reserving: [outbox.reserve];
@@ -194,32 +194,32 @@ system OutboxPairSearch {
         Restricting: [outbox.restrict];
     }
 
-    operation reserve(event: inbound::EventId) {
-        emit Reserving {source: event, review: desk::Review {intent: effectOf(event), allowed: true, expires: 5}, snapshot: deskOf(event), at: 2};
+    operation reserve(event: agentic-sdk::EventId) {
+        emit Reserving {source: event, review: agentic-sdk::TicketReview {intent: effectOf(event), allowed: true, expires: 5}, snapshot: deskOf(event), at: 2};
         update { held: append(state.held, event) };
     }
 
-    operation issue(event: inbound::EventId) {
+    operation issue(event: agentic-sdk::EventId) {
         emit Issuing {id: effectOf(event).id, snapshot: deskOf(event), binding: desk::support(), at: 2};
         update { sent: append(state.sent, event), late: state.late || contains(state.stopped, event) };
     }
 
-    operation record(event: inbound::EventId, reply: Answer) {
+    operation record(event: agentic-sdk::EventId, reply: Answer) {
         emit Recording {receipt: receipt(reply, effectOf(event))};
         update {};
     }
 
-    operation returned(event: inbound::EventId, reply: Answer) {
+    operation returned(event: agentic-sdk::EventId, reply: Answer) {
         emit Returning {receipt: receipt(reply, effectOf(event))};
         update {};
     }
 
-    operation lose(event: inbound::EventId) {
-        emit Losing {change: inbound::Change {at: 2, released: event, disabled: false}};
+    operation lose(event: agentic-sdk::EventId) {
+        emit Losing {change: agentic-sdk::InboundChange {at: 2, released: event, disabled: false}};
         update { stopped: if contains(state.held, event) && !contains(state.stopped, event) { append(state.stopped, event) } else { state.stopped } };
     }
 
-    operation withdraw(event: inbound::EventId) {
+    operation withdraw(event: agentic-sdk::EventId) {
         emit Restricting {id: effectOf(event).id, at: 2, withdraw: true};
         update { stopped: if contains(state.held, event) && !contains(state.stopped, event) { append(state.stopped, event) } else { state.stopped } };
     }

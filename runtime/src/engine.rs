@@ -1,5 +1,5 @@
 //! Bind the generated two-instance world, including its deliveries and invariants.
-use crate::{Command, Error, Result};
+use crate::{Command, Error, Result, names::conversation_new};
 use agents::*;
 
 pub(crate) fn key(s: &str) -> Str_ {
@@ -11,6 +11,41 @@ pub(crate) fn text(s: &str) -> Val {
 
 pub(crate) fn string(bytes: Str_) -> Result<String> {
     String::from_utf8(bytes.into_owned()).map_err(|_| Error::Model)
+}
+
+/// The same record with the names that its types have since they come from the package.
+/// Only the key `type` names one: a quote inside a stored text is escaped.
+pub(crate) fn renamed(raw: &str) -> String {
+    const KEY: &str = "\"type\":\"";
+    let mut parts = raw.split(KEY);
+    let mut text = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let (name, rest) = part.split_at(part.find('"').unwrap_or(part.len()));
+        let own = match name {
+            "agents::DelegatedTask" => "DelegatedWork",
+            "agents::Exchange" => "SessionExchange",
+            "agents::Outline" => "FileOutline",
+            "agents::Phase" => "AgentRunPhase",
+            "agents::Search" => "FileSearch",
+            "inbound::Entry" => "InboundEntry",
+            "inbound::Lease" => "InboundLease",
+            "inbound::Origin" => "InboundOrigin",
+            "inbound::Receipt" => "InboundReceipt",
+            _ => name
+                .strip_prefix("agents::")
+                .or(name.strip_prefix("inbound::"))
+                .unwrap_or_default(),
+        };
+        text.push_str(KEY);
+        if own.is_empty() {
+            text.push_str(name);
+        } else {
+            text.push_str("agentic-sdk::");
+            text.push_str(own);
+        }
+        text.push_str(rest);
+    }
+    text
 }
 
 fn json(v: &Val) -> Result<String> {
@@ -124,12 +159,16 @@ impl Engine {
         world.i0 = New_run();
         world.made = 1;
         let profile = V2_MemberOf(&world.i0.p_setup, &key("profile"));
+        // The profile is stored with a name of its own for this one parameter.
         let params = V2_Entries(&profile, 0)
             .into_iter()
-            .map(|k| k.s)
+            .map(|k| match &*k.s {
+                b"maxTurns" => key("max_turns"),
+                _ => k.s,
+            })
             .zip(V2_Entries(&profile, 1))
             .collect();
-        world.i1 = agents_AgentSession_New(&params, &Map_::default(), &world, &V2_None());
+        world.i1 = conversation_new(&params, &Map_::default(), &world, &V2_None());
         world.made = 2;
         let engine = Self(V2_Carry(world));
         engine.verify()?;
@@ -358,5 +397,21 @@ mod tests {
         engine.0.i1 = saved;
         engine.0.i1.s_prompt = V2_Int(1);
         assert!(engine.verify().is_err());
+    }
+
+    #[test]
+    fn only_the_types_of_a_stored_record_get_the_names_of_the_package() {
+        let record = |search: &str, call: &str| {
+            format!(
+                "{{\"kind\":\"record\",\"type\":\"{search}\",\"fields\":[{{\"field\":\"type\",\"value\":\
+                 {{\"kind\":\"string\",\"value\":\"agents::Search\"}}}},{{\"field\":\"text\",\"value\":\
+                 {{\"kind\":\"string\",\"value\":\"\\\"type\\\":\\\"agents::Call\\\"\"}}}},\
+                 {{\"kind\":\"member\",\"type\":\"{call}\"}},{{\"type\":\"runtime::Status\"}}]}}"
+            )
+        };
+        let now = record("agentic-sdk::FileSearch", "agentic-sdk::Call");
+        assert_eq!(renamed(&record("agents::Search", "agents::Call")), now);
+        assert_eq!(renamed(&now), now);
+        assert_eq!(renamed("no record"), "no record");
     }
 }

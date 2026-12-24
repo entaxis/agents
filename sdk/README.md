@@ -2,10 +2,10 @@
 
 [Peer and harness contracts](peers.md) · [Teams and evaluations](teams.md) · [Support tools](support.md) · [Durable inbox](../runtime/inbox.md) · [Lease-bound native loop](../runtime/inbox.md#tie-the-native-loop-to-a-claim) · [Scheduled work](fleet.md) · [Lifetimes](fleet.md)
 
-[Provider contracts](bindings.md) · [Admission](gateway.spec) · [Grants](grants.spec) · [Controller](native.spec) · [Cases](../cases/support.spec)
+[Provider contracts](bindings.md) · [Admission](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/gateway.spec) · [Grants](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/grants.spec) · [Controller](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/native.spec) · [Cases](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/cases-support.spec)
 
-Use `native::NativeSession` for one agent under a host policy. It composes
-the same [AgentSession](../spec/session.spec) used by the local CLI. The
+Use `agentic-sdk::NativeSession` for one agent under a host policy. It composes
+the same [ConversationSession](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/session.spec) used by the local CLI. The
 Go and Rust libraries contain the controller. To run its nested session,
 compile your configured instance and the controller together. Use
 [the composed driver](../cases/provider.spec) as an example. It emits typed requests
@@ -13,7 +13,7 @@ and consumes observations. A trusted host owns storage and transport.
 
 Run `task repairs` to give a session with one repair, and one with none, a
 reply that is not a valid call. The [case](../cases/repairs.spec) follows the
-scenarios of the [workspace tools](../cases/workspace.spec). Run
+scenarios of the [workspace tools](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/cases-workspace.spec). Run
 `task test:sessions` to compare it with the generated Go and Rust programs.
 
 Run `task native` to drive the [provider fixture](../cases/provider.spec)
@@ -97,7 +97,7 @@ prepared group and call `sendReads` once with the same attempt and
 ordered calls. Run them concurrently and use `observeReads` for the
 complete list in request order. Use `missingReads` if delivery is
 uncertain. Only matching observations can complete that group.
-The [workspace cases](../cases/workspace.spec) cover mixed effects,
+The [workspace cases](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/cases-workspace.spec) cover mixed effects,
 partial replies, foreign attempts and repeated results.
 
 Give untrusted callers no direct access to child operations, internal

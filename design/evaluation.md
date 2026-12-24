@@ -1,6 +1,6 @@
 # Measure, simulate and improve a team
 
-[Product map](README.md) · [Run metrics](../spec/measurements.spec) · [Teams](teams.md) · [Deploy](deployment.md)
+[Product map](README.md) · [Run metrics](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/measurements.spec) · [Teams](teams.md) · [Deploy](deployment.md)
 
 Build a team once. Use the same setup, message contracts and acceptance
 criteria to simulate failures, evaluate a candidate, try a change and
@@ -92,7 +92,7 @@ count. Run `task test`.
 To evaluate another team, reuse its real system as the subject, choose
 typed external observations, declare the measures and assert their
 values. [Spec samples each case independently](https://github.com/entaxis/spec/blob/2e2f98d63c45295bbc0026358c6a1c71a86751d0/docs/measures.md#L1959-L2003).
-The [core session](../spec/measurements.spec) exposes `measurements()`
+The [core session](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/measurements.spec) exposes `measurements()`
 as a typed query in the generated SDK. [Session evaluations](../evals/session.spec)
 sample that same state and count refused lookup replies. Refusals
 leave the runtime's state intact.
@@ -117,7 +117,7 @@ measure here names a checked read and reports a concrete count.
 
 ## What to version
 
-The [SDK](../sdk/evaluation.spec) models a typed subset of the following product requirements.
+The [SDK](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/evaluation.spec) models a typed subset of the following product requirements.
 
 - **Setup** pins agent specifications, role membership, harness versions,
   model routes and fallbacks, tool contracts, public binding revisions,
@@ -216,7 +216,7 @@ That earns a new candidate for validation.
    decides whether to [roll out](deployment.md#roll-out-and-recover).
    Keep the last known good revision for rollback.
 
-The [SDK](../sdk/selection.spec) reviews a single proposed handoff change.
+The [SDK](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/selection.spec) reviews a single proposed handoff change.
 It checks the paired inputs, reserved trials and validation set.
 Automated search, live grading, continuous KPI export and promotion
 remain proposals.

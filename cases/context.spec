@@ -2,16 +2,16 @@ systems 2
 
 package live;
 
-use agents;
+use agentic-sdk;
 
 /// Small sizes for the rule in `runtime/native/context.spec`. Each round has
 /// one call of 10. The line that takes the place of a result has 5. `made`
 /// holds what the sub-agents of the call changed.
 struct Done {
-    action: agents::WorkspaceAction;
+    action: agentic-sdk::WorkspaceAction;
     ok: Bool;
     size: Int;
-    made: List<agents::WorkspaceAction>;
+    made: List<agentic-sdk::WorkspaceAction>;
 }
 
 struct Past {
@@ -19,53 +19,53 @@ struct Past {
     results: List<Done>;
 }
 
-fn weighed(action: agents::WorkspaceAction, size: Int) -> Past {
+fn weighed(action: agentic-sdk::WorkspaceAction, size: Int) -> Past {
     Past {calls: 10, results: [Done {action: action, ok: true, size: size, made: []}]}
 }
 
 fn partOf(path: String, offset: Int, size: Int) -> Past {
-    weighed(agents::WorkspaceAction.read_file(agents::ReadFile {path: path, offset: offset, limit: 9}), size)
+    weighed(agentic-sdk::WorkspaceAction.read_file(agentic-sdk::ReadFile {path: path, offset: offset, limit: 9}), size)
 }
 
 fn readOf(path: String, size: Int) -> Past { partOf(path, 0, size) }
 
 fn editOf(path: String, size: Int) -> Past {
-    weighed(agents::WorkspaceAction.edit_file(agents::EditFile {path: path, before: "x", after: "y"}), size)
+    weighed(agentic-sdk::WorkspaceAction.edit_file(agentic-sdk::EditFile {path: path, before: "x", after: "y"}), size)
 }
 
 fn outlineOfFile(path: String, size: Int) -> Past {
-    weighed(agents::WorkspaceAction.outline(agents::Outline {path: path}), size)
+    weighed(agentic-sdk::WorkspaceAction.outline(agentic-sdk::FileOutline {path: path}), size)
 }
 
 fn listOf(path: String, size: Int) -> Past {
-    weighed(agents::WorkspaceAction.list_files(agents::ListFiles {path: path}), size)
+    weighed(agentic-sdk::WorkspaceAction.list_files(agentic-sdk::ListFiles {path: path}), size)
 }
 
 fn createOf(path: String) -> Past {
-    weighed(agents::WorkspaceAction.write_file(agents::WriteFile {path: path, content: "x"}), 10)
+    weighed(agentic-sdk::WorkspaceAction.write_file(agentic-sdk::WriteFile {path: path, content: "x"}), 10)
 }
 
 fn deleteOf(path: String) -> Past {
-    weighed(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: path}), 10)
+    weighed(agentic-sdk::WorkspaceAction.delete_file(agentic-sdk::DeleteFile {path: path}), 10)
 }
 
 fn deleteFolderOf(path: String) -> Past {
-    weighed(agents::WorkspaceAction.delete_folder(agents::DeleteFolder {path: path}), 10)
+    weighed(agentic-sdk::WorkspaceAction.delete_folder(agentic-sdk::DeleteFolder {path: path}), 10)
 }
 
 fn moveOf(path: String, to: String) -> Past {
-    weighed(agents::WorkspaceAction.move_file(agents::MoveFile {path: path, to: to}), 10)
+    weighed(agentic-sdk::WorkspaceAction.move_file(agentic-sdk::MoveFile {path: path, to: to}), 10)
 }
 
 fn folderOf(path: String) -> Past {
-    weighed(agents::WorkspaceAction.create_folder(agents::CreateFolder {path: path}), 10)
+    weighed(agentic-sdk::WorkspaceAction.create_folder(agentic-sdk::CreateFolder {path: path}), 10)
 }
 
 /// Sub-agents did in this call what the given rounds do.
 fn handedOn(rounds: List<Past>) -> Past {
-    let tasks = [agents::DelegatedTask {title: "Part", instruction: "Work."}];
+    let tasks = [agentic-sdk::DelegatedWork {title: "Part", instruction: "Work."}];
     Past {calls: 10, results: [Done {
-        action: agents::WorkspaceAction.delegate(agents::Delegate {tasks: tasks}), ok: true, size: 10,
+        action: agentic-sdk::WorkspaceAction.delegate(agentic-sdk::Delegate {tasks: tasks}), ok: true, size: 10,
         made: map(rounds, |r| r.results[0].action),
     }]}
 }
@@ -79,22 +79,22 @@ fn grouped(rounds: List<Past>) -> Past {
     Past {calls: 10 * len(rounds), results: flatten(map(rounds, |r| r.results))}
 }
 
-fn fileOf(action: agents::WorkspaceAction) -> String? {
+fn fileOf(action: agentic-sdk::WorkspaceAction) -> String? {
     match action {
-        agents::WorkspaceAction.read_file(details) => details.path,
-        agents::WorkspaceAction.outline(details) => details.path,
-        agents::WorkspaceAction.edit_file(details) => details.path,
-        agents::WorkspaceAction.write_file(details) => details.path,
+        agentic-sdk::WorkspaceAction.read_file(details) => details.path,
+        agentic-sdk::WorkspaceAction.outline(details) => details.path,
+        agentic-sdk::WorkspaceAction.edit_file(details) => details.path,
+        agentic-sdk::WorkspaceAction.write_file(details) => details.path,
         _ => null,
     }
 }
 
 /// The path that is empty after this call, with all that was below it.
-fn emptied(action: agents::WorkspaceAction) -> String? {
+fn emptied(action: agentic-sdk::WorkspaceAction) -> String? {
     match action {
-        agents::WorkspaceAction.delete_file(details) => details.path,
-        agents::WorkspaceAction.delete_folder(details) => details.path,
-        agents::WorkspaceAction.move_file(details) => details.path,
+        agentic-sdk::WorkspaceAction.delete_file(details) => details.path,
+        agentic-sdk::WorkspaceAction.delete_folder(details) => details.path,
+        agentic-sdk::WorkspaceAction.move_file(details) => details.path,
         _ => null,
     }
 }
@@ -107,39 +107,39 @@ fn isBelow(path: String, folder: String) -> Bool {
 }
 
 /// Whether something came or went below `folder` through this call.
-fn moves(move: agents::WorkspaceAction, folder: String) -> Bool {
+fn moves(move: agentic-sdk::WorkspaceAction, folder: String) -> Bool {
     match move {
-        agents::WorkspaceAction.write_file(details) => isBelow(details.path, folder),
-        agents::WorkspaceAction.delete_file(details) => isBelow(details.path, folder),
-        agents::WorkspaceAction.create_folder(details) => isBelow(details.path, folder),
-        agents::WorkspaceAction.delete_folder(details) => isBelow(details.path, folder),
-        agents::WorkspaceAction.move_file(details) => isBelow(details.path, folder) || isBelow(details.to, folder),
+        agentic-sdk::WorkspaceAction.write_file(details) => isBelow(details.path, folder),
+        agentic-sdk::WorkspaceAction.delete_file(details) => isBelow(details.path, folder),
+        agentic-sdk::WorkspaceAction.create_folder(details) => isBelow(details.path, folder),
+        agentic-sdk::WorkspaceAction.delete_folder(details) => isBelow(details.path, folder),
+        agentic-sdk::WorkspaceAction.move_file(details) => isBelow(details.path, folder) || isBelow(details.to, folder),
         _ => false,
     }
 }
 
 /// Whether the change `by` makes the result of `action` old.
-fn makesOld(by: agents::WorkspaceAction, action: agents::WorkspaceAction) -> Bool {
+fn makesOld(by: agentic-sdk::WorkspaceAction, action: agentic-sdk::WorkspaceAction) -> Bool {
     let gone = emptied(by);
-    let target = match action { agents::WorkspaceAction.list_files(details) => details.path, _ => fileOf(action) };
+    let target = match action { agentic-sdk::WorkspaceAction.list_files(details) => details.path, _ => fileOf(action) };
     gone != null && target != null && isBelow(target + "/x", gone)
         || match action {
-            agents::WorkspaceAction.list_files(details) => moves(by, details.path),
+            agentic-sdk::WorkspaceAction.list_files(details) => moves(by, details.path),
             _ => fileOf(by) != null && fileOf(by) == fileOf(action),
         }
 }
 
 /// What is different after this call. A sub-agent can have changed a file in a
 /// call that failed.
-fn changesOf(done: Done) -> List<agents::WorkspaceAction> {
-    (if done.ok && !contains(agents::readTools(), agents::workspaceTool(done.action)) { [done.action] } else { [] }) + done.made
+fn changesOf(done: Done) -> List<agentic-sdk::WorkspaceAction> {
+    (if done.ok && !contains(agentic-sdk::read_tools(), agentic-sdk::workspace_action_tool(done.action)) { [done.action] } else { [] }) + done.made
 }
 
 /// `later` holds the results after this one. This is what `again` and
 /// `changed` mean. `Room::fit` finds the same in one pass.
 fn piece(entry: Done, later: List<Done>) -> Piece {
     Piece {
-        tool: agents::workspaceTool(entry.action), ok: entry.ok, saves: entry.size - 5, age: len(later),
+        tool: agentic-sdk::workspace_action_tool(entry.action), ok: entry.ok, saves: entry.size - 5, age: len(later),
         again: any(later, |d| d.ok && d.action == entry.action),
         changed: any(later, |d| any(changesOf(d), |by| makesOld(by, entry.action))),
     }

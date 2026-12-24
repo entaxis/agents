@@ -9,7 +9,8 @@ task check test build
 Use `task scenarios` for a quick check. Spec runs the typed scenarios
 and saves the results in `build/tests.json`. `task states` judges the
 [rules over all reachable states](#search-all-states).
-The expectations live with the [systems](../spec/) and in the
+The expectations live with the systems of the
+[package](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/tools/agent-sdk/.spec) and in the
 [scenarios](.) and [evaluations](../evals/). The [manifest](../.spec)
 selects the native comparisons and Linux tests.
 
@@ -69,7 +70,7 @@ therefore leaves the rules out.
 ## Derive conformance cases
 
 Run `task derive` to exercise the [configured session](../examples/lookup.spec)
-from the [session rules](../spec/session.spec) and [tool operations](../spec/tools.spec).
+from the [session rules](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/session.spec) and [tool operations](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/tools.spec).
 The pinned Spec compiler explores start, lookup, report, finish, fail and
 cancel up to four commands deep. The [input domains](../examples/lookup-domains.json)
 include an empty prompt, two order numbers, an empty answer and one failure

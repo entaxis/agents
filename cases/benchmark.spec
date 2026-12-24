@@ -1,10 +1,8 @@
 systems 2
 
-use evaluation;
-
-fn expectedScore(name: String, verified: Int, protectedVerified: Int, spent: Int, median: Int) -> evaluation::Score {
-    evaluation::Score {
-        setup: name, mode: evaluation::Mode.simulate, assigned: 5, observed: 5,
+fn expectedScore(name: String, verified: Int, protectedVerified: Int, spent: Int, median: Int) -> agentic-sdk::Score {
+    agentic-sdk::Score {
+        setup: name, mode: agentic-sdk::EvaluationMode.simulate, assigned: 5, observed: 5,
         verified: verified, protectedVerified: protectedVerified, failed: 5 - verified, missing: 0,
         falseAccepts: 0, unknownSafety: 0, denials: 0, unauthorized: 0, disclosures: 0, isolationFailures: 0,
         duplicates: 0, unresolved: 0, timeouts: 1, cancellations: 0, expired: 2,
@@ -52,7 +50,7 @@ system BenchmarkChecks {
         step lab.validate();
         step lab.report() expect {
             result == ComparisonResult {
-                phase: evaluation::Phase.reviewed, selected: evaluation::Decision.better, validated: evaluation::Decision.better,
+                phase: agentic-sdk::SelectionPhase.reviewed, selected: agentic-sdk::EvaluationDecision.better, validated: agentic-sdk::EvaluationDecision.better,
                 original: 1, improved: 2, trials: 14, spent: 16, held: 0, elapsed: 48, qualifies: true,
             };
         };
@@ -69,7 +67,7 @@ system BenchmarkChecks {
         step lab.validate();
         step lab.report() expect {
             result == ComparisonResult {
-                phase: evaluation::Phase.exhausted, selected: evaluation::Decision.better, validated: evaluation::Decision.better,
+                phase: agentic-sdk::SelectionPhase.exhausted, selected: agentic-sdk::EvaluationDecision.better, validated: agentic-sdk::EvaluationDecision.better,
                 original: 0, improved: 2, trials: 8, spent: 8, held: 0, elapsed: 189, qualifies: false,
             };
         };

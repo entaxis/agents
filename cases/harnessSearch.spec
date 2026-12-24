@@ -2,20 +2,21 @@ systems 2
 
 package harness;
 
-use agents;
+use agentic-sdk;
+use worker-orders;
 
 enum Said { progress, check, otherCheck, completed, failed, canceled }
 enum Wrong { oldAttachment, foreignLease, skippedSequence, replacedReport, lessUsage, overCeiling, earlier }
 
-fn said(what: Said, rule: agents::RetryRule) -> Signal {
-    let call = agents::retryInvocation("r1", 1, agents::PatchRef {id: "p7"}, rule);
+fn said(what: Said, rule: agentic-sdk::RetryRule) -> agentic-sdk::Signal {
+    let call = agentic-sdk::retry_invocation("r1", 1, agentic-sdk::PatchRef {id: "p7"}, rule);
     match what {
-        Said.progress => Signal.progress(Progress.reviewing),
-        Said.check => Signal.check(call),
-        Said.otherCheck => Signal.check(agents::retryInvocation("r1", 2, agents::PatchRef {id: "p7"}, rule)),
-        Said.completed => Signal.completed(agents::runChecks(call)),
-        Said.failed => Signal.failed(Failure.timeout),
-        Said.canceled => Signal.canceled,
+        Said.progress => agentic-sdk::Signal.progress(agentic-sdk::HarnessProgress.reviewing),
+        Said.check => agentic-sdk::Signal.check(call),
+        Said.otherCheck => agentic-sdk::Signal.check(agentic-sdk::retry_invocation("r1", 2, agentic-sdk::PatchRef {id: "p7"}, rule)),
+        Said.completed => agentic-sdk::Signal.completed(agentic-sdk::run_checks(call)),
+        Said.failed => agentic-sdk::Signal.failed(worker-orders::WorkerFailure.timeout),
+        Said.canceled => agentic-sdk::Signal.canceled,
     }
 }
 
@@ -24,15 +25,15 @@ fn said(what: Said, rule: agents::RetryRule) -> Signal {
 /// It also notes what the session accepted. A refusal of the session refuses the whole step.
 /// It reads the saved state only. It does not see which messages the session sends after a reconnect.
 system SessionSearch {
-    part session: Session {};
+    part session: agentic-sdk::Session {};
 
-    event Selected { plan: Admission; lease: Lease; }
-    event Attached { lease: Lease; attachment: Int; cursor: Int; }
-    event Lost { lease: Lease; attachment: Int; }
-    event Sent { run: agents::RunId; work: Work; at: Int; }
-    event Stopped { run: agents::RunId; }
-    event Reported { attachment: Int; report: Report; at: Int; }
-    event Checked { lease: Lease; receipt: agents::CheckReceipt; at: Int; }
+    event Selected { plan: agentic-sdk::Admission; lease: agentic-sdk::HarnessLease; }
+    event Attached { lease: agentic-sdk::HarnessLease; attachment: Int; cursor: Int; }
+    event Lost { lease: agentic-sdk::HarnessLease; attachment: Int; }
+    event Sent { run: agentic-sdk::RunId; work: agentic-sdk::HarnessWork; at: Int; }
+    event Stopped { run: agentic-sdk::RunId; }
+    event Reported { attachment: Int; report: agentic-sdk::HarnessReport; at: Int; }
+    event Checked { lease: agentic-sdk::HarnessLease; receipt: agentic-sdk::CheckReceipt; at: Int; }
 
     deliver {
         Selected: [session.select];
@@ -45,27 +46,27 @@ system SessionSearch {
     }
 
     state {
-        rule: agents::RetryRule = agents::RetryRule.first503;
+        rule: agentic-sdk::RetryRule = agentic-sdk::RetryRule.first503;
         unsafe: Bool = false;
         slipped: Wrong? = null;
         afterEnd: Bool = false;
         afterStop: Bool = false;
         afterDeadline: Bool = false;
         rechecked: Bool = false;
-        kept: Status? = null;
+        kept: agentic-sdk::SessionStatus? = null;
     }
 
     let used: Int = if parts.session.last == null { 0 } else { parts.session.last.used };
     let ended: Bool = parts.session.outcome != null;
-    let now: Status? = if parts.session.lease == null { null } else {
-        Status {run: parts.session.lease.run, cursor: parts.session.cursor, used: used, pending: parts.session.pending,
+    let now: agentic-sdk::SessionStatus? = if parts.session.lease == null { null } else {
+        agentic-sdk::SessionStatus {run: parts.session.lease.run, cursor: parts.session.cursor, used: used, pending: parts.session.pending,
             receipt: parts.session.receipt, stopping: parts.session.stopping, outcome: parts.session.outcome}
     };
 
-    operation select(mode: Mode, complete: Bool) {
-        emit Selected {lease: key("session"), plan: Admission {mode: mode, model: "code", ceiling: 2, deadline: 3,
-            adapter: Adapter {kind: Kind.codex, revision: 1, controls: if complete { required() } else { [Control.isolated, Control.interrupt] }}}};
-        update { unsafe: mode != Mode.recorded || !complete };
+    operation select(mode: agentic-sdk::HarnessMode, complete: Bool) {
+        emit Selected {lease: key("session"), plan: agentic-sdk::Admission {mode: mode, model: "code", ceiling: 2, deadline: 3,
+            adapter: agentic-sdk::Adapter {kind: agentic-sdk::HarnessKind.codex, revision: 1, controls: if complete { agentic-sdk::required_controls() } else { [agentic-sdk::Control.isolated, agentic-sdk::Control.interrupt] }}}};
+        update { unsafe: mode != agentic-sdk::HarnessMode.recorded || !complete };
     }
 
     operation attach(attachment: Int, cursor: Int) {
@@ -78,8 +79,8 @@ system SessionSearch {
         update { kept: now, slipped: if attachment == parts.session.attachment { state.slipped } else { Wrong.oldAttachment } };
     }
 
-    operation send(rule: agents::RetryRule, at: Int) {
-        emit Sent {run: "r1", at: at, work: Work {goal: "Review the retry rule.", target: agents::retryTarget(agents::PatchRef {id: "p7"}, rule)}};
+    operation send(rule: agentic-sdk::RetryRule, at: Int) {
+        emit Sent {run: "r1", at: at, work: agentic-sdk::HarnessWork {goal: "Review the retry rule.", target: agentic-sdk::retry_target(agentic-sdk::PatchRef {id: "p7"}, rule)}};
         update { rule: rule, kept: null, afterStop: state.afterStop || parts.session.stopping };
     }
 
@@ -93,7 +94,7 @@ system SessionSearch {
         let last = what == Said.completed || what == Said.failed || what == Said.canceled;
         require last || parts.session.cursor < 2 else enough;
         emit Reported {attachment: parts.session.attachment, at: at,
-            report: Report {lease: key("session"), sequence: parts.session.cursor + 1, used: if last { used } else { used + 1 }, signal: said(what, state.rule)}};
+            report: agentic-sdk::HarnessReport {lease: key("session"), sequence: parts.session.cursor + 1, used: if last { used } else { used + 1 }, signal: said(what, state.rule)}};
         update {
             kept: null,
             afterEnd: state.afterEnd || ended,
@@ -110,7 +111,7 @@ system SessionSearch {
 
     /// No session may accept one of these in any state.
     operation misreport(wrong: Wrong, what: Said) {
-        let sent = Report {
+        let sent = agentic-sdk::HarnessReport {
             lease: key(if wrong == Wrong.foreignLease { "other" } else { "session" }),
             sequence: parts.session.cursor + (if wrong == Wrong.skippedSequence { 2 } else if wrong == Wrong.replacedReport { 0 } else { 1 }),
             used: if wrong == Wrong.lessUsage { used - 1 } else if wrong == Wrong.overCeiling { 3 } else { used },
@@ -123,9 +124,9 @@ system SessionSearch {
     }
 
     operation checked(turn: Int, changed: Bool, at: Int) {
-        let call = agents::retryInvocation("r1", turn, agents::PatchRef {id: "p7"}, state.rule);
-        emit Checked {lease: key("session"), at: at, receipt: agents::CheckReceipt {invocation: call,
-            results: agents::retryResults(if changed { agents::RetryRule.never } else { state.rule })}};
+        let call = agentic-sdk::retry_invocation("r1", turn, agentic-sdk::PatchRef {id: "p7"}, state.rule);
+        emit Checked {lease: key("session"), at: at, receipt: agentic-sdk::CheckReceipt {invocation: call,
+            results: agentic-sdk::retry_results(if changed { agentic-sdk::RetryRule.never } else { state.rule })}};
         update {
             kept: null,
             rechecked: state.rechecked || parts.session.receipt != null || turn != 1 || changed,

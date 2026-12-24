@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 use crate::{
     Error, Result,
-    engine::{key, string, text},
+    engine::{key, renamed, string, text},
     storage::Store,
 };
 
@@ -23,6 +23,8 @@ const RECORD: &str = "inbox";
 const PRE_EXHAUST: &str = "cbb489c4c7928ca3cca9c0a3803ac81463101477faaf313805bc9eeccc712792";
 // The checkpoint is identical. This model did not yet refuse a claim past the last instant.
 const PRE_LIMIT: &str = "9be8b81874240f58e85b4af13c10f5d0091bc4f485f290a00e23cf7efc05c6f8";
+// The checkpoint is identical. This model had its own names for the types.
+const PRE_PACKAGE: &str = "4edb34247d5b214445a0c6e240250722f718b25c9479c22521416656e310e826";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Subscription {
@@ -123,7 +125,7 @@ pub struct Progress {
     pub revoked: bool,
 }
 
-fn checked(check: inbound_MentionInbox_Checked) -> Result<()> {
+fn checked(check: runtime_Inbox_Checked) -> Result<()> {
     if !check.violations.is_empty() || !check.unknown.is_empty() || !check.open.is_empty() {
         return Err(Error::Model);
     }
@@ -150,7 +152,7 @@ fn typed(name: &str, values: &[(&str, Val)]) -> Val {
 impl Subscription {
     fn value(&self) -> Val {
         typed(
-            "inbound::Subscription",
+            "agentic-sdk::Subscription",
             &[
                 ("tenant", V2_Int(self.tenant)),
                 ("app", text(&self.app)),
@@ -178,13 +180,16 @@ impl Mention {
             Origin::Unsupported => "unsupported",
         };
         typed(
-            "inbound::Mention",
+            "agentic-sdk::Mention",
             &[
                 ("event", text(&self.event)),
                 ("workspace", text(&self.workspace)),
                 ("channel", text(&self.channel)),
                 ("sender", text(&self.sender)),
-                ("origin", member(&format!("inbound::Origin.{origin}"))),
+                (
+                    "origin",
+                    member(&format!("agentic-sdk::InboundOrigin.{origin}")),
+                ),
                 ("timestamp", text(&self.timestamp)),
                 (
                     "thread",
@@ -201,7 +206,7 @@ impl Mention {
 
 pub struct Inbox {
     store: Store,
-    model: inbound_MentionInbox,
+    model: runtime_Inbox,
     version: i64,
     usable: bool,
     world: V2_W,
@@ -218,22 +223,29 @@ impl Inbox {
         let world = V2_World();
         let handle = V2_None();
         let mut state = Map_::default();
-        let mut schema = MODEL.as_str();
+        let mut view = "checkpoint";
+        let mut stored = String::new();
         if let Some(record) = &existing {
             let (digest, body) = record.text.split_once('\n').ok_or(Error::Incompatible)?;
-            let (stored_schema, raw) = body.split_once('\n').ok_or(Error::Incompatible)?;
-            schema = stored_schema;
-            if ![MODEL.as_str(), PRE_EXHAUST, PRE_LIMIT].contains(&schema)
+            let (schema, raw) = body.split_once('\n').ok_or(Error::Incompatible)?;
+            let current = schema == MODEL.as_str();
+            if !(current || [PRE_EXHAUST, PRE_LIMIT, PRE_PACKAGE].contains(&schema))
                 || record.version < 1
                 || digest != format!("{:x}", Sha256::digest(body.as_bytes()))
             {
                 return Err(Error::Incompatible);
             }
-            let saved = V2_Of(&key(raw), 0);
+            stored = if current {
+                raw.to_owned()
+            } else {
+                renamed(raw)
+            };
+            let saved = V2_Of(&key(&stored), 0);
             if &*saved.kind != b"record" {
                 return Err(Error::Incompatible);
             }
             let history = if schema == PRE_EXHAUST {
+                view = "history";
                 saved
             } else {
                 state.insert(key("exhausted"), V2_RecField(&saved, &key("exhausted")));
@@ -246,7 +258,7 @@ impl Inbox {
                     .zip(V2_Entries(&history, 1)),
             );
         }
-        let model = inbound_MentionInbox_New(&Map_::default(), &state, &world, &handle);
+        let model = runtime_Inbox_New(&Map_::default(), &state, &world, &handle);
         let mut inbox = Self {
             store,
             model,
@@ -255,8 +267,8 @@ impl Inbox {
             world,
             handle,
         };
-        if let Some(record) = &existing {
-            checked(inbound_MentionInbox_Check(
+        if existing.is_some() {
+            checked(runtime_Inbox_Check(
                 &inbox.model,
                 &Map_::default(),
                 false,
@@ -266,7 +278,7 @@ impl Inbox {
                 &inbox.world,
                 &inbox.handle,
             ))?;
-            if inbox.encode(&inbox.model, schema)? != record.text
+            if inbox.snapshot(&inbox.model, view)? != stored
                 || inbox.model.s_subscription != route.value()
             {
                 return Err(Error::Incompatible);
@@ -277,32 +289,26 @@ impl Inbox {
         Ok(inbox)
     }
 
-    fn encode(&self, model: &inbound_MentionInbox, schema: &str) -> Result<String> {
-        let view = if schema == PRE_EXHAUST {
-            "history"
-        } else {
-            "checkpoint"
-        };
-        let snapshot = inbound_MentionInbox_Let(model, &key(view), &self.world, &self.handle);
+    fn snapshot(&self, model: &runtime_Inbox, view: &str) -> Result<String> {
+        let snapshot = runtime_Inbox_Let(model, &key(view), &self.world, &self.handle);
         if &*snapshot.kind != b"record" {
             return Err(Error::Model);
         }
-        let body = format!("{schema}\n{}", string(V2_Json(snapshot))?);
+        string(V2_Json(snapshot))
+    }
+
+    fn encode(&self, model: &runtime_Inbox) -> Result<String> {
+        let body = format!("{}\n{}", *MODEL, self.snapshot(model, "checkpoint")?);
         Ok(format!("{:x}\n{body}", Sha256::digest(body.as_bytes())))
     }
 
-    fn call(
-        &self,
-        op: &str,
-        values: &[(&str, Val)],
-        caller: &Val,
-    ) -> Result<inbound_MentionInbox_Called> {
+    fn call(&self, op: &str, values: &[(&str, Val)], caller: &Val) -> Result<runtime_Inbox_Called> {
         if !self.usable {
             return Err(Error::Unavailable);
         }
         let args = fields(values);
         let facts = Map_::default();
-        let response = inbound_MentionInbox_Call(
+        let response = runtime_Inbox_Call(
             &self.model,
             &key(op),
             &facts,
@@ -316,7 +322,7 @@ impl Inbox {
             return Err(Error::Refused(string(response.refusal)?));
         }
         if &*response.outcome == b"moved" {
-            checked(inbound_MentionInbox_Check(
+            checked(runtime_Inbox_Check(
                 &response.next,
                 &facts,
                 true,
@@ -335,12 +341,12 @@ impl Inbox {
         self.commit(reply)
     }
 
-    fn commit(&mut self, reply: inbound_MentionInbox_Called) -> Result<()> {
+    fn commit(&mut self, reply: runtime_Inbox_Called) -> Result<()> {
         if &*reply.outcome != b"moved" || !reply.ev.is_empty() {
             return Err(Error::Model);
         }
         if self.model != reply.next {
-            let data = self.encode(&reply.next, &MODEL)?;
+            let data = self.encode(&reply.next)?;
             self.usable = false;
             self.version = self.store.save(RECORD, self.version, &data)?;
             self.model = reply.next;
@@ -422,7 +428,7 @@ impl Inbox {
         )?;
         let mut take = |name: &str| response.after.remove(name.as_bytes()).ok_or(Error::Model);
         decode(&typed(
-            "inbound::Work",
+            "agentic-sdk::InboundWork",
             &[
                 ("run", take("run")?),
                 ("role", take("role")?),
@@ -443,8 +449,8 @@ impl Inbox {
         result: crate::reads::Outcome,
     ) -> Result<()> {
         let status = match result {
-            crate::reads::Outcome::Open => "agents::IssueStatus.open",
-            crate::reads::Outcome::Closed => "agents::IssueStatus.closed",
+            crate::reads::Outcome::Open => "agentic-sdk::IssueStatus.open",
+            crate::reads::Outcome::Closed => "agentic-sdk::IssueStatus.closed",
             _ => return Err(Error::Invalid),
         };
         self.write(
@@ -506,7 +512,7 @@ impl Inbox {
         if !self.usable {
             return Err(Error::Unavailable);
         }
-        decode(&inbound_MentionInbox_Let(
+        decode(&runtime_Inbox_Let(
             &self.model,
             &key("progress"),
             &self.world,

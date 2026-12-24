@@ -2,7 +2,7 @@ systems 2
 
 package workforce;
 
-use harness;
+use worker-orders;
 
 /// The program with one place. Each entry of `folders.read` is one file, and eight of them are one look in the order of `placeFiles`.
 /// The last entry of a list answers every later call.
@@ -25,7 +25,7 @@ extend system Service {
         step crew.running() at 1.5 expect { parts.folders.path == "ask/start-1"; parts.folders.text == "KEY=k1\n"; parts.places.orders[0].step == Step.asked; };
         step crew.running() at 2.5 expect { parts.crew.workers[0].model == null; };
         step crew.running() at 3.5 expect { parts.crew.workers[0].model == "code"; parts.crew.workers[0].used == 200; parts.crew.workers[0].end == null; };
-        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") at 4.5 expect { parts.caller.output == line(to_json_nulls(Told.status(Status {key: "k1", goal: "7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d", model: "code", used: 300, measured: true, stopping: false, end: End.completed(Result {fields: [Entry {name: "summary", value: Answer.text("Two files changed.")}], change: null}), late: null}))); };
+        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") at 4.5 expect { parts.caller.output == line(to_json_nulls(Told.status(worker-orders::Status {key: "k1", goal: "7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d", model: "code", used: 300, measured: true, stopping: false, end: worker-orders::End.completed(worker-orders::TaskResult {fields: [worker-orders::FieldEntry {name: "summary", value: worker-orders::FieldAnswer.text("Two files changed.")}], change: null}), late: null}))); };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step crew.running() at 5.5 expect { parts.places.orders[0].closed; };
         step crew.running() at 6.5 expect { parts.places.orders == []; };
@@ -59,7 +59,7 @@ extend system Service {
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: line("{\"broken\":{}}"), closed: false, failure: "") at 1.5 expect { parts.caller.output == line(to_json_nulls(Told.broken([Station {place: 1, ready: "start 1\n", fault: Fault.foreign}]))); };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
-        step crew.running() at 2.5 expect { parts.places.orders == []; parts.crew.workers[0].end == End.failed(harness::Failure.unavailable); parts.crew.workers[0].used == 0; };
+        step crew.running() at 2.5 expect { parts.places.orders == []; parts.crew.workers[0].end == worker-orders::End.failed(worker-orders::WorkerFailure.unavailable); parts.crew.workers[0].used == 0; };
     }
 
     /// The folder cannot be written, so not even the order gets there. The same rule holds.
@@ -75,7 +75,7 @@ extend system Service {
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: line("{\"broken\":{}}"), closed: false, failure: "") at 1.5 expect { parts.caller.output == line(to_json_nulls(Told.broken([Station {place: 1, ready: "start 1\n", fault: Fault.unwritable}]))); };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
-        step crew.running() at 2.5 expect { parts.folders.path == "may/order-k1"; parts.folders.text == "{\"key\":\"k1\",\"task\":{\"ceiling\":500,\"duration\":99,\"fields\":[{\"kind\":\"text\",\"name\":\"summary\",\"required\":true}],\"goal\":\"Fix the retry rule.\",\"role\":\"implementer\",\"tools\":[],\"workspace\":\"copy-1\"}}"; parts.crew.workers[0].end == End.failed(harness::Failure.unavailable); parts.crew.workers[0].used == 0; parts.crew.workers[0].measured; };
+        step crew.running() at 2.5 expect { parts.folders.path == "may/order-k1"; parts.folders.text == "{\"key\":\"k1\",\"task\":{\"ceiling\":500,\"duration\":99,\"fields\":[{\"kind\":\"text\",\"name\":\"summary\",\"required\":true}],\"goal\":\"Fix the retry rule.\",\"role\":\"implementer\",\"tools\":[],\"workspace\":\"copy-1\"}}"; parts.crew.workers[0].end == worker-orders::End.failed(worker-orders::WorkerFailure.unavailable); parts.crew.workers[0].used == 0; parts.crew.workers[0].measured; };
     }
 
     /// A file of the place cannot be read. Nobody guesses what it says: the place takes no run, and the start ends as `unavailable`.
@@ -124,7 +124,7 @@ extend system Service {
         step caller.receive(data: line("{\"stop\":{\"key\":\"k1\"}}"), closed: false, failure: "") at 2.5 expect { parts.caller.output == line("\"done\""); };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step crew.running() at 3.5 expect { parts.folders.path == "ask/stop-1"; parts.places.orders[0].halting == Halting.asked; parts.crew.workers[0].end == null; };
-        step crew.running() at 4.5 expect { parts.crew.workers[0].end == End.stopped; !parts.crew.workers[0].measured; };
+        step crew.running() at 4.5 expect { parts.crew.workers[0].end == worker-orders::End.stopped; !parts.crew.workers[0].measured; };
     }
 
     /// The units took the request and say nothing more. The time counts from the first connection, and after 30 seconds the run is unknown.
@@ -137,7 +137,7 @@ extend system Service {
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step crew.running() at 29.5 expect { parts.crew.workers[0].end == null; map(parts.places.let.broken, |station| station.fault) == [null]; };
-        step crew.running() at 33.5 expect { parts.crew.workers[0].end == End.unknown; map(parts.places.let.broken, |station| station.fault) == [Fault.silent]; };
+        step crew.running() at 33.5 expect { parts.crew.workers[0].end == worker-orders::End.unknown; map(parts.places.let.broken, |station| station.fault) == [Fault.silent]; };
     }
 
     /// With places nobody else says how a worker ended: the entry of the supervisor stays shut.
@@ -157,13 +157,13 @@ system Leaving {
     /// A reason is read as the last line of the record is.
     scenario leaves {
         step leaves("{\"model\":\"code\",\"used\":3}") expect { result == Left {model: "code", used: 3, reply: null}; };
-        step leaves("{\"used\":3,\"reply\":{\"answered\":{\"fields\":[]}}}") expect { result == Left {model: null, used: 3, reply: Reply.answered(Result {fields: [], change: null})}; };
+        step leaves("{\"used\":3,\"reply\":{\"answered\":{\"fields\":[]}}}") expect { result == Left {model: null, used: 3, reply: worker-orders::Reply.answered(worker-orders::TaskResult {fields: [], change: null})}; };
         step leaves("{\"model\":\"code\",\"reply\":{\"answered\":{\"fields\":[]}}}") expect { result == Left {model: "code", used: null, reply: null}; };
-        step leaves("{\"reply\":{\"failed\":\"outputLimit\"}}") expect { result == Left {model: null, used: null, reply: Reply.failed(harness::Failure.outputLimit)}; };
+        step leaves("{\"reply\":{\"failed\":\"outputLimit\"}}") expect { result == Left {model: null, used: null, reply: worker-orders::Reply.failed(worker-orders::WorkerFailure.outputLimit)}; };
         step leaves("{\"used\":3,\"reply\":{\"stopped\":true}}") expect { result == Left {model: null, used: 3, reply: null}; };
         step leaves("{\"used\":3,\"reply\":{\"limited\":\"memory\"}}") expect { result == Left {model: null, used: 3, reply: null}; };
         step leaves("{\"used\":3,\"reply\":{\"lost\":{\"run\":\"k1\",\"restarted\":true}}}") expect { result == Left {model: null, used: 3, reply: null}; };
-        step leaves("{\"model\":\"code\",\"used\":3,\"reply\":null,\"reason\":\"deadline\"}") expect { result == Left {model: "code", used: 3, reply: Reply.failed(harness::Failure.timeout)}; };
+        step leaves("{\"model\":\"code\",\"used\":3,\"reply\":null,\"reason\":\"deadline\"}") expect { result == Left {model: "code", used: 3, reply: worker-orders::Reply.failed(worker-orders::WorkerFailure.timeout)}; };
         step leaves("{\"used\":3,\"reason\":\"turn-limit\"}") expect { result == Left {model: null, used: 3, reply: null}; };
         step leaves("{\"used\":") expect { result == null; };
         step leaves("") expect { result == null; };

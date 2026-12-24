@@ -2,14 +2,14 @@ systems 2
 
 package workforce;
 
-use harness;
+use worker-orders;
 
 /// The files of the places. The program reads all of them and writes only below `may` and `ask`, and only where nothing stands.
 /// The bindings give the folder and hold the program to the same rule.
 
 /// What a worker leaves about its run in `workers/<key>/left.json`. It replaces the file as a whole. `used` is the measured cost so far,
 /// null when nobody knows it. Once the worker has ended by itself it has one of the last two: `reply`, or `reason` as the last line of its record names it.
-struct LeftForm { model: RouteName?; used: Cost?; reply: ReplyForm?; reason: String?; }
+struct LeftForm { model: worker-orders::Name?; used: worker-orders::Cost?; reply: ReplyForm?; reason: String?; }
 
 /// The files of one place in the order in which they are read. A unit writes the later one before it takes the earlier one away.
 fn placeFiles() -> List<String> {
@@ -31,7 +31,7 @@ fn leftIn(text: String) -> Left? {
     let form: LeftForm? = if read.ok { read.value } else { null };
     if form == null { null } else {
         let reply = if form.reply != null { replyOf(form.reply) } else if form.reason != null { endFor(form.reason) } else { null };
-        let counts = match reply { Reply.answered(result) => form.used != null, Reply.failed(failure) => true, _ => false };
+        let counts = match reply { worker-orders::Reply.answered(result) => form.used != null, worker-orders::Reply.failed(failure) => true, _ => false };
         Left {model: form.model, used: form.used, reply: if counts { reply } else { null }}
     }
 }
@@ -45,8 +45,8 @@ system Folders {
     effects fs, clock;
     confine { roots: ["ask", "done", "may", "workers"]; }
 
-    event Part { place: Place; key: Key?; texts: List<String?>; }
-    event Whole { place: Place; key: Key?; texts: List<String?>; }
+    event Part { place: Place; key: worker-orders::Key?; texts: List<String?>; }
+    event Whole { place: Place; key: worker-orders::Key?; texts: List<String?>; }
     event Looked { place: Place; files: Files; left: Left?; }
     /// A file of the place could not be read.
     event Unread { place: Place; }
@@ -64,7 +64,7 @@ system Folders {
 
     /// `key` is the run that has the place, null when none has it.
     #[on([{system: Service, event: Visit, with: {place: event.place, key: event.key, texts: []}}, {system: Folders, event: Part, with: {place: event.place, key: event.key, texts: event.texts}}])]
-    operation read(place: Place, key: Key?, texts: List<String?>) answers { content: String, version: String, failure: String }
+    operation read(place: Place, key: worker-orders::Key?, texts: List<String?>) answers { content: String, version: String, failure: String }
         via boundary::fs_get { path: placeFiles()[len(input.texts)] + str(input.place) }
     {
         let text = if answer.version == "" { null } else if utf8_valid(answer.content) { octets_text(answer.content, "utf8") } else { "" };
@@ -77,7 +77,7 @@ system Folders {
 
     /// What the worker left is read after its end, so an answer that stands beside an end is the last one.
     #[on([{system: Folders, event: Whole, when: event.key != null, with: {place: event.place, key: event.key, texts: event.texts}}])]
-    operation leave(place: Place, key: Key, texts: List<String?>) answers { content: String, version: String, failure: String }
+    operation leave(place: Place, key: worker-orders::Key, texts: List<String?>) answers { content: String, version: String, failure: String }
         via boundary::fs_get { path: "workers/" + input.key + "/left.json" }
     {
         let left = if answer.failure == "" && utf8_valid(answer.content) { leftIn(octets_text(answer.content, "utf8")) } else { null };

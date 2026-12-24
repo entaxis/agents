@@ -1,7 +1,5 @@
 systems 2
 
-use fleet;
-
 /// The supervisor only observes placement and returns recorded worker results.
 /// Periodic owns the due instants. The Entaxis host supplies time and storage.
 system ResidentExample {

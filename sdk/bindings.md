@@ -22,19 +22,19 @@ generates that owner outside the SDK. Connectors owns credential lookup.
 
 ## What crosses each boundary
 
-1. **Inside the host.** [`NativeLoop`](bindings.spec) binds a
-   [controller](native.spec) to separate model and read services. The
+1. **Inside the host.** [`NativeLoop`](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/bindings.spec) binds a
+   [controller](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/native.spec) to separate model and read services. The
    host supplies the tenant, role, policy, run and authenticated observations.
    The controller selects the route. An atomic link refuses dispatch when
    the private service has no usable binding for that attempt.
-2. **To the model provider.** [`OpenRouter`](router.spec) consumes a
+2. **To the model provider.** [`OpenRouter`](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/vendors/openrouter/openrouter/router.spec) consumes a
    model binding for the selected offer. Its `ChatCompletions` client
    emits only `Chat`. This record includes the chosen endpoint and model,
    instructions, question, public tools, output bound and previous
    call/result pairs. The provider receives no authority to read a tool.
    Each result references its own function call. The last turn offers
    no tools.
-3. **To the tool provider.** [`ReadBroker`](broker.spec) consumes a
+3. **To the tool provider.** [`ReadBroker`](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/broker.spec) consumes a
    separate read binding for the exact resource, actor and revision.
    The `IssueLookup` request contains only an issue number. The
    `OrderLookup` request contains only an order number. The provider
@@ -91,7 +91,7 @@ profile. The fixture values `fixture/assistant`, `fixture/first` and
   covers the exchange with tool results in those same three cases. They
   preserve the original call ID, typed arguments and projected status.
   The [recorded recipients](../cases/authorizations.spec) check their
-  own input. [Additional cases](../cases/bindingChecks.spec) cover
+  own input. [Additional cases](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/cases-binding-checks.spec) cover
   purpose, revoked grants, invalid charges and cancellation.
 
 The command compares each input with a fresh process loading the last

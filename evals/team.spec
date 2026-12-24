@@ -4,8 +4,8 @@ part team;
 
 extend system Coordinator {
     scenario sampleClaims {
-        step open("r", example(Strategy.solo, 4), subject("p7"));
-        step claim("r", "writer", Job.candidate, 0);
+        step open("r", example(agentic-sdk::Strategy.solo, 4), subject("p7"));
+        step claim("r", "writer", agentic-sdk::Job.candidate, 0);
         step tick("r", 3);
         step submit("r", "writer", proof(1), 3) refused(stale);
         step expect {
@@ -18,7 +18,7 @@ extend system Coordinator {
             result.attempts == 1; result.expired == 1; result.unresolved == 1;
             result.held == measures.heldUnits; result.spent == measures.settledUnits;
         };
-        step reconcile("r", Settlement {lease: assigned("writer", Job.candidate, 1, 3), units: 1});
+        step reconcile("r", agentic-sdk::TeamSettlement {lease: assigned("writer", agentic-sdk::Job.candidate, 1, 3), units: 1});
         step measurements("r") expect {
             result.attempts == 1; result.expired == 1; result.unresolved == 0;
             result.held == measures.heldUnits; result.spent == measures.settledUnits;

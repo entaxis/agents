@@ -24,7 +24,7 @@ fn whole(bytes: &[u8]) -> &[u8] {
 }
 
 fn tool_value(tool: Tool) -> Val {
-    member("agents::Tool", tool.name())
+    member("agentic-sdk::Tool", tool.name())
 }
 
 impl Activity {

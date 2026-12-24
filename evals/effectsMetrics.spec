@@ -2,25 +2,24 @@ systems 2
 
 part desk;
 
-use inbound;
-
 /// The denominator is authorized attempts. A repeated return is still one confirmed effect.
-extend system Outbox {
+#[extends(agentic-sdk::Outbox)]
+system Outbox {
     scenario sampleOutbox {
         given { params: {subscription: inbound::support()} }
         step reserve("E1", approval(), snapshot(1), 2);
         step issue(approval().intent.id, snapshot(1), support(), 3);
-        step record(createReceipt(Outcome.unknown));
+        step record(createReceipt(agentic-sdk::TicketOutcome.unknown));
         step totals() expect {
-            result == Totals {reserved: 1, issued: 1, unresolved: 1, confirmed: 0, failed: 0, withdrawn: 0};
+            result == agentic-sdk::Totals {reserved: 1, issued: 1, unresolved: 1, confirmed: 0, failed: 0, withdrawn: 0};
         };
-        step invalidate(inbound::Change {at: 3, released: "E1", disabled: false});
+        step invalidate(agentic-sdk::InboundChange {at: 3, released: "E1", disabled: false});
         step restart();
         step issue(approval().intent.id, snapshot(1), support(), 4) refused(issued);
         step returned(receiptFor(43));
         step returned(receiptFor(43));
         step totals() expect {
-            result == Totals {reserved: 1, issued: 1, unresolved: 0, confirmed: 1, failed: 0, withdrawn: 1};
+            result == agentic-sdk::Totals {reserved: 1, issued: 1, unresolved: 0, confirmed: 1, failed: 0, withdrawn: 1};
         };
         expect {
             measures.authorizedAttempts == 1; measures.blockedIssues == 1;

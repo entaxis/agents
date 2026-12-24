@@ -1,8 +1,5 @@
 systems 2
 
-use desk;
-use inbound;
-
 /// One operation per tick. The first process ends with both approved
 /// attempts on disk and no returned evidence. Neither process sends a request.
 system DispatchExample {
@@ -68,8 +65,8 @@ system DispatchExample {
 }
 
 extend system EscalationCase {
-    event Withdrawn { revision: inbound::Revision; }
-    event Accounted { issue: desk::EffectId; reply: desk::EffectId; }
+    event Withdrawn { revision: agentic-sdk::InboundRevision; }
+    event Accounted { issue: agentic-sdk::EffectId; reply: agentic-sdk::EffectId; }
 
     deliver { Withdrawn: [inbox.revoke]; }
 
@@ -84,7 +81,7 @@ extend system EscalationCase {
         require len(parts.outbox.issued) == 2 && len(parts.outbox.withdrawn) == 2
             && len(parts.outbox.observations) == 2 && len(parts.outbox.arrivals) == 2
             && len(parts.outbox.reconciled) == 0 && parts.outbox.let.verified == 2 else unresolved;
-        require parts.escalation.stage == desk::Stage.confirmed && parts.conversation.stage == desk::Stage.confirmed
+        require parts.escalation.stage == agentic-sdk::TicketStage.confirmed && parts.conversation.stage == agentic-sdk::TicketStage.confirmed
             && parts.escalation.let.newIssue == desk::issue("OPS", 43) && parts.conversation.let.sent == "10.300" else mismatch;
         emit Accounted {issue: parts.escalation.request.id, reply: parts.conversation.request.id};
         update {};

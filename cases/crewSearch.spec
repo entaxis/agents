@@ -2,24 +2,25 @@ systems 2
 
 package workforce;
 
-use harness;
+use agentic-sdk;
+use worker-orders;
 
 enum Seen { fits, misses, failed, exited, stopped }
 
-fn seen(what: Seen) -> Reply {
+fn seen(what: Seen) -> worker-orders::Reply {
     match what {
-        Seen.fits => Reply.answered(Result {fields: [Entry {name: "passed", value: Answer.flag(true)}], change: null}),
-        Seen.misses => Reply.answered(Result {fields: [], change: null}),
-        Seen.failed => Reply.failed(harness::Failure.rateLimited),
-        Seen.exited => Reply.exited,
-        Seen.stopped => Reply.stopped,
+        Seen.fits => worker-orders::Reply.answered(worker-orders::TaskResult {fields: [worker-orders::FieldEntry {name: "passed", value: worker-orders::FieldAnswer.flag(true)}], change: null}),
+        Seen.misses => worker-orders::Reply.answered(worker-orders::TaskResult {fields: [], change: null}),
+        Seen.failed => worker-orders::Reply.failed(worker-orders::WorkerFailure.rateLimited),
+        Seen.exited => worker-orders::Reply.exited,
+        Seen.stopped => worker-orders::Reply.stopped,
     }
 }
 
-fn small(second: Bool) -> Task {
-    Task {
+fn small(second: Bool) -> worker-orders::Task {
+    worker-orders::Task {
         role: "implementer", goal: if second { "Second goal." } else { "First goal." }, workspace: if second { "copy-2" } else { "copy-1" },
-        tools: ["read_file"], fields: [Field {name: "passed", kind: FieldType.flag, required: true}], ceiling: 2, duration: 2,
+        tools: ["read_file"], fields: [worker-orders::TaskField {name: "passed", kind: worker-orders::FieldType.flag, required: true}], ceiling: 2, duration: 2,
     }
 }
 
@@ -27,15 +28,15 @@ fn small(second: Bool) -> Task {
 /// The search cannot write a task or a reply as an input. So this owner builds them.
 system CrewSearch {
     params { held: Int? = null; }
-    part crew: Crew { total: 100, limits: [Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 2, writes: true}], held: params.held };
+    part crew: agentic-sdk::Crew { total: 100, limits: [worker-orders::Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 2, writes: true}], held: params.held };
 
-    event Asked { key: Key; task: Task; at: Tick; }
-    event Stopped { key: Key; }
-    event Counted { key: Key; used: Cost; at: Tick; }
-    event Seen { key: Key; reply: Reply; used: Cost; at: Tick; }
-    event Missed { key: Key; }
-    event Passed { at: Tick; }
-    event Read { key: Key; }
+    event Asked { key: worker-orders::Key; task: worker-orders::Task; at: agentic-sdk::WorkforceTick; }
+    event Stopped { key: worker-orders::Key; }
+    event Counted { key: worker-orders::Key; used: worker-orders::Cost; at: agentic-sdk::WorkforceTick; }
+    event Seen { key: worker-orders::Key; reply: worker-orders::Reply; used: worker-orders::Cost; at: agentic-sdk::WorkforceTick; }
+    event Missed { key: worker-orders::Key; }
+    event Passed { at: agentic-sdk::WorkforceTick; }
+    event Read { key: worker-orders::Key; }
 
     deliver {
         Asked: [crew.start];
@@ -47,47 +48,47 @@ system CrewSearch {
         Read: [crew.release];
     }
 
-    let one: Worker? = first(filter(parts.crew.workers, |worker| worker.key == "k1"));
+    let one: agentic-sdk::CrewWorker? = first(filter(parts.crew.workers, |worker| worker.key == "k1"));
     let running: Bool = one != null && one.end == null;
-    let unknown: Bool = one != null && one.end == End.unknown;
-    let abandoned: Bool = one != null && one.end == End.abandoned;
-    let gone: Past? = first(filter(parts.crew.past, |past| past.key == "k1"));
+    let unknown: Bool = one != null && one.end == worker-orders::End.unknown;
+    let abandoned: Bool = one != null && one.end == worker-orders::End.abandoned;
+    let gone: agentic-sdk::Past? = first(filter(parts.crew.past, |past| past.key == "k1"));
     let settled: Bool = gone != null || one != null && one.reply != null;
-    let completed: Bool = if gone != null { gone.end == Ending.completed } else { one != null && match one.end { End.completed(entries) => true, _ => false } };
-    let stopping: Bool = running && one.cause == Cause.caller;
-    let listed: List<Open> = openOf(parts.crew.workers, [], []);
+    let completed: Bool = if gone != null { gone.end == worker-orders::Ending.completed } else { one != null && match one.end { worker-orders::End.completed(entries) => true, _ => false } };
+    let stopping: Bool = running && one.cause == worker-orders::Cause.caller;
+    let listed: List<worker-orders::Open> = agentic-sdk::open_work(parts.crew.workers, [], []);
 
-    operation start(key: Key, second: Bool, at: Tick) {
+    operation start(key: worker-orders::Key, second: Bool, at: agentic-sdk::WorkforceTick) {
         emit Asked {key: key, task: small(second), at: at};
         update {};
     }
 
-    operation stop(key: Key) {
+    operation stop(key: worker-orders::Key) {
         emit Stopped {key: key};
         update {};
     }
 
-    operation spent(key: Key, used: Cost, at: Tick) {
+    operation spent(key: worker-orders::Key, used: worker-orders::Cost, at: agentic-sdk::WorkforceTick) {
         emit Counted {key: key, used: used, at: at};
         update {};
     }
 
-    operation finished(key: Key, what: Seen, used: Cost, at: Tick) {
+    operation finished(key: worker-orders::Key, what: Seen, used: worker-orders::Cost, at: agentic-sdk::WorkforceTick) {
         emit Seen {key: key, reply: seen(what), used: used, at: at};
         update {};
     }
 
-    operation lost(key: Key) {
+    operation lost(key: worker-orders::Key) {
         emit Missed {key: key};
         update {};
     }
 
-    operation tick(at: Tick) {
+    operation tick(at: agentic-sdk::WorkforceTick) {
         emit Passed {at: at};
         update {};
     }
 
-    operation release(key: Key) {
+    operation release(key: worker-orders::Key) {
         emit Read {key: key};
         update {};
     }
@@ -126,7 +127,7 @@ system CrewSearch {
     }
 
     property a-key-keeps-its-task {
-        formula: "AG ({let.one != null && let.one.task.goal == \"First goal.\"} -> AG {if let.gone != null { let.gone.task == workforce::taskDigest(workforce::small(false)) } else { let.one != null && let.one.task.goal == \"First goal.\" }})";
+        formula: "AG ({let.one != null && let.one.task.goal == \"First goal.\"} -> AG {if let.gone != null { let.gone.task == agentic-sdk::task_digest(workforce::small(false)) } else { let.one != null && let.one.task.goal == \"First goal.\" }})";
     }
 
     property an-ended-worker-never-runs-again {
@@ -170,11 +171,11 @@ system CrewSearch {
     }
 
     property the-list-is-every-worker-without-a-seen-end {
-        formula: "AG {map(let.listed, |open| open.key) == map(filter(parts.crew.workers, |worker| worker.end == null || workforce::unseen(worker.end)), |worker| worker.key)}";
+        formula: "AG {map(let.listed, |open| open.key) == map(filter(parts.crew.workers, |worker| worker.end == null || agentic-sdk::unseen(worker.end)), |worker| worker.key)}";
     }
 
     property the-list-says-what-has-to-stop {
-        formula: "AG {all(let.listed, |open| any(parts.crew.workers, |worker| worker.key == open.key && worker.task == open.task && worker.cause == open.stop && (worker.end != null) == open.lost))}";
+        formula: "AG {all(let.listed, |open| any(parts.crew.workers, |worker| worker.key == open.key && worker.task == open.task && worker.cause == open.stop && (worker.end != null) == open.unseen))}";
     }
 
     property a-listed-worker-can-leave {

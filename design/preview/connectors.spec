@@ -2,7 +2,7 @@ systems 2
 
 package preview;
 
-use agents;
+use agentic-sdk;
 
 struct TicketRef {
     number: Int;
@@ -27,7 +27,7 @@ struct IssueRef {
 
 struct IssueSummary {
     issue: IssueRef;
-    status: agents::IssueStatus;
+    status: agentic-sdk::IssueStatus;
 }
 
 enum IssueKind { bug, task }
@@ -192,11 +192,11 @@ system TicketDesk {
         step settled("k1", CreateOutcome.created(IssueRef {project: params.project, number: 42}));
         step created_issue() expect { result == IssueRef {project: params.project, number: 42}; };
         step read_issue(IssueRef {project: params.project, number: 42}) refused(unavailable);
-        step issueRead(IssueSummary {issue: IssueRef {project: params.project, number: 43}, status: agents::IssueStatus.open}) refused(wrong-issue);
-        step issueRead(IssueSummary {issue: IssueRef {project: params.project, number: 42}, status: agents::IssueStatus.open});
-        step read_issue(IssueRef {project: params.project, number: 42}) expect { result.status == agents::IssueStatus.open; };
+        step issueRead(IssueSummary {issue: IssueRef {project: params.project, number: 43}, status: agentic-sdk::IssueStatus.open}) refused(wrong-issue);
+        step issueRead(IssueSummary {issue: IssueRef {project: params.project, number: 42}, status: agentic-sdk::IssueStatus.open});
+        step read_issue(IssueRef {project: params.project, number: 42}) expect { result.status == agentic-sdk::IssueStatus.open; };
         step receipt();
-        expect { state.observed.issue.number == 42; state.observed.status == agents::IssueStatus.open; }
+        expect { state.observed.issue.number == 42; state.observed.status == agentic-sdk::IssueStatus.open; }
     }
 
     scenario timeout {
@@ -240,10 +240,10 @@ system TicketDesk {
         step ticketRead(TicketSummary {ticket: params.allowed, status: TicketStatus.open, subject: "Retry failed"});
         step read_ticket(params.allowed) expect { result.ticket == params.allowed; };
         step create_issue(IssueDraft {source: params.allowed, kind: IssueKind.bug, title: "Check retry behavior"}) refused(denied);
-        step issueRead(IssueSummary {issue: params.existing, status: agents::IssueStatus.closed});
+        step issueRead(IssueSummary {issue: params.existing, status: agentic-sdk::IssueStatus.closed});
         step read_issue(IssueRef {project: ProjectKey {key: "OTHER"}, number: 42}) refused(denied);
         step read_issue(IssueRef {project: params.project, number: 43}) refused(denied);
-        step read_issue(params.existing) expect { result.status == agents::IssueStatus.closed; };
+        step read_issue(params.existing) expect { result.status == agentic-sdk::IssueStatus.closed; };
         step receipt();
         expect { state.intent == null; state.reservation == null; }
     }

@@ -2,13 +2,12 @@ systems 2
 
 package live;
 
-use agents;
-use native;
+use agentic-sdk;
 
 /// One generated world per user prompt or headless task. The host supplies
 /// its private parameters before the first operation, never from a reply.
 instance codingSession {
-    system: native::NativeSession;
+    system: agentic-sdk::NativeSession;
 }
 
 struct Round {
@@ -27,8 +26,8 @@ struct Quote {
 }
 
 struct Profile {
-    needs: native::Requirements;
-    offer: native::Offer;
+    needs: agentic-sdk::Requirements;
+    offer: agentic-sdk::Offer;
 }
 
 enum Kind { text, number, flag }
@@ -53,8 +52,8 @@ struct Request {
     fields: List<Field>;
     instructions: String;
     prompt: String;
-    tools: agents::ToolGrants;
-    history: List<List<agents::WorkspaceObservation>>;
+    tools: agentic-sdk::ToolGrants;
+    history: List<List<agentic-sdk::WorkspaceObservation>>;
 }
 
 fn validQuote(q: Quote) -> Bool {
@@ -89,20 +88,20 @@ fn earlier(round: Round, quote: Quote) -> Round {
     else { Round {prompt: round.prompt, answer: slice(round.answer, 0, room) + " [shortened to fit context]"} }
 }
 
-fn observations(entry: agents::Exchange) -> List<agents::WorkspaceObservation> {
-    let call = agents::workspaceCall(entry.call);
+fn observations(entry: agentic-sdk::SessionExchange) -> List<agentic-sdk::WorkspaceObservation> {
+    let call = agentic-sdk::workspace_call(entry.call);
     match entry.reply {
-        agents::ToolReply.workspace(report) => if call != null && agents::workspaceTool(call.action) == report.tool {
-            [agents::WorkspaceObservation {call: call, result: report.result}]
+        agentic-sdk::ToolReply.workspace(report) => if call != null && agentic-sdk::workspace_action_tool(call.action) == report.tool {
+            [agentic-sdk::WorkspaceObservation {call: call, result: report.result}]
         } else { [] },
-        agents::ToolReply.reads(items) => if entry.call == agents::Call.reads(map(items, |item| item.call)) { items } else { [] },
+        agentic-sdk::ToolReply.reads(items) => if entry.call == agentic-sdk::Call.reads(map(items, |item| item.call)) { items } else { [] },
         _ => [],
     }
 }
 
 fn admissible(body: Request) -> Bool {
     let ids = map(flatten(body.history), |e| e.call.id);
-    let allowed = append(native::workspaceTools(native::WorkspaceAccess.ask, native::Role.coder), agents::Tool.delegate);
+    let allowed = append(agentic-sdk::workspace_tool_grants(agentic-sdk::WorkspaceAccess.ask, agentic-sdk::ActorRole.coder), agentic-sdk::Tool.delegate);
     (body.version == 1 || body.version == 2 && len(body.fields) == 0) && validQuote(body.quote)
         && len(body.fields) <= 64 && len(set(map(body.fields, |f| f.name))) == len(body.fields)
         && all(body.fields, |f| trim(f.name) != "")
@@ -110,27 +109,27 @@ fn admissible(body: Request) -> Bool {
         && all(body.previous, |r| trim(r.prompt) != "" && trim(r.answer) != "")
         && len(set(body.tools)) == len(body.tools) && all(body.tools, |t| contains(allowed, t))
         && len(body.history) < 128 && len(set(ids)) == len(ids)
-        && all(body.history, |items| if len(items) == 1 { agents::validWorkspaceCall(items[0].call) }
-            else { body.version == 2 && agents::readBatch(map(items, |e| e.call)) })
+        && all(body.history, |items| if len(items) == 1 { agentic-sdk::valid_workspace_call(items[0].call) }
+            else { body.version == 2 && agentic-sdk::valid_read_batch(map(items, |e| e.call)) })
 }
 
 /// Resolve the local role and budget independently of the provider. A
 /// single SDK route pins the gateway quote, not an individual provider.
 system ModelClient {
-    query profile(quote: Quote, role: native::Role, budget: Int, expires: Int) -> Profile {
+    query profile(quote: Quote, role: agentic-sdk::ActorRole, budget: Int, expires: Int) -> Profile {
         require validQuote(quote), budget >= 0, expires > 0 else bad-quote;
-        require contains([native::Role.coder, native::Role.reviewer], role) else bad-role;
-        let actor = native::Actor {tenant: 1, role: role};
+        require contains([agentic-sdk::ActorRole.coder, agentic-sdk::ActorRole.reviewer], role) else bad-role;
+        let actor = agentic-sdk::Actor {tenant: 1, role: role};
         Profile {
-            needs: native::Requirements {
-                actor: actor, revision: quote.revision, alias: quote.alias, region: native::Region.unrestricted,
-                classification: native::Classification.standard, context: quote.context, maxOutput: quote.output,
-                structured: false, routes: [native::Route.primary], budget: budget, expires: expires,
+            needs: agentic-sdk::Requirements {
+                actor: actor, revision: quote.revision, alias: quote.alias, region: agentic-sdk::ServiceRegion.unrestricted,
+                classification: agentic-sdk::Classification.standard, context: quote.context, maxOutput: quote.output,
+                structured: false, routes: [agentic-sdk::RouteTier.primary], budget: budget, expires: expires,
             },
-            offer: native::Offer {
-                actor: actor, revision: quote.revision, alias: quote.alias, route: native::Route.primary,
-                region: native::Region.unrestricted, restricted: false, tools: true, structured: false, pinned: true,
-                context: quote.context, output: quote.output, ceiling: native::Ceiling.guaranteed(quote.ceiling),
+            offer: agentic-sdk::Offer {
+                actor: actor, revision: quote.revision, alias: quote.alias, route: agentic-sdk::RouteTier.primary,
+                region: agentic-sdk::ServiceRegion.unrestricted, restricted: false, tools: true, structured: false, pinned: true,
+                context: quote.context, output: quote.output, ceiling: agentic-sdk::Ceiling.guaranteed(quote.ceiling),
                 expires: expires,
             },
         }
@@ -139,11 +138,11 @@ system ModelClient {
     /// Keep ownership, attempt numbers and policy outside the dialogue. The
     /// refusal says why the last reply was refused, and `call` is the number
     /// of this model call out of `limit`.
-    query project(request: agents::ModelRequest, quote: Quote, previous: List<Round>, fields: List<Field>, call: Int, limit: Int, refusal: String) -> Request {
+    query project(request: agentic-sdk::ModelRequest, quote: Quote, previous: List<Round>, fields: List<Field>, call: Int, limit: Int, refusal: String) -> Request {
         require request.model == quote.alias, validQuote(quote) else bad-quote;
-        let history: List<List<agents::WorkspaceObservation>> = map(request.history, |e| observations(e));
+        let history: List<List<agentic-sdk::WorkspaceObservation>> = map(request.history, |e| observations(e));
         require all(history, |items| len(items) > 0) else wrong-history;
-        let reads = any(request.tools, |t| contains(agents::readTools(), t)) || any(history, |items| len(items) > 1);
+        let reads = any(request.tools, |t| contains(agentic-sdk::read_tools(), t)) || any(history, |items| len(items) > 1);
         let task = len(fields) > 0;
         let left: Int = limit - call + 1;
         // A chat without a project never had a tool to lose.
@@ -160,49 +159,49 @@ system ModelClient {
 
     /// Why the arguments of a refused call are wrong: the name for a record and
     /// the words for the model.
-    query objection(action: agents::WorkspaceAction) -> Objection {
+    query objection(action: agentic-sdk::WorkspaceAction) -> Objection {
         let found = fault(action);
         Objection {fault: found, why: faultText(found)}
     }
 
     scenario wrong-paths {
-        step objection(agents::WorkspaceAction.list_files(agents::ListFiles {path: " "})) expect { result.fault == Fault.empty_path; };
-        step objection(agents::WorkspaceAction.write_file(agents::WriteFile {path: "/etc/../a", content: ""})) expect { result.fault == Fault.absolute_path; };
-        step objection(agents::WorkspaceAction.read_file(agents::ReadFile {path: "a/../../b", offset: 0, limit: 1})) expect { result.fault == Fault.parent_folder; };
-        step objection(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "a/.git/config"})) expect { result.fault == Fault.protected_folder; };
-        step objection(agents::WorkspaceAction.outline(agents::Outline {path: "../a"})) expect { result.fault == Fault.parent_folder; };
-        step objection(agents::WorkspaceAction.search(agents::Search {path: "src/", query: "a"})) expect { result.fault == Fault.extra_slash; };
-        step objection(agents::WorkspaceAction.edit_file(agents::EditFile {path: "a//b", before: "", after: ""}))
+        step objection(agentic-sdk::WorkspaceAction.list_files(agentic-sdk::ListFiles {path: " "})) expect { result.fault == Fault.empty_path; };
+        step objection(agentic-sdk::WorkspaceAction.write_file(agentic-sdk::WriteFile {path: "/etc/../a", content: ""})) expect { result.fault == Fault.absolute_path; };
+        step objection(agentic-sdk::WorkspaceAction.read_file(agentic-sdk::ReadFile {path: "a/../../b", offset: 0, limit: 1})) expect { result.fault == Fault.parent_folder; };
+        step objection(agentic-sdk::WorkspaceAction.delete_file(agentic-sdk::DeleteFile {path: "a/.git/config"})) expect { result.fault == Fault.protected_folder; };
+        step objection(agentic-sdk::WorkspaceAction.outline(agentic-sdk::FileOutline {path: "../a"})) expect { result.fault == Fault.parent_folder; };
+        step objection(agentic-sdk::WorkspaceAction.search(agentic-sdk::FileSearch {path: "src/", query: "a"})) expect { result.fault == Fault.extra_slash; };
+        step objection(agentic-sdk::WorkspaceAction.edit_file(agentic-sdk::EditFile {path: "a//b", before: "", after: ""}))
             expect { result == Objection {fault: Fault.extra_slash, why: "the path has a slash at its end or two in a row"}; };
     }
 
     scenario wrong-arguments {
-        step objection(agents::WorkspaceAction.read_file(agents::ReadFile {path: "a", offset: -1, limit: 1})) expect { result.fault == Fault.line_range; };
-        step objection(agents::WorkspaceAction.read_file(agents::ReadFile {path: "a", offset: 0, limit: 0})) expect { result.fault == Fault.line_range; };
-        step objection(agents::WorkspaceAction.read_file(agents::ReadFile {path: "a", offset: 0, limit: 1001})) expect { result.fault == Fault.line_range; };
-        step objection(agents::WorkspaceAction.search(agents::Search {path: "a", query: " "})) expect { result.fault == Fault.empty_query; };
-        step objection(agents::WorkspaceAction.edit_file(agents::EditFile {path: "a", before: "", after: ""})) expect { result.fault == Fault.empty_text; };
-        step objection(agents::WorkspaceAction.edit_file(agents::EditFile {path: "a", before: "b", after: "b"}))
+        step objection(agentic-sdk::WorkspaceAction.read_file(agentic-sdk::ReadFile {path: "a", offset: -1, limit: 1})) expect { result.fault == Fault.line_range; };
+        step objection(agentic-sdk::WorkspaceAction.read_file(agentic-sdk::ReadFile {path: "a", offset: 0, limit: 0})) expect { result.fault == Fault.line_range; };
+        step objection(agentic-sdk::WorkspaceAction.read_file(agentic-sdk::ReadFile {path: "a", offset: 0, limit: 1001})) expect { result.fault == Fault.line_range; };
+        step objection(agentic-sdk::WorkspaceAction.search(agentic-sdk::FileSearch {path: "a", query: " "})) expect { result.fault == Fault.empty_query; };
+        step objection(agentic-sdk::WorkspaceAction.edit_file(agentic-sdk::EditFile {path: "a", before: "", after: ""})) expect { result.fault == Fault.empty_text; };
+        step objection(agentic-sdk::WorkspaceAction.edit_file(agentic-sdk::EditFile {path: "a", before: "b", after: "b"}))
             expect { result == Objection {fault: Fault.same_text, why: "the old and the new text are the same"}; };
-        step objection(agents::WorkspaceAction.read_file(agents::ReadFile {path: "a", offset: 0, limit: 1000})) expect { result.fault == Fault.other; };
-        step objection(agents::WorkspaceAction.run_check(agents::RunCheck {task: agents::CheckTask.test})) expect { result.fault == Fault.other; };
+        step objection(agentic-sdk::WorkspaceAction.read_file(agentic-sdk::ReadFile {path: "a", offset: 0, limit: 1000})) expect { result.fault == Fault.other; };
+        step objection(agentic-sdk::WorkspaceAction.run_check(agentic-sdk::RunCheck {task: agentic-sdk::CheckTask.test})) expect { result.fault == Fault.other; };
     }
 
     scenario wrong-places {
-        step objection(agents::WorkspaceAction.create_folder(agents::CreateFolder {path: "."})) expect { result.fault == Fault.project_folder; };
-        step objection(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "./."})) expect { result.fault == Fault.project_folder; };
-        step objection(agents::WorkspaceAction.delete_folder(agents::DeleteFolder {path: "."}))
+        step objection(agentic-sdk::WorkspaceAction.create_folder(agentic-sdk::CreateFolder {path: "."})) expect { result.fault == Fault.project_folder; };
+        step objection(agentic-sdk::WorkspaceAction.delete_file(agentic-sdk::DeleteFile {path: "./."})) expect { result.fault == Fault.project_folder; };
+        step objection(agentic-sdk::WorkspaceAction.delete_folder(agentic-sdk::DeleteFolder {path: "."}))
             expect { result == Objection {fault: Fault.project_folder, why: "the path names the project folder itself"}; };
-        step objection(agents::WorkspaceAction.move_file(agents::MoveFile {path: "../a", to: "/b"})) expect { result.fault == Fault.parent_folder; };
-        step objection(agents::WorkspaceAction.move_file(agents::MoveFile {path: "a", to: "/b"})) expect { result.fault == Fault.absolute_path; };
-        step objection(agents::WorkspaceAction.move_file(agents::MoveFile {path: "a", to: "."})) expect { result.fault == Fault.project_folder; };
-        step objection(agents::WorkspaceAction.move_file(agents::MoveFile {path: "a", to: "./a/b"}))
+        step objection(agentic-sdk::WorkspaceAction.move_file(agentic-sdk::MoveFile {path: "../a", to: "/b"})) expect { result.fault == Fault.parent_folder; };
+        step objection(agentic-sdk::WorkspaceAction.move_file(agentic-sdk::MoveFile {path: "a", to: "/b"})) expect { result.fault == Fault.absolute_path; };
+        step objection(agentic-sdk::WorkspaceAction.move_file(agentic-sdk::MoveFile {path: "a", to: "."})) expect { result.fault == Fault.project_folder; };
+        step objection(agentic-sdk::WorkspaceAction.move_file(agentic-sdk::MoveFile {path: "a", to: "./a/b"}))
             expect { result == Objection {fault: Fault.same_place, why: "nothing can move to its own path or into itself"}; };
-        step objection(agents::WorkspaceAction.move_file(agents::MoveFile {path: "a", to: "b"})) expect { result.fault == Fault.other; };
+        step objection(agentic-sdk::WorkspaceAction.move_file(agentic-sdk::MoveFile {path: "a", to: "b"})) expect { result.fault == Fault.other; };
     }
 
     scenario wrong-tasks {
-        step objection(agents::WorkspaceAction.delegate(agents::Delegate {tasks: []}))
+        step objection(agentic-sdk::WorkspaceAction.delegate(agentic-sdk::Delegate {tasks: []}))
             expect { result == Objection {fault: Fault.tasks, why: "a call takes 1 to 6 tasks, each with a full instruction and a title of its own with at most 80 characters"}; };
     }
 }
@@ -210,8 +209,8 @@ system ModelClient {
 /// One local, owner-authenticated ingress. Admission uses a freshly
 /// resolved quote. A restarted gateway cannot inherit a pending call.
 system ModelIngress {
-    query reads(calls: List<agents::WorkspaceCall>) -> Bool {
-        agents::readBatch(calls)
+    query reads(calls: List<agentic-sdk::WorkspaceCall>) -> Bool {
+        agentic-sdk::valid_read_batch(calls)
     }
 
     query admit(body: Request, current: Quote) -> Bool {
@@ -220,7 +219,7 @@ system ModelIngress {
         true
     }
 
-    query finish(fields: List<Field>, history: List<List<agents::WorkspaceObservation>>, id: String) -> Bool {
+    query finish(fields: List<Field>, history: List<List<agentic-sdk::WorkspaceObservation>>, id: String) -> Bool {
         require len(fields) > 0 else tool-denied;
         require matches_regex(id, "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$") else invalid-id;
         require !any(flatten(history), |e| e.call.id == id) else reused-id;

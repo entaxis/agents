@@ -4,6 +4,7 @@ mod directory;
 mod engine;
 mod host;
 pub mod inbox;
+mod names;
 #[cfg(feature = "native")]
 pub mod native;
 mod protocol;

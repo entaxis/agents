@@ -2,38 +2,39 @@ systems 2
 
 package workforce;
 
-use harness;
+use agentic-sdk;
+use worker-orders;
 
 enum Sandbox { full, open, unlimited }
 
-fn sandboxed(kind: Sandbox) -> Confinement {
-    Confinement {stops: if kind == Sandbox.open { [] } else { ["write-outside-root"] }, sets: if kind == Sandbox.unlimited { [] } else { ["memory"] }}
+fn sandboxed(kind: Sandbox) -> worker-orders::Confinement {
+    worker-orders::Confinement {stops: if kind == Sandbox.open { [] } else { ["write-outside-root"] }, sets: if kind == Sandbox.unlimited { [] } else { ["memory"] }}
 }
 
 enum Close { fits, exited, memory, processes }
 
-fn closing(what: Close) -> Reply {
+fn closing(what: Close) -> worker-orders::Reply {
     match what {
         Close.fits => seen(Seen.fits),
-        Close.exited => Reply.exited,
-        Close.memory => Reply.limited("memory"),
-        Close.processes => Reply.limited("processes"),
+        Close.exited => worker-orders::Reply.exited,
+        Close.memory => worker-orders::Reply.limited("memory"),
+        Close.processes => worker-orders::Reply.limited("processes"),
     }
 }
 
 /// Every order of a start, a report of the sandbox, a stop, a loss and an end for two supervised workers.
 system ConfinedSearch {
-    part crew: Crew {
-        total: 100, mode: harness::Mode.supervised, hazards: ["write-outside-root"], bounds: ["memory"], capacity: 2,
-        limits: [Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 2, writes: true}],
+    part crew: agentic-sdk::Crew {
+        total: 100, mode: agentic-sdk::HarnessMode.supervised, hazards: ["write-outside-root"], bounds: ["memory"], capacity: 2,
+        limits: [worker-orders::Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 2, writes: true}],
     };
 
-    event Asked { key: Key; task: Task; at: Tick; }
-    event Stopped { key: Key; }
-    event Reported { key: Key; confinement: Confinement; }
-    event Seen { key: Key; reply: Reply; used: Cost; at: Tick; }
-    event Missed { key: Key; }
-    event Read { key: Key; }
+    event Asked { key: worker-orders::Key; task: worker-orders::Task; at: agentic-sdk::WorkforceTick; }
+    event Stopped { key: worker-orders::Key; }
+    event Reported { key: worker-orders::Key; confinement: worker-orders::Confinement; }
+    event Seen { key: worker-orders::Key; reply: worker-orders::Reply; used: worker-orders::Cost; at: agentic-sdk::WorkforceTick; }
+    event Missed { key: worker-orders::Key; }
+    event Read { key: worker-orders::Key; }
 
     deliver {
         Asked: [crew.start];
@@ -44,39 +45,39 @@ system ConfinedSearch {
         Read: [crew.release];
     }
 
-    let one: Worker? = first(filter(parts.crew.workers, |worker| worker.key == "k1"));
-    let gone: Past? = first(filter(parts.crew.past, |past| past.key == "k1"));
+    let one: agentic-sdk::CrewWorker? = first(filter(parts.crew.workers, |worker| worker.key == "k1"));
+    let gone: agentic-sdk::Past? = first(filter(parts.crew.past, |past| past.key == "k1"));
     let bare: Bool = one != null && one.confined == null;
     let told: Bool = one != null && one.cause != null;
-    let completed: Bool = if gone != null { gone.end == Ending.completed } else { one != null && match one.end { End.completed(result) => true, _ => false } };
-    let limited: Bool = if gone != null { gone.end == Ending.limited("memory") } else { one != null && one.end == End.limited("memory") };
+    let completed: Bool = if gone != null { gone.end == worker-orders::Ending.completed } else { one != null && match one.end { worker-orders::End.completed(result) => true, _ => false } };
+    let limited: Bool = if gone != null { gone.end == worker-orders::Ending.limited("memory") } else { one != null && one.end == worker-orders::End.limited("memory") };
 
-    operation start(key: Key, second: Bool) {
+    operation start(key: worker-orders::Key, second: Bool) {
         emit Asked {key: key, task: small(second), at: 0};
         update {};
     }
 
-    operation stop(key: Key) {
+    operation stop(key: worker-orders::Key) {
         emit Stopped {key: key};
         update {};
     }
 
-    operation confined(key: Key, kind: Sandbox) {
+    operation confined(key: worker-orders::Key, kind: Sandbox) {
         emit Reported {key: key, confinement: sandboxed(kind)};
         update {};
     }
 
-    operation finished(key: Key, what: Close) {
+    operation finished(key: worker-orders::Key, what: Close) {
         emit Seen {key: key, reply: closing(what), used: 1, at: 1};
         update {};
     }
 
-    operation lost(key: Key) {
+    operation lost(key: worker-orders::Key) {
         emit Missed {key: key};
         update {};
     }
 
-    operation release(key: Key) {
+    operation release(key: worker-orders::Key) {
         emit Read {key: key};
         update {};
     }
@@ -110,7 +111,7 @@ system ConfinedSearch {
     }
 
     property a-lost-worker-gets-no-sandbox {
-        formula: "AG ({let.bare && let.one.end == End.unknown} -> AG {let.one == null || let.one.confined == null})";
+        formula: "AG ({let.bare && let.one.end == worker-orders::End.unknown} -> AG {let.one == null || let.one.confined == null})";
     }
 
     property a-worker-without-a-sandbox-can-end {

@@ -2,8 +2,8 @@ systems 2
 
 package coding;
 
-use agents;
 use runtime;
+use agentic-sdk;
 
 enum Key { enter, step, inspect, cancel, confirm, escape, chat, quit, clear, home, end, left, right, backspace, delete, suggest }
 enum Intent { idle, start, pauseAtStart, resume, step, cancel, interrupt, detach }
@@ -23,7 +23,7 @@ struct Frame {
     asked: runtime::Revision;
     intent: Intent;
     busy: Bool;
-    prompt: agents::Prompt;
+    prompt: agentic-sdk::UserPrompt;
     chat: Bool;
     editing: Bool;
     draft: Draft;
@@ -59,11 +59,11 @@ fn banner(snapshot: runtime::Status?) -> Row {
         row("New task   /   recorded model", Tone.heading)
     } else if snapshot.unresolved != null {
         row((if snapshot.pending == null { "Cancelled" } else { "Blocked" }) + "   /   receipt missing", Tone.bad)
-    } else if snapshot.metrics.phase == agents::Phase.cancelled {
+    } else if snapshot.metrics.phase == agentic-sdk::AgentRunPhase.cancelled {
         row("Cancelled", Tone.bad)
-    } else if snapshot.metrics.phase == agents::Phase.failed {
+    } else if snapshot.metrics.phase == agentic-sdk::AgentRunPhase.failed {
         row("Failed", Tone.bad)
-    } else if snapshot.metrics.phase == agents::Phase.completed {
+    } else if snapshot.metrics.phase == agentic-sdk::AgentRunPhase.completed {
         if snapshot.verified { row("Ready for review", Tone.good) } else { row("Checks failed", Tone.bad) }
     } else if snapshot.pending != null {
         row((if snapshot.mode == runtime::Mode.paused { "Paused" } else { "Running" })
@@ -71,14 +71,14 @@ fn banner(snapshot: runtime::Status?) -> Row {
     } else { row("No pending action", Tone.quiet) }
 }
 
-fn decision(value: agents::RetryDecision) -> String {
+fn decision(value: agentic-sdk::RetryDecision) -> String {
     match value {
-        agents::RetryDecision.retry => "retry",
-        agents::RetryDecision.stop => "stop ",
+        agentic-sdk::RetryDecision.retry => "retry",
+        agentic-sdk::RetryDecision.stop => "stop ",
     }
 }
 
-fn comparison(label: String, before: agents::RetryDecision?, after: agents::RetryDecision?, want: agents::RetryDecision) -> Row {
+fn comparison(label: String, before: agentic-sdk::RetryDecision?, after: agentic-sdk::RetryDecision?, want: agentic-sdk::RetryDecision) -> Row {
     let a = if before == null { "  -  " } else { decision(before) };
     let b = if after == null { "  -  " } else { decision(after) };
     let verdict = if after == null { "wait" } else if after == want { "pass" } else { "FAIL" };
@@ -88,7 +88,7 @@ fn comparison(label: String, before: agents::RetryDecision?, after: agents::Retr
 
 fn review(snapshot: runtime::Status?) -> List<Row> {
     let setup = runtime::codingSetup();
-    let original = agents::retryPatch(setup.candidate);
+    let original = agentic-sdk::retry_patch(setup.candidate);
     let patch = if snapshot != null { snapshot.change } else { null };
     let base = if snapshot != null && len(snapshot.checks) >= 1 { snapshot.checks[0].results } else { null };
     let fix = if snapshot != null && len(snapshot.checks) == 2 { snapshot.checks[1].results } else { null };
@@ -98,9 +98,9 @@ fn review(snapshot: runtime::Status?) -> List<Row> {
         if patch != null { row("+ " + patch.after, Tone.good) } else { row("  Waiting for a proposal", Tone.quiet) },
         row("", Tone.plain),
         row("CHECK         BASE    PATCH   RESULT", Tone.heading),
-        comparison("First 503   ", if base != null { base.first503 } else { null }, if fix != null { fix.first503 } else { null }, agents::RetryDecision.retry),
-        comparison("Second 503  ", if base != null { base.second503 } else { null }, if fix != null { fix.second503 } else { null }, agents::RetryDecision.stop),
-        comparison("First 404   ", if base != null { base.first404 } else { null }, if fix != null { fix.first404 } else { null }, agents::RetryDecision.stop),
+        comparison("First 503   ", if base != null { base.first503 } else { null }, if fix != null { fix.first503 } else { null }, agentic-sdk::RetryDecision.retry),
+        comparison("Second 503  ", if base != null { base.second503 } else { null }, if fix != null { fix.second503 } else { null }, agentic-sdk::RetryDecision.stop),
+        comparison("First 404   ", if base != null { base.first404 } else { null }, if fix != null { fix.first404 } else { null }, agentic-sdk::RetryDecision.stop),
         row("", Tone.plain),
         if snapshot != null { row(str(snapshot.metrics.modelTurns) + " model turns    " + str(snapshot.metrics.toolReplies)
             + " tool replies", Tone.plain) } else { row(str(setup.profile.maxTurns) + " turns maximum    " + str(len(setup.profile.tools)) + " tools allowed", Tone.plain) },
@@ -117,7 +117,7 @@ fn evidence(snapshot: runtime::Status?) -> List<Row> {
         row(if pending != null { name(pending.action) + "   /   turn " + str(pending.turn) } else { "No pending action" }, Tone.plain),
         row(if pending != null { pending.call } else { "" }, Tone.quiet),
         row("BASE   /   first 404", Tone.heading),
-        if base == null { row("Waiting for receipt", Tone.quiet) } else if base.results.first404 == agents::RetryDecision.retry { row("Failed   /   retried 404", Tone.bad) } else { row("Passed   /   stopped on 404", Tone.good) },
+        if base == null { row("Waiting for receipt", Tone.quiet) } else if base.results.first404 == agentic-sdk::RetryDecision.retry { row("Failed   /   retried 404", Tone.bad) } else { row("Passed   /   stopped on 404", Tone.good) },
         row(if base != null { base.invocation.target.base.sha256 } else { "" }, Tone.quiet),
         row("PATCH   /   retry matrix", Tone.heading),
         if fix != null {
@@ -132,7 +132,7 @@ fn evidence(snapshot: runtime::Status?) -> List<Row> {
 /// A terminal consumes the same public status as inspect. It cannot deliver worker facts.
 system Terminal {
     params {
-        run: agents::RunId = "r1";
+        run: agentic-sdk::RunId = "r1";
     }
 
     state {
@@ -250,10 +250,10 @@ system Terminal {
             topic("/try 600") == Topic.unknown;
             topic("/try 42") == Topic.unknown;
             topic("/try 500 private") == Topic.unknown;
-            retryBehavior(agents::RetryRule.httpError, 429) == "retries once";
-            retryBehavior(agents::RetryRule.first503, 429) == "stops";
-            retryBehavior(agents::RetryRule.first503, 503) == "retries once";
-            retryBehavior(agents::RetryRule.every503, 503) == "retries again";
+            retryBehavior(agentic-sdk::RetryRule.httpError, 429) == "retries once";
+            retryBehavior(agentic-sdk::RetryRule.first503, 429) == "stops";
+            retryBehavior(agentic-sdk::RetryRule.first503, 503) == "retries once";
+            retryBehavior(agentic-sdk::RetryRule.every503, 503) == "retries again";
             state.intent == Intent.idle;
             state.replies[1].text == "Agent   No run yet. Type /run to begin.";
         };

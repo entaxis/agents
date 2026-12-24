@@ -2,6 +2,8 @@ systems 2
 
 package live;
 
+use agentic-sdk;
+
 /// What a worker did in one run, for a reader outside it. A line never holds
 /// the task, a reply, the content of a file or an argument that is no path.
 struct Line {
@@ -42,12 +44,12 @@ struct Answered {
 /// `outside` leaves the project or enters `.git`. `unprintable` is too long
 /// for a line or holds a control character, a line break or a format character,
 /// which can turn the direction of the text.
-enum Target { path(String), outside, unprintable, check(agents::CheckTask) }
+enum Target { path(String), outside, unprintable, check(agentic-sdk::CheckTask) }
 
 struct Named {
     turn: Int;
     call: Int;
-    tool: agents::Tool;
+    tool: agentic-sdk::Tool;
     target: Target;
 }
 
@@ -56,7 +58,7 @@ struct Named {
 struct Observed {
     turn: Int;
     call: Int;
-    tool: agents::Tool;
+    tool: agentic-sdk::Tool;
     target: Target;
     ok: Bool?;
     exit: Int?;
@@ -77,7 +79,7 @@ enum Fault {
 struct Denied {
     turn: Int;
     call: Int?;
-    tool: agents::Tool?;
+    tool: agentic-sdk::Tool?;
     target: Target?;
     fault: Fault?;
     reason: String;
@@ -107,20 +109,20 @@ fn nameOr(reason: String, other: String) -> String {
     if matches_regex(reason, "[a-z][a-z0-9-]{0,63}") { reason } else { other }
 }
 
-fn pathOf(action: agents::WorkspaceAction) -> String? {
+fn pathOf(action: agentic-sdk::WorkspaceAction) -> String? {
     match action {
-        agents::WorkspaceAction.list_files(v) => v.path,
-        agents::WorkspaceAction.read_file(v) => v.path,
-        agents::WorkspaceAction.search(v) => v.path,
-        agents::WorkspaceAction.edit_file(v) => v.path,
-        agents::WorkspaceAction.write_file(v) => v.path,
-        agents::WorkspaceAction.delete_file(v) => v.path,
-        agents::WorkspaceAction.outline(v) => v.path,
-        agents::WorkspaceAction.create_folder(v) => v.path,
-        agents::WorkspaceAction.delete_folder(v) => v.path,
-        agents::WorkspaceAction.move_file(v) => v.path,
-        agents::WorkspaceAction.run_check(v) => null,
-        agents::WorkspaceAction.delegate(v) => null,
+        agentic-sdk::WorkspaceAction.list_files(v) => v.path,
+        agentic-sdk::WorkspaceAction.read_file(v) => v.path,
+        agentic-sdk::WorkspaceAction.search(v) => v.path,
+        agentic-sdk::WorkspaceAction.edit_file(v) => v.path,
+        agentic-sdk::WorkspaceAction.write_file(v) => v.path,
+        agentic-sdk::WorkspaceAction.delete_file(v) => v.path,
+        agentic-sdk::WorkspaceAction.outline(v) => v.path,
+        agentic-sdk::WorkspaceAction.create_folder(v) => v.path,
+        agentic-sdk::WorkspaceAction.delete_folder(v) => v.path,
+        agentic-sdk::WorkspaceAction.move_file(v) => v.path,
+        agentic-sdk::WorkspaceAction.run_check(v) => null,
+        agentic-sdk::WorkspaceAction.delegate(v) => null,
     }
 }
 
@@ -135,34 +137,34 @@ fn pathFault(path: String) -> Fault? {
 }
 
 fn innerFault(path: String) -> Fault {
-    if agents::innerPath(path) { Fault.other } else { Fault.project_folder }
+    if agentic-sdk::valid_inner_path(path) { Fault.other } else { Fault.project_folder }
 }
 
 /// The path that a move starts from has no fault of its own here.
-fn moveFault(move: agents::MoveFile) -> Fault {
+fn moveFault(move: agentic-sdk::MoveFile) -> Fault {
     let wrong = pathFault(move.to);
     if wrong != null { wrong }
-    else if !agents::innerPath(move.path) || !agents::innerPath(move.to) { Fault.project_folder }
-    else if agents::within(move.to, move.path) { Fault.same_place }
+    else if !agentic-sdk::valid_inner_path(move.path) || !agentic-sdk::valid_inner_path(move.to) { Fault.project_folder }
+    else if agentic-sdk::within_folder(move.to, move.path) { Fault.same_place }
     else { Fault.other }
 }
 
 /// `agents::validWorkspaceCall` decides whether a call is refused. This only
 /// names the first fault.
-fn fault(action: agents::WorkspaceAction) -> Fault {
+fn fault(action: agentic-sdk::WorkspaceAction) -> Fault {
     let path = pathOf(action);
     let wrong = if path != null { pathFault(path) } else { null };
     if wrong != null { wrong }
     else {
         match action {
-            agents::WorkspaceAction.read_file(v) => if v.offset < 0 || v.limit < 1 || v.limit > 1000 { Fault.line_range } else { Fault.other },
-            agents::WorkspaceAction.search(v) => if trim(v.query) == "" { Fault.empty_query } else { Fault.other },
-            agents::WorkspaceAction.edit_file(v) => if v.before == "" { Fault.empty_text } else if v.before == v.after { Fault.same_text } else { Fault.other },
-            agents::WorkspaceAction.create_folder(v) => innerFault(v.path),
-            agents::WorkspaceAction.delete_file(v) => innerFault(v.path),
-            agents::WorkspaceAction.delete_folder(v) => innerFault(v.path),
-            agents::WorkspaceAction.move_file(v) => moveFault(v),
-            agents::WorkspaceAction.delegate(v) => Fault.tasks,
+            agentic-sdk::WorkspaceAction.read_file(v) => if v.offset < 0 || v.limit < 1 || v.limit > 1000 { Fault.line_range } else { Fault.other },
+            agentic-sdk::WorkspaceAction.search(v) => if trim(v.query) == "" { Fault.empty_query } else { Fault.other },
+            agentic-sdk::WorkspaceAction.edit_file(v) => if v.before == "" { Fault.empty_text } else if v.before == v.after { Fault.same_text } else { Fault.other },
+            agentic-sdk::WorkspaceAction.create_folder(v) => innerFault(v.path),
+            agentic-sdk::WorkspaceAction.delete_file(v) => innerFault(v.path),
+            agentic-sdk::WorkspaceAction.delete_folder(v) => innerFault(v.path),
+            agentic-sdk::WorkspaceAction.move_file(v) => moveFault(v),
+            agentic-sdk::WorkspaceAction.delegate(v) => Fault.tasks,
             _ => Fault.other,
         }
     }
@@ -179,21 +181,21 @@ fn faultText(fault: Fault) -> String {
         Fault.same_text => "the old and the new text are the same",
         Fault.project_folder => "the path names the project folder itself",
         Fault.same_place => "nothing can move to its own path or into itself",
-        Fault.tasks => "a call takes 1 to " + str(agents::mostTasks()) + " tasks, each with a full instruction and a title of its own with at most 80 characters",
+        Fault.tasks => "a call takes 1 to " + str(agentic-sdk::delegated_work_cap()) + " tasks, each with a full instruction and a title of its own with at most 80 characters",
         Fault.other => "its arguments are not valid",
         _ => "the path must be relative to the project, without `..`, `.git` or a slash at its start",
     }
 }
 
-fn target(tool: agents::Tool, text: String) -> Target {
-    if tool == agents::Tool.run_check {
-        if text == "check" { Target.check(agents::CheckTask.check) }
-        else if text == "test" { Target.check(agents::CheckTask.test) }
-        else if text == "build" { Target.check(agents::CheckTask.build) }
-        else if text == "validate" { Target.check(agents::CheckTask.validate) }
+fn target(tool: agentic-sdk::Tool, text: String) -> Target {
+    if tool == agentic-sdk::Tool.run_check {
+        if text == "check" { Target.check(agentic-sdk::CheckTask.check) }
+        else if text == "test" { Target.check(agentic-sdk::CheckTask.test) }
+        else if text == "build" { Target.check(agentic-sdk::CheckTask.build) }
+        else if text == "validate" { Target.check(agentic-sdk::CheckTask.validate) }
         else { Target.unprintable }
     }
-    else if !agents::workspacePath(text) { Target.outside }
+    else if !agentic-sdk::valid_workspace_path(text) { Target.outside }
     else if printable(text) { Target.path(text) }
     else { Target.unprintable }
 }
@@ -268,7 +270,7 @@ system Activity {
         update { waiting: false, used: used, added: added, lines: state.lines + len(added) };
     }
 
-    operation call(tool: agents::Tool, text: String, at: Int) {
+    operation call(tool: agentic-sdk::Tool, text: String, at: Int) {
         require !state.waiting else waiting;
         let named = Named {turn: state.turn, call: state.calls + 1, tool: tool, target: target(tool, text)};
         let added = fitting(state.lines, at, [Event.tool_begun(named)]);
@@ -283,7 +285,7 @@ system Activity {
     }
 
     /// The session refused the reply, so no tool ran and none failed.
-    operation deny(tool: agents::Tool?, text: String?, fault: Fault?, reason: String, at: Int) {
+    operation deny(tool: agentic-sdk::Tool?, text: String?, fault: Fault?, reason: String, at: Int) {
         require !state.waiting else waiting;
         require (tool == null) == (text == null), fault == null || tool != null else incomplete-call;
         let named = tool != null;
@@ -317,16 +319,16 @@ system Activity {
         step ask(1, 20) expect { added == [Line {at: 20, event: Event.turn_begun(Asked {turn: 1})}]; };
         step answer(Used {turns: 1, units: 11, input: 91, output: 9}, 30)
             expect { added == [Line {at: 30, event: Event.turn_ended(Answered {turn: 1, input: 91, output: 9, cents: 0.0011})}]; };
-        step call(agents::Tool.read_file, "src/main.rs", 40)
-            expect { added == [Line {at: 40, event: Event.tool_begun(Named {turn: 1, call: 1, tool: agents::Tool.read_file, target: Target.path("src/main.rs")})}]; };
+        step call(agentic-sdk::Tool.read_file, "src/main.rs", 40)
+            expect { added == [Line {at: 40, event: Event.tool_begun(Named {turn: 1, call: 1, tool: agentic-sdk::Tool.read_file, target: Target.path("src/main.rs")})}]; };
         step observe(true, null, 50)
-            expect { added == [Line {at: 50, event: Event.tool_ended(Observed {turn: 1, call: 1, tool: agents::Tool.read_file, target: Target.path("src/main.rs"), ok: true})}]; };
+            expect { added == [Line {at: 50, event: Event.tool_ended(Observed {turn: 1, call: 1, tool: agentic-sdk::Tool.read_file, target: Target.path("src/main.rs"), ok: true})}]; };
         step ask(2, 60);
         step answer(Used {turns: 2, units: 36, input: 210, output: 25, thinking: 12}, 70)
             expect { added == [Line {at: 70, event: Event.turn_ended(Answered {turn: 2, input: 119, output: 16, thinking: 12, cents: 0.0025})}]; };
-        step call(agents::Tool.edit_file, "src/main.rs", 80);
+        step call(agentic-sdk::Tool.edit_file, "src/main.rs", 80);
         step observe(false, null, 90)
-            expect { added == [Line {at: 90, event: Event.tool_ended(Observed {turn: 2, call: 2, tool: agents::Tool.edit_file, target: Target.path("src/main.rs"), ok: false})}]; };
+            expect { added == [Line {at: 90, event: Event.tool_ended(Observed {turn: 2, call: 2, tool: agentic-sdk::Tool.edit_file, target: Target.path("src/main.rs"), ok: false})}]; };
         step ask(3, 100);
         step answer(Used {turns: 3, units: 40, input: 300, output: 30}, 110);
         step leave(120) expect { added == []; state.lines == 11; };
@@ -338,7 +340,7 @@ system Activity {
         step remark(20) expect { added == [Line {at: 20, event: Event.remarked(Asked {turn: 1})}]; state.lines == 2; };
         step remark(20) expect { added == []; state.lines == 2; };
         step answer(Used {turns: 1, units: 11, input: 91, output: 9}, 20);
-        step call(agents::Tool.edit_file, "src/main.rs", 30) expect { state.lines == 4; };
+        step call(agentic-sdk::Tool.edit_file, "src/main.rs", 30) expect { state.lines == 4; };
         step observe(true, null, 40);
         step ask(2, 50);
         step remark(60) expect { added == [Line {at: 60, event: Event.remarked(Asked {turn: 2})}]; };
@@ -347,32 +349,32 @@ system Activity {
     scenario refused-replies {
         step ask(1, 10);
         step answer(Used {turns: 1, units: 11, input: 91, output: 9}, 20);
-        step deny(agents::Tool.write_file, "/etc/planted", null, "tool-denied", 30)
-            expect { added == [Line {at: 30, event: Event.tool_denied(Denied {turn: 1, call: 1, tool: agents::Tool.write_file, target: Target.outside, reason: "tool-denied"})}]; };
+        step deny(agentic-sdk::Tool.write_file, "/etc/planted", null, "tool-denied", 30)
+            expect { added == [Line {at: 30, event: Event.tool_denied(Denied {turn: 1, call: 1, tool: agentic-sdk::Tool.write_file, target: Target.outside, reason: "tool-denied"})}]; };
         step deny(null, null, null, "the path is not valid", 40)
             expect { added == [Line {at: 40, event: Event.tool_denied(Denied {turn: 1, reason: "refused"})}]; state.calls == 1; };
-        step deny(agents::Tool.write_file, null, null, "invalid-call", 50) refused(incomplete-call);
+        step deny(agentic-sdk::Tool.write_file, null, null, "invalid-call", 50) refused(incomplete-call);
         step deny(null, null, Fault.other, "invalid-call", 50) refused(incomplete-call);
-        step call(agents::Tool.list_files, ".", 60)
-            expect { added == [Line {at: 60, event: Event.tool_begun(Named {turn: 1, call: 2, tool: agents::Tool.list_files, target: Target.path(".")})}]; };
+        step call(agentic-sdk::Tool.list_files, ".", 60)
+            expect { added == [Line {at: 60, event: Event.tool_begun(Named {turn: 1, call: 2, tool: agentic-sdk::Tool.list_files, target: Target.path(".")})}]; };
     }
 
     scenario refused-argument {
         step ask(1, 10);
         step answer(Used {turns: 1, units: 11, input: 91, output: 9}, 20);
-        step deny(agents::Tool.write_file, "/etc/planted", Fault.absolute_path, "invalid-call", 30)
-            expect { added == [Line {at: 30, event: Event.tool_denied(Denied {turn: 1, call: 1, tool: agents::Tool.write_file, target: Target.outside, fault: Fault.absolute_path, reason: "invalid-call"})}]; };
-        step deny(agents::Tool.edit_file, "a", Fault.same_text, "invalid-call", 40)
-            expect { added == [Line {at: 40, event: Event.tool_denied(Denied {turn: 1, call: 2, tool: agents::Tool.edit_file, target: Target.path("a"), fault: Fault.same_text, reason: "invalid-call"})}]; };
+        step deny(agentic-sdk::Tool.write_file, "/etc/planted", Fault.absolute_path, "invalid-call", 30)
+            expect { added == [Line {at: 30, event: Event.tool_denied(Denied {turn: 1, call: 1, tool: agentic-sdk::Tool.write_file, target: Target.outside, fault: Fault.absolute_path, reason: "invalid-call"})}]; };
+        step deny(agentic-sdk::Tool.edit_file, "a", Fault.same_text, "invalid-call", 40)
+            expect { added == [Line {at: 40, event: Event.tool_denied(Denied {turn: 1, call: 2, tool: agentic-sdk::Tool.edit_file, target: Target.path("a"), fault: Fault.same_text, reason: "invalid-call"})}]; };
     }
 
     scenario failed-check {
         step ask(1, 10);
         step answer(Used {turns: 1, units: 11, input: 91, output: 9}, 20);
-        step call(agents::Tool.run_check, "test", 30)
-            expect { added == [Line {at: 30, event: Event.tool_begun(Named {turn: 1, call: 1, tool: agents::Tool.run_check, target: Target.check(agents::CheckTask.test)})}]; };
+        step call(agentic-sdk::Tool.run_check, "test", 30)
+            expect { added == [Line {at: 30, event: Event.tool_begun(Named {turn: 1, call: 1, tool: agentic-sdk::Tool.run_check, target: Target.check(agentic-sdk::CheckTask.test)})}]; };
         step observe(false, 201, 40)
-            expect { added == [Line {at: 40, event: Event.tool_ended(Observed {turn: 1, call: 1, tool: agents::Tool.run_check, target: Target.check(agents::CheckTask.test), ok: false, exit: 201})}]; };
+            expect { added == [Line {at: 40, event: Event.tool_ended(Observed {turn: 1, call: 1, tool: agentic-sdk::Tool.run_check, target: Target.check(agentic-sdk::CheckTask.test), ok: false, exit: 201})}]; };
     }
 
     /// The first request is refused before it is billed. The charge of the
@@ -406,36 +408,36 @@ system Activity {
 
     scenario grouped-reads {
         step ask(1, 10);
-        step call(agents::Tool.read_file, "a", 20) refused(waiting);
+        step call(agentic-sdk::Tool.read_file, "a", 20) refused(waiting);
         step answer(Used {turns: 1, units: 11, input: 91, output: 9}, 20);
-        step call(agents::Tool.read_file, "a", 30);
-        step call(agents::Tool.search, "src", 30);
-        step observe(false, null, 40) expect { state.open == [Named {turn: 1, call: 2, tool: agents::Tool.search, target: Target.path("src")}]; };
+        step call(agentic-sdk::Tool.read_file, "a", 30);
+        step call(agentic-sdk::Tool.search, "src", 30);
+        step observe(false, null, 40) expect { state.open == [Named {turn: 1, call: 2, tool: agentic-sdk::Tool.search, target: Target.path("src")}]; };
         step ask(2, 50) refused(wrong-turn);
-        step leave(60) expect { added == [Line {at: 60, event: Event.tool_ended(Observed {turn: 1, call: 2, tool: agents::Tool.search, target: Target.path("src")})}]; };
+        step leave(60) expect { added == [Line {at: 60, event: Event.tool_ended(Observed {turn: 1, call: 2, tool: agentic-sdk::Tool.search, target: Target.path("src")})}]; };
         step observe(true, null, 70) refused(no-call);
     }
 
     scenario targets {
-        step call(agents::Tool.read_file, "../notes", 10) expect { state.open[0].target == Target.outside; };
-        step call(agents::Tool.read_file, "src/../../notes", 10) expect { state.open[1].target == Target.outside; };
-        step call(agents::Tool.read_file, ".git/config", 10) expect { state.open[2].target == Target.outside; };
-        step call(agents::Tool.read_file, "", 10) expect { state.open[3].target == Target.outside; };
-        step call(agents::Tool.read_file, "/a\nb", 10) expect { state.open[4].target == Target.outside; };
-        step call(agents::Tool.read_file, "a\nb", 10) expect { state.open[5].target == Target.unprintable; };
-        step call(agents::Tool.read_file, "a\u{2028}b", 10) expect { state.open[6].target == Target.unprintable; };
-        step call(agents::Tool.read_file, "a\u{1b}[2J", 10) expect { state.open[7].target == Target.unprintable; };
-        step call(agents::Tool.read_file, "docs/Überblick \"2\".md", 10) expect { state.open[8].target == Target.path("docs/Überblick \"2\".md"); };
-        step call(agents::Tool.read_file, "outside", 10) expect { state.open[9].target == Target.path("outside"); };
-        step call(agents::Tool.run_check, "planted text", 10) expect { state.open[10].target == Target.unprintable; };
-        step call(agents::Tool.read_file, "a\u{202e}txt.rs", 10) expect { state.open[11].target == Target.unprintable; };
-        step call(agents::Tool.outline, "src/main.rs", 10) expect { state.open[12].target == Target.path("src/main.rs"); };
+        step call(agentic-sdk::Tool.read_file, "../notes", 10) expect { state.open[0].target == Target.outside; };
+        step call(agentic-sdk::Tool.read_file, "src/../../notes", 10) expect { state.open[1].target == Target.outside; };
+        step call(agentic-sdk::Tool.read_file, ".git/config", 10) expect { state.open[2].target == Target.outside; };
+        step call(agentic-sdk::Tool.read_file, "", 10) expect { state.open[3].target == Target.outside; };
+        step call(agentic-sdk::Tool.read_file, "/a\nb", 10) expect { state.open[4].target == Target.outside; };
+        step call(agentic-sdk::Tool.read_file, "a\nb", 10) expect { state.open[5].target == Target.unprintable; };
+        step call(agentic-sdk::Tool.read_file, "a\u{2028}b", 10) expect { state.open[6].target == Target.unprintable; };
+        step call(agentic-sdk::Tool.read_file, "a\u{1b}[2J", 10) expect { state.open[7].target == Target.unprintable; };
+        step call(agentic-sdk::Tool.read_file, "docs/Überblick \"2\".md", 10) expect { state.open[8].target == Target.path("docs/Überblick \"2\".md"); };
+        step call(agentic-sdk::Tool.read_file, "outside", 10) expect { state.open[9].target == Target.path("outside"); };
+        step call(agentic-sdk::Tool.run_check, "planted text", 10) expect { state.open[10].target == Target.unprintable; };
+        step call(agentic-sdk::Tool.read_file, "a\u{202e}txt.rs", 10) expect { state.open[11].target == Target.unprintable; };
+        step call(agentic-sdk::Tool.outline, "src/main.rs", 10) expect { state.open[12].target == Target.path("src/main.rs"); };
     }
 
     scenario full-record {
         step start("code", Limits {turns: 64, cents: 100, deadline: 1800}, 10);
         step deny(null, null, null, "invalid-batch", 20) * 996 expect { state.lines == 997; };
-        step call(agents::Tool.read_file, "a", 30) expect { state.lines == 998; len(added) == 1; };
+        step call(agentic-sdk::Tool.read_file, "a", 30) expect { state.lines == 998; len(added) == 1; };
         step observe(true, null, 40) expect { added == [Line {at: 40, event: Event.full}]; state.lines == 999; };
         step ask(1, 50) expect { added == []; state.lines == 999; };
         step leave(60) expect { added == []; state.lines == 999; };
@@ -443,8 +445,8 @@ system Activity {
     }
 
     scenario last-room {
-        step call(agents::Tool.read_file, "a", 10);
-        step call(agents::Tool.read_file, "b", 10);
+        step call(agentic-sdk::Tool.read_file, "a", 10);
+        step call(agentic-sdk::Tool.read_file, "b", 10);
         step deny(null, null, null, "invalid-batch", 20) * 995 expect { state.lines == 997; };
         step leave(30) expect { len(added) == 2; added[1] == Line {at: 30, event: Event.full}; state.lines == 999; };
     }

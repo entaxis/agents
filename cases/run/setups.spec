@@ -2,7 +2,7 @@ systems 2
 
 package runtime;
 
-use agents;
+use agentic-sdk;
 
 /// Shows everything a run holds, so that a comparison sees the state after each step.
 extend system RecordedRun {
@@ -96,7 +96,7 @@ system DamagedRun {
         step advance();
         step advance();
         step advance() refused(stopped);
-        expect { revision == 22; verified; status.metrics.phase == agents::Phase.completed; status.answer == "Retry the first 503. Stop on a repeated 503 or a 404. Ready for review."; }
+        expect { revision == 22; verified; status.metrics.phase == agentic-sdk::AgentRunPhase.completed; status.answer == "Retry the first 503. Stop on a repeated 503 or a 404. Ready for review."; }
     }
 }
 

@@ -2,6 +2,8 @@ systems 2
 
 package workforce;
 
+use worker-orders;
+
 /// What a caller without a shell does with one place. It asks each question again after a restart, because the program may have been killed before its answer.
 /// `patient`: the answer changes while the worker runs, so it asks every second until this one comes.
 struct Chore { request: String; answer: String; patient: Bool; }
@@ -56,7 +58,7 @@ system ErrandWire {
 /// The program with one place, and its caller in the same process. Whoever kills one kills both.
 /// Nobody reports at an entry: what the program knows of a worker comes from files.
 system Errand {
-    part service: Service { total: 5000000, places: 1, limits: [Limit {role: "implementer", tools: [], ceiling: 1000000, duration: 9000, writes: true}] };
+    part service: Service { total: 5000000, places: 1, limits: [worker-orders::Limit {role: "implementer", tools: [], ceiling: 1000000, duration: 9000, writes: true}] };
     part caller: ErrandWire {};
 
     event Ready {}

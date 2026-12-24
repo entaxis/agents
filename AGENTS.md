@@ -5,27 +5,32 @@ private repository https://github.com/entaxis/org, whose checkout stands beside 
 bind every session and every sub-agent here, and a brief to a sub-agent starts with
 `docs/rules/wave-brief.md` of the same place.
 
-- Keep the agent protocol, policy, dispatch, invariants and scenarios in
-  `spec/session.spec` and `spec/tools.spec`. Keep the retry rules and check
-  evidence in `spec/checks.spec`. Session metrics belong in
-  `spec/measurements.spec`. Use `evals/` for the evaluation suite and its
-  standard measure declarations. Use `systems 2` in every Spec source and
-  the project manifest. Keep credentials and side effects in the caller.
+- The agent protocol, the session, the gateway rules, the inbox, the teams,
+  the fleet and the workforce are the package `entaxis-agent-sdk` of the
+  repository `systems` (`specs/domains/agentic-sdk`, `worker-orders` and
+  `specs/vendors/openrouter`). Change a rule of them there, with its cases.
+  `.spec` names the digest of the package and `CATALOG_REV` in `Taskfile.yml`
+  its commit: change both together. `task catalog` installs it below `target/`
+  from the checkout of `systems` beside this one, or from `SYSTEMS_REPO`. A
+  build node has neither: send `target/catalog` along.
+- A system of the package cannot be continued with `extend system`. Declare one
+  here with `#[extends(agentic-sdk::X)]`, and replace a part with `#[override]`.
+- Use `evals/` for the evaluation suite and its standard measure
+  declarations. Use `systems 2` in every Spec source and the project
+  manifest. Keep credentials and side effects in the caller.
 - Use concrete types throughout. Declare each operation's parameters,
   result and refusal set. Use enums for decisions and records for data.
   Reject untyped fields, arbitrary maps, encoded records in strings and
   unvalidated input. Keep text for prose, file contents and external names.
   Test a wrong result, a foreign run and a repeated effect.
-- The SDK build reads `spec/` and `sdk/`. The native controller composes
-  the session. Keep gateway admission, reservations, tool grants and
-  correlation in `sdk/`. Use `cases/` for conformance drivers, outside
-  the SDK. Keep inbox admission, ordering and lease authority in
-  `sdk/inbox.spec`. The Rust binding persists one generated snapshot
+- The SDK build reads the package and `sdk/`. The native controller composes
+  the session. Use `cases/` for conformance drivers, outside the SDK. The
+  Rust binding of the inbox persists one generated snapshot
   before returning an acknowledgment. Connectors owns the socket.
   Keep private references in `runtime/authority/`. Generate that owner
   with `task authority:build` and check synthetic inputs with `task access`.
   Neither the public SDK nor the local service may load that profile.
-  The demo profile reads `spec/` and `examples/`.
+  The demo profile reads the package and `examples/`.
   The JSON fixtures supply external replies. Generate Go and Rust with
   Entaxis Spec. Leave generated products out of version control.
 - Write pages, simulations, checks and tools as `.spec`. Do not add Python,
@@ -62,7 +67,7 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   or a product-specific generator. Escalate missing writers to Spec.
   Keep local control in `runtime/control`. A public command cannot
   supply a peer identity or a host observation. The persisted model
-  covers `spec` and `runtime/model` independently of the client.
+  covers the package and `runtime/model` independently of the client.
 - Keep terminal state in `tui/coding-agent/view.spec`, input editing in
   `editor.spec` and follow-up answers in `chat.spec`. Bind Linux keys and
   rendering here until Host can supply the terminal. Use the same generated
@@ -84,7 +89,7 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   gate: `<gate> && git push`. The push then needs the exit code of the gate.
   Put no `echo` and no pipe at the end. For design changes also run
   the replay commands listed in [the product design](design/README.md).
-  The formatter takes `spec evals examples design/preview runtime/model runtime/control tui/coding-agent sdk cases`. Check the manifest
+  The formatter takes the folders of `PROFILE` in `Taskfile.yml`. Check the manifest
   with `spec check`. The pinned formatter treats the manifest's version
   declaration as a source error.
 - When changing the compiler pin or public operations, repeat the
@@ -100,16 +105,15 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
 - Never write a `Time` or a `Duration` as text with `str` or `to_json` in an
   identity or a digest. The unit of that text belongs to the compiler: at
   1442de23 a time is in milliseconds and a duration in seconds. Divide by a
-  named unit and round, as `occurrence` in `sdk/fleet.spec` does. The case
-  `occurrenceKeepsItsIdentity` holds the stored form of its run ID.
+  named unit and round, as `occurrence` in `fleet.spec` of the package does. Its
+  examples hold the stored form of the run ID.
 - Before moving `SPEC_REV` past 8675fd76 of Spec, write in the commit message:
   end all open workers before the update, or start the workforce program with
   an empty store. From that revision `to_json` writes a number in an enum
-  member as `2` where it wrote `2.0`. `replyDigest` in `sdk/workforce.spec`
+  member as `2` where it wrote `2.0`. `replyDigest` of the workforce
   then differs for an answer sent as `2.0`, and the program refuses the same
   result when it is sent again. Released workers are not affected.
-- Keep role assignments, correspondence and evaluation in `sdk/`.
-  The observer owns metrics and evidence. Keep scenarios, seeds and
+- The observer owns metrics and evidence. Keep scenarios, seeds and
   synthetic safety observations in `cases/`. A selection or a review
   cannot authorize a live trial, a deployment or a provider effect.
 - Use `task residency` for the simulated service. Changes to its supervisor,

@@ -1,6 +1,5 @@
 systems 2
 
-use support;
 
 instance replaced {
     system: support::SupportConsumer;

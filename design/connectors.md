@@ -241,7 +241,7 @@ The [chat lifecycle](https://github.com/entaxis/systems/blob/4aa6a05474d25062aaf
 describe connection behavior. The [current Slack catalog](https://github.com/entaxis/connectors/blob/a0df35c03f353805eecb867b45e67d282989261d/specs/vendors/slack/slack.spec#L30-L90)
 needs the app credential, socket exchange and managed subscription.
 Implement the provider-specific behavior there, with an enforced host
-transport. Agents provides [typed receipt and claim operations](../sdk/inbox.spec)
+transport. Agents provides [typed receipt and claim operations](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/inbox.spec)
 and a [single-writer binding](../runtime/src/inbox.rs). Keep the WebSocket outside the model's tool list.
 
 Before release, run a test app in an isolated workspace. Kill the receiver

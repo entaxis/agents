@@ -1,8 +1,5 @@
 systems 2
 
-use native;
-use agents;
-
 /// Interim private owner checks. Only the test caller supplies synthetic references.
 fn keychain() -> native::Source {
     native::Source {store: native::Store.osKeychain, generation: 11, expires: 30}
@@ -12,19 +9,19 @@ fn mounted() -> native::Source {
     native::Source {store: native::Store.mountedFile, generation: 23, expires: 30}
 }
 
-fn attested(binding: native::Binding, store: native::Store, status: native::Connection, at: native::Instant) -> native::Attestation {
+fn attested(binding: agentic-sdk::EndpointBinding, store: native::Store, status: native::Connection, at: agentic-sdk::TimePoint) -> native::Attestation {
     native::Attestation {
         id: binding.id, purpose: binding.purpose, status: status, at: at,
         source: native::Source {store: store, generation: binding.generation, expires: binding.expires},
     }
 }
 
-fn inferenceAt(turn: agents::Turn, at: native::Instant) -> native::Attestation {
-    attested(native::modelFor(native::attempt(turn, turn), native::Route.primary, 11),
+fn inferenceAt(turn: agentic-sdk::Turn, at: agentic-sdk::TimePoint) -> native::Attestation {
+    attested(native::modelFor(native::attempt(turn, turn), agentic-sdk::RouteTier.primary, 11),
         native::Store.osKeychain, native::Connection.connected, at)
 }
 
-fn readAt(grant: native::Grant, generation: Int, at: native::Instant) -> native::Attestation {
+fn readAt(grant: agentic-sdk::AccessGrant, generation: Int, at: agentic-sdk::TimePoint) -> native::Attestation {
     attested(native::toolAccess(grant, generation), native::Store.mountedFile, native::Connection.connected, at)
 }
 
@@ -35,7 +32,7 @@ fn projected(requests: Int, issues: Int, orders: Int) -> native::PublicSummary {
     }
 }
 
-fn settled(usage: native::Accounting, spent: native::Units) -> Bool {
+fn settled(usage: agentic-sdk::Accounting, spent: agentic-sdk::CostUnits) -> Bool {
     usage.spent == spent && usage.reserved == 0 && !usage.uncertain
 }
 
@@ -44,13 +41,13 @@ enum Fault { swapped, storeChanged, locked, expired, wrongPurpose, rotated, stal
 extend system AccessCase {
     params { fault: Fault = Fault.swapped; direct: Bool = false; }
 
-    let read: native::Grant = if params.orders { native::orderGrant() } else { native::issueGrant(7) };
-    let question: agents::Prompt = if params.orders { "Has order 9 shipped?" } else { "Is issue 42 open?" };
-    let reply: native::Completion = native::proposal(native::attempt(1, 1), "c1", read.resource);
-    let receipt: native::ToolReceipt = native::observed(native::attempt(1, 1), "c1", read, native::Projection.accepted,
-        if params.orders { native::Result.order(agents::OrderStatus.shipped) } else { native::Result.issue(agents::IssueStatus.open) });
+    let read: agentic-sdk::AccessGrant = if params.orders { native::orderGrant() } else { native::issueGrant(7) };
+    let question: agentic-sdk::UserPrompt = if params.orders { "Has order 9 shipped?" } else { "Is issue 42 open?" };
+    let reply: agentic-sdk::ModelCompletion = native::proposal(native::attempt(1, 1), "c1", read.resource);
+    let receipt: agentic-sdk::ToolReceipt = native::observed(native::attempt(1, 1), "c1", read, agentic-sdk::Projection.accepted,
+        if params.orders { agentic-sdk::LookupResult.order(agentic-sdk::OrderStatus.shipped) } else { agentic-sdk::LookupResult.issue(agentic-sdk::IssueStatus.open) });
     let repeated: String = if params.fault == Fault.modelEcho { "sample-A" } else { "sample-B" };
-    let echo: native::Completion = if params.direct { native::proposal(native::attempt(1, 1), repeated, read.resource) }
+    let echo: agentic-sdk::ModelCompletion = if params.direct { native::proposal(native::attempt(1, 1), repeated, read.resource) }
         else { native::answer(native::attempt(1, 1), "Use " + repeated + ".") };
     let closed: Bool = parts.guard.let.released && !parts.guard.let.active;
 
@@ -89,7 +86,7 @@ extend system AccessCase {
         step guard.completion(fact: inferenceAt(2, 9), path: "sample-A", reply: native::answer(native::attempt(2, 2), "Confirmed."));
         step guard.bot.transmitted() expect { result == if params.orders { projected(2, 0, 1) } else { projected(2, 1, 0) }; };
         step guard.bot.usage() expect { settled(result, 6); };
-        step guard.bot.session.measurements() expect { result.phase == agents::Phase.completed; };
+        step guard.bot.session.measurements() expect { result.phase == agentic-sdk::AgentRunPhase.completed; };
         expect { closed; parts.guard.denials == 0; }
     }
 
@@ -190,7 +187,7 @@ extend system AccessCase {
         step guard.reserve(forTurn: 2, at: 5) refused(closed);
         step guard.bot.transmitted() expect { result == projected(1, 0, 0); };
         step guard.bot.usage() expect { settled(result, 4); };
-        step guard.bot.session.measurements() expect { result.phase == agents::Phase.cancelled; };
+        step guard.bot.session.measurements() expect { result.phase == agentic-sdk::AgentRunPhase.cancelled; };
         expect { closed; parts.guard.denials == 1; }
     }
 

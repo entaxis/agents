@@ -2,7 +2,7 @@
 
 [Product map](README.md) · [Teams](teams.md) · [Coding app](coding.md)
 
-Status, 2026-12-22: the SDK has the board, in [`sdk/team.spec`](../sdk/team.spec).
+Status, 2026-12-22: the SDK has the board, in [`team.spec`](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/team.spec).
 Its workers are still simulated. `task hidden` compares a swarm with a solo
 agent and a fixed team. A swarm runs only if a plan names it.
 
@@ -192,7 +192,7 @@ Rust covers only the last two swarm cases.
 ## From here to the SDK
 
 1. Done: keyed questions and the rules above replace the fixed question jobs
-   in `sdk/team.spec`. `solo` and `reviewed` are plans whose list is closed.
+   in `team.spec` of the package `agentic-sdk`. `solo` and `reviewed` are plans whose list is closed.
 2. Done: the hidden-caller cases are in `cases/` and `evals/`, with the
    comparison above.
 3. Bind three recorded native sessions to the board and run them on one host.

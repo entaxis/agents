@@ -1,58 +1,63 @@
 systems 2
 
-use agents;
-use mcp;
-use native;
-
 enum AdmissionFault { attach, catalog, invoke, binding, clock, revoked }
 enum InterruptedRead { disconnect, cancel, unreachable, error, expiredBinding, expiredResult, expiredCancel }
 
-fn permitIssue(before: native::Instant) -> native::Grant {
+fn permitIssue(before: agentic-sdk::TimePoint) -> agentic-sdk::AccessGrant {
     let source = native::issueGrant(7);
-    native::Grant {
+    agentic-sdk::AccessGrant {
         actor: source.actor, revision: source.revision, resource: source.resource, destination: source.destination, expires: before,
     }
 }
 
-fn throughCall(version: mcp::Version) -> List<mcp::Message> {
-    mcp::opening(version) + [
-        mcp::Message {id: 2, version: version, request: mcp::Request.list},
-        mcp::Message {id: 3, version: version, request: mcp::Request.call(mcp::Arguments.issue(42))},
+fn throughCall(version: agentic-sdk::McpProtocolVersion) -> List<agentic-sdk::McpMessage> {
+    mcpCases::opening(version) + [
+        agentic-sdk::McpMessage {id: 2, version: version, request: agentic-sdk::McpRpcRequest.list},
+        agentic-sdk::McpMessage {id: 3, version: version, request: agentic-sdk::McpRpcRequest.call(agentic-sdk::Arguments.issue(42))},
     ]
+}
+
+/// The loop of the catalog with the recorded peers of the cases.
+#[extends(openrouter::IssueLoop)]
+system IssueLoop {
+    #[override]
+    part bot: native::NativeLoop {
+        needs: params.needs, instructions: params.instructions, max_turns: 2, grants: params.grants,
+    };
 }
 
 /// MCP tools/list and tools/call, with the caller identity supplied by its transport.
 /// The only issue value supplied to the model comes from the authenticated Server.
 system ImportedIssue {
     params {
-        before: native::Instant = 49;
-        channel: mcp::Transport = mcp::Transport.streamable;
-        version: mcp::Version = mcp::Version.discover;
+        before: agentic-sdk::TimePoint = 49;
+        channel: agentic-sdk::McpTransport = agentic-sdk::McpTransport.streamable;
+        version: agentic-sdk::McpProtocolVersion = agentic-sdk::McpProtocolVersion.discover;
     }
 
-    part app: mcp::IssueLoop {
+    part app: IssueLoop {
         needs: native::testPolicy(), instructions: "Check the issue, then answer.", grants: [permitIssue(params.before)],
-        server: mcp::principal("provider", params.channel), version: params.version,
+        server: mcpCases::principal("provider", params.channel), version: params.version,
     };
-    part server: mcp::Server {};
+    part server: agentic-sdk::McpServer {};
 
     #[atomic(true)]
     link requests: app.caller.remote -> server.incoming {
-        deliver app.caller.Sent => server.receive { source: mcp::principal("caller", params.channel) };
+        deliver app.caller.Sent => server.receive { source: mcpCases::principal("caller", params.channel) };
     };
 
     #[atomic(true)]
     link responses: server.remote -> app.caller.incoming {
-        deliver server.Answered => app.caller.accept { source: mcp::principal("provider", params.channel) };
+        deliver server.Answered => app.caller.accept { source: mcpCases::principal("provider", params.channel) };
     };
 
-    event Published { grant: mcp::Grant; }
-    event Attached { access: mcp::IssueAccess; at: native::Instant; }
-    event Listing { access: mcp::IssueAccess; at: native::Instant; }
-    event Cancel { access: mcp::IssueAccess; at: native::Instant; }
-    event Sent { access: mcp::IssueAccess; at: native::Instant; }
-    event Picked { access: mcp::IssueAccess; at: native::Instant; }
-    event Completed { binding: mcp::Binding; token: mcp::RequestId; reply: mcp::Reply; }
+    event Published { grant: agentic-sdk::McpGrant; }
+    event Attached { access: agentic-sdk::IssueAccess; at: agentic-sdk::TimePoint; }
+    event Listing { access: agentic-sdk::IssueAccess; at: agentic-sdk::TimePoint; }
+    event Cancel { access: agentic-sdk::IssueAccess; at: agentic-sdk::TimePoint; }
+    event Sent { access: agentic-sdk::IssueAccess; at: agentic-sdk::TimePoint; }
+    event Picked { access: agentic-sdk::IssueAccess; at: agentic-sdk::TimePoint; }
+    event Completed { binding: agentic-sdk::McpSessionBinding; token: agentic-sdk::RequestId; reply: agentic-sdk::McpRpcReply; }
 
     deliver {
         Published: [server.publish];
@@ -64,61 +69,61 @@ system ImportedIssue {
         Completed: [server.complete];
     }
 
-    let access: mcp::IssueAccess = mcp::IssueAccess {
-        server: mcp::principal("provider", params.channel), binding: native::toolAccess(permitIssue(params.before), 23),
+    let access: agentic-sdk::IssueAccess = agentic-sdk::IssueAccess {
+        server: mcpCases::principal("provider", params.channel), binding: native::toolAccess(permitIssue(params.before), 23),
     };
 
     operation publish() {
-        emit Published {grant: mcp::Grant {
-            binding: mcp::stream("r", 23), peer: mcp::principal("caller", params.channel),
-            version: params.version, origin: mcp::Origin.local, call: agents::Call.issueStatus(42),
+        emit Published {grant: agentic-sdk::McpGrant {
+            binding: mcpCases::stream("r", 23), peer: mcpCases::principal("caller", params.channel),
+            version: params.version, origin: agentic-sdk::McpPeerOrigin.local, call: agentic-sdk::Call.issueStatus(42),
         }};
         update {};
     }
 
-    operation attach(server: String, at: native::Instant) {
-        emit Attached {access: mcp::IssueAccess {server: mcp::principal(server, params.channel), binding: access.binding}, at: at};
+    operation attach(server: String, at: agentic-sdk::TimePoint) {
+        emit Attached {access: agentic-sdk::IssueAccess {server: mcpCases::principal(server, params.channel), binding: access.binding}, at: at};
         update {};
     }
 
     operation wrongGrant() {
-        emit Attached {access: mcp::IssueAccess {server: access.server, binding: native::toolAccess(native::orderGrant(), 23)}, at: 4};
+        emit Attached {access: agentic-sdk::IssueAccess {server: access.server, binding: native::toolAccess(native::orderGrant(), 23)}, at: 4};
         update {};
     }
 
     operation changed() {
-        emit Sent {access: mcp::IssueAccess {server: access.server, binding: native::toolAccess(permitIssue(params.before), 24)}, at: 5};
+        emit Sent {access: agentic-sdk::IssueAccess {server: access.server, binding: native::toolAccess(permitIssue(params.before), 24)}, at: 5};
         update {};
     }
 
-    operation list(at: native::Instant) {
+    operation list(at: agentic-sdk::TimePoint) {
         emit Listing {access: access, at: at};
         update {};
     }
 
-    operation cancel(at: native::Instant) {
+    operation cancel(at: agentic-sdk::TimePoint) {
         emit Cancel {access: access, at: at};
         update {};
     }
 
-    operation send(at: native::Instant) {
+    operation send(at: agentic-sdk::TimePoint) {
         emit Sent {access: access, at: at};
         update {};
     }
 
-    operation returnIssue(epoch: Int, number: agents::IssueNumber) {
-        emit Completed {binding: mcp::stream("r", epoch), token: 3,
-            reply: mcp::Reply.issue(mcp::IssueValue {issue: number, status: agents::IssueStatus.open})};
+    operation returnIssue(epoch: Int, number: agentic-sdk::IssueNumber) {
+        emit Completed {binding: mcpCases::stream("r", epoch), token: 3,
+            reply: agentic-sdk::McpRpcReply.issue(agentic-sdk::IssueValue {issue: number, status: agentic-sdk::IssueStatus.open})};
         update {};
     }
 
     operation fail() {
-        emit Completed {binding: mcp::stream("r", 23), token: 3, reply: mcp::Reply.toolError};
+        emit Completed {binding: mcpCases::stream("r", 23), token: 3, reply: agentic-sdk::McpRpcReply.toolError};
         update {};
     }
 
-    operation collect(epoch: Int, at: native::Instant) {
-        emit Picked {access: mcp::IssueAccess {server: access.server, binding: native::toolAccess(permitIssue(params.before), epoch)}, at: at};
+    operation collect(epoch: Int, at: agentic-sdk::TimePoint) {
+        emit Picked {access: agentic-sdk::IssueAccess {server: access.server, binding: native::toolAccess(permitIssue(params.before), epoch)}, at: at};
         update {};
     }
 
@@ -196,18 +201,18 @@ system ImportedIssue {
         step app.bot.transmitted() expect { result.requests == 1 && result.issues == 0 && result.orders == 0; };
         expect {
             parts.server.calls == 0 && parts.app.withdrawn && !parts.app.let.issued && !parts.app.let.active;
-            parts.app.let.stage == if case.fault == AdmissionFault.attach { mcp::Stage.fresh } else { mcp::Stage.closed };
+            parts.app.let.stage == if case.fault == AdmissionFault.attach { agentic-sdk::McpStage.fresh } else { agentic-sdk::McpStage.closed };
             map(filter(events, |e| e.from == "app.caller"), |e| e.data.message) ==
-                if case.fault == AdmissionFault.attach { [] } else { mcp::opening(params.version) +
+                if case.fault == AdmissionFault.attach { [] } else { mcpCases::opening(params.version) +
                     if case.fault == AdmissionFault.catalog || case.fault == AdmissionFault.binding { [] }
-                    else { [mcp::Message {id: 2, version: params.version, request: mcp::Request.list}] }
+                    else { [agentic-sdk::McpMessage {id: 2, version: params.version, request: agentic-sdk::McpRpcRequest.list}] }
                 };
         }
     }
 
     /// MCP 2025-06-18 Transports, Disconnection. MCP 2026-07-28 Cancellation and Tools execution errors.
     #[cases([
-        {ending: InterruptedRead.disconnect, params: {version: mcp::Version.initialize, channel: mcp::Transport.stdio}},
+        {ending: InterruptedRead.disconnect, params: {version: agentic-sdk::McpProtocolVersion.initialize, channel: agentic-sdk::McpTransport.stdio}},
         {ending: InterruptedRead.cancel}, {ending: InterruptedRead.unreachable}, {ending: InterruptedRead.error},
         {ending: InterruptedRead.expiredBinding}, {ending: InterruptedRead.expiredResult, params: {before: 6}},
         {ending: InterruptedRead.expiredCancel, params: {before: 6}},
@@ -240,12 +245,12 @@ system ImportedIssue {
         step app.bot.usage() expect { result.spent == 4 && result.reserved == 0; };
         step app.bot.transmitted() expect { result.requests == 1 && result.issues == 1 && result.orders == 0; };
         expect {
-            parts.server.calls == 1 && parts.app.withdrawn && !parts.app.returned && parts.app.let.stage == mcp::Stage.closed;
+            parts.server.calls == 1 && parts.app.withdrawn && !parts.app.returned && parts.app.let.stage == agentic-sdk::McpStage.closed;
             !any(events, |e| e.event == "Observed");
             map(filter(events, |e| e.event == "Cancelled"), |e| e.data.token) ==
                 if case.ending == InterruptedRead.cancel || case.ending == InterruptedRead.unreachable { [3] } else { [] };
             map(filter(events, |e| e.from == "app.caller"), |e| e.data.message) == throughCall(params.version) + if case.ending == InterruptedRead.cancel {
-                [mcp::Message {id: null, version: params.version, request: mcp::Request.cancel(3)}]
+                [agentic-sdk::McpMessage {id: null, version: params.version, request: agentic-sdk::McpRpcRequest.cancel(3)}]
             } else { [] };
         }
     }

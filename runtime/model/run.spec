@@ -2,7 +2,7 @@ systems 2
 
 package runtime;
 
-use agents;
+use agentic-sdk;
 
 type RequestId = String;
 type Revision = Int;
@@ -21,10 +21,10 @@ struct Setup {
     role: Role;
     workspace: Workspace;
     backend: Backend;
-    profile: agents::AgentProfile;
-    prompt: agents::Prompt;
-    suite: agents::SuiteRevision;
-    candidate: agents::RetryRule;
+    profile: agentic-sdk::AgentProfile;
+    prompt: agentic-sdk::UserPrompt;
+    suite: agentic-sdk::SuiteRevision;
+    candidate: agentic-sdk::RetryRule;
 }
 
 fn codingSetup() -> Setup {
@@ -33,32 +33,32 @@ fn codingSetup() -> Setup {
         role: Role.coder,
         workspace: Workspace.memory,
         backend: Backend.recorded,
-        profile: agents::AgentProfile {
+        profile: agentic-sdk::AgentProfile {
             model: "recorded/retry-v1",
             instructions: "Check the original rule. Propose a change. Check the same patch before reporting.",
-            tools: [agents::Tool.proposePatch, agents::Tool.retryMatrix],
+            tools: [agentic-sdk::Tool.proposePatch, agentic-sdk::Tool.retryMatrix],
             maxTurns: 4,
         },
         prompt: "Retry a 503 once. Never retry a 404.",
         suite: 1,
-        candidate: agents::RetryRule.first503,
+        candidate: agentic-sdk::RetryRule.first503,
     }
 }
 
 struct Ticket {
-    run: agents::RunId;
-    turn: agents::Turn;
+    run: agentic-sdk::RunId;
+    turn: agentic-sdk::Turn;
     action: Action;
-    call: agents::CallId;
-    attempt: agents::Attempt;
+    call: agentic-sdk::CallId;
+    attempt: agentic-sdk::CheckAttempt;
 }
 
 struct Observation {
     ticket: Ticket;
-    receipt: agents::CheckReceipt?;
-    change: agents::Patch?;
-    patch: agents::PatchRef?;
-    answer: agents::Answer?;
+    receipt: agentic-sdk::CheckReceipt?;
+    change: agentic-sdk::Patch?;
+    patch: agentic-sdk::PatchRef?;
+    answer: agentic-sdk::ModelAnswer?;
 }
 
 struct RunEvent {
@@ -69,18 +69,18 @@ struct RunEvent {
 }
 
 struct Status {
-    run: agents::RunId;
+    run: agentic-sdk::RunId;
     revision: Revision;
     setup: Setup;
     mode: Mode;
     stage: Stage;
     pending: Ticket?;
     unresolved: Ticket?;
-    metrics: agents::RunMetrics;
-    change: agents::Patch?;
-    checks: List<agents::CheckReceipt>;
+    metrics: agentic-sdk::RunMetrics;
+    change: agentic-sdk::Patch?;
+    checks: List<agentic-sdk::CheckReceipt>;
     verified: Bool;
-    answer: agents::Answer?;
+    answer: agentic-sdk::ModelAnswer?;
 }
 
 struct Checkpoint {
@@ -88,8 +88,8 @@ struct Checkpoint {
     status: Status;
     events: List<RunEvent>;
     observed: Observation?;
-    history: List<agents::Exchange>;
-    pending: agents::Call?;
+    history: List<agentic-sdk::SessionExchange>;
+    pending: agentic-sdk::Call?;
 }
 
 fn validName(name: String) -> Bool {
@@ -100,37 +100,37 @@ fn checking(action: Action) -> Bool {
     action == Action.checkBaseline || action == Action.checkPatch
 }
 
-fn nextAction(phase: agents::Phase, turn: agents::Turn) -> Action? {
-    if phase == agents::Phase.waitingModel {
+fn nextAction(phase: agentic-sdk::AgentRunPhase, turn: agentic-sdk::Turn) -> Action? {
+    if phase == agentic-sdk::AgentRunPhase.waitingModel {
         if turn == 1 { Action.baseline } else if turn == 2 { Action.propose } else if turn == 3 { Action.verify } else { Action.finish }
-    } else if phase == agents::Phase.waitingTool {
+    } else if phase == agentic-sdk::AgentRunPhase.waitingTool {
         if turn == 1 { Action.checkBaseline } else if turn == 2 { Action.stage } else { Action.checkPatch }
     } else { null }
 }
 
-fn ticketFor(run: agents::RunId, turn: agents::Turn, action: Action) -> Ticket {
+fn ticketFor(run: agentic-sdk::RunId, turn: agentic-sdk::Turn, action: Action) -> Ticket {
     Ticket {
         run: run, turn: turn, action: action, attempt: 1,
-        call: if checking(action) { agents::retryCall(run, turn) } else { sha256(run + "\n" + str(turn) + "\n" + str(action)) },
+        call: if checking(action) { agentic-sdk::retry_call(run, turn) } else { sha256(run + "\n" + str(turn) + "\n" + str(action)) },
     }
 }
 
-fn checked(call: agents::Call) -> agents::CheckReceipt? {
+fn checked(call: agentic-sdk::Call) -> agentic-sdk::CheckReceipt? {
     match call {
-        agents::Call.retryMatrix(invocation) => agents::runChecks(invocation),
+        agentic-sdk::Call.retryMatrix(invocation) => agentic-sdk::run_checks(invocation),
         _ => null,
     }
 }
 
-fn staged(call: agents::Call, setup: Setup) -> agents::PatchRef? {
-    if call == agents::Call.proposePatch(agents::retryPatch(setup.candidate)) { agents::PatchRef {id: "p7"} } else { null }
+fn staged(call: agentic-sdk::Call, setup: Setup) -> agentic-sdk::PatchRef? {
+    if call == agentic-sdk::Call.proposePatch(agentic-sdk::retry_patch(setup.candidate)) { agentic-sdk::PatchRef {id: "p7"} } else { null }
 }
 
-fn observe(ticket: Ticket, setup: Setup, pending: agents::Call?, passed: Bool) -> Observation {
+fn observe(ticket: Ticket, setup: Setup, pending: agentic-sdk::Call?, passed: Bool) -> Observation {
     Observation {
         ticket: ticket,
         receipt: if checking(ticket.action) && pending != null { checked(pending) } else { null },
-        change: if ticket.action == Action.propose { agents::retryPatch(setup.candidate) } else { null },
+        change: if ticket.action == Action.propose { agentic-sdk::retry_patch(setup.candidate) } else { null },
         patch: if ticket.action == Action.stage && pending != null { staged(pending, setup) } else { null },
         answer: if ticket.action == Action.finish {
             if passed { "Retry the first 503. Stop on a repeated 503 or a 404. Ready for review." } else { "Checks failed." }
@@ -160,11 +160,11 @@ system RecordedRun {
         setup: Setup = codingSetup();
     }
 
-    part agent: agents::AgentSession {
+    part agent: agentic-sdk::ConversationSession {
         model: params.setup.profile.model,
         instructions: params.setup.profile.instructions,
         tools: params.setup.profile.tools,
-        maxTurns: params.setup.profile.maxTurns,
+        max_turns: params.setup.profile.maxTurns,
     };
 
     state {
@@ -177,20 +177,20 @@ system RecordedRun {
     }
 
     let revision: Revision = len(state.events);
-    let agentPhase: agents::Phase = parts.agent.phase;
-    let turn: agents::Turn = len(parts.agent.history) + 1;
+    let agentPhase: agentic-sdk::AgentRunPhase = parts.agent.phase;
+    let turn: agentic-sdk::Turn = len(parts.agent.history) + 1;
     let action: Action? = nextAction(agentPhase, turn);
     let active: Bool = action != null;
     let runnable: Bool = active && state.unresolved == null && state.mode != Mode.paused;
     let ticket: Ticket? = if active { ticketFor(parts.agent.run, turn, action) } else { null };
-    let patch: agents::Patch? = if len(parts.agent.history) >= 2 { agents::retryPatch(params.setup.candidate) } else { null };
+    let patch: agentic-sdk::Patch? = if len(parts.agent.history) >= 2 { agentic-sdk::retry_patch(params.setup.candidate) } else { null };
     let verified: Bool = len(parts.agent.checks) == 2 && patch != null
-        && parts.agent.checks[0] == agents::runChecks(agents::retryInvocation(parts.agent.run, 1, agents::PatchRef {id: "base"}, agents::RetryRule.httpError))
-        && parts.agent.checks[1] == agents::runChecks(agents::retryInvocation(parts.agent.run, 3, agents::PatchRef {id: "p7"}, params.setup.candidate))
-        && agents::grade(parts.agent.checks[0].results) == agents::CheckResult.fail
-        && agents::grade(parts.agent.checks[1].results) == agents::CheckResult.pass
-        && parts.agent.history[1] == agents::Exchange {
-            call: agents::Call.proposePatch(patch), reply: agents::ToolReply.proposePatch(agents::PatchRef {id: "p7"}),
+        && parts.agent.checks[0] == agentic-sdk::run_checks(agentic-sdk::retry_invocation(parts.agent.run, 1, agentic-sdk::PatchRef {id: "base"}, agentic-sdk::RetryRule.httpError))
+        && parts.agent.checks[1] == agentic-sdk::run_checks(agentic-sdk::retry_invocation(parts.agent.run, 3, agentic-sdk::PatchRef {id: "p7"}, params.setup.candidate))
+        && agentic-sdk::grade(parts.agent.checks[0].results) == agentic-sdk::CheckResult.fail
+        && agentic-sdk::grade(parts.agent.checks[1].results) == agentic-sdk::CheckResult.pass
+        && parts.agent.history[1] == agentic-sdk::SessionExchange {
+            call: agentic-sdk::Call.proposePatch(patch), reply: agentic-sdk::ToolReply.proposePatch(agentic-sdk::PatchRef {id: "p7"}),
         };
     let applying: Bool = state.stage == Stage.received;
     let outstanding: Ticket? = if state.stage == Stage.dispatched { ticket } else { null };
@@ -221,22 +221,22 @@ system RecordedRun {
         }
     };
 
-    invariant (state.owner == null) == (agentPhase == agents::Phase.idle);
+    invariant (state.owner == null) == (agentPhase == agentic-sdk::AgentRunPhase.idle);
     invariant (state.observed != null) == applying;
     invariant state.observed == null || state.observed.ticket == ticket;
     invariant state.stage == Stage.ready || active;
-    invariant state.unresolved == null || state.mode == Mode.paused && (state.unresolved == ticket || agentPhase == agents::Phase.cancelled);
+    invariant state.unresolved == null || state.mode == Mode.paused && (state.unresolved == ticket || agentPhase == agentic-sdk::AgentRunPhase.cancelled);
     invariant active || state.mode == Mode.paused;
     invariant revision == 0 || state.events[revision - 1].cursor == revision;
     invariant len(parts.agent.history) <= 3;
 
-    event Started { run: agents::RunId; prompt: agents::Prompt; }
-    event CheckRequested { run: agents::RunId; turn: agents::Turn; patch: agents::PatchRef; rule: agents::RetryRule; }
-    event ChecksReported { receipt: agents::CheckReceipt; }
-    event PatchRequested { run: agents::RunId; turn: agents::Turn; change: agents::Patch; }
-    event PatchReported { run: agents::RunId; turn: agents::Turn; patch: agents::PatchRef; }
-    event Finished { run: agents::RunId; turn: agents::Turn; text: agents::Answer; }
-    event Cancelled { run: agents::RunId; }
+    event Started { run: agentic-sdk::RunId; prompt: agentic-sdk::UserPrompt; }
+    event CheckRequested { run: agentic-sdk::RunId; turn: agentic-sdk::Turn; patch: agentic-sdk::PatchRef; rule: agentic-sdk::RetryRule; }
+    event ChecksReported { receipt: agentic-sdk::CheckReceipt; }
+    event PatchRequested { run: agentic-sdk::RunId; turn: agentic-sdk::Turn; change: agentic-sdk::Patch; }
+    event PatchReported { run: agentic-sdk::RunId; turn: agentic-sdk::Turn; patch: agentic-sdk::PatchRef; }
+    event Finished { run: agentic-sdk::RunId; turn: agentic-sdk::Turn; text: agentic-sdk::ModelAnswer; }
+    event Cancelled { run: agentic-sdk::RunId; }
 
     deliver {
         Started: [agent.start];
@@ -248,7 +248,7 @@ system RecordedRun {
         Cancelled: [agent.cancel];
     }
 
-    operation start(owner: Principal, request: RequestId, expected: Revision, run: agents::RunId, prompt: agents::Prompt, paused: Bool) {
+    operation start(owner: Principal, request: RequestId, expected: Revision, run: agentic-sdk::RunId, prompt: agentic-sdk::UserPrompt, paused: Bool) {
         require state.owner == null else already-started;
         require expected == 0 else stale;
         require owner >= 0, validName(request), validName(run) else invalid-request;
@@ -319,7 +319,7 @@ system RecordedRun {
         step interrupt(8, "wrong", 2) refused(denied);
         step interrupt(7, "end", 2);
         step advance() refused(stopped);
-        expect { revision == 5; status.metrics.phase == agents::Phase.cancelled; state.observed == null; }
+        expect { revision == 5; status.metrics.phase == agentic-sdk::AgentRunPhase.cancelled; state.observed == null; }
     }
 
     // Work that was sent may have run. Cancelling the run does not settle it.
@@ -327,11 +327,11 @@ system RecordedRun {
         step start(7, "begin", 0, "r", "Retry a 503 once. Never retry a 404.", false);
         step advance();
         step cancel(7, "stop", 2);
-        step expect { status.metrics.phase == agents::Phase.cancelled; status.pending == null; status.unresolved == ticketFor("r", 1, Action.baseline); };
+        step expect { status.metrics.phase == agentic-sdk::AgentRunPhase.cancelled; status.pending == null; status.unresolved == ticketFor("r", 1, Action.baseline); };
         step lost(ticketFor("r", 1, Action.baseline).call) refused(not-dispatched);
         step readBack("other") refused(wrong-intent);
         step readBack(ticketFor("r", 1, Action.baseline).call);
-        expect { status.unresolved == null; status.metrics.phase == agents::Phase.cancelled; revision == 4; }
+        expect { status.unresolved == null; status.metrics.phase == agentic-sdk::AgentRunPhase.cancelled; revision == 4; }
     }
 
     scenario interruptAfterDispatch {
@@ -342,7 +342,7 @@ system RecordedRun {
     }
 
     // A missing result blocks dispatch even after restart. Cancellation preserves this obligation.
-    operation lost(call: agents::CallId) {
+    operation lost(call: agentic-sdk::CallId) {
         require active, state.stage == Stage.dispatched, state.unresolved == null else not-dispatched;
         require ticket.call == call else wrong-intent;
         update {
@@ -353,7 +353,7 @@ system RecordedRun {
     }
 
     // Only the recorded binding can recover a result by recomputing the same pure observation.
-    operation readBack(call: agents::CallId) {
+    operation readBack(call: agentic-sdk::CallId) {
         require state.unresolved != null else no-outstanding;
         require state.unresolved.call == call else wrong-intent;
         require params.setup.backend == Backend.recorded else no-evidence;
@@ -372,9 +372,9 @@ system RecordedRun {
         require !applying || !checking(action) || state.observed.receipt != null else missing-check;
         require !applying || action != Action.stage || state.observed.patch != null else invalid-patch;
 
-        emit CheckRequested {run: ticket.run, turn: turn, patch: agents::PatchRef {id: "base"}, rule: agents::RetryRule.httpError}
+        emit CheckRequested {run: ticket.run, turn: turn, patch: agentic-sdk::PatchRef {id: "base"}, rule: agentic-sdk::RetryRule.httpError}
             when applying && action == Action.baseline;
-        emit CheckRequested {run: ticket.run, turn: turn, patch: agents::PatchRef {id: "p7"}, rule: params.setup.candidate}
+        emit CheckRequested {run: ticket.run, turn: turn, patch: agentic-sdk::PatchRef {id: "p7"}, rule: params.setup.candidate}
             when applying && action == Action.verify;
         emit ChecksReported {receipt: state.observed.receipt} when applying && checking(action);
         emit PatchRequested {run: ticket.run, turn: turn, change: state.observed.change} when applying && action == Action.propose;
@@ -412,14 +412,14 @@ system RecordedRun {
         step advance();
         step advance();
         step advance();
-        step expect { agents::grade(status.checks[0].results) == agents::CheckResult.fail; };
+        step expect { agentic-sdk::grade(status.checks[0].results) == agentic-sdk::CheckResult.fail; };
         step advance();
         step advance();
         step advance();
         step advance();
         step advance();
         step advance();
-        step expect { status.change == agents::retryPatch(agents::RetryRule.first503); };
+        step expect { status.change == agentic-sdk::retry_patch(agentic-sdk::RetryRule.first503); };
         step advance();
         step advance();
         step advance();
@@ -433,7 +433,7 @@ system RecordedRun {
         step advance() refused(stopped);
         step watch(7, 19) expect { len(result) == 3; result[2].cursor == 22; };
         step inspect(7) expect { result.verified; result.metrics.toolReplies == 3; result.metrics.modelTurns == 4; };
-        expect { !runnable; revision == 22; status.metrics.phase == agents::Phase.completed; }
+        expect { !runnable; revision == 22; status.metrics.phase == agentic-sdk::AgentRunPhase.completed; }
     }
 
     scenario lost-receipt {
@@ -442,12 +442,12 @@ system RecordedRun {
         step advance();
         step advance();
         step advance();
-        step lost(agents::retryCall("r", 1));
+        step lost(agentic-sdk::retry_call("r", 1));
         step advance() refused(stopped);
         step resume(7, "again", 6, false) refused(needs-reconciliation);
-        step readBack(agents::retryCall("r", 2)) refused(wrong-intent);
-        step readBack(agents::retryCall("r", 1));
-        step readBack(agents::retryCall("r", 1)) refused(no-outstanding);
+        step readBack(agentic-sdk::retry_call("r", 2)) refused(wrong-intent);
+        step readBack(agentic-sdk::retry_call("r", 1));
+        step readBack(agentic-sdk::retry_call("r", 1)) refused(no-outstanding);
         step resume(7, "again", 7, true);
         step advance();
         expect { revision == 9; len(parts.agent.checks) == 1; state.unresolved == null; }
@@ -460,7 +460,7 @@ system RecordedRun {
         step cancel(7, "stop", 3);
         step expect { state.unresolved != null; !runnable; };
         step readBack(ticketFor("r", 1, Action.baseline).call);
-        expect { state.unresolved == null; !runnable; agentPhase == agents::Phase.cancelled; }
+        expect { state.unresolved == null; !runnable; agentPhase == agentic-sdk::AgentRunPhase.cancelled; }
     }
 
     scenario controls {
@@ -478,6 +478,6 @@ system RecordedRun {
         step cancel(7, "end", 3);
         step resume(7, "again", 4, false) refused(not-paused);
         step advance() refused(stopped);
-        expect { !runnable; status.metrics.phase == agents::Phase.cancelled; revision == 4; status.pending == null; }
+        expect { !runnable; status.metrics.phase == agentic-sdk::AgentRunPhase.cancelled; revision == 4; status.pending == null; }
     }
 }

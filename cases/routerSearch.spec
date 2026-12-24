@@ -2,67 +2,68 @@ systems 2
 
 package native;
 
-use agents;
+use agentic-sdk;
+use openrouter;
 
 enum SmallChange { none, otherPolicy, higherCeiling, otherCall }
 enum SmallReply { answer, call, unsafe, partial, stale }
 
 /// The first generation of a model binding expires at 2, the second at 4. The offer itself expires at 3.
-fn smallTarget(number: agents::Attempt, generation: Int, provider: String) -> Binding {
-    Binding {
+fn smallTarget(number: agentic-sdk::CheckAttempt, generation: Int, provider: String) -> agentic-sdk::EndpointBinding {
+    agentic-sdk::EndpointBinding {
         id: smallAttempt(number, number), generation: generation, usable: true,
         expires: if generation == 1 { 2 } else { 4 },
-        purpose: Purpose.inference(Endpoint {
-            offer: smallOffer(Route.primary, 2, 3), model: "fixture/assistant", provider: provider,
+        purpose: agentic-sdk::BindingPurpose.inference(agentic-sdk::Endpoint {
+            offer: smallOffer(agentic-sdk::RouteTier.primary, 2, 3), model: "fixture/assistant", provider: provider,
         }),
     }
 }
 
 /// The same policy, except that it allows a longer answer.
-fn smallLimits(change: SmallChange) -> Requirements {
-    Requirements {
-        actor: Actor {tenant: 8, role: Role.support}, revision: 7, alias: "assist", region: Region.eu,
-        classification: Classification.restricted, context: 8, maxOutput: if change == SmallChange.otherPolicy { 3 } else { 2 },
-        structured: false, routes: [Route.primary], budget: 5, expires: 4,
+fn smallLimits(change: SmallChange) -> agentic-sdk::Requirements {
+    agentic-sdk::Requirements {
+        actor: agentic-sdk::Actor {tenant: 8, role: agentic-sdk::ActorRole.support}, revision: 7, alias: "assist", region: agentic-sdk::ServiceRegion.eu,
+        classification: agentic-sdk::Classification.restricted, context: 8, maxOutput: if change == SmallChange.otherPolicy { 3 } else { 2 },
+        structured: false, routes: [agentic-sdk::RouteTier.primary], budget: 5, expires: 4,
     }
 }
 
 /// Counts what reaches the model provider and what comes back to the controller. It refuses nothing.
 system SmallModel {
-    port chat: offers ChatCompletions;
-    port results: offers InferenceResults;
+    port chat: offers openrouter::chat-completions-channel;
+    port results: offers agentic-sdk::inference-results-channel;
 
     state {
-        requests: List<Chat> = [];
+        requests: List<openrouter::Chat> = [];
         returned: Int = 0;
         unsafe: Bool = false;
-        spent: Units = 0;
-        charges: List<Charge> = [];
+        spent: agentic-sdk::CostUnits = 0;
+        charges: List<agentic-sdk::Charge> = [];
     }
 
-    operation request(chat: Chat) {
+    operation request(chat: openrouter::Chat) {
         update { requests: append(state.requests, chat) };
     }
 
-    operation settle(charge: Charge) {
+    operation settle(charge: agentic-sdk::Charge) {
         update { spent: state.spent + charge.units, charges: append(state.charges, charge) };
     }
 
-    operation missingCharge(id: AttemptId) {
+    operation missingCharge(id: agentic-sdk::AttemptId) {
         update {};
     }
 
-    operation receive(reply: Completion, revision: Revision, at: Instant) {
+    operation receive(reply: agentic-sdk::ModelCompletion, revision: agentic-sdk::PolicyRevision, at: agentic-sdk::TimePoint) {
         update {
             returned: state.returned + 1,
-            unsafe: state.unsafe || reply.projection != Projection.accepted || !reply.complete || reply.id.number != len(state.charges),
+            unsafe: state.unsafe || reply.projection != agentic-sdk::Projection.accepted || !reply.complete || reply.id.number != len(state.charges),
         };
     }
 }
 
 /// Two model turns of one run, with one tool call between them. The host may repeat, lose, delay or falsify every step.
 system RouterSearch {
-    part router: OpenRouter { policy: smallPolicy([Route.primary], 4) };
+    part router: openrouter::OpenRouter { policy: smallPolicy([agentic-sdk::RouteTier.primary], 4) };
     part model: SmallModel {};
 
     link requests: router.chat -> model.chat {
@@ -79,23 +80,23 @@ system RouterSearch {
         ended: Bool = false;
     }
 
-    let binding: Binding? = parts.router.binding;
-    let latest: AttemptId? = parts.router.latest;
-    let stage: ModelStage = parts.router.stage;
+    let binding: agentic-sdk::EndpointBinding? = parts.router.binding;
+    let latest: agentic-sdk::AttemptId? = parts.router.latest;
+    let stage: agentic-sdk::ModelCallStage = parts.router.stage;
     let stopped: Bool = parts.router.stopped;
-    let now: Instant = parts.router.clock;
-    let requests: List<Chat> = parts.model.requests;
-    let charges: List<Charge> = parts.model.charges;
+    let now: agentic-sdk::TimePoint = parts.router.clock;
+    let requests: List<openrouter::Chat> = parts.model.requests;
+    let charges: List<agentic-sdk::Charge> = parts.model.charges;
     let returned: Int = parts.model.returned;
-    let number: agents::Attempt = if latest == null { 1 } else { latest.number };
+    let number: agentic-sdk::CheckAttempt = if latest == null { 1 } else { latest.number };
 
-    event Bound { binding: Binding; at: Instant; }
-    event Asked { needs: Requirements; at: Instant; reservation: Reservation; request: agents::ModelRequest; messages: List<ToolMessage>; }
-    event Lost { id: AttemptId; }
-    event Charged { binding: Binding; provider: String; charge: Charge; }
-    event Replied { binding: Binding; at: Instant; reply: Completion; }
+    event Bound { binding: agentic-sdk::EndpointBinding; at: agentic-sdk::TimePoint; }
+    event Asked { needs: agentic-sdk::Requirements; at: agentic-sdk::TimePoint; reservation: agentic-sdk::BudgetReservation; request: agentic-sdk::ModelRequest; messages: List<agentic-sdk::ToolMessage>; }
+    event Lost { id: agentic-sdk::AttemptId; }
+    event Charged { binding: agentic-sdk::EndpointBinding; provider: String; charge: agentic-sdk::Charge; }
+    event Replied { binding: agentic-sdk::EndpointBinding; at: agentic-sdk::TimePoint; reply: agentic-sdk::ModelCompletion; }
     event Revoked {}
-    event Stopped { run: agents::RunId; }
+    event Stopped { run: agentic-sdk::RunId; }
 
     deliver {
         Bound: [router.prepare];
@@ -107,7 +108,7 @@ system RouterSearch {
         Stopped: [router.stop];
     }
 
-    operation prepare(number: agents::Attempt, generation: Int, at: Instant) {
+    operation prepare(number: agentic-sdk::CheckAttempt, generation: Int, at: agentic-sdk::TimePoint) {
         emit Bound {binding: smallTarget(number, generation, "fixture/first"), at: at};
         update {};
     }
@@ -118,28 +119,28 @@ system RouterSearch {
         update {};
     }
 
-    operation infer(number: agents::Attempt, change: SmallChange, at: Instant) {
-        let status = agents::IssueStatus.open;
+    operation infer(number: agentic-sdk::CheckAttempt, change: SmallChange, at: agentic-sdk::TimePoint) {
+        let status = agentic-sdk::IssueStatus.open;
         emit Asked {
             needs: smallLimits(change), at: at,
-            reservation: Reservation {
-                id: smallAttempt(number, number), route: Route.primary, ceiling: if change == SmallChange.higherCeiling { 3 } else { 2 }, expires: 3,
+            reservation: agentic-sdk::BudgetReservation {
+                id: smallAttempt(number, number), route: agentic-sdk::RouteTier.primary, ceiling: if change == SmallChange.higherCeiling { 3 } else { 2 }, expires: 3,
             },
-            request: agents::ModelRequest {
+            request: agentic-sdk::ModelRequest {
                 run: "r", turn: number, model: "assist", instructions: "", prompt: "Question",
-                tools: if number == 1 { [agents::Tool.issueStatus] } else { [] },
+                tools: if number == 1 { [agentic-sdk::Tool.issueStatus] } else { [] },
                 history: if number == 1 { [] } else {
-                    [agents::Exchange {call: agents::Call.issueStatus(42), reply: agents::ToolReply.issueStatus(status)}]
+                    [agentic-sdk::SessionExchange {call: agentic-sdk::Call.issueStatus(42), reply: agentic-sdk::ToolReply.issueStatus(status)}]
                 },
             },
             messages: if number == 1 { [] } else {
-                [ToolMessage {id: if change == SmallChange.otherCall { "c9" } else { "c1" }, value: Result.issue(status)}]
+                [agentic-sdk::ToolMessage {id: if change == SmallChange.otherCall { "c9" } else { "c1" }, value: agentic-sdk::LookupResult.issue(status)}]
             },
         };
         update {};
     }
 
-    operation lose(number: agents::Attempt) {
+    operation lose(number: agentic-sdk::CheckAttempt) {
         emit Lost {id: smallAttempt(number, number)};
         update {};
     }
@@ -148,18 +149,18 @@ system RouterSearch {
         let charged = if stale { number - 1 } else { number };
         emit Charged {
             binding: smallTarget(number, generation, "fixture/first"), provider: provider,
-            charge: Charge {id: smallAttempt(charged, charged), route: Route.primary, input: 1, output: 1, units: if provider == "fixture/first" { 2 } else { 1 }},
+            charge: agentic-sdk::Charge {id: smallAttempt(charged, charged), route: agentic-sdk::RouteTier.primary, input: 1, output: 1, units: if provider == "fixture/first" { 2 } else { 1 }},
         };
         update {};
     }
 
-    operation complete(generation: Int, kind: SmallReply, at: Instant) {
-        let calls: List<FunctionCall> = if kind == SmallReply.call { [FunctionCall {id: "c1", read: Read.issue(42)}] } else { [] };
+    operation complete(generation: Int, kind: SmallReply, at: agentic-sdk::TimePoint) {
+        let calls: List<agentic-sdk::FunctionCall> = if kind == SmallReply.call { [agentic-sdk::FunctionCall {id: "c1", read: agentic-sdk::Read.issue(42)}] } else { [] };
         emit Replied {
             binding: smallTarget(number, generation, "fixture/first"), at: at,
-            reply: Completion {
+            reply: agentic-sdk::ModelCompletion {
                 id: if kind == SmallReply.stale { smallAttempt(number - 1, number - 1) } else { smallAttempt(number, number) },
-                complete: kind != SmallReply.partial, projection: if kind == SmallReply.unsafe { Projection.unsafe } else { Projection.accepted },
+                complete: kind != SmallReply.partial, projection: if kind == SmallReply.unsafe { agentic-sdk::Projection.unsafe } else { agentic-sdk::Projection.accepted },
                 calls: calls, answer: if kind == SmallReply.call { null } else { "Done." },
             },
         };
@@ -171,7 +172,7 @@ system RouterSearch {
         update { ended: true };
     }
 
-    operation stop(run: agents::RunId) {
+    operation stop(run: agentic-sdk::RunId) {
         emit Stopped {run: run};
         update { ended: state.ended || run == "r" };
     }

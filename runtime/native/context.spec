@@ -2,7 +2,7 @@ systems 2
 
 package live;
 
-use agents;
+use agentic-sdk;
 
 /// What a request still carries when it has no room for the whole dialogue.
 /// All sizes are bytes of the encoded request. The wire measures them.
@@ -13,7 +13,7 @@ use agents;
 /// listed folder. The program finds the two in one pass, because the rule would
 /// have to compare each result with every other.
 struct Piece {
-    tool: agents::Tool;
+    tool: agentic-sdk::Tool;
     ok: Bool;
     saves: Int;
     age: Int;
@@ -68,14 +68,14 @@ struct Kept {
 }
 
 /// The tools whose result a later change makes old. A search names no file.
-fn getsOld() -> List<agents::Tool> {
-    [agents::Tool.read_file, agents::Tool.outline, agents::Tool.list_files]
+fn getsOld() -> List<agentic-sdk::Tool> {
+    [agentic-sdk::Tool.read_file, agentic-sdk::Tool.outline, agentic-sdk::Tool.list_files]
 }
 
 /// A change, a failure and a refusal keep their text, and so does a result
 /// that is no longer than its line.
 fn trace(entry: Piece) -> Trace {
-    let saves = if entry.ok && contains(agents::readTools(), entry.tool) { max(0, entry.saves) } else { 0 };
+    let saves = if entry.ok && contains(agentic-sdk::read_tools(), entry.tool) { max(0, entry.saves) } else { 0 };
     Trace {
         age: entry.age, saves: saves,
         shown: if saves == 0 { Shown.whole }

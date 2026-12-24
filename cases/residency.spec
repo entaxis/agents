@@ -1,8 +1,6 @@
 systems 2
 
-use fleet;
-
-fn atDeadline(status: fleet::Status, version: Int, next: Time, started: Int, completed: Int) -> Bool {
+fn atDeadline(status: agentic-sdk::FleetStatus, version: Int, next: Time, started: Int, completed: Int) -> Bool {
     status.deadlineVersion == version && status.next == next && status.started == started
         && status.running == started - completed && status.completed == completed
 }

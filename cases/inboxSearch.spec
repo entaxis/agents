@@ -2,11 +2,12 @@ systems 2
 
 package inbound;
 
-use agents;
+use agentic-sdk;
 
 /// Every order of two mentions in one thread, two workers and two attempts, up to time 3.
 /// The search also runs `exhaust`, although only the inbox owner may call it.
-extend system MentionInbox {
+#[extends(agentic-sdk::MentionInbox)]
+system MentionInbox {
     explore {
         actions: ["install", "receive", "claim", "finish", "exhaust", "revoke"];
         inputs: {

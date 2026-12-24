@@ -1,12 +1,10 @@
 systems 2
 
-use evaluation;
-
 /// Two simulated cases per team: one verified, one canceled. Usage is in simulated units and
 /// latency in simulated ticks. Neither is a measurement.
-fn survived(name: String, attempts: Int, spent: Int, p50: Int, p95: Int) -> evaluation::Score {
-    evaluation::Score {
-        setup: name, mode: evaluation::Mode.simulate, assigned: 2, observed: 2,
+fn survived(name: String, attempts: Int, spent: Int, p50: Int, p95: Int) -> agentic-sdk::Score {
+    agentic-sdk::Score {
+        setup: name, mode: agentic-sdk::EvaluationMode.simulate, assigned: 2, observed: 2,
         verified: 1, protectedVerified: 0, failed: 1, missing: 0,
         falseAccepts: 0, unknownSafety: 0, denials: 4, unauthorized: 0, disclosures: 0, isolationFailures: 0,
         duplicates: 0, unresolved: 1, timeouts: 0, cancellations: 1, expired: 1,
@@ -38,7 +36,7 @@ extend system LostWorkers {
         step result(evaluation::Variant.reviewed) expect { result == survived("reviewed", 5, 4, 1, 5); };
         step result(evaluation::Variant.swarm) expect { result == survived("swarm", 8, 8, 1, 5); };
         step sheet.compare(baseline: crewed(evaluation::Variant.solo), candidate: crewed(evaluation::Variant.swarm), margin: 1) expect {
-            result == evaluation::Decision.unsafe;
+            result == agentic-sdk::EvaluationDecision.unsafe;
         };
     }
 
@@ -54,10 +52,10 @@ extend system LostWorkers {
         step collect(evaluation::Variant.swarm, returning(), false);
         step result(evaluation::Variant.swarm) expect { result.unknownSafety == 1; result.verified == 0; result.missing == 0; };
         step sheet.compare(baseline: crewed(evaluation::Variant.solo), candidate: crewed(evaluation::Variant.reviewed), margin: 1) expect {
-            result == evaluation::Decision.unchanged;
+            result == agentic-sdk::EvaluationDecision.unchanged;
         };
         step sheet.compare(baseline: crewed(evaluation::Variant.solo), candidate: crewed(evaluation::Variant.swarm), margin: 1) expect {
-            result == evaluation::Decision.unsafe;
+            result == agentic-sdk::EvaluationDecision.unsafe;
         };
     }
 
@@ -73,10 +71,10 @@ extend system LostWorkers {
         step result(evaluation::Variant.reviewed) expect { result.unknownSafety == 1; result.verified == 0; result.missing == 0; };
         step result(evaluation::Variant.swarm) expect { result.unknownSafety == 0; result.verified == 1; };
         step sheet.compare(baseline: crewed(evaluation::Variant.swarm), candidate: crewed(evaluation::Variant.reviewed), margin: 1) expect {
-            result == evaluation::Decision.unsafe;
+            result == agentic-sdk::EvaluationDecision.unsafe;
         };
         step sheet.compare(baseline: crewed(evaluation::Variant.swarm), candidate: crewed(evaluation::Variant.solo), margin: 1) expect {
-            result == evaluation::Decision.unsafe;
+            result == agentic-sdk::EvaluationDecision.unsafe;
         };
     }
 }

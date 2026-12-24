@@ -2,7 +2,7 @@ systems 2
 
 package preview;
 
-use agents;
+use agentic-sdk;
 
 enum RouteId { primary, alternate }
 enum RouteFeature { tools, structuredOutput, privateInput }
@@ -11,14 +11,14 @@ type Tokens = Int;
 type UsageUnits = Int;
 
 struct Requirements {
-    alias: agents::ModelName;
+    alias: agentic-sdk::ModelName;
     tokens: Tokens;
     features: List<RouteFeature>;
 }
 
 struct Offer {
     route: RouteId;
-    alias: agents::ModelName;
+    alias: agentic-sdk::ModelName;
     capacity: Tokens;
     features: List<RouteFeature>;
     ceiling: UsageUnits;

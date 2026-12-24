@@ -1,13 +1,9 @@
 systems 2
 
-use messaging;
-use team;
-use agents;
-
 system ReviewRoom {
-    part writer: messaging::Participant { run: "r", member: "writer" };
-    part reviewer: messaging::Participant { run: "r", member: "review" };
-    part mailbox: messaging::Mailbox {};
+    part writer: agentic-sdk::Participant { run: "r", member: "writer" };
+    part reviewer: agentic-sdk::Participant { run: "r", member: "review" };
+    part mailbox: agentic-sdk::Mailbox {};
 
     #[atomic(true)]
     link author: writer.remote -> mailbox.messages {
@@ -33,9 +29,9 @@ system ReviewRoom {
         deliver mailbox.Revoked => writer.revoke, reviewer.revoke;
     };
 
-    event Installed { target: agents::CheckInvocation; network: messaging::Network; }
-    event Question { note: messaging::Note; }
-    event Answer { note: messaging::Note; }
+    event Installed { target: agentic-sdk::CheckInvocation; network: agentic-sdk::Network; }
+    event Question { note: agentic-sdk::Note; }
+    event Answer { note: agentic-sdk::Note; }
 
     deliver {
         Installed: [mailbox.configure];
@@ -70,7 +66,7 @@ system ReviewRoom {
         step writer.read() refused(empty);
         step reviewer.read() expect {
             result.run == "r"; result.cursor == 1;
-            result.message == messaging::Message {sender: "writer", note: messaging::ask("q")};
+            result.message == agentic-sdk::MailboxMessage {sender: "writer", note: messaging::ask("q")};
         };
         step reviewer.acknowledge(cursor: 1);
         step reviewer.read() refused(empty);
@@ -78,21 +74,21 @@ system ReviewRoom {
         step writer.next();
         step writer.read() expect {
             result.run == "r"; result.cursor == 1;
-            result.message == messaging::Message {sender: "review", note: messaging::answer("a", "q", 4)};
+            result.message == agentic-sdk::MailboxMessage {sender: "review", note: messaging::answer("a", "q", 4)};
         };
         step writer.acknowledge(cursor: 1);
         step announce();
         step reviewer.next();
         step reviewer.read() expect {
             result.run == "r"; result.cursor == 2;
-            result.message == messaging::Message {sender: "writer", note: messaging::announce("new", "p7")};
+            result.message == agentic-sdk::MailboxMessage {sender: "writer", note: messaging::announce("new", "p7")};
         };
         step mailbox.counts() expect {
-            result == messaging::Counts {posted: 3, pending: 2, delivered: 1, acknowledged: 2, expired: 0, withdrawn: 0};
+            result == agentic-sdk::Counts {posted: 3, pending: 2, delivered: 1, acknowledged: 2, expired: 0, withdrawn: 0};
         };
         step mailbox.advance(at: 10);
         step mailbox.counts() expect {
-            result == messaging::Counts {posted: 3, pending: 0, delivered: 0, acknowledged: 2, expired: 3, withdrawn: 0};
+            result == agentic-sdk::Counts {posted: 3, pending: 0, delivered: 0, acknowledged: 2, expired: 3, withdrawn: 0};
         };
         step reviewer.read() refused(empty);
         step mailbox.revoke();

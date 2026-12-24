@@ -2,33 +2,33 @@ systems 2
 
 package live;
 
-use agents;
+use agentic-sdk;
 
 fn smallQuote(context: Int) -> Quote {
     Quote {alias: "code", context: context, output: 8, ceiling: 1, revision: 1}
 }
 
-fn readOnce() -> agents::Exchange {
-    agents::Exchange {
-        call: agents::Call.workspace(agents::WorkspaceCall {
-            id: "c1", action: agents::WorkspaceAction.read_file(agents::ReadFile {path: "a", offset: 0, limit: 9}),
+fn readOnce() -> agentic-sdk::SessionExchange {
+    agentic-sdk::SessionExchange {
+        call: agentic-sdk::Call.workspace(agentic-sdk::WorkspaceCall {
+            id: "c1", action: agentic-sdk::WorkspaceAction.read_file(agentic-sdk::ReadFile {path: "a", offset: 0, limit: 9}),
         }),
-        reply: agents::ToolReply.workspace(agents::WorkspaceReport {
-            tool: agents::Tool.read_file, result: agents::WorkspaceResult {ok: true, output: "text"},
+        reply: agentic-sdk::ToolReply.workspace(agentic-sdk::WorkspaceReport {
+            tool: agentic-sdk::Tool.read_file, result: agentic-sdk::WorkspaceResult {ok: true, output: "text"},
         }),
     }
 }
 
 /// Request number `turn` of a prompt. The history needs one entry to count
 /// as begun.
-fn asked(turn: Int, tools: agents::ToolGrants) -> agents::ModelRequest {
-    agents::ModelRequest {
+fn asked(turn: Int, tools: agentic-sdk::ToolGrants) -> agentic-sdk::ModelRequest {
+    agentic-sdk::ModelRequest {
         run: "r", turn: turn, model: "code", instructions: "", prompt: "Look", tools: tools,
         history: if turn == 1 { [] } else { [readOnce()] },
     }
 }
 
-fn reading() -> agents::ToolGrants { [agents::Tool.read_file] }
+fn reading() -> agentic-sdk::ToolGrants { [agentic-sdk::Tool.read_file] }
 
 fn noteField() -> List<Field> { [Field {name: "note", kind: Kind.text, required: true}] }
 

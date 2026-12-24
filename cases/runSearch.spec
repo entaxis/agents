@@ -2,8 +2,6 @@ systems 2
 
 package runtime;
 
-use agents;
-
 /// Every order of two owners, one resume, a cancel, an interrupt and lost results over a whole recorded run.
 /// A decision names a revision from a short list. The states at every other revision must stay as they are.
 /// Nobody reads back the staged patch. A result for another action must not settle it.

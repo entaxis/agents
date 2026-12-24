@@ -2,12 +2,15 @@ systems 2
 
 package workforce;
 
-/// A start on its way to a unit.
-struct Sent { key: Key; task: TaskDigest; }
-struct Used { key: Key; task: TaskDigest; end: Reply?; }
-struct Looked { key: Key; sight: Sight; }
+use agentic-sdk;
+use worker-orders;
 
-fn sightOf(live: List<Key>, used: List<Used>, key: Key) -> Sight {
+/// A start on its way to a unit.
+struct Sent { key: worker-orders::Key; task: agentic-sdk::TaskDigest; }
+struct Used { key: worker-orders::Key; task: agentic-sdk::TaskDigest; end: worker-orders::Reply?; }
+struct Looked { key: worker-orders::Key; sight: Sight; }
+
+fn sightOf(live: List<worker-orders::Key>, used: List<Used>, key: worker-orders::Key) -> Sight {
     let known = first(filter(used, |one| one.key == key));
     if contains(live, key) { Sight.runs }
     else if known == null { Sight.absent }
@@ -18,18 +21,18 @@ fn sightOf(live: List<Key>, used: List<Used>, key: Key) -> Sight {
 /// What outlives the service: the units, the used keys and the ends on the disk. It states what the host has to give, in whatever form:
 /// a key begins at most once, a stop also uses a key that has not begun, and an end is on record only after every process is gone.
 system Units {
-    event Told { key: Key; word: String; }
+    event Told { key: worker-orders::Key; word: String; }
 
     state {
         /// Starts that no unit has read yet. A kill of the service does not take them back.
         sent: List<Sent> = [];
-        live: List<Key> = [];
+        live: List<worker-orders::Key> = [];
         used: List<Used> = [];
-        begun: List<Key> = [];
+        begun: List<worker-orders::Key> = [];
     }
 
-    #[on([{system: Supervisor, event: Send, with: {key: event.key, task: taskDigest(event.task)}}])]
-    operation send(key: Key, task: TaskDigest) {
+    #[on([{system: Supervisor, event: Send, with: {key: event.key, task: agentic-sdk::task_digest(event.task)}}])]
+    operation send(key: worker-orders::Key, task: agentic-sdk::TaskDigest) {
         require len(state.sent) < 2 else full;
         update { sent: state.sent + [Sent {key: key, task: task}] };
     }
@@ -48,35 +51,35 @@ system Units {
     }
 
     /// Every process of the unit is gone. The end is not on record yet.
-    operation fall(key: Key) {
+    operation fall(key: worker-orders::Key) {
         require contains(state.live, key) else no-unit;
         update { live: filter(state.live, |one| one != key) };
     }
 
     /// The end comes on record after the processes are gone. After a kill of the whole unit this step can stay out.
-    operation note(key: Key, what: Seen) {
+    operation note(key: worker-orders::Key, what: Seen) {
         require any(state.used, |one| one.key == key && one.end == null) && !contains(state.live, key) else nothing-ended;
         update { used: map(state.used, |one| if one.key == key { Used {key: key, task: one.task, end: seen(what)} } else { one }) };
     }
 
     /// The unit at the start of the manager found the run without an end, after every process of it was gone.
-    operation mark(key: Key) {
+    operation mark(key: worker-orders::Key) {
         require any(state.used, |one| one.key == key && one.end == null) && !contains(state.live, key) else nothing-ended;
-        update { used: map(state.used, |one| if one.key == key { Used {key: key, task: one.task, end: Reply.lost(restarted(key))} } else { one }) };
+        update { used: map(state.used, |one| if one.key == key { Used {key: key, task: one.task, end: worker-orders::Reply.lost(restarted(key))} } else { one }) };
     }
 
-    #[on([{system: Supervisor, event: Halt, with: {key: event.key, task: taskDigest(event.task)}}])]
-    operation halt(key: Key, task: TaskDigest) {
+    #[on([{system: Supervisor, event: Halt, with: {key: event.key, task: agentic-sdk::task_digest(event.task)}}])]
+    operation halt(key: worker-orders::Key, task: agentic-sdk::TaskDigest) {
         let sight = sightOf(state.live, state.used, key);
         emit Told {key: key, word: match sight { Sight.runs => "asked", Sight.unknown => "unknown", _ => "ended" }};
-        update { used: if sight == Sight.absent { state.used + [Used {key: key, task: task, end: Reply.exited}] } else { state.used } };
+        update { used: if sight == Sight.absent { state.used + [Used {key: key, task: task, end: worker-orders::Reply.exited}] } else { state.used } };
     }
 }
 
 /// The service and the units of one machine. `crew` is what the service has saved, and `looked` is only in its memory.
 /// A kill comes between any two steps. The caller then sends its last order again.
 system Outage {
-    part crew: Crew { total: 100, limits: [Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 2, writes: true}] };
+    part crew: agentic-sdk::Crew { total: 100, limits: [worker-orders::Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 2, writes: true}] };
     part supervisor: Supervisor {};
     part units: Units {};
 
@@ -89,10 +92,10 @@ system Outage {
         deliver supervisor.Lost => crew.lost;
     };
 
-    event Asked { key: Key; task: Task; }
-    event Stopped { key: Key; }
-    event Read { key: Key; }
-    event Shown { one: Open; sight: Sight; model: RouteName?; used: Cost?; }
+    event Asked { key: worker-orders::Key; task: worker-orders::Task; }
+    event Stopped { key: worker-orders::Key; }
+    event Read { key: worker-orders::Key; }
+    event Shown { one: worker-orders::Open; sight: Sight; model: worker-orders::Name?; used: worker-orders::Cost?; }
 
     deliver {
         Asked: [{to: crew.start, with: {key: event.key, task: event.task, at: 0}}];
@@ -103,33 +106,33 @@ system Outage {
 
     state { looked: Looked? = null; }
 
-    let open: List<Open> = openOf(parts.crew.workers, [], []);
-    let one: Worker? = first(filter(parts.crew.workers, |worker| worker.key == "k1"));
+    let open: List<worker-orders::Open> = agentic-sdk::open_work(parts.crew.workers, [], []);
+    let one: agentic-sdk::CrewWorker? = first(filter(parts.crew.workers, |worker| worker.key == "k1"));
     let released: Bool = any(parts.crew.past, |past| past.key == "k1");
     let settled: Bool = released || one != null && one.reply != null;
-    let unseen: Bool = one != null && workforce::unseen(one.end);
+    let unseen: Bool = one != null && agentic-sdk::unseen(one.end);
     let process: Bool = contains(parts.units.live, "k1");
     let noted: Bool = any(parts.units.used, |used| used.key == "k1" && used.end != null);
 
     /// Somebody stopped the unit from outside.
-    let interrupted: Bool = any(parts.units.used, |used| used.key == "k1" && used.end == Reply.stopped);
+    let interrupted: Bool = any(parts.units.used, |used| used.key == "k1" && used.end == worker-orders::Reply.stopped);
 
-    operation start(key: Key, second: Bool) {
+    operation start(key: worker-orders::Key, second: Bool) {
         emit Asked {key: key, task: small(second)};
         update {};
     }
 
-    operation stop(key: Key) {
+    operation stop(key: worker-orders::Key) {
         emit Stopped {key: key};
         update {};
     }
 
-    operation release(key: Key) {
+    operation release(key: worker-orders::Key) {
         emit Read {key: key};
         update {};
     }
 
-    operation look(key: Key) {
+    operation look(key: worker-orders::Key) {
         require any(let.open, |entry| entry.key == key) else not-listed;
         update { looked: Looked {key: key, sight: sightOf(parts.units.live, parts.units.used, key)} };
     }
@@ -179,11 +182,11 @@ system Outage {
     }
 
     property a-stop-from-outside-reads-as-stopped {
-        formula: "AG {!let.interrupted || !let.settled || let.released || let.one.end == End.stopped} && EF {let.interrupted && let.one != null && let.one.cause == null && let.one.end == End.stopped}";
+        formula: "AG {!let.interrupted || !let.settled || let.released || let.one.end == worker-orders::End.stopped} && EF {let.interrupted && let.one != null && let.one.cause == null && let.one.end == worker-orders::End.stopped}";
     }
 
     property a-lost-worker-is-gone-for-good {
-        formula: "AG ({let.one != null && let.one.end == End.lost} -> AG {!let.process && len(parts.units.begun) == 1}) && EF {let.one != null && let.one.end == End.lost}";
+        formula: "AG ({let.one != null && let.one.end == worker-orders::End.lost} -> AG {!let.process && len(parts.units.begun) == 1}) && EF {let.one != null && let.one.end == worker-orders::End.lost}";
     }
 
     property a-kill-of-the-unit-can-stay-unknown {
@@ -222,7 +225,7 @@ system Outage {
         step act();
         step units.arrive();
         step stop(key: "k1");
-        step kill() expect { let.process; let.one.cause == Cause.caller; };
+        step kill() expect { let.process; let.one.cause == worker-orders::Cause.caller; };
         step stop(key: "k1");
         step look(key: "k1");
         step kill();
@@ -235,10 +238,10 @@ system Outage {
         step look(key: "k1");
         step kill() expect { let.one.end == null; };
         step look(key: "k1");
-        step act() expect { let.one.end == End.stopped; };
+        step act() expect { let.one.end == worker-orders::End.stopped; };
         step kill();
         step stop(key: "k1") refused(ended);
-        expect { parts.units.begun == ["k1"]; let.one.end == End.stopped; }
+        expect { parts.units.begun == ["k1"]; let.one.end == worker-orders::End.stopped; }
     }
 
     /// The stop comes while the start of the killed service is still on its way. The stop uses the key, so that start begins nothing.
@@ -251,7 +254,7 @@ system Outage {
         step look(key: "k1") expect { state.looked.sight == Sight.absent; };
         step act();
         step look(key: "k1");
-        step act() expect { let.one.end == End.stopped; };
+        step act() expect { let.one.end == worker-orders::End.stopped; };
         step units.arrive() expect { parts.units.sent == []; };
         expect { parts.units.begun == []; !let.process; }
     }
@@ -269,7 +272,7 @@ system Outage {
         step units.fall(key: "k1");
         step units.note(key: "k1", what: "fits");
         step look(key: "k1");
-        step act() expect { let.one.end == End.completed(Result {fields: [Entry {name: "passed", value: Answer.flag(true)}], change: null}); };
+        step act() expect { let.one.end == worker-orders::End.completed(worker-orders::TaskResult {fields: [worker-orders::FieldEntry {name: "passed", value: worker-orders::FieldAnswer.flag(true)}], change: null}); };
         step kill();
         step release(key: "k1") expect { let.released; };
         step kill();
@@ -290,7 +293,7 @@ system Outage {
         step units.fall(key: "k1");
         step units.note(key: "k1", what: "stopped");
         step look(key: "k1");
-        step act() expect { let.one.end == End.stopped; let.one.cause == null; !let.one.measured; };
+        step act() expect { let.one.end == worker-orders::End.stopped; let.one.cause == null; !let.one.measured; };
         step start(key: "k1", second: false);
         step look(key: "k1") refused(not-listed);
         expect { parts.units.begun == ["k1"]; }
@@ -306,14 +309,14 @@ system Outage {
         step look(key: "k1") expect { state.looked.sight == Sight.unknown; };
         step kill();
         step look(key: "k1");
-        step act() expect { let.one.end == End.unknown; };
+        step act() expect { let.one.end == worker-orders::End.unknown; };
         step start(key: "k1", second: false);
         step look(key: "k1");
         step act() expect { parts.units.sent == []; };
         step release(key: "k1") refused(unfinished);
-        step stop(key: "k1") expect { let.one.end == End.abandoned; };
+        step stop(key: "k1") expect { let.one.end == worker-orders::End.abandoned; };
         step look(key: "k1");
-        step act() expect { let.one.end == End.abandoned; };
+        step act() expect { let.one.end == worker-orders::End.abandoned; };
         expect { parts.units.begun == ["k1"]; !let.settled; }
     }
 
@@ -326,11 +329,11 @@ system Outage {
         step units.mark(key: "k1") refused(nothing-ended);
         step units.fall(key: "k1");
         step look(key: "k1");
-        step act() expect { let.one.end == End.unknown; };
+        step act() expect { let.one.end == worker-orders::End.unknown; };
         step units.mark(key: "k1");
         step kill();
         step look(key: "k1");
-        step act() expect { let.one.end == End.lost; !let.one.measured; };
+        step act() expect { let.one.end == worker-orders::End.lost; !let.one.measured; };
         step release(key: "k1");
         step start(key: "k1", second: false);
         step look(key: "k1") refused(not-listed);
@@ -345,7 +348,7 @@ system Outage {
         step units.arrive();
         step units.fall(key: "k1");
         step look(key: "k1");
-        step act() expect { let.one.end == End.unknown; };
+        step act() expect { let.one.end == worker-orders::End.unknown; };
         step units.note(key: "k1", what: "fits");
         step look(key: "k1");
         step act() expect { let.settled; let.one.used == 1; };
@@ -356,9 +359,9 @@ system Outage {
     scenario otherContentUnderTheKey {
         step start(key: "k1", second: false);
         step start(key: "k1", second: true) refused(conflict);
-        step units.send(key: "k1", task: taskDigest(small(true)));
+        step units.send(key: "k1", task: agentic-sdk::task_digest(small(true)));
         step units.arrive();
-        step units.send(key: "k1", task: taskDigest(small(false)));
+        step units.send(key: "k1", task: agentic-sdk::task_digest(small(false)));
         step units.arrive();
         expect { map(filter(events, |e| e.event == "Told"), |e| e.data.word) == ["conflict"]; parts.units.live == ["k1"]; }
     }

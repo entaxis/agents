@@ -3,57 +3,77 @@ version: '3'
 vars:
   SPEC_REV: '7ab0b2b4535972325b2c072f8c28ff3ca96a9005'
   SPEC_ROOT: '{{.TASKFILE_DIR}}/target/spec-tool/{{.SPEC_REV}}'
-  SPEC: '{{.SPEC_ROOT}}/bin/spec'
+  CATALOG_REV: '30858b3b6ec4e61499902662b3649b7d83fe648c'
+  CATALOG: '{{.TASKFILE_DIR}}/target/catalog/{{.CATALOG_REV}}'
+  SPEC: 'env XDG_DATA_HOME={{.CATALOG | shellQuote}} {{.SPEC_ROOT | shellQuote}}/bin/spec'
+  OWN: '(.types, .functions) |= map(select(.name | startswith("agentic-sdk::") | not))'
   ENTAXIS_UI: 'entaxis-ui'
   UI_REV: '3ad176163e5bb24fab4cd5d9d4f7d1569d4f56aa'
   UI: '{{.TASKFILE_DIR}}/target/ui-source/{{.UI_REV}}'
 
-  PROFILE: 'spec evals examples design/preview runtime/model runtime/control runtime/authority runtime/workforce runtime/native tui/native tui/coding-agent tui/recording sdk cases'
-  LOOP: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec sdk/bindings.spec sdk/router.spec sdk/broker.spec'
-  PROVIDER: '{{.LOOP}} cases/support.spec cases/authorizations.spec'
-  DESK: 'spec sdk/inbox.spec sdk/desk.spec sdk/outbox.spec cases/mentions.spec cases/desks.spec cases/escalation.spec'
-  FLEET: 'spec sdk/inbox.spec sdk/fleet.spec'
+  PROFILE: 'evals examples design/preview runtime/model runtime/control runtime/authority runtime/workforce runtime/native tui/native tui/coding-agent tui/recording sdk cases'
+  PROVIDER: 'cases/nativeFixtures.spec cases/authorizations.spec'
+  DESK: 'cases/inboundFixtures.spec cases/deskFixtures.spec cases/escalation.spec'
   SYSTEMS: >-
-    agents::AgentSession inbound::MentionInbox outboxSearch::OutboxSearch outboxSearch::OutboxPairSearch
+    inbound::MentionInbox outboxSearch::OutboxSearch outboxSearch::OutboxPairSearch
     deskSearch::DeskSearch deskSearch::HandoverSearch native::NativeSearch native::BrokerSearch native::RouterSearch
     team::ReviewedSearch team::GrowingSearch team::SlowSearch fleet::WorkSearch fleet::ReleaseSearch
     harness::SessionSearch workforce::CrewSearch workforce::ConfinedSearch workforce::Outage workforce::Shift workforce::PlacedStart workforce::PlacedStop workforce::PlacedLate workforce::PlacedSlow runtime::RecordedRun
     coding::Terminal limits::Coder limits::Reviewer limits::LimitHost
-  WORKER: '{{.PROVIDER}} sdk/inbox.spec sdk/responder.spec cases/mentions.spec cases/responses.spec cases/triage.spec cases/prior.spec'
+  WORKER: '{{.PROVIDER}} cases/inboundFixtures.spec cases/responses.spec cases/triage.spec cases/prior.spec'
 
 tasks:
   spec:tool:
     desc: Build the pinned Spec compiler
     run: once
-    status: ['test -x {{.SPEC | shellQuote}}']
+    status: ['test -x {{.SPEC_ROOT | shellQuote}}/bin/spec']
     env: {SPEC_COMMIT: '{{.SPEC_REV}}', SPEC_DIRTY: '0'}
     cmds:
       - cargo install --git https://github.com/entaxis/spec.git --rev {{.SPEC_REV}} --locked --bin spec --root {{.SPEC_ROOT | shellQuote}} spec-cli
 
+  catalog:
+    desc: Install the pinned package of the catalog from a Systems checkout
+    run: once
+    deps: [spec:tool]
+    status: ['test -d {{.CATALOG | shellQuote}}/spec/packages/entaxis-agent-sdk']
+    cmds:
+      - task: catalog:install
+
+  catalog:install:
+    internal: true
+    vars:
+      COMMON_DIR: {sh: git rev-parse --path-format=absolute --git-common-dir}
+      SYSTEMS: '{{.SYSTEMS_REPO | default (joinPath (dir (dir .COMMON_DIR)) "systems")}}'
+    cmds:
+      - mkdir -p build/catalog
+      - git -C {{.SYSTEMS | shellQuote}} archive --output={{.TASKFILE_DIR | shellQuote}}/build/catalog.tar {{.CATALOG_REV}} specs tools/agent-sdk
+      - tar -xf build/catalog.tar -C build/catalog
+      - '{{.SPEC}} install build/catalog/tools/agent-sdk'
+
   check:
     desc: Check types, profiles, formatting and that every value has a type
-    deps: [spec:tool]
+    deps: [catalog]
     cmds:
-      - '{{.SPEC | shellQuote}} check'
+      - '{{.SPEC}} check'
       - for: [authority, demo, local, interactive, resident, dispatch, worker, workforce, rehearsal, errand]
-        cmd: '{{.SPEC | shellQuote}} check --phase build --profile {{.ITEM}} .spec'
-      - '{{.SPEC | shellQuote}} fmt --check {{.PROFILE}}'
+        cmd: '{{.SPEC}} check --phase build --profile {{.ITEM}} .spec'
+      - '{{.SPEC}} fmt --check {{.PROFILE}}'
       - mkdir -p build
-      - '{{.SPEC | shellQuote}} model --v2 {{.PROFILE}} > build/project.v2.json'
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk > build/sdk-model.v2.json'
+      - '{{.SPEC}} model --v2 {{.PROFILE}} > build/project.v2.json'
+      - '{{.SPEC}} model --v2 sdk > build/sdk-model.v2.json'
       - >-
-        jq -se 'del(.[0].types[] | select(.name | startswith("std::measure::"))) |
+        jq -se 'del(.[0].types[] | select(.name | startswith("std::measure::"))) | map({{.OWN}}) |
         all(..|objects; .kind!="named" or .name!="Any")' build/project.v2.json build/sdk-model.v2.json
       - task: runtime:digest
 
   scenarios:
     desc: Run the typed member scenarios
-    deps: [spec:tool]
+    deps: [catalog]
     run: once
     cmds:
       - mkdir -p build
       - defer: jq '(.projects[].cases[] | select(.outcome!="pass")), {pass,fail,waiting}' build/tests.json
-      - '{{.SPEC | shellQuote}} test --no-properties --json > build/tests.json'
+      - '{{.SPEC}} test --no-properties --json > build/tests.json'
       - jq -e '.fail == 0 and .waiting == 0' build/tests.json > /dev/null
 
   files:check:
@@ -71,7 +91,7 @@ tasks:
         task: states:system
         vars: {SYSTEM: '{{.ITEM}}'}
     cmds:
-      - '{{.SPEC | shellQuote}} test --list --json > build/states/declared.list'
+      - '{{.SPEC}} test --list --json > build/states/declared.list'
       - >-
         jq -se --slurpfile declared build/states/declared.list
         '([.[].properties[] | "system:\(.system)/property:\(.property)"] | sort) as $judged |
@@ -81,12 +101,12 @@ tasks:
 
   states:system:
     internal: true
-    deps: [spec:tool]
+    deps: [catalog]
     requires: {vars: [SYSTEM]}
     vars: {OUT: 'build/states/{{.SYSTEM | replace "::" "-"}}.json'}
     cmds:
       - mkdir -p build/states
-      - '{{.SPEC | shellQuote}} check-model --system {{.SYSTEM}} --no-reduce > {{.OUT}}'
+      - '{{.SPEC}} check-model --system {{.SYSTEM}} --no-reduce > {{.OUT}}'
       - >-
         jq -e 'all(.properties[]; .ok and .complete and (.vacuous | not) and ((.skipped // []) == []))' {{.OUT}} > /dev/null
 
@@ -102,12 +122,11 @@ tasks:
   test:sessions:
     deps: [scenarios]
     cmds:
-      - '{{.SPEC | shellQuote}} explore spec > build/exploration.json'
       - task: kpi
       - task: test:restore
       - for: [refusals, checks, retry]
         task: record
-        vars: {ID: '{{.ITEM}}', SOURCES: 'spec examples', DIR: examples}
+        vars: {ID: '{{.ITEM}}', SOURCES: 'examples', DIR: examples}
       - task: native
       - task: egress
       - task: repairs
@@ -118,12 +137,12 @@ tasks:
         lookup:[$l[].outcome],receipts:[$r[].outcome],diagnostics:[($l+$r)[] | .refusal // empty]}}' > build/decoder.json
       - task: verify
         vars: {NAME: decoder}
-      - '{{.SPEC | shellQuote}} test --profile native --command compare_sessions'
+      - '{{.SPEC}} test --profile native --command compare_sessions'
 
   verify:
     internal: true
     cmds:
-      - '{{.SPEC | shellQuote}} sim --v2 --step --event-file build/{{.NAME}}.json spec cases/boundaries.spec > build/{{.NAME}}.result'
+      - '{{.SPEC}} sim --v2 --step --event-file build/{{.NAME}}.json cases/boundaries.spec > build/{{.NAME}}.result'
       - jq -e '.line | (.refusal // empty), (.outcome=="moved")' build/{{.NAME}}.result
 
   test:peers:
@@ -145,11 +164,11 @@ tasks:
     cmds:
       - for: {var: RECORDS}
         task: '{{.ITEM}}'
-      - '{{.SPEC | shellQuote}} test --profile native --command compare_{{.SUITE}}'
+      - '{{.SPEC}} test --profile native --command compare_{{.SUITE}}'
 
   test:restore:
     - task: record
-      vars: {ID: lookup, SOURCES: 'spec examples', DIR: examples, REPLAY: 'yes'}
+      vars: {ID: lookup, SOURCES: 'examples', DIR: examples, REPLAY: 'yes'}
   native:
     - task: runtime:generate
     - mkdir -p build/cases/native
@@ -160,7 +179,7 @@ tasks:
       (.steps[]|select(.event=="receive" and .args.status==null)|.args.status)=$public[0].status'
       cases/native.json > build/cases/native/input.json
     - task: record
-      vars: {ID: native, SOURCES: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec cases/support.spec cases/provider.spec', INPUT: build/cases/native/input.json}
+      vars: {ID: native, SOURCES: 'cases/nativeFixtures.spec cases/provider.spec', INPUT: build/cases/native/input.json}
   hidden:
     desc: Compare solo, a fixed team and a swarm on callers missing from the first list
     aliases: [search]
@@ -182,7 +201,7 @@ tasks:
         > build/cases/{{.ID}}/input.json
       - task: record
         vars: {ID: '{{.ID}}', INPUT: 'build/cases/{{.ID}}/input.json',
-          SOURCES: 'spec sdk/team.spec sdk/evaluation.spec sdk/selection.spec cases/teams.spec cases/cohorts.spec cases/search.spec cases/hidden.spec cases/explore.spec cases/stalled.spec'}
+          SOURCES: 'cases/teamFixtures.spec cases/cohorts.spec cases/search.spec cases/hidden.spec cases/explore.spec cases/stalled.spec'}
   mcp:
     desc: Simulate an isolated example for both SDK targets
     aliases: [egress, repairs, inbox, a2a, harness, crew, messages, benchmark, support, fleet, timer, residency, durability, respond, access, imported, recovery]
@@ -191,22 +210,22 @@ tasks:
       WORLDS:
         map:
           egress: {id: egress, sources: '{{.PROVIDER}} cases/connections.spec', replay: 'yes'}
-          repairs: {id: repairs, sources: 'spec sdk/gateway.spec sdk/grants.spec sdk/native.spec cases/support.spec cases/workspace.spec cases/repairs.spec'}
-          inbox: {id: mentions, sources: 'spec sdk/inbox.spec cases/mentions.spec cases/listener.spec'}
-          mcp: {id: mcp, sources: 'spec sdk/mcp.spec cases/tools.spec cases/pair.spec'}
-          a2a: {id: a2a, sources: 'spec sdk/a2a.spec cases/reviews.spec cases/delegation.spec'}
-          harness: {id: harness, sources: 'spec sdk/harness.spec cases/harnesses.spec cases/runner.spec'}
-          crew: {id: crew, sources: 'spec sdk/harness.spec sdk/workforce.spec cases/crewSearch.spec', replay: 'yes'}
-          messages: {id: messages, sources: 'spec sdk/team.spec sdk/messaging.spec cases/teams.spec cases/conversation.spec cases/room.spec'}
-          benchmark: {id: benchmark, sources: 'spec sdk/team.spec sdk/evaluation.spec sdk/selection.spec cases/teams.spec cases/cohorts.spec cases/audit.spec cases/lab.spec'}
+          repairs: {id: repairs, sources: 'cases/nativeFixtures.spec cases/repairs.spec'}
+          inbox: {id: mentions, sources: 'cases/inboundFixtures.spec cases/listener.spec'}
+          mcp: {id: mcp, sources: 'cases/mcpCasesFixtures.spec cases/pair.spec'}
+          a2a: {id: a2a, sources: 'cases/a2aFixtures.spec cases/delegation.spec'}
+          harness: {id: harness, sources: 'cases/harnessFixtures.spec cases/runner.spec'}
+          crew: {id: crew, sources: 'cases/crewSearch.spec', replay: 'yes'}
+          messages: {id: messages, sources: 'cases/teamFixtures.spec cases/messagingFixtures.spec cases/room.spec'}
+          benchmark: {id: benchmark, sources: 'cases/teamFixtures.spec cases/cohorts.spec cases/evaluationFixtures.spec cases/lab.spec'}
           support: {id: support, sources: '{{.DESK}} cases/replacement.spec', replay: 'yes'}
-          fleet: {id: fleet, sources: '{{.FLEET}} cases/mentions.spec cases/lifetimes.spec cases/installation.spec', replay: 'yes'}
-          timer: {id: timer, sources: '{{.FLEET}} sdk/timer.spec cases/mentions.spec cases/lifetimes.spec cases/timekeeping.spec cases/clock.spec'}
-          residency: {id: residency, sources: '{{.FLEET}} sdk/timer.spec cases/mentions.spec cases/lifetimes.spec cases/resident.spec cases/service.spec'}
+          fleet: {id: fleet, sources: 'cases/inboundFixtures.spec cases/fleetFixtures.spec cases/installation.spec', replay: 'yes'}
+          timer: {id: timer, sources: 'cases/inboundFixtures.spec cases/fleetFixtures.spec cases/clock.spec'}
+          residency: {id: residency, sources: 'cases/inboundFixtures.spec cases/fleetFixtures.spec cases/resident.spec cases/service.spec'}
           durability: {id: durability, sources: '{{.DESK}} cases/dispatch.spec'}
           respond: {id: respond, sources: '{{.WORKER}}', groups: 'intake handoff', replay: 'yes'}
-          access: {id: access, sources: '{{.LOOP}} runtime/authority cases/support.spec cases/authorizations.spec cases/access.spec', groups: 'first second billing lifetime'}
-          imported: {id: imported, sources: '{{.LOOP}} sdk/mcp.spec sdk/imports.spec cases/support.spec cases/authorizations.spec cases/tools.spec cases/imported.spec', groups: 'delivery expiry shutdown authority', replay: 'yes'}
+          access: {id: access, sources: 'runtime/authority cases/nativeFixtures.spec cases/authorizations.spec cases/accessLifetime.spec cases/access.spec', groups: 'first second billing lifetime'}
+          imported: {id: imported, sources: 'cases/nativeFixtures.spec cases/authorizations.spec cases/mcpCasesFixtures.spec cases/imported.spec', groups: 'delivery expiry shutdown authority', replay: 'yes'}
           recovery: {id: worker, sources: '{{.WORKER}} cases/worker.spec'}
       WORLD: {ref: 'index .WORLDS .CASE'}
     cmds:
@@ -242,15 +261,15 @@ tasks:
     internal: true
     cmds:
       - mkdir -p {{.OUT}}
-      - '{{.SPEC | shellQuote}} model --v2 {{.UNIT}} > {{.OUT}}/model.v2.json'
+      - '{{.SPEC}} model --v2 {{.UNIT}} > {{.OUT}}/model.v2.json'
       - for: {var: FROM}
         cmd: >-
           jq -e --slurpfile m {{.OUT}}/model.v2.json
           '.steps |= map(select((.instance|split(".")[0]) as $id | any($m[0].instances[];.name==$id))) | select(.steps|length>0)'
           {{.ITEM}} > {{.OUT}}/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario {{.OUT}}/scenario.json {{.OUT}}/model.v2.json > {{.OUT}}/expected.v2.jsonl'
+      - '{{.SPEC}} sim --v2 --scenario {{.OUT}}/scenario.json {{.OUT}}/model.v2.json > {{.OUT}}/expected.v2.jsonl'
       - >-
-        jq -se 'all(.[0]|..|objects; .kind!="named" or .name!="Any") and all(..|strings; contains("demo-only/")|not)'
+        jq -se 'all(.[0]|{{.OWN}}|..|objects; .kind!="named" or .name!="Any") and all(..|strings; contains("demo-only/")|not)'
         {{.OUT}}/model.v2.json {{.OUT}}/expected.v2.jsonl > /dev/null
 
   replay:
@@ -258,7 +277,7 @@ tasks:
     vars:
       INDEX: {sh: "jq -r '.steps|keys[]' {{.DIR}}/scenario.json"}
     cmds:
-      - '{{.SPEC | shellQuote}} sim --v2 --step --initial {{.DIR}}/model.v2.json > {{.DIR}}/response.json'
+      - '{{.SPEC}} sim --v2 --step --initial {{.DIR}}/model.v2.json > {{.DIR}}/response.json'
       - for: {var: INDEX}
         task: restore
         vars: {DIR: '{{.DIR}}', I: '{{.ITEM}}'}
@@ -269,26 +288,35 @@ tasks:
       - jq -e .state {{.DIR}}/response.json > {{.DIR}}/checkpoint.json
       - jq -e '.steps[{{.I}}]' {{.DIR}}/scenario.json > {{.DIR}}/event.json
       - >-
-        {{.SPEC | shellQuote}} sim --v2 --step --state {{.DIR}}/checkpoint.json
+        {{.SPEC}} sim --v2 --step --state {{.DIR}}/checkpoint.json
         --event-file {{.DIR}}/event.json {{.DIR}}/model.v2.json > {{.DIR}}/response.json
       - jq -e --slurpfile ref {{.DIR}}/expected.v2.jsonl '(.lines // [.line]) == ($ref|map(select(.step=={{.I}}+1)|.step=1))' {{.DIR}}/response.json > /dev/null
 
   build:
     desc: Generate the Rust and Go SDKs
-    deps: [spec:tool]
-    cmds: ['{{.SPEC | shellQuote}} build --entry library']
+    deps: [catalog]
+    cmds: ['{{.SPEC}} build --entry library']
   authority:build:
-    deps: [spec:tool]
-    cmds: ['{{.SPEC | shellQuote}} build --profile authority --entry library']
+    deps: [catalog]
+    cmds: ['{{.SPEC}} build --profile authority --entry library']
   runtime:inputs:
     run: once
-    deps: [spec:tool]
+    deps: [catalog]
+    vars:
+      UNITS:
+        map:
+          local: runtime/model
+          control: runtime/model runtime/control
+          terminal: runtime/model runtime/control tui/coding-agent
     cmds:
       - mkdir -p build
-      - '{{.SPEC | shellQuote}} model --v2 spec runtime/model > build/local-model.v2.json'
-      - '{{.SPEC | shellQuote}} model --v2 spec runtime/model runtime/control > build/control-model.v2.json'
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/inbox.spec > build/inbox-model.v2.json'
-      - '{{.SPEC | shellQuote}} model --v2 spec runtime/model runtime/control tui/coding-agent sdk/inbox.spec > build/terminal-model.v2.json'
+      - for: {var: UNITS}
+        cmd: '{{.SPEC}} model --v2 {{.ITEM}} > build/{{.KEY}}-unit.json'
+      - for: {var: UNITS}
+        cmd: jq -c 'del(.sources, .spans, .packages[].files)' build/{{.KEY}}-unit.json > build/{{.KEY}}-model.v2.json
+      - >-
+        jq -c '{types, systems, functions} | map_values(map(select(.name | startswith("agentic-sdk::"))))'
+        build/local-unit.json > build/inbox-model.v2.json
   runtime:digest:
     desc: Refuse a changed durable model whose predecessor on main is not named
     deps: [runtime:inputs]
@@ -304,9 +332,9 @@ tasks:
     deps: [runtime:inputs]
     cmds:
       - >-
-        jq -se 'all(..|objects; .kind!="named" or .name!="Any")'
-        build/local-model.v2.json build/control-model.v2.json build/inbox-model.v2.json build/terminal-model.v2.json
-      - '{{.SPEC | shellQuote}} build --profile local --entry library'
+        jq -se 'map({{.OWN}}) | all(..|objects; .kind!="named" or .name!="Any")'
+        build/local-model.v2.json build/control-model.v2.json build/terminal-model.v2.json
+      - '{{.SPEC}} build --profile local --entry library'
   native:generate:
     desc: Generate the local client, native session, shared routing and Work bindings
     requires:
@@ -322,27 +350,27 @@ tasks:
     desc: Generate the bindings that need only this repository
     deps: [runtime:inputs]
     cmds:
-      - '{{.SPEC | shellQuote}} build --profile local --entry library'
-      - '{{.SPEC | shellQuote}} build --profile interactive --entry library'
+      - '{{.SPEC}} build --profile local --entry library'
+      - '{{.SPEC}} build --profile interactive --entry library'
 
   native:generate:routing:
     desc: Generate the shared routing bindings from a Systems checkout
     requires:
       vars: [SYSTEMS_REPO]
-    deps: [spec:tool]
+    deps: [catalog]
     cmds:
       - >-
-        {{.SPEC | shellQuote}} build --entry library --target rust --opt O0 --name routing
+        {{.SPEC}} build --entry library --target rust --opt O0 --name routing
         --out build/routing {{.SYSTEMS_REPO | shellQuote}}/specs/domains/agentic/agentic-dev/routing.spec
 
   native:generate:work:
     desc: Generate the Work bindings from a Work checkout
     requires:
       vars: [WORK_REPO]
-    deps: [spec:tool]
+    deps: [catalog]
     cmds:
       - >-
-        {{.SPEC | shellQuote}} build --entry library --target rust --opt O0 --name work_native
+        {{.SPEC}} build --entry library --target rust --opt O0 --name work_native
         --out build/work-native {{.WORK_REPO | shellQuote}}/worker/sandbox.spec
         {{.WORK_REPO | shellQuote}}/worker/task.spec {{.WORK_REPO | shellQuote}}/worker/native.spec
 
@@ -521,15 +549,15 @@ tasks:
 
   drive:check:
     desc: Run the scenarios of a person against the final terminal and window programs
-    deps: [spec:tool]
+    deps: [catalog]
     cmds:
       - mkdir -p build/drive
-      - '{{.SPEC | shellQuote}} model --v2 spec sdk/gateway.spec sdk/grants.spec sdk/native.spec runtime/native tui/native > build/live-model.json'
+      - '{{.SPEC}} model --v2 runtime/native tui/native > build/live-model.json'
       - build/bin/drive_check build/bin build/live-model.json build/drive {{.CLI_ARGS}}
 
   runtime:test:
     - task: runtime:generate
-    - '{{.SPEC | shellQuote}} test --profile linux --command rustStyle --command rustLint --command rustTests'
+    - '{{.SPEC}} test --profile linux --command rustStyle --command rustLint --command rustTests'
   runtime:build:
     - task: runtime:generate
     - cargo build --locked --manifest-path runtime/Cargo.toml --release --target-dir target
@@ -545,16 +573,16 @@ tasks:
       REFERENCES: {map: {resident: '', dispatch: durability, worker: worker}}
     cmds:
       - task: '{{index .SAMPLE .NAME}}'
-      - '{{.SPEC | shellQuote}} build --profile {{.NAME}} --entry service --target Cir/WasiWasm32'
+      - '{{.SPEC}} build --profile {{.NAME}} --entry service --target Cir/WasiWasm32'
       - mkdir -p "$HOME/.cache"
       - task: host:pair
         vars: {MODULE: 'build/{{.NAME}}/cir/agents.wasm', NAME: '{{.NAME}}', TRACE: '{{index .REFERENCES .NAME}}'}
 
   rehearsal:
     desc: Run the workforce program twice on one store, check every answer and turn away callers without its certificate
-    deps: [spec:tool]
+    deps: [catalog]
     cmds:
-      - '{{.SPEC | shellQuote}} build --profile rehearsal --entry service --target Cir/WasiWasm32'
+      - '{{.SPEC}} build --profile rehearsal --entry service --target Cir/WasiWasm32'
       - task: certificates
         vars: {OUT: build/rehearsal}
       - mkdir -p "$HOME/.cache" build/rehearsal/ask build/rehearsal/done build/rehearsal/may
@@ -585,9 +613,9 @@ tasks:
 
   errand:
     desc: Order two workers through the files of one place, over real connections and with real files
-    deps: [spec:tool]
+    deps: [catalog]
     cmds:
-      - '{{.SPEC | shellQuote}} build --profile errand --entry service --target Cir/WasiWasm32'
+      - '{{.SPEC}} build --profile errand --entry service --target Cir/WasiWasm32'
       - task: errand:course
         vars: {KILL: "0"}
 
@@ -823,7 +851,7 @@ tasks:
             (.emitted[]?|select(.data.run)|{event:"signalled",args:{event,step:$s.step,cause:$s.event,run:(.data.run|fromjson)}}))])
         | .[0] + [{event:"restart"}] + .[1] + [{event:"verify",args:{service:"{{.NAME}}"}}]
         | {name:"restart",steps:map(.instance="audit")}' > {{.D}}/restart.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario {{.D}}/restart.json spec cases/restart.spec > {{.D}}/restart.trace'
+      - '{{.SPEC}} sim --v2 --scenario {{.D}}/restart.json cases/restart.spec > {{.D}}/restart.trace'
       - jq -se 'length>0 and all(.[]; .outcome=="moved")' {{.D}}/restart.trace
       - for: {var: TRACE}
         cmd: >-
@@ -834,12 +862,12 @@ tasks:
 
   kpi:
     desc: Evaluate the six recorded experiments and print the standard Spec report
-    deps: [spec:tool]
+    deps: [catalog]
     cmds:
       - mkdir -p build/kpi
       - defer: cat build/kpi/report.json
       - >-
-        {{.SPEC | shellQuote}} measure --json --case sample-replies --case sampleClaims
+        {{.SPEC}} measure --json --case sample-replies --case sampleClaims
         --case sampleCancellation --case sampleReleased --case sampleRecovery --case sampleOutbox
         > build/kpi/report.json
 
@@ -862,12 +890,12 @@ tasks:
   derive:paths:
     internal: true
     run: once
-    deps: [spec:tool]
+    deps: [catalog]
     cmds:
       - mkdir -p build/derived
-      - '{{.SPEC | shellQuote}} model --v2 spec examples/lookup.spec > build/derived/model.v2.json'
+      - '{{.SPEC}} model --v2 examples/lookup.spec > build/derived/model.v2.json'
       - >-
-        {{.SPEC | shellQuote}} derive spec examples/lookup.spec --instance session --domains examples/lookup-domains.json
+        {{.SPEC}} derive examples/lookup.spec --instance session --domains examples/lookup-domains.json
         --event start --event requestLookup --event reportLookup --event finish --event fail --event cancel
         --depth 4 --max-states 160 --max-ms 30000 > build/derived/suite.json
       - >-
@@ -889,7 +917,7 @@ tasks:
         task: derive:path
         vars: {ID: '{{.ITEM}}', OUT: 'build/derived/cases/{{.ITEM}}'}
       - >-
-        {{.SPEC | shellQuote}} conformance --dir build/derived/cases --out build/derived/out-{{.PART}} --executor go --executor rust --opt both
+        {{.SPEC}} conformance --dir build/derived/cases --out build/derived/out-{{.PART}} --executor go --executor rust --opt both
         {{range $n := splitLines .NAMES}}--case {{$n | shellQuote}} {{end}}
 
   derive:path:
@@ -898,27 +926,27 @@ tasks:
       - mkdir -p {{.OUT}}
       - cp build/derived/model.v2.json {{.OUT}}/model.v2.json
       - jq -e --arg name {{.ID | shellQuote}} '.scenarios[] | select(.name==$name)' build/derived/suite.json > {{.OUT}}/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario {{.OUT}}/scenario.json {{.OUT}}/model.v2.json > {{.OUT}}/expected.v2.jsonl'
+      - '{{.SPEC}} sim --v2 --scenario {{.OUT}}/scenario.json {{.OUT}}/model.v2.json > {{.OUT}}/expected.v2.jsonl'
 
   derive:run:
     desc: Derive paths of the coding run with bad inputs and compare both native programs
-    deps: [spec:tool]
+    deps: [catalog]
     vars:
       OUT: build/derived/run
-      SOURCES: spec runtime/model/run.spec cases/run/setups.spec
+      SOURCES: runtime/model/run.spec cases/run/setups.spec
       TRACE: '{{.OUT}}/cases/run'
     cmds:
       - mkdir -p {{.TRACE}}
-      - '{{.SPEC | shellQuote}} model --v2 {{.SOURCES}} > {{.TRACE}}/model.v2.json'
+      - '{{.SPEC}} model --v2 {{.SOURCES}} > {{.TRACE}}/model.v2.json'
       - >-
-        {{.SPEC | shellQuote}} derive {{.SOURCES}} --instance runtime::recorded --domains cases/run/domains.json
+        {{.SPEC}} derive {{.SOURCES}} --instance runtime::recorded --domains cases/run/domains.json
         --event start --event resume --event cancel --event interrupt --event lost --event readBack --event advance
         --depth 6 --max-states 1200 --max-ms 240000 > {{.OUT}}/recorded.json
       - >-
-        {{.SPEC | shellQuote}} derive {{.SOURCES}} --instance runtime::changed --domains cases/run/domains.json
+        {{.SPEC}} derive {{.SOURCES}} --instance runtime::changed --domains cases/run/domains.json
         --event start --depth 1 > {{.OUT}}/changed.json
       - >-
-        {{.SPEC | shellQuote}} derive {{.SOURCES}} --instance runtime::recorded --scenario cases/run/nearEnd.json
+        {{.SPEC}} derive {{.SOURCES}} --instance runtime::recorded --scenario cases/run/nearEnd.json
         --domains cases/run/domains.json --event resume --event cancel --event interrupt --event lost --event readBack
         --event advance --depth 6 > {{.OUT}}/late.json
       - >-
@@ -942,42 +970,42 @@ tasks:
         |.key as $at|(.value|if .instance=="runtime::recorded" then .instance=$name else . end)
         |.,(select($at>=$from)|{instance,query:"whole"})]+[$damaged[0].steps[]|.,{instance,query:"whole"}])}'
         {{.OUT}}/paths.json > {{.TRACE}}/scenario.json
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario {{.TRACE}}/scenario.json {{.TRACE}}/model.v2.json > {{.TRACE}}/expected.v2.jsonl'
-      - '{{.SPEC | shellQuote}} conformance --dir {{.OUT}}/cases --executor go --executor rust --opt both --case run'
+      - '{{.SPEC}} sim --v2 --scenario {{.TRACE}}/scenario.json {{.TRACE}}/model.v2.json > {{.TRACE}}/expected.v2.jsonl'
+      - '{{.SPEC}} conformance --dir {{.OUT}}/cases --executor go --executor rust --opt both --case run'
 
   demo:
     desc: Compile the offline example for both targets and print the Go trace
-    deps: [spec:tool]
+    deps: [catalog]
     cmds:
-      - '{{.SPEC | shellQuote}} build --profile demo --scenario examples/lookup.json'
+      - '{{.SPEC}} build --profile demo --scenario examples/lookup.json'
       - build/demo/go/agents
 
   website:
     desc: Build the website into build/website with Entaxis UI
-    deps: [spec:tool]
+    deps: [catalog]
     cmds:
       - mkdir -p build/listings build/pages
       - cp website/brand.spec website/picture.spec website/landing.spec build/pages/
       - printf '{"system":"agents-website/Site"}' > build/pages/entaxis.ui.json
       - cp examples/lookup.spec build/listings/lookup.txt
-      - '{{.SPEC | shellQuote}} sim --v2 --scenario examples/lookup.json spec examples > build/listings/lookup.jsonl'
+      - '{{.SPEC}} sim --v2 --scenario examples/lookup.json examples > build/listings/lookup.jsonl'
       - '{{.ENTAXIS_UI | shellQuote}} build build/pages --system agents-website/Site --out build/website'
       - cp website/fonts/inter.woff2 website/fonts/OFL.txt build/website/
 
   step:
     desc: Apply one EVENT to optional STATE in the lookup example
-    deps: [spec:tool]
+    deps: [catalog]
     requires: {vars: [EVENT]}
     silent: true
     cmds:
       - >-
-        {{.SPEC | shellQuote}} sim --v2 --step --event-file {{.EVENT | shellQuote}}
-        {{if .STATE}}--state {{.STATE | shellQuote}}{{end}} spec examples {{if .OUTPUT}}> {{.OUTPUT | shellQuote}}{{end}}
+        {{.SPEC}} sim --v2 --step --event-file {{.EVENT | shellQuote}}
+        {{if .STATE}}--state {{.STATE | shellQuote}}{{end}} examples {{if .OUTPUT}}> {{.OUTPUT | shellQuote}}{{end}}
 
   design:
     desc: Replay a design scenario with recorded inputs
     aliases: [design:openrouter, design:swarm, design:routing, design:eval, design:connectors, design:slack, design:deployment, design:confine]
-    deps: [spec:tool]
+    deps: [catalog]
     silent: true
     vars:
       PREVIEWS:
@@ -994,7 +1022,7 @@ tasks:
       VIEW: {ref: 'index .PREVIEWS (.ALIAS | default .TASK)'}
     cmds:
       - mkdir -p build/design
-      - '{{.SPEC | shellQuote}} sim --member preview::{{.VIEW.member | shellQuote}} spec design/preview > build/design/{{.VIEW.file}}.jsonl'
+      - '{{.SPEC}} sim --member preview::{{.VIEW.member | shellQuote}} design/preview > build/design/{{.VIEW.file}}.jsonl'
       - >-
         jq -ser 'select(all(.[]; .outcome!="unknown")) |
         {{if eq .VIEW.file "confine"}}.[]|[.step,.event,(.refusal // .outcome)]|@tsv{{else}}.[].answer.returns? | fromjson? | strings{{end}}'
@@ -1040,24 +1068,24 @@ tasks:
 
   screen:ui:
     desc: Install the Entaxis UI model of UI_REV and read its kit
-    deps: [spec:tool, screen:source]
+    deps: [catalog, screen:source]
     dir: tui/screen
     cmds:
-      - '{{.SPEC | shellQuote}} install {{.UI | shellQuote}}/.model'
-      - '{{.SPEC | shellQuote}} read jsx {{.UI | shellQuote}}/kit --with {{.UI | shellQuote}}/.model --option package=ui::kit --out ../../build/screen/kit'
+      - '{{.SPEC}} install {{.UI | shellQuote}}/.model'
+      - '{{.SPEC}} read jsx {{.UI | shellQuote}}/kit --with {{.UI | shellQuote}}/.model --option package=ui::kit --out ../../build/screen/kit'
 
   screen:pages:
     internal: true
     dir: tui/screen
     cmds:
-      - '{{.SPEC | shellQuote}} read jsx components --with {{.UI | shellQuote}}/.model --with ../../build/screen/kit --with model.spec --option package=screen --out ../../build/screen/units'
-      - '{{.SPEC | shellQuote}} check'
-      - '{{.SPEC | shellQuote}} fmt --check . ../../website/fonts'
-      - '{{.SPEC | shellQuote}} build --target ui-web'
+      - '{{.SPEC}} read jsx components --with {{.UI | shellQuote}}/.model --with ../../build/screen/kit --with model.spec --option package=screen --out ../../build/screen/units'
+      - '{{.SPEC}} check'
+      - '{{.SPEC}} fmt --check . ../../website/fonts'
+      - '{{.SPEC}} build --target ui-web'
       - cp ../../website/fonts/OFL.txt ../../build/screen/site/ui-web/
 
   screen:state:
     internal: true
     cmds:
-      - '{{.SPEC | shellQuote}} sim --member recording::{{.MEMBER}} spec runtime/model tui/coding-agent tui/recording > build/screen/{{.FILE}}.jsonl'
+      - '{{.SPEC}} sim --member recording::{{.MEMBER}} runtime/model tui/coding-agent tui/recording > build/screen/{{.FILE}}.jsonl'
       - jq -ser '.[].answer.returns? | fromjson? | strings' build/screen/{{.FILE}}.jsonl > build/screen/states/{{.FILE}}

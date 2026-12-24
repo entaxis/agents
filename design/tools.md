@@ -8,8 +8,8 @@ An operator can publish some of these operations through MCP independently.
 
 ## Bind an existing tool
 
-The [native controller](../sdk/native.spec) derives its public tool list
-from [read grants](../sdk/grants.spec). A host can grant issue 42 or
+The [native controller](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/native.spec) derives its public tool list
+from [read grants](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/grants.spec). A host can grant issue 42 or
 order 9 by configuration. The [Linux decoder](../runtime/src/reads.rs)
 accepts exact argument and status objects. A provider must never forward
 raw inputs, unknown fields or parser errors to a generated call.
@@ -43,7 +43,7 @@ description or any customer details. Start with the public operation in
 ```spec
 #[operations([issue_status])]
 #[signatures({
-    issue_status: {kind: query, input: {issue: agents::IssueNumber}, returns: agents::IssueStatus, refuses: [denied, unavailable]},
+    issue_status: {kind: query, input: {issue: agentic-sdk::IssueNumber}, returns: agentic-sdk::IssueStatus, refuses: [denied, unavailable]},
 })]
 contract IssueLookup {}
 ```
@@ -66,7 +66,7 @@ contract IssueLookup {}
    malformed and duplicate replies through the same session. Check what
    appears in model history, the TUI and exported protocol results.
 
-The [current SDK catalog](../spec/tools.spec) is closed at build time.
+The [current SDK catalog](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/tools.spec) is closed at build time.
 An author adds a tool by giving it a `Tool` member, one `Call` and
 `ToolReply` variant, a matching entry in each tool lookup function and
 concrete request and report operations. Regenerate the SDK and test

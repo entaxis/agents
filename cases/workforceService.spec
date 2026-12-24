@@ -2,14 +2,15 @@ systems 2
 
 package workforce;
 
-use harness;
+use agentic-sdk;
+use worker-orders;
 
 fn line(text: String) -> String {
     octets(text + "\n", "utf8")
 }
 
-fn told(used: Cost, measured: Bool, end: End?) -> String {
-    line(to_json_nulls(Told.status(Status {key: "k1", goal: "7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d", model: null, used: used, measured: measured, stopping: false, end: end, late: null})))
+fn told(used: worker-orders::Cost, measured: Bool, end: worker-orders::End?) -> String {
+    line(to_json_nulls(Told.status(worker-orders::Status {key: "k1", goal: "7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d", model: null, used: used, measured: measured, stopping: false, end: end, late: null})))
 }
 
 fn begin(key: String, workspace: String) -> String {
@@ -17,7 +18,7 @@ fn begin(key: String, workspace: String) -> String {
         + "\",\"tools\":[],\"fields\":[{\"name\":\"summary\",\"kind\":\"text\",\"required\":true}],\"ceiling\":500,\"duration\":99}}}")
 }
 
-fn listed(stop: Cause?) -> String {
+fn listed(stop: worker-orders::Cause?) -> String {
     line(to_json_nulls(Told.open([Brief {
         key: "k1", role: "implementer", workspace: "copy-1", goal: "7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d",
         writes: true, due: 99, used: 0, stop: stop, lost: false, hazards: [], bounds: [], confined: false, model: null,
@@ -25,7 +26,7 @@ fn listed(stop: Cause?) -> String {
 }
 
 fn ordered() -> String {
-    line(to_json_nulls(Told.order(Task {role: "implementer", goal: "Fix the retry rule.", workspace: "copy-1", tools: [], fields: [Field {name: "summary", kind: FieldType.text, required: true}], ceiling: 500, duration: 99})))
+    line(to_json_nulls(Told.order(worker-orders::Task {role: "implementer", goal: "Fix the retry rule.", workspace: "copy-1", tools: [], fields: [worker-orders::TaskField {name: "summary", kind: worker-orders::FieldType.text, required: true}], ceiling: 500, duration: 99})))
 }
 
 fn answered(value: String) -> String {
@@ -42,8 +43,8 @@ fn reviewing(key: String, tools: String) -> String {
 }
 
 /// `goal` is what `sha256sum` says of the bytes of the goal in UTF-8.
-fn reviewed(model: RouteName?, used: Cost, measured: Bool, end: End?) -> String {
-    line(to_json_nulls(Told.status(Status {
+fn reviewed(model: worker-orders::Name?, used: worker-orders::Cost, measured: Bool, end: worker-orders::End?) -> String {
+    line(to_json_nulls(Told.status(worker-orders::Status {
         key: "k1", goal: "30d83b245146c971ed91830bc8859cc2f248a664313d027c9dbe4e8d2104260d", model: model, used: used, measured: measured, stopping: false, end: end, late: null,
     })))
 }
@@ -73,7 +74,7 @@ extend system Service {
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step supervisor.receive(data: answered("{\"text\":\"Two files changed.\"}"), closed: false, failure: "");
         step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
-        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(300, true, End.completed(Result {fields: [Entry {name: "summary", value: Answer.text("Two files changed.")}], change: null})); };
+        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(300, true, worker-orders::End.completed(worker-orders::TaskResult {fields: [worker-orders::FieldEntry {name: "summary", value: worker-orders::FieldAnswer.text("Two files changed.")}], change: null})); };
     }
 
     /// The caller reads the result, then releases it. The answer after that has the cost and the kind of the end.
@@ -93,13 +94,13 @@ extend system Service {
         step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
         step caller.receive(data: line("{\"release\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); len(parts.crew.workers) == 0; };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
-        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(300, true, End.released(Ending.completed)); };
+        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(300, true, worker-orders::End.released(worker-orders::Ending.completed)); };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); len(parts.crew.workers) == 0; };
     }
 
     /// The supervisor names the sandbox before it starts the worker. The caller reads which limit ended the worker.
-    #[cases([{name: "supervised", params: {total: 100000, mode: harness::Mode.supervised, hazards: ["write-outside-root"], bounds: ["memory"]}}])]
+    #[cases([{name: "supervised", params: {total: 100000, mode: agentic-sdk::HarnessMode.supervised, hazards: ["write-outside-root"], bounds: ["memory"]}}])]
     scenario sandboxOfAWorker {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
@@ -116,7 +117,7 @@ extend system Service {
         step supervisor.receive(data: reported("\"write-outside-root\"", "\"memory\""), closed: false, failure: "") expect { parts.supervisor.output == line("\"done\""); };
         step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
         step supervisor.receive(data: line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"limited\":\"memory\"},\"used\":300}}"), closed: false, failure: "") expect { parts.supervisor.output == line("\"done\""); };
-        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(300, true, End.limited("memory")); };
+        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(300, true, worker-orders::End.limited("memory")); };
     }
 
     /// Somebody stopped the unit from outside. The caller asked for no stop and reads `stopped`, never a wrong answer of the worker.
@@ -133,7 +134,7 @@ extend system Service {
         step supervisor.receive(data: line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"stopped\":false},\"used\":null}}"), closed: false, failure: "") expect { parts.supervisor.output == line("{\"refused\":\"unreadable\"}"); };
         step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
         step supervisor.receive(data: line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"stopped\":true},\"used\":null}}"), closed: false, failure: "") expect { parts.supervisor.output == line("\"done\""); };
-        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(0, false, End.stopped); };
+        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(0, false, worker-orders::End.stopped); };
     }
 
     /// The supervisor reads what to start and what to stop from its own entry, and the order of the worker that it is about to start. The caller has no use for either.
@@ -158,7 +159,7 @@ extend system Service {
         step supervisor.receive(data: line("{\"order\":{\"key\":\"k2\"}}"), closed: false, failure: "") expect { parts.supervisor.output == line("{\"refused\":\"unknown-key\"}"); };
         step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
         step caller.receive(data: line("{\"stop\":{\"key\":\"k1\"}}"), closed: false, failure: "");
-        step supervisor.receive(data: line("{\"open\":{}}"), closed: false, failure: "") expect { parts.supervisor.output == listed(Cause.caller); };
+        step supervisor.receive(data: line("{\"open\":{}}"), closed: false, failure: "") expect { parts.supervisor.output == listed(worker-orders::Cause.caller); };
     }
 
     /// An answer longer than one piece leaves in order, also when the network takes only a part of a piece.
@@ -290,7 +291,7 @@ extend system Service {
     }
 
     /// The user of the program sets the roles, their limits and the number of workers.
-    #[cases([{name: "two", params: {total: 100000, capacity: 2, limits: [Limit {role: "implementer", tools: [], ceiling: 500, duration: 99, writes: true}, Limit {role: "reviewer", tools: [], ceiling: 10, duration: 99, writes: false}]}}])]
+    #[cases([{name: "two", params: {total: 100000, capacity: 2, limits: [worker-orders::Limit {role: "implementer", tools: [], ceiling: 500, duration: 99, writes: true}, worker-orders::Limit {role: "reviewer", tools: [], ceiling: 10, duration: 99, writes: false}]}}])]
     scenario ownLimits {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
@@ -304,7 +305,7 @@ extend system Service {
 
     /// A review is a task like every other: a flag, a note and no tool that writes. Its verdict exists only with `completed`.
     /// The caller compares `goal` with the digest of the text that it sent.
-    #[cases([{name: "reviewer", params: {total: 100000, limits: [Limit {role: "reviewer", tools: ["read_file", "search"], ceiling: 500, duration: 99, writes: false}]}}])]
+    #[cases([{name: "reviewer", params: {total: 100000, limits: [worker-orders::Limit {role: "reviewer", tools: ["read_file", "search"], ceiling: 500, duration: 99, writes: false}]}}])]
     scenario review {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
@@ -321,15 +322,15 @@ extend system Service {
         step supervisor.receive(data: line("{\"routed\":{\"key\":\"k1\",\"model\":\"code\"}}"), closed: false, failure: "") expect { parts.supervisor.output == line("\"done\""); };
         step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
         step supervisor.receive(data: line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"answered\":{\"fields\":[{\"name\":\"passed\",\"value\":{\"flag\":false}},{\"name\":\"note\",\"value\":{\"text\":\"One case is missing.\"}}],\"change\":null}},\"used\":300}}"), closed: false, failure: "") expect { parts.supervisor.output == line("\"done\""); };
-        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == reviewed("code", 300, true, End.completed(Result {fields: [Entry {name: "passed", value: Answer.flag(false)}, Entry {name: "note", value: Answer.text("One case is missing.")}], change: null})); };
+        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == reviewed("code", 300, true, worker-orders::End.completed(worker-orders::TaskResult {fields: [worker-orders::FieldEntry {name: "passed", value: worker-orders::FieldAnswer.flag(false)}, worker-orders::FieldEntry {name: "note", value: worker-orders::FieldAnswer.text("One case is missing.")}], change: null})); };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step caller.receive(data: line("{\"release\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == line("\"done\""); };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
-        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == reviewed("code", 300, true, End.released(Ending.completed)); };
+        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == reviewed("code", 300, true, worker-orders::End.released(worker-orders::Ending.completed)); };
     }
 
     /// A review whose reply was cut off has no verdict. The caller reads why.
-    #[cases([{name: "reviewer", params: {total: 100000, limits: [Limit {role: "reviewer", tools: ["read_file", "search"], ceiling: 500, duration: 99, writes: false}]}}])]
+    #[cases([{name: "reviewer", params: {total: 100000, limits: [worker-orders::Limit {role: "reviewer", tools: ["read_file", "search"], ceiling: 500, duration: 99, writes: false}]}}])]
     scenario reviewWithoutAVerdict {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step supervisor.listen(listener: 8, bound: "127.0.0.1:2", failure: "");
@@ -340,7 +341,7 @@ extend system Service {
         step caller.receive(data: reviewing("k1", ""), closed: false, failure: "");
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step supervisor.receive(data: line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"failed\":\"outputLimit\"},\"used\":300}}"), closed: false, failure: "") expect { parts.supervisor.output == line("\"done\""); };
-        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == reviewed(null, 300, true, End.failed(harness::Failure.outputLimit)); };
+        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == reviewed(null, 300, true, worker-orders::End.failed(worker-orders::WorkerFailure.outputLimit)); };
     }
 
     /// The supervisor reports the proof in a request, and the caller reads `lost`.
@@ -357,7 +358,7 @@ extend system Service {
         step supervisor.receive(data: line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"lost\":{\"run\":\"k2\",\"restarted\":true}}}}"), closed: false, failure: "") expect { parts.supervisor.output == line("{\"refused\":\"no-proof\"}"); };
         step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
         step supervisor.receive(data: line("{\"finished\":{\"key\":\"k1\",\"reply\":{\"lost\":{\"run\":\"k1\",\"boots\":{\"before\":\"b1\",\"now\":\"b2\"}}}}}"), closed: false, failure: "") expect { parts.supervisor.output == line("\"done\""); };
-        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(0, false, End.lost); };
+        step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(0, false, worker-orders::End.lost); };
     }
 
     /// Who shows no certificate that the host has checked gets nothing. Its line stays unread, and the next caller is served.
@@ -416,7 +417,7 @@ extend system Service {
         step caller.identify(secure: true, peer_fingerprint: "c1");
         step caller.receive(data: begin("k1", "copy-1"), closed: false, failure: "");
         step crew.running() at 98 expect { parts.crew.workers[0].cause == null; };
-        step crew.running() at 100 expect { parts.crew.workers[0].cause == Cause.deadline; };
+        step crew.running() at 100 expect { parts.crew.workers[0].cause == worker-orders::Cause.deadline; };
     }
 }
 

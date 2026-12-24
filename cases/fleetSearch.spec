@@ -2,60 +2,59 @@ systems 2
 
 package fleet;
 
-use agents;
-use inbound;
+use agentic-sdk;
 
-fn searchedSource() -> inbound::Subscription {
-    inbound::Subscription {
+fn searchedSource() -> agentic-sdk::Subscription {
+    agentic-sdk::Subscription {
         tenant: 8, app: "A1", installation: "I1", workspace: "T1", channel: "C1", member: "U1",
         revision: 7, capacity: 2, lease: 5, attempts: 2,
     }
 }
 
 /// The second release brings a new program and a new credential.
-fn searchedRelease(revision: Revision, bindings: Int) -> Release {
+fn searchedRelease(revision: agentic-sdk::FleetRevision, bindings: Int) -> agentic-sdk::Release {
     let image = if revision == 1 { sha256("one") } else { sha256("two") };
-    Release {
-        team: Identity {tenant: 8, name: "support"}, revision: revision, configuration: revision, bindings: bindings,
+    agentic-sdk::Release {
+        team: agentic-sdk::FleetIdentity {tenant: 8, name: "support"}, revision: revision, configuration: revision, bindings: bindings,
         placements: [
-            Member {group: Group.intake, deployment: "intake", imageDigest: image, replicas: 1},
-            Member {group: Group.workers, deployment: "workers", imageDigest: image, replicas: 2},
-            Member {group: Group.triage, deployment: "triage", imageDigest: image, replicas: 1},
+            agentic-sdk::FleetMember {group: agentic-sdk::Group.intake, deployment: "intake", imageDigest: image, replicas: 1},
+            agentic-sdk::FleetMember {group: agentic-sdk::Group.workers, deployment: "workers", imageDigest: image, replicas: 2},
+            agentic-sdk::FleetMember {group: agentic-sdk::Group.triage, deployment: "triage", imageDigest: image, replicas: 1},
         ],
-        source: searchedSource(), schedule: Schedule {id: "periodic", first: 60, period: 60},
+        source: searchedSource(), schedule: agentic-sdk::Schedule {id: "periodic", first: 60, period: 60},
     }
 }
 
-fn searchedProof(release: Release) -> PlacementReceipt {
-    PlacementReceipt {installed: release, groups: map(release.placements, |p| Observation {
-        placement: p, capabilities: required(p.group), ready: p.replicas,
+fn searchedProof(release: agentic-sdk::Release) -> agentic-sdk::PlacementReceipt {
+    agentic-sdk::PlacementReceipt {installed: release, groups: map(release.placements, |p| agentic-sdk::FleetObservation {
+        placement: p, capabilities: agentic-sdk::required_capabilities(p.group), ready: p.replicas,
     })}
 }
 
 /// `edited` is a second body under the same event.
-fn searchedInbox(edited: Bool) -> inbound::Snapshot {
-    let message = inbound::Mention {
-        event: "E1", workspace: "T1", channel: "C1", sender: "U1", origin: inbound::Origin.member,
+fn searchedInbox(edited: Bool) -> agentic-sdk::Snapshot {
+    let message = agentic-sdk::Mention {
+        event: "E1", workspace: "T1", channel: "C1", sender: "U1", origin: agentic-sdk::InboundOrigin.member,
         timestamp: if edited { "10.201" } else { "10.200" }, thread: null, issue: 42,
     };
-    inbound::Snapshot {
-        subscription: searchedSource(), entries: [inbound::Entry {message: message, position: 1, run: inbound::runId(searchedSource(), message)}],
-        claims: [inbound::Lease {event: "E1", worker: "support", generation: 1, expires: 6}], results: [], clock: 1, expired: 0, revoked: false,
+    agentic-sdk::Snapshot {
+        subscription: searchedSource(), entries: [agentic-sdk::InboundEntry {message: message, position: 1, run: agentic-sdk::route_run_id(searchedSource(), message)}],
+        claims: [agentic-sdk::InboundLease {event: "E1", worker: "support", generation: 1, expires: 6}], results: [], clock: 1, expired: 0, revoked: false,
     }
 }
 
-fn searchedTick(instant: Time) -> agents::RunId {
-    occurrence(Identity {tenant: 8, name: "support"}, "periodic", instant)
+fn searchedTick(instant: Time) -> agentic-sdk::RunId {
+    agentic-sdk::occurrence(agentic-sdk::FleetIdentity {tenant: 8, name: "support"}, "periodic", instant)
 }
 
-fn searchedMention() -> agents::RunId {
-    inbound::runId(searchedSource(), searchedInbox(false).entries[0].message)
+fn searchedMention() -> agentic-sdk::RunId {
+    agentic-sdk::route_run_id(searchedSource(), searchedInbox(false).entries[0].message)
 }
 
 /// The cause the fleet keeps for the mention.
-fn searchedCause(edited: Bool) -> Cause {
+fn searchedCause(edited: Bool) -> agentic-sdk::FleetCause {
     let inbox = searchedInbox(edited);
-    Cause.event(Delivery {message: inbox.entries[0].message, source: searchedSource(), claim: inbox.claims[0]})
+    agentic-sdk::FleetCause.event(agentic-sdk::FleetDelivery {message: inbox.entries[0].message, source: searchedSource(), claim: inbox.claims[0]})
 }
 
 enum Step { recover, activate, rollback, pause, resume, drain, retire, miss, tick, mention, report }
@@ -64,23 +63,23 @@ enum Step { recover, activate, rollback, pause, resume, drain, retire, miss, tic
 /// The clock stops at `until`. `late` lets the owner before this one try a step.
 system FleetSearch {
     params { restarts: Int = 1; until: Time = 180; }
-    part service: Fleet { capacity: 3 };
+    part service: agentic-sdk::FleetCoordinator { capacity: 3 };
     state { restarts: Int = 0; trespassed: Bool = false; swallowed: Bool = false; }
 
-    event Staged { release: Release; }
-    event Activated { owner: Owner; proof: PlacementReceipt; }
+    event Staged { release: agentic-sdk::Release; }
+    event Activated { owner: agentic-sdk::Owner; proof: agentic-sdk::PlacementReceipt; }
     event Restarted {}
-    event Recovered { owner: Owner; proof: PlacementReceipt; }
-    event Paused { owner: Owner; }
-    event Resumed { owner: Owner; }
-    event Drained { owner: Owner; }
-    event Abandoned { revision: Revision; }
-    event RolledBack { owner: Owner; failed: Revision; proof: PlacementReceipt; }
-    event Retired { owner: Owner; }
-    event Missed { owner: Owner; window: MissedWindow; }
-    event Ticked { owner: Owner; instant: Time; }
-    event Notified { owner: Owner; snapshot: inbound::Snapshot; event: inbound::EventId; at: inbound::Instant; }
-    event Recorded { owner: Owner; result: Result; origin: Origin; }
+    event Recovered { owner: agentic-sdk::Owner; proof: agentic-sdk::PlacementReceipt; }
+    event Paused { owner: agentic-sdk::Owner; }
+    event Resumed { owner: agentic-sdk::Owner; }
+    event Drained { owner: agentic-sdk::Owner; }
+    event Abandoned { revision: agentic-sdk::FleetRevision; }
+    event RolledBack { owner: agentic-sdk::Owner; failed: agentic-sdk::FleetRevision; proof: agentic-sdk::PlacementReceipt; }
+    event Retired { owner: agentic-sdk::Owner; }
+    event Missed { owner: agentic-sdk::Owner; window: agentic-sdk::MissedWindow; }
+    event Ticked { owner: agentic-sdk::Owner; instant: Time; }
+    event Notified { owner: agentic-sdk::Owner; snapshot: agentic-sdk::Snapshot; event: agentic-sdk::EventId; at: agentic-sdk::InboundInstant; }
+    event Recorded { owner: agentic-sdk::Owner; result: agentic-sdk::FleetResult; origin: agentic-sdk::FleetOrigin; }
 
     deliver {
         Staged: [service.stage];
@@ -100,22 +99,22 @@ system FleetSearch {
     }
 
     let going: Bool = !state.trespassed && !state.swallowed;
-    let mode: Mode = parts.service.mode;
+    let mode: agentic-sdk::FleetMode = parts.service.mode;
     let online: Bool = parts.service.online;
-    let owner: Owner = parts.service.owner;
+    let owner: agentic-sdk::Owner = parts.service.owner;
     /// The owner of an online fleet, or the next one of an offline fleet.
-    let acting: Owner = if online { owner } else { owner + 1 };
-    let current: Release? = parts.service.current;
-    let candidate: Release? = parts.service.candidate;
+    let acting: agentic-sdk::Owner = if online { owner } else { owner + 1 };
+    let current: agentic-sdk::Release? = parts.service.current;
+    let candidate: agentic-sdk::Release? = parts.service.candidate;
     let next: Time? = parts.service.next;
-    let jobs: List<Assignment> = parts.service.jobs;
-    let receipts: List<Receipt> = parts.service.receipts;
+    let jobs: List<agentic-sdk::FleetAssignment> = parts.service.jobs;
+    let receipts: List<agentic-sdk::FleetReceipt> = parts.service.receipts;
     let started: Int = parts.service.started;
     let skipped: Int = parts.service.skipped;
     let rollbacks: Int = parts.service.rollbacks;
-    let windows: Int = parts.service.missedWindows;
-    let done: List<Assignment> = map(receipts, |r| r.result.assignment);
-    let runs: List<agents::RunId> = map(jobs + done, |j| j.run);
+    let windows: Int = parts.service.missed_windows;
+    let done: List<agentic-sdk::FleetAssignment> = map(receipts, |r| r.result.assignment);
+    let runs: List<agentic-sdk::RunId> = map(jobs + done, |j| j.run);
 
     operation begin() {
         emit Staged {release: searchedRelease(1, 7)};
@@ -161,7 +160,7 @@ system FleetSearch {
 
     operation miss() {
         require going && next != null && next < params.until else unknown;
-        emit Missed {owner: owner, window: MissedWindow {first: next, resume: next + 60}};
+        emit Missed {owner: owner, window: agentic-sdk::MissedWindow {first: next, resume: next + 60}};
         update {};
     }
 
@@ -181,14 +180,14 @@ system FleetSearch {
     }
 
     /// Reports the run at this place in the history, finished or not.
-    operation report(index: Int, origin: Origin) {
+    operation report(index: Int, origin: agentic-sdk::FleetOrigin) {
         require going && index < len(jobs + done) else unknown;
-        emit Recorded {owner: owner, result: Result {assignment: (jobs + done)[index], status: agents::IssueStatus.open}, origin: origin};
+        emit Recorded {owner: owner, result: agentic-sdk::FleetResult {assignment: (jobs + done)[index], status: agentic-sdk::IssueStatus.open}, origin: origin};
         update {};
     }
 
     /// Only replaces an installed release. `begin` installs the first one.
-    operation stage(revision: Revision, bindings: Int) {
+    operation stage(revision: agentic-sdk::FleetRevision, bindings: Int) {
         require going && current != null else unknown;
         emit Staged {release: searchedRelease(revision, bindings)};
         update {};
@@ -223,10 +222,10 @@ system FleetSearch {
         emit Resumed {owner: acting - 1} when step == Step.resume;
         emit Drained {owner: acting - 1} when step == Step.drain;
         emit Retired {owner: acting - 1} when step == Step.retire;
-        emit Missed {owner: acting - 1, window: MissedWindow {first: next, resume: next + 60}} when step == Step.miss;
+        emit Missed {owner: acting - 1, window: agentic-sdk::MissedWindow {first: next, resume: next + 60}} when step == Step.miss;
         emit Ticked {owner: acting - 1, instant: next} when step == Step.tick;
         emit Notified {owner: acting - 1, snapshot: searchedInbox(false), event: "E1", at: 1} when step == Step.mention;
-        emit Recorded {owner: acting - 1, result: Result {assignment: jobs[0], status: agents::IssueStatus.open}, origin: Origin.worker} when step == Step.report;
+        emit Recorded {owner: acting - 1, result: agentic-sdk::FleetResult {assignment: jobs[0], status: agentic-sdk::IssueStatus.open}, origin: agentic-sdk::FleetOrigin.worker} when step == Step.report;
         update { trespassed: true };
     }
 }
@@ -304,7 +303,7 @@ system WorkSearch {
     }
 
     property a-receipt-names-its-recorder {
-        formula: "AG {all(let.receipts, |r| (r.origin == Origin.recovery) == (r.result.assignment.owner == 1 && r.recordedBy == 2))}";
+        formula: "AG {all(let.receipts, |r| (r.origin == agentic-sdk::FleetOrigin.recovery) == (r.result.assignment.owner == 1 && r.recordedBy == 2))}";
     }
 
     property one-scheduled-run-at-a-time {
@@ -312,11 +311,11 @@ system WorkSearch {
     }
 
     property a-draining-fleet-starts-nothing {
-        formula: "AG ({let.mode == Mode.draining && let.started == 1} -> AG {let.started == 1})";
+        formula: "AG ({let.mode == agentic-sdk::FleetMode.draining && let.started == 1} -> AG {let.started == 1})";
     }
 
     property a-retired-fleet-stays-retired {
-        formula: "AG ({let.mode == Mode.retired} -> AG {let.mode == Mode.retired && !let.online && len(let.jobs) == 0})";
+        formula: "AG ({let.mode == agentic-sdk::FleetMode.retired} -> AG {let.mode == agentic-sdk::FleetMode.retired && !let.online && len(let.jobs) == 0})";
     }
 
     property an-offline-fleet-starts-nothing {
@@ -328,15 +327,15 @@ system WorkSearch {
     }
 
     property every-fleet-can-retire {
-        formula: "AG ({let.going} -> EF {let.mode == Mode.retired})";
+        formula: "AG ({let.going} -> EF {let.mode == agentic-sdk::FleetMode.retired})";
     }
 
     property can-recover-a-run {
-        formula: "EF {any(let.receipts, |r| r.origin == Origin.recovery)}";
+        formula: "EF {any(let.receipts, |r| r.origin == agentic-sdk::FleetOrigin.recovery)}";
     }
 
     property can-finish-a-run {
-        formula: "EF {any(let.receipts, |r| r.origin == Origin.worker)}";
+        formula: "EF {any(let.receipts, |r| r.origin == agentic-sdk::FleetOrigin.worker)}";
     }
 
     property can-run-both-sources {
@@ -344,11 +343,11 @@ system WorkSearch {
     }
 
     property can-skip-an-overlap {
-        formula: "EF {let.skipped == 1 && len(let.jobs) == 1 && let.mode == Mode.active}";
+        formula: "EF {let.skipped == 1 && len(let.jobs) == 1 && let.mode == agentic-sdk::FleetMode.active}";
     }
 
     property can-retire-after-work {
-        formula: "EF {let.mode == Mode.retired && len(let.receipts) == 2}";
+        formula: "EF {let.mode == agentic-sdk::FleetMode.retired && len(let.receipts) == 2}";
     }
 }
 
@@ -414,23 +413,23 @@ system ReleaseSearch {
     }
 
     property a-paused-fleet-starts-nothing {
-        formula: "AG ({let.mode == Mode.paused && let.started == 0} -> AX {let.started == 0})";
+        formula: "AG ({let.mode == agentic-sdk::FleetMode.paused && let.started == 0} -> AX {let.started == 0})";
     }
 
     property a-restart-keeps-the-pause {
-        formula: "AG ({let.mode == Mode.paused && !let.online} -> AX {let.mode != Mode.active})";
+        formula: "AG ({let.mode == agentic-sdk::FleetMode.paused && !let.online} -> AX {let.mode != agentic-sdk::FleetMode.active})";
     }
 
     property a-staged-release-is-not-in-use {
-        formula: "AG ({let.candidate != null && let.current != null} -> {let.mode == Mode.draining && let.current.revision == 1 && len(let.jobs) == 0})";
+        formula: "AG ({let.candidate != null && let.current != null} -> {let.mode == agentic-sdk::FleetMode.draining && let.current.revision == 1 && len(let.jobs) == 0})";
     }
 
     property a-retired-fleet-stays-retired {
-        formula: "AG ({let.mode == Mode.retired} -> AG {let.mode == Mode.retired && !let.online && len(let.jobs) == 0})";
+        formula: "AG ({let.mode == agentic-sdk::FleetMode.retired} -> AG {let.mode == agentic-sdk::FleetMode.retired && !let.online && len(let.jobs) == 0})";
     }
 
     property a-retired-fleet-starts-nothing {
-        formula: "AG ({let.mode == Mode.retired && let.started == 0} -> AG {let.started == 0})";
+        formula: "AG ({let.mode == agentic-sdk::FleetMode.retired && let.started == 0} -> AG {let.started == 0})";
     }
 
     property every-job-can-finish {
@@ -438,11 +437,11 @@ system ReleaseSearch {
     }
 
     property every-fleet-can-retire {
-        formula: "AG ({let.going} -> EF {let.mode == Mode.retired})";
+        formula: "AG ({let.going} -> EF {let.mode == agentic-sdk::FleetMode.retired})";
     }
 
     property every-fleet-can-serve-again {
-        formula: "AG ({let.going && let.mode != Mode.retired} -> EF {let.mode == Mode.active && let.online})";
+        formula: "AG ({let.going && let.mode != agentic-sdk::FleetMode.retired} -> EF {let.mode == agentic-sdk::FleetMode.active && let.online})";
     }
 
     property can-roll-back-and-work {
@@ -458,11 +457,11 @@ system ReleaseSearch {
     }
 
     property can-skip-while-paused {
-        formula: "EF {let.mode == Mode.paused && let.skipped == 1}";
+        formula: "EF {let.mode == agentic-sdk::FleetMode.paused && let.skipped == 1}";
     }
 
     property can-resume {
-        formula: "EF ({let.mode == Mode.paused} && EX {let.mode == Mode.active})";
+        formula: "EF ({let.mode == agentic-sdk::FleetMode.paused} && EX {let.mode == agentic-sdk::FleetMode.active})";
     }
 
     property can-abandon-a-release {

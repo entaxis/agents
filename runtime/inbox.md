@@ -1,6 +1,6 @@
 # Receive-only support inbox
 
-[Queue](../sdk/inbox.spec) · [Local store](src/inbox.rs) · [Consumer](../cases/triage.spec) · [Recovery tests](tests/inbox.rs)
+[Queue](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/inbox.spec) · [Local store](src/inbox.rs) · [Consumer](../cases/triage.spec) · [Recovery tests](tests/inbox.rs)
 
 Run `task inbox` for a recorded delivery and a complete support
 turn. Run `task runtime:test` for process loss and concurrent claimants.
@@ -45,7 +45,7 @@ current revision from the connector's authorization state.
 7. On access loss, call `revoke` to reject pending and new work and
    invalidate outstanding claims. Reopening the store cannot undo it.
 
-The [fixture](../cases/mentions.spec) exercises redelivery, conflicting
+The [fixture](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/cases-mentions.spec) exercises redelivery, conflicting
 data for an event ID, expired claims, stale results and revocation.
 The [support example](../cases/triage.spec) consumes an admitted claim
 with the [native controller](../sdk/README.md) and records the result
@@ -53,7 +53,7 @@ from the issue receipt. The model's prose cannot supply that result.
 
 ## Tie the native loop to a claim
 
-Use [Responder](../sdk/responder.spec) once per claimed event. The
+Use [Responder](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/responder.spec) once per claimed event. The
 [example](../cases/triage.spec) links it to the inbox on two private
 ports. Supply a current authenticated snapshot, an exact subscription,
 one grant for that issue and a support policy for the same tenant.
@@ -145,7 +145,7 @@ expired leases awaiting the owner. `exhausted` counts recorded failures.
 `expired` counts expired leases across attempts, including those still
 awaiting action. Revocation disables both owner operations.
 
-The host accepts the two previous inbox snapshots only after validating the
+The host accepts the three previous inbox snapshots only after validating the
 model digest, subscription, invariants and exact stored bytes. The next
 change writes the checkpoint with exhaustion history.
 

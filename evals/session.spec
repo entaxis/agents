@@ -3,19 +3,19 @@ systems 2
 part agents;
 
 /// Evaluation-only sampling over the same session and typed SDK metrics.
-extend system AgentSession {
+extend system ConversationSession {
     scenario sample-replies {
-        given { params: {tools: [Tool.lookup], maxTurns: 2} }
+        given { params: {tools: [agentic-sdk::Tool.lookup], max_turns: 2} }
         step expect { measures.turnsStarted == 0; measures.resultsRecorded == 0; };
         step start("r", "Check my order.");
         step requestLookup("r", 1, 42);
-        step reportLookup("r", 2, OrderStatus.pending) refused(wrong-turn);
+        step reportLookup("r", 2, agentic-sdk::OrderStatus.pending) refused(wrong-turn);
         step expect { measures.turnsStarted == 1; measures.lookupRepliesRefused == 1; };
-        step reportLookup("r", 1, OrderStatus.shipped);
-        step reportLookup("r", 1, OrderStatus.shipped) refused(not-waiting-tool);
+        step reportLookup("r", 1, agentic-sdk::OrderStatus.shipped);
+        step reportLookup("r", 1, agentic-sdk::OrderStatus.shipped) refused(not-waiting-tool);
         step finish("r", 2, "Shipped.");
         step measurements() expect {
-            result.phase == Phase.completed; result.waitingTools == 0;
+            result.phase == agentic-sdk::AgentRunPhase.completed; result.waitingTools == 0;
             result.modelTurns == measures.turnsStarted; result.toolReplies == measures.resultsRecorded;
         };
         expect {
@@ -27,16 +27,16 @@ extend system AgentSession {
 }
 
 Measure turnsStarted {
-    of: AgentSession.let.metrics.modelTurns;
+    of: agentic-sdk::ConversationSession.let.metrics.modelTurns;
     unit: "logical model turns";
 }
 
 Measure resultsRecorded {
-    of: AgentSession.let.metrics.toolReplies;
+    of: agentic-sdk::ConversationSession.let.metrics.toolReplies;
     unit: "accepted tool results";
 }
 
 Measure lookupRepliesRefused {
-    of: AgentSession.counts.reportLookup.refused;
+    of: agentic-sdk::ConversationSession.counts.reportLookup.refused;
     unit: "refused lookup results";
 }

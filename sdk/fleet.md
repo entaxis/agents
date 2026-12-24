@@ -2,32 +2,32 @@
 
 Run `task fleet` to take over two active sessions and roll back a release.
 Run `task timer` to check what happens when the owner misses a tick.
-Both use observed placements supplied by the [fixture](../cases/lifetimes.spec).
+Both use observed placements supplied by the [fixture](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/cases-lifetimes.spec).
 They start no services and install no resources.
 
 ## One owner, two sources
 
-[`fleet::Fleet`](fleet.spec) holds the active release, the next intended
+[`agentic-sdk::FleetCoordinator`](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/fleet.spec) holds the active release, the next intended
 instant, worker assignments and receipts. Its `Lifetimes` port accepts
 a committed mention, a scheduled occurrence or a result. The host retains
 the operations that change installation, ownership and recovery. Keep
 the host and the receipts out of the model's tools.
 
 - **Resident.** [The application](../cases/installation.spec) reads
-  `inbound::MentionInbox` after commit. Fleet checks the subscription,
+  `agentic-sdk::MentionInbox` after commit. Fleet checks the subscription,
   route, audience and run ID. To start work, the team must hold the live
   inbox claim at the host's observation time. The inbox controls ordering
   within each thread. A repeat with the same cause is a no-op before and
   after completion. An event with a conflicting body fails. The assignment
   includes the exact subscription and claim at launch. Before returning
-  a result to the inbox call `fleet::settleable` with a fresh snapshot and
+  a result to the inbox call `agentic-sdk::settleable` with a fresh snapshot and
   the trusted time. A different worker, generation, expiry, subscription
   or event cannot inherit an earlier worker's answer.
 - **Scheduled.** The tenant, team, schedule and intended instant identify
   the run. A new owner or image cannot rename it. A tick consumes the next
   instant once. If a scheduled job is active, the owner records a skip.
   Pausing or draining also prevents a start. A duplicate tick fails.
-- **Worker.** Each assignment starts a keyed `agents::AgentSession`.
+- **Worker.** Each assignment starts a keyed `agentic-sdk::ConversationSession`.
   Finishing an assignment completes the matching session. The example
   supplies an observed issue status to a one-turn worker. A host that
   cannot establish the result must keep the assignment unresolved.
@@ -53,7 +53,7 @@ process restoring the prior checkpoint.
 
 ## Clock and downtime
 
-[`fleet::Periodic`](timer.spec) gives Spec responsibility for the clock.
+[`agentic-sdk::Periodic`](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/timer.spec) gives Spec responsibility for the clock.
 The [timed case](../cases/timer.json) starts at second 60. The owner is
 offline at 120. At 180 it records the missed window and starts one run.
 The tick at 240 skips the overlap. This policy records downtime without

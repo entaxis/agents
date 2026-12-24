@@ -2,7 +2,7 @@ systems 2
 
 package preview;
 
-use agents;
+use agentic-sdk;
 
 struct PeerId {
     tenant: String;
@@ -12,12 +12,12 @@ struct PeerId {
 struct ReviewRequest {
     messageId: String;
     contextId: String;
-    patch: agents::PatchRef;
+    patch: agentic-sdk::PatchRef;
 }
 
 struct ReviewArtifact {
     task: ReviewTask;
-    patch: agents::PatchRef;
+    patch: agentic-sdk::PatchRef;
     verdict: Verdict;
 }
 
@@ -30,13 +30,13 @@ system PublishedDesk {
     params {
         peer: PeerId = PeerId {tenant: "lab", subject: "review-client"};
         exports: List<Export> = [];
-        issue: agents::IssueNumber = 42;
-        permitted: agents::PatchRef = agents::PatchRef {id: "p7"};
+        issue: agentic-sdk::IssueNumber = 42;
+        permitted: agentic-sdk::PatchRef = agentic-sdk::PatchRef {id: "p7"};
     }
 
     state {
         revoked: Bool = false;
-        issueStatus: agents::IssueStatus? = null;
+        issueStatus: agentic-sdk::IssueStatus? = null;
         request: ReviewRequest? = null;
         task: ReviewTask? = null;
         result: ReviewState? = null;
@@ -87,13 +87,13 @@ system PublishedDesk {
     }
 
     // The connector may only fill in the authorized issue's projected result.
-    operation observed(issue: agents::IssueNumber, status: agents::IssueStatus) {
+    operation observed(issue: agentic-sdk::IssueNumber, status: agentic-sdk::IssueStatus) {
         require contains(params.exports, Export.issueStatus), !state.revoked else denied;
         require issue > 0, issue == params.issue else denied;
         update { issueStatus: status };
     }
 
-    query issue_status(caller: PeerId, issue: agents::IssueNumber) -> agents::IssueStatus {
+    query issue_status(caller: PeerId, issue: agentic-sdk::IssueNumber) -> agentic-sdk::IssueStatus {
         require caller == params.peer, !state.revoked, contains(params.exports, Export.issueStatus) else denied;
         require issue > 0, issue == params.issue else denied;
         require state.issueStatus != null else unavailable;
@@ -116,8 +116,8 @@ system PublishedDesk {
         given { params: {exports: [Export.issueStatus]} }
         step listed(params.peer) expect { result == [Export.issueStatus]; };
         step issue_status(params.peer, 42) refused(unavailable);
-        step observed(42, agents::IssueStatus.open);
-        step issue_status(params.peer, 42) expect { result == agents::IssueStatus.open; };
+        step observed(42, agentic-sdk::IssueStatus.open);
+        step issue_status(params.peer, 42) expect { result == agentic-sdk::IssueStatus.open; };
         step issue_status(PeerId {tenant: "other", subject: "review-client"}, 42) refused(denied);
         step issue_status(params.peer, 43) refused(denied);
         step submit(params.peer, ReviewRequest {messageId: "m", contextId: "c", patch: params.permitted},
@@ -138,7 +138,7 @@ system PublishedDesk {
         step submit(params.peer, ReviewRequest {messageId: "m", contextId: "another", patch: params.permitted},
             ReviewTask {id: "new"}) refused(conflict);
         step status(params.peer, "another", state.task) refused(missing);
-        step completed(ReviewArtifact {task: state.task, patch: agents::PatchRef {id: "p6"}, verdict: Verdict.pass}) refused(wrong-artifact);
+        step completed(ReviewArtifact {task: state.task, patch: agentic-sdk::PatchRef {id: "p6"}, verdict: Verdict.pass}) refused(wrong-artifact);
         step completed(ReviewArtifact {task: state.task, patch: params.permitted, verdict: Verdict.changes});
         step status(params.peer, "c", state.task) expect { result == state.result; };
         step cancel(params.peer, "c", state.task) refused(terminal);

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use crate::directory::{Browse, PAGE};
-use crate::engine::{Engine, key};
+use crate::engine::{Engine, key, renamed};
 use crate::storage::{Record, Store};
 use crate::{Command, Error, Request, Result};
 
@@ -21,7 +21,8 @@ const PRE_INTERRUPT: &str = "0a58d3f1679f2dc45de0a929d9b7fbbc2e462badafad713a789
 const PRE_KEPT_CALL: &str = "11643788345bc17ff4c95ed3a31e88305fbc1963106ae99f1c9d57731f480abb";
 
 // Every model that stood on main since the kept call, oldest first, then the one of this build.
-// The header and checkpoint of a run must still replay to the original bytes under its own digest.
+// The header and checkpoint of a run must still replay to the original bytes under its own digest,
+// apart from the names of types that come from the package today.
 // `task check` refuses a changed model until its digest is added.
 #[derive(Deserialize)]
 struct Digests {
@@ -77,9 +78,12 @@ impl Run {
         })
     }
 
+    fn header(&self) -> Result<String> {
+        serde_json::to_string(&self.log).map_err(|_| Error::Model)
+    }
+
     fn encode(&self) -> Result<String> {
-        let header = serde_json::to_string(&self.log).map_err(|_| Error::Model)?;
-        let body = format!("{header}\n{}", self.engine.checkpoint()?);
+        let body = format!("{}\n{}", self.header()?, self.engine.checkpoint()?);
         Ok(format!("{:x}\n{body}", Sha256::digest(body.as_bytes())))
     }
 
@@ -96,7 +100,7 @@ impl Run {
         if digest != format!("{:x}", Sha256::digest(body.as_bytes())) {
             return Err(Error::Incompatible);
         }
-        let (header, _) = body.split_once('\n').ok_or(Error::Incompatible)?;
+        let (header, checkpoint) = body.split_once('\n').ok_or(Error::Incompatible)?;
         let log: Journal = serde_json::from_str(header).map_err(|_| Error::Incompatible)?;
         let predecessor = DIGESTS.models.contains(&log.model)
             || log.model == PRE_KEPT_CALL
@@ -121,12 +125,18 @@ impl Run {
                     Input::Client(Command::Cancel { .. } | Command::Interrupt { .. })
                 )
             });
+        // The types of an earlier model can have other names. The text of this model stands as it is.
+        let stored = if log.model == *MODEL {
+            checkpoint.to_owned()
+        } else {
+            renamed(checkpoint)
+        };
         let mut current = Self::new(run, owner)?;
         current.log.model = log.model;
         for input in log.inputs {
             current.apply(input).map_err(|_| Error::Incompatible)?;
         }
-        if current.encode()? != record.text {
+        if current.header()? != header || current.engine.checkpoint()? != stored {
             return Err(if may_have_dropped {
                 Error::DroppedCall
             } else {

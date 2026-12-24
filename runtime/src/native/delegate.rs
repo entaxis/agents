@@ -166,7 +166,7 @@ impl Rules {
     }
 
     fn report(&self) -> Result<Observation> {
-        decode_record("agents::WorkspaceResult", self.ask("report")?)
+        decode_record("agentic-sdk::WorkspaceResult", self.ask("report")?)
     }
 }
 

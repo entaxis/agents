@@ -159,7 +159,7 @@ private operations. This leaves the journal and replay digest unchanged.
 
 - The [setup](model/run.spec) fixes the role, model, tools, turn limit,
   prompt, in-memory workspace, candidate and suite. Every run gets its own
-  world containing a [session](../spec/session.spec).
+  world containing a [session](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/session.spec).
 - The host serializes changes. Each accepted command and each private
   `advance` creates one ordered event. A matching request ID and identical
   input read back that event. A different input with the same ID conflicts.

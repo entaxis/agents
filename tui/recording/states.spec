@@ -2,9 +2,9 @@ systems 2
 
 package recording;
 
-use agents;
 use runtime;
 use coding;
+use agentic-sdk;
 
 /// One recorded run and one terminal attached to it. Each scenario ends in an example state of the screen.
 system Desk {
@@ -20,7 +20,7 @@ system Desk {
     let frame: coding::Frame = parts.terminal.let.frame;
     let offered: List<Offer> = offersOf(frame, parts.terminal.confirming, parts.terminal.details, parts.terminal.let.movable,
         parts.terminal.let.active, parts.terminal.let.paused, parts.terminal.let.running);
-    let source: agents::Patch = agents::retryPatch(runtime::codingSetup().candidate);
+    let source: agentic-sdk::Patch = agentic-sdk::retry_patch(runtime::codingSetup().candidate);
     let banner: List<String> = split(frame.banner.text, "   /   ");
 
     let view: Screen = Screen {
@@ -171,7 +171,7 @@ system Desk {
         step act();
         step act();
         step dispatch();
-        step run.lost(call: agents::retryCall("r1", 3));
+        step run.lost(call: agentic-sdk::retry_call("r1", 3));
         step run.resume(owner: 7, request: "again", expected: 18, single: false) refused(needs-reconciliation);
         step refresh();
         step records("blocked");

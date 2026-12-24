@@ -16,7 +16,7 @@ It needs no provider credentials.
 2. The tool returns `shipped`. A duplicate result is refused.
 3. The second model request includes the result and offers no more tools.
 4. The session finishes with `Order 42 shipped.` and no pending dispatch.
-5. [`measurements()`](../spec/measurements.spec) reports two logical model
+5. [`measurements()`](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/measurements.spec) reports two logical model
    turns, one accepted tool result and zero pending calls.
 
 ## Coding agent

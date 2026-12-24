@@ -2,6 +2,8 @@ systems 2
 
 package workforce;
 
+use worker-orders;
+
 /// One question to an entry of the program, and the line that has to come back.
 struct Question { caller: Bool; request: String; answer: String; }
 
@@ -135,7 +137,7 @@ system SupervisorWire {
 /// The program and its two users in one process, over real connections. It runs twice on one store.
 system Rehearsal {
     /// The role allows more than the longest task of the service, so the last question reads which one the store keeps.
-    part service: Service { total: 5000000, limits: [Limit {role: "implementer", tools: [], ceiling: 1000000, duration: 9000, writes: true}] };
+    part service: Service { total: 5000000, limits: [worker-orders::Limit {role: "implementer", tools: [], ceiling: 1000000, duration: 9000, writes: true}] };
     part caller: CallerWire {};
     part supervisor: SupervisorWire {};
 

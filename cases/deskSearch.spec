@@ -2,9 +2,9 @@ systems 2
 
 package deskSearch;
 
-use agents;
 use desk;
 use inbound;
+use agentic-sdk;
 
 enum Grant { full, reading, blind }
 enum Draft { bug, task, answer }
@@ -12,31 +12,31 @@ enum Return { unknown, failed, made, other }
 enum Verdict { long, short, refused, foreign }
 enum Cause { lease, neighbour, installation }
 
-fn grantOf(grant: Grant) -> desk::Binding {
+fn grantOf(grant: Grant) -> agentic-sdk::TicketBinding {
     match grant {
         Grant.full => desk::support(),
         Grant.reading => desk::readOnly(),
-        Grant.blind => desk::policy([desk::Right.ticketRead, desk::Right.issueRead, desk::Right.issueDraft, desk::Right.replyDraft]),
+        Grant.blind => desk::policy([agentic-sdk::Right.ticketRead, agentic-sdk::Right.issueRead, agentic-sdk::Right.issueDraft, agentic-sdk::Right.replyDraft]),
     }
 }
 
-fn actionOf(draft: Draft) -> desk::Action {
+fn actionOf(draft: Draft) -> agentic-sdk::Action {
     match draft {
-        Draft.bug => desk::creation("OPS", desk::IssueKind.bug),
-        Draft.task => desk::creation("OPS", desk::IssueKind.task),
-        Draft.answer => desk::replyTo("10.100", agents::IssueStatus.open),
+        Draft.bug => desk::creation("OPS", agentic-sdk::IssueKind.bug),
+        Draft.task => desk::creation("OPS", agentic-sdk::IssueKind.task),
+        Draft.answer => desk::replyTo("10.100", agentic-sdk::IssueStatus.open),
     }
 }
 
-fn evidence(intent: desk::Intent, reply: Return) -> desk::Receipt {
-    let posting = match intent.action { desk::Action.post(p) => true, _ => false };
+fn evidence(intent: agentic-sdk::Intent, reply: Return) -> agentic-sdk::TicketReceipt {
+    let posting = match intent.action { agentic-sdk::Action.post(p) => true, _ => false };
     let late = reply == Return.other;
-    desk::Receipt {
+    agentic-sdk::TicketReceipt {
         intent: intent,
         outcome: match reply {
-            Return.unknown => desk::Outcome.unknown,
-            Return.failed => desk::Outcome.failed,
-            _ => desk::Outcome.success(if posting { desk::Proof.posted(if late { "10.400" } else { "10.300" }) } else { desk::Proof.created(desk::issue("OPS", if late { 44 } else { 43 })) }),
+            Return.unknown => agentic-sdk::TicketOutcome.unknown,
+            Return.failed => agentic-sdk::TicketOutcome.failed,
+            _ => agentic-sdk::TicketOutcome.success(if posting { agentic-sdk::Proof.posted(if late { "10.400" } else { "10.300" }) } else { agentic-sdk::Proof.created(desk::issue("OPS", if late { 44 } else { 43 })) }),
         },
     }
 }
@@ -45,7 +45,7 @@ fn evidence(intent: desk::Intent, reply: Return) -> desk::Receipt {
 /// It keeps its own record of approvals and stops, and never reads that from the desk.
 /// The review ends at 5, the lease at 6 and the binding at 40.
 system DeskSearch {
-    part desk: desk::Desk {};
+    part desk: agentic-sdk::Desk {};
 
     state {
         grant: Grant = Grant.full;
@@ -53,24 +53,24 @@ system DeskSearch {
         approvals: Int = 0;
         stopped: Bool = false;
         late: Bool = false;
-        clock: inbound::Instant = 0;
+        clock: agentic-sdk::InboundInstant = 0;
     }
 
-    let intent: desk::Intent? = parts.desk.request;
-    let stage: desk::Stage = parts.desk.stage;
+    let intent: agentic-sdk::Intent? = parts.desk.request;
+    let stage: agentic-sdk::TicketStage = parts.desk.stage;
     let reads: Bool = parts.desk.let.ticketAccess || parts.desk.let.issueAccess;
 
-    event Binding { snapshot: inbound::Snapshot; event: inbound::EventId; worker: inbound::Worker; revision: inbound::Revision; binding: desk::Binding; at: inbound::Instant; }
-    event TicketSeen { tenant: inbound::Tenant; revision: inbound::Revision; ticket: desk::Ticket; }
-    event IssueSeen { tenant: inbound::Tenant; revision: inbound::Revision; issue: desk::Issue; }
-    event Drafting { draft: desk::Draft; }
-    event Answering { issue: desk::Issue; }
-    event Reviewing { review: desk::Review; snapshot: inbound::Snapshot; binding: desk::Binding; at: inbound::Instant; }
-    event Observing { receipt: desk::Receipt; }
-    event Returning { receipt: desk::Receipt; }
-    event Finding { receipt: desk::Receipt; binding: desk::Binding; at: inbound::Instant; }
-    event Losing { change: inbound::Change; }
-    event Ticking { at: inbound::Instant; }
+    event Binding { snapshot: agentic-sdk::Snapshot; event: agentic-sdk::EventId; worker: agentic-sdk::InboundWorker; revision: agentic-sdk::InboundRevision; binding: agentic-sdk::TicketBinding; at: agentic-sdk::InboundInstant; }
+    event TicketSeen { tenant: agentic-sdk::InboundTenant; revision: agentic-sdk::InboundRevision; ticket: agentic-sdk::Ticket; }
+    event IssueSeen { tenant: agentic-sdk::InboundTenant; revision: agentic-sdk::InboundRevision; issue: agentic-sdk::Issue; }
+    event Drafting { draft: agentic-sdk::Draft; }
+    event Answering { issue: agentic-sdk::Issue; }
+    event Reviewing { review: agentic-sdk::TicketReview; snapshot: agentic-sdk::Snapshot; binding: agentic-sdk::TicketBinding; at: agentic-sdk::InboundInstant; }
+    event Observing { receipt: agentic-sdk::TicketReceipt; }
+    event Returning { receipt: agentic-sdk::TicketReceipt; }
+    event Finding { receipt: agentic-sdk::TicketReceipt; binding: agentic-sdk::TicketBinding; at: agentic-sdk::InboundInstant; }
+    event Losing { change: agentic-sdk::InboundChange; }
+    event Ticking { at: agentic-sdk::InboundInstant; }
     event Revoking {}
 
     deliver {
@@ -88,7 +88,7 @@ system DeskSearch {
         Revoking: [desk.revoke];
     }
 
-    operation bind(grant: Grant, generation: inbound::Epoch, at: inbound::Instant) {
+    operation bind(grant: Grant, generation: agentic-sdk::Epoch, at: agentic-sdk::InboundInstant) {
         emit Binding {
             snapshot: desk::snapshot(1), event: "E1", worker: if generation == 1 { "triage" } else { "other" }, revision: 7, binding: grantOf(grant), at: at,
         };
@@ -98,20 +98,20 @@ system DeskSearch {
     /// The desk reads its ticket and its issue in one step.
     operation read() {
         emit TicketSeen {tenant: 8, revision: 9, ticket: desk::ticket(7)};
-        emit IssueSeen {tenant: 8, revision: 9, issue: desk::projection(agents::IssueStatus.open)};
+        emit IssueSeen {tenant: 8, revision: 9, issue: desk::projection(agentic-sdk::IssueStatus.open)};
         update {};
     }
 
     operation propose(draft: Draft) {
-        emit Drafting {draft: desk::draft(if draft == Draft.bug { desk::IssueKind.bug } else { desk::IssueKind.task })} when draft != Draft.answer;
-        emit Answering {issue: desk::projection(agents::IssueStatus.open)} when draft == Draft.answer;
+        emit Drafting {draft: desk::draft(if draft == Draft.bug { agentic-sdk::IssueKind.bug } else { agentic-sdk::IssueKind.task })} when draft != Draft.answer;
+        emit Answering {issue: desk::projection(agentic-sdk::IssueStatus.open)} when draft == Draft.answer;
         update {};
     }
 
-    operation review(draft: Draft, verdict: Verdict, at: inbound::Instant) {
+    operation review(draft: Draft, verdict: Verdict, at: agentic-sdk::InboundInstant) {
         require state.bound else unbound;
         emit Reviewing {
-            review: desk::Review {
+            review: agentic-sdk::TicketReview {
                 intent: desk::gate(grantOf(state.grant), actionOf(draft), true).intent, allowed: verdict != Verdict.refused, expires: if verdict == Verdict.short { 5 } else { 50 },
             },
             snapshot: desk::snapshot(if verdict == Verdict.foreign { 2 } else { 1 }), binding: grantOf(state.grant), at: at,
@@ -134,7 +134,7 @@ system DeskSearch {
         update {};
     }
 
-    operation find(reply: Return, at: inbound::Instant) {
+    operation find(reply: Return, at: agentic-sdk::InboundInstant) {
         require let.intent != null else idle;
         emit Finding {receipt: evidence(let.intent, reply), binding: grantOf(state.grant), at: at};
         update { clock: at };
@@ -142,7 +142,7 @@ system DeskSearch {
 
     operation lose(cause: Cause) {
         emit Losing {
-            change: inbound::Change {
+            change: agentic-sdk::InboundChange {
                 at: 2, released: if cause == Cause.lease { "E1" } else { if cause == Cause.neighbour { "E2" } else { null } },
                 disabled: cause == Cause.installation,
             },
@@ -158,7 +158,7 @@ system DeskSearch {
         update { stopped: true };
     }
 
-    operation tick(at: inbound::Instant) {
+    operation tick(at: agentic-sdk::InboundInstant) {
         emit Ticking {at: at};
         update { clock: at };
     }
@@ -202,10 +202,10 @@ enum Holder { first, later }
 /// The first lease ends at 6. The second worker claims at 6 and holds the mention until 11.
 /// The inbox keeps `exhaust` and `pending` for its owner, so this search never runs them.
 system HandoverSearch {
-    part inbox: inbound::MentionInbox { notify: true };
-    part first: desk::Desk {};
-    part later: desk::Desk {};
-    part outbox: desk::Outbox { subscription: inbound::support() };
+    part inbox: agentic-sdk::MentionInbox { notify: true };
+    part first: agentic-sdk::Desk {};
+    part later: agentic-sdk::Desk {};
+    part outbox: agentic-sdk::Outbox { subscription: inbound::support() };
 
     #[atomic(true)]
     link firstJournal: first.journal -> outbox.reservations {
@@ -231,37 +231,37 @@ system HandoverSearch {
     };
 
     state {
-        approved: inbound::Epoch? = null;
+        approved: agentic-sdk::Epoch? = null;
         approvals: Int = 0;
         sent: Int = 0;
         late: Bool = false;
     }
 
-    let holder: inbound::Epoch? = if len(parts.inbox.claims) == 1 { parts.inbox.claims[0].generation } else { null };
-    let request: desk::Intent? = if state.approved == 2 { parts.later.request } else { parts.first.request };
-    let stages: List<desk::Stage> = [parts.first.stage, parts.later.stage];
+    let holder: agentic-sdk::Epoch? = if len(parts.inbox.claims) == 1 { parts.inbox.claims[0].generation } else { null };
+    let request: agentic-sdk::Intent? = if state.approved == 2 { parts.later.request } else { parts.first.request };
+    let stages: List<agentic-sdk::TicketStage> = [parts.first.stage, parts.later.stage];
     let open: Bool = parts.outbox.let.outstanding == 1;
 
-    event Installed { subscription: inbound::Subscription; }
-    event Delivered { tenant: inbound::Tenant; app: String; installation: String; revision: inbound::Revision; message: inbound::Mention; }
-    event Claimed { event: inbound::EventId; root: inbound::Timestamp; revision: inbound::Revision; worker: inbound::Worker; at: inbound::Instant; }
-    event FirstBound { snapshot: inbound::Snapshot; event: inbound::EventId; worker: inbound::Worker; revision: inbound::Revision; binding: desk::Binding; at: inbound::Instant; }
-    event FirstRead { tenant: inbound::Tenant; revision: inbound::Revision; ticket: desk::Ticket; }
-    event FirstDraft { draft: desk::Draft; }
-    event FirstReview { review: desk::Review; snapshot: inbound::Snapshot; binding: desk::Binding; at: inbound::Instant; }
-    event FirstObserved { receipt: desk::Receipt; }
-    event FirstReturned { receipt: desk::Receipt; }
-    event FirstFound { receipt: desk::Receipt; binding: desk::Binding; at: inbound::Instant; }
-    event LaterBound { snapshot: inbound::Snapshot; event: inbound::EventId; worker: inbound::Worker; revision: inbound::Revision; binding: desk::Binding; at: inbound::Instant; }
-    event LaterRead { tenant: inbound::Tenant; revision: inbound::Revision; ticket: desk::Ticket; }
-    event LaterDraft { draft: desk::Draft; }
-    event LaterReview { review: desk::Review; snapshot: inbound::Snapshot; binding: desk::Binding; at: inbound::Instant; }
-    event LaterObserved { receipt: desk::Receipt; }
-    event LaterReturned { receipt: desk::Receipt; }
-    event LaterFound { receipt: desk::Receipt; binding: desk::Binding; at: inbound::Instant; }
-    event Issuing { id: desk::EffectId; snapshot: inbound::Snapshot; binding: desk::Binding; at: inbound::Instant; }
-    event Finished { event: inbound::EventId; worker: inbound::Worker; generation: inbound::Epoch; revision: inbound::Revision; at: inbound::Instant; status: agents::IssueStatus; }
-    event Withdrawn { revision: inbound::Revision; }
+    event Installed { subscription: agentic-sdk::Subscription; }
+    event Delivered { tenant: agentic-sdk::InboundTenant; app: String; installation: String; revision: agentic-sdk::InboundRevision; message: agentic-sdk::Mention; }
+    event Claimed { event: agentic-sdk::EventId; root: agentic-sdk::Timestamp; revision: agentic-sdk::InboundRevision; worker: agentic-sdk::InboundWorker; at: agentic-sdk::InboundInstant; }
+    event FirstBound { snapshot: agentic-sdk::Snapshot; event: agentic-sdk::EventId; worker: agentic-sdk::InboundWorker; revision: agentic-sdk::InboundRevision; binding: agentic-sdk::TicketBinding; at: agentic-sdk::InboundInstant; }
+    event FirstRead { tenant: agentic-sdk::InboundTenant; revision: agentic-sdk::InboundRevision; ticket: agentic-sdk::Ticket; }
+    event FirstDraft { draft: agentic-sdk::Draft; }
+    event FirstReview { review: agentic-sdk::TicketReview; snapshot: agentic-sdk::Snapshot; binding: agentic-sdk::TicketBinding; at: agentic-sdk::InboundInstant; }
+    event FirstObserved { receipt: agentic-sdk::TicketReceipt; }
+    event FirstReturned { receipt: agentic-sdk::TicketReceipt; }
+    event FirstFound { receipt: agentic-sdk::TicketReceipt; binding: agentic-sdk::TicketBinding; at: agentic-sdk::InboundInstant; }
+    event LaterBound { snapshot: agentic-sdk::Snapshot; event: agentic-sdk::EventId; worker: agentic-sdk::InboundWorker; revision: agentic-sdk::InboundRevision; binding: agentic-sdk::TicketBinding; at: agentic-sdk::InboundInstant; }
+    event LaterRead { tenant: agentic-sdk::InboundTenant; revision: agentic-sdk::InboundRevision; ticket: agentic-sdk::Ticket; }
+    event LaterDraft { draft: agentic-sdk::Draft; }
+    event LaterReview { review: agentic-sdk::TicketReview; snapshot: agentic-sdk::Snapshot; binding: agentic-sdk::TicketBinding; at: agentic-sdk::InboundInstant; }
+    event LaterObserved { receipt: agentic-sdk::TicketReceipt; }
+    event LaterReturned { receipt: agentic-sdk::TicketReceipt; }
+    event LaterFound { receipt: agentic-sdk::TicketReceipt; binding: agentic-sdk::TicketBinding; at: agentic-sdk::InboundInstant; }
+    event Issuing { id: agentic-sdk::EffectId; snapshot: agentic-sdk::Snapshot; binding: agentic-sdk::TicketBinding; at: agentic-sdk::InboundInstant; }
+    event Finished { event: agentic-sdk::EventId; worker: agentic-sdk::InboundWorker; generation: agentic-sdk::Epoch; revision: agentic-sdk::InboundRevision; at: agentic-sdk::InboundInstant; status: agentic-sdk::IssueStatus; }
+    event Withdrawn { revision: agentic-sdk::InboundRevision; }
 
     deliver {
         Installed: [inbox.install];
@@ -299,33 +299,33 @@ system HandoverSearch {
     }
 
     /// Bind the desk, read the ticket and propose the bug.
-    operation take(who: Holder, at: inbound::Instant) {
+    operation take(who: Holder, at: agentic-sdk::InboundInstant) {
         emit FirstBound {snapshot: parts.inbox.let.snapshot, event: "E1", worker: "triage", revision: 7, binding: desk::support(), at: at} when who == Holder.first;
         emit FirstRead {tenant: 8, revision: 9, ticket: desk::ticket(7)} when who == Holder.first;
-        emit FirstDraft {draft: desk::draft(desk::IssueKind.bug)} when who == Holder.first;
+        emit FirstDraft {draft: desk::draft(agentic-sdk::IssueKind.bug)} when who == Holder.first;
         emit LaterBound {snapshot: parts.inbox.let.snapshot, event: "E1", worker: "other", revision: 7, binding: desk::support(), at: at} when who == Holder.later;
         emit LaterRead {tenant: 8, revision: 9, ticket: desk::ticket(7)} when who == Holder.later;
-        emit LaterDraft {draft: desk::draft(desk::IssueKind.bug)} when who == Holder.later;
+        emit LaterDraft {draft: desk::draft(agentic-sdk::IssueKind.bug)} when who == Holder.later;
         update {};
     }
 
-    operation approve(who: Holder, at: inbound::Instant) {
-        let request: desk::Intent? = if who == Holder.first { parts.first.request } else { parts.later.request };
+    operation approve(who: Holder, at: agentic-sdk::InboundInstant) {
+        let request: agentic-sdk::Intent? = if who == Holder.first { parts.first.request } else { parts.later.request };
         require request != null else idle;
-        let review = desk::Review {intent: request, allowed: true, expires: 50};
+        let review = agentic-sdk::TicketReview {intent: request, allowed: true, expires: 50};
         emit FirstReview {review: review, snapshot: parts.inbox.let.snapshot, binding: desk::support(), at: at} when who == Holder.first;
         emit LaterReview {review: review, snapshot: parts.inbox.let.snapshot, binding: desk::support(), at: at} when who == Holder.later;
         update { approved: if who == Holder.first { 1 } else { 2 }, approvals: state.approvals + 1 };
     }
 
-    operation issue(at: inbound::Instant) {
+    operation issue(at: agentic-sdk::InboundInstant) {
         require let.request != null else idle;
         emit Issuing {id: let.request.id, snapshot: parts.inbox.let.snapshot, binding: desk::support(), at: at};
         update { sent: state.sent + 1, late: state.late || state.approved == null || let.holder != state.approved || at >= (if state.approved == 1 { 6 } else { 11 }) };
     }
 
     operation observe(who: Holder, reply: Return) {
-        let request: desk::Intent? = if who == Holder.first { parts.first.request } else { parts.later.request };
+        let request: agentic-sdk::Intent? = if who == Holder.first { parts.first.request } else { parts.later.request };
         require request != null else idle;
         emit FirstObserved {receipt: evidence(request, reply)} when who == Holder.first;
         emit LaterObserved {receipt: evidence(request, reply)} when who == Holder.later;
@@ -333,23 +333,23 @@ system HandoverSearch {
     }
 
     operation answer(who: Holder, reply: Return) {
-        let request: desk::Intent? = if who == Holder.first { parts.first.request } else { parts.later.request };
+        let request: agentic-sdk::Intent? = if who == Holder.first { parts.first.request } else { parts.later.request };
         require request != null else idle;
         emit FirstReturned {receipt: evidence(request, reply)} when who == Holder.first;
         emit LaterReturned {receipt: evidence(request, reply)} when who == Holder.later;
         update {};
     }
 
-    operation find(who: Holder, at: inbound::Instant) {
-        let request: desk::Intent? = if who == Holder.first { parts.first.request } else { parts.later.request };
+    operation find(who: Holder, at: agentic-sdk::InboundInstant) {
+        let request: agentic-sdk::Intent? = if who == Holder.first { parts.first.request } else { parts.later.request };
         require request != null else idle;
         emit FirstFound {receipt: evidence(request, Return.made), binding: desk::support(), at: at} when who == Holder.first;
         emit LaterFound {receipt: evidence(request, Return.made), binding: desk::support(), at: at} when who == Holder.later;
         update {};
     }
 
-    operation finish(generation: inbound::Epoch, at: inbound::Instant) {
-        emit Finished {event: "E1", worker: if generation == 1 { "triage" } else { "other" }, generation: generation, revision: 7, at: at, status: agents::IssueStatus.open};
+    operation finish(generation: agentic-sdk::Epoch, at: agentic-sdk::InboundInstant) {
+        emit Finished {event: "E1", worker: if generation == 1 { "triage" } else { "other" }, generation: generation, revision: 7, at: at, status: agentic-sdk::IssueStatus.open};
         update {};
     }
 

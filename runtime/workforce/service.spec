@@ -2,7 +2,8 @@ systems 2
 
 package workforce;
 
-use harness;
+use agentic-sdk;
+use worker-orders;
 
 /// The program around `Crew`. It has one entry for the caller and one for the supervisor.
 /// It keeps the records of `Crew`, reads what a worker wrote about its run, and starts no process. With `places` it orders each worker through
@@ -19,18 +20,18 @@ use harness;
 
 /// These records are what stands in a request. In each record one member is given.
 struct AnswerForm { text: String?; number: Int?; flag: Bool?; texts: List<String>?; }
-struct EntryForm { name: FieldName; value: AnswerForm; }
-struct ResultForm { fields: List<EntryForm>; change: Change?; }
-struct ReplyForm { answered: ResultForm?; failed: harness::Failure?; exited: Bool?; stopped: Bool?; limited: Bound?; lost: Proof?; }
+struct EntryForm { name: worker-orders::Name; value: AnswerForm; }
+struct ResultForm { fields: List<EntryForm>; change: worker-orders::TaskChange?; }
+struct ReplyForm { answered: ResultForm?; failed: worker-orders::WorkerFailure?; exited: Bool?; stopped: Bool?; limited: agentic-sdk::Bound?; lost: worker-orders::LossProof?; }
 
-struct Begin { key: Key; task: Task; }
-struct Named { key: Key; }
+struct Begin { key: worker-orders::Key; task: worker-orders::Task; }
+struct Named { key: worker-orders::Key; }
 struct Nothing {}
-struct Following { key: Key; from: Int; }
-struct Routing { key: Key; model: RouteName; }
-struct Spending { key: Key; used: Cost; }
-struct Confining { key: Key; confinement: Confinement; }
-struct Closing { key: Key; reply: ReplyForm; used: Cost?; }
+struct Following { key: worker-orders::Key; from: Int; }
+struct Routing { key: worker-orders::Key; model: worker-orders::Name; }
+struct Spending { key: worker-orders::Key; used: worker-orders::Cost; }
+struct Confining { key: worker-orders::Key; confinement: worker-orders::Confinement; }
+struct Closing { key: worker-orders::Key; reply: ReplyForm; used: worker-orders::Cost?; }
 
 /// Both entries read every request, so each can refuse by name what belongs to the other one.
 struct Form {
@@ -40,11 +41,11 @@ struct Form {
 
 /// An open worker without its order, because a supervisor asks for the list again and again. `goal` is the digest that `result` has too.
 struct Brief {
-    key: Key; role: Role; workspace: Workspace; goal: GoalDigest; writes: Bool; model: RouteName?; due: Tick; used: Cost; stop: Cause?; lost: Bool;
-    hazards: List<Hazard>; bounds: List<Bound>; confined: Bool;
+    key: worker-orders::Key; role: worker-orders::WorkerRole; workspace: agentic-sdk::Workspace; goal: worker-orders::HexDigest; writes: Bool; model: worker-orders::Name?; due: agentic-sdk::WorkforceTick; used: worker-orders::Cost; stop: worker-orders::Cause?; lost: Bool;
+    hazards: List<agentic-sdk::Hazard>; bounds: List<agentic-sdk::Bound>; confined: Bool;
 }
 
-enum Told { done, refused(String), running(List<Key>), status(Status), record(Page), broken(List<Station>), open(List<Brief>), order(Task) }
+enum Told { done, refused(String), running(List<worker-orders::Key>), status(worker-orders::Status), record(worker-orders::Page), broken(List<Station>), open(List<Brief>), order(worker-orders::Task) }
 
 fn given(flags: List<Bool>) -> Bool {
     len(filter(flags, |flag| flag)) == 1
@@ -68,39 +69,39 @@ fn supervised(form: Form) -> List<Bool> {
     [form.confined != null, form.routed != null, form.spent != null, form.finished != null, form.lost != null, form.open != null, form.order != null]
 }
 
-fn briefOf(one: Open) -> Brief {
+fn briefOf(one: worker-orders::Open) -> Brief {
     Brief {
-        key: one.key, role: one.task.role, workspace: one.task.workspace, goal: goalDigest(one.task.goal), writes: one.writes, model: one.model, due: one.due,
-        used: one.used, stop: one.stop, lost: one.lost, hazards: one.hazards, bounds: one.bounds, confined: one.confined,
+        key: one.key, role: one.task.role, workspace: one.task.workspace, goal: agentic-sdk::goal_digest(one.task.goal), writes: one.writes, model: one.model, due: one.due,
+        used: one.used, stop: one.stop, lost: one.unseen, hazards: one.hazards, bounds: one.bounds, confined: one.confined,
     }
 }
 
-fn answerOf(form: AnswerForm) -> Answer? {
+fn answerOf(form: AnswerForm) -> worker-orders::FieldAnswer? {
     if !given([form.text != null, form.number != null, form.flag != null, form.texts != null]) { null }
-    else if form.text != null { Answer.text(form.text) }
-    else if form.number != null { Answer.number(form.number) }
-    else if form.flag != null { Answer.flag(form.flag) }
-    else { Answer.texts(form.texts) }
+    else if form.text != null { worker-orders::FieldAnswer.text(form.text) }
+    else if form.number != null { worker-orders::FieldAnswer.number(form.number) }
+    else if form.flag != null { worker-orders::FieldAnswer.flag(form.flag) }
+    else { worker-orders::FieldAnswer.texts(form.texts) }
 }
 
-fn replyOf(form: ReplyForm) -> Reply? {
+fn replyOf(form: ReplyForm) -> worker-orders::Reply? {
     if !given([form.answered != null, form.failed != null, form.exited != null, form.stopped != null, form.limited != null, form.lost != null]) { null }
-    else if form.failed != null { Reply.failed(form.failed) }
-    else if form.limited != null { Reply.limited(form.limited) }
-    else if form.lost != null { Reply.lost(form.lost) }
-    else if form.exited != null { if form.exited { Reply.exited } else { null } }
-    else if form.stopped != null { if form.stopped { Reply.stopped } else { null } }
+    else if form.failed != null { worker-orders::Reply.failed(form.failed) }
+    else if form.limited != null { worker-orders::Reply.limited(form.limited) }
+    else if form.lost != null { worker-orders::Reply.lost(form.lost) }
+    else if form.exited != null { if form.exited { worker-orders::Reply.exited } else { null } }
+    else if form.stopped != null { if form.stopped { worker-orders::Reply.stopped } else { null } }
     else if any(form.answered.fields, |entry| answerOf(entry.value) == null) { null }
     else {
-        Reply.answered(Result {
-            fields: map(form.answered.fields, |entry| Entry {name: entry.name, value: answerOf(entry.value)}),
+        worker-orders::Reply.answered(worker-orders::TaskResult {
+            fields: map(form.answered.fields, |entry| worker-orders::FieldEntry {name: entry.name, value: answerOf(entry.value)}),
             change: form.answered.change,
         })
     }
 }
 
 /// `Crew` with an answer to every operation. It changes no rule of the contract.
-#[extends(Crew)]
+#[extends(agentic-sdk::Crew)]
 system AnsweringCrew {
     event Planned { told: Told; }
     event Supervised { told: Told; }
@@ -110,7 +111,7 @@ system AnsweringCrew {
 
     #[override]
     #[on([{system: Service, event: Start, with: {key: event.key, task: event.task, at: event.at}, failure: PlanRefused}])]
-    operation start(key: Key, task: Task, at: Tick) {
+    operation start(key: worker-orders::Key, task: worker-orders::Task, at: agentic-sdk::WorkforceTick) {
         /// So many workers with the longest order and the longest result fit in the default memory of the host, 256 MiB.
         require held <= 16 else invalid-limit;
         emit Planned {told: Told.done};
@@ -118,20 +119,20 @@ system AnsweringCrew {
 
     #[override]
     #[on([{system: Service, event: Stop, with: {key: event.key}, failure: PlanRefused}])]
-    operation stop(key: Key) {
+    operation stop(key: worker-orders::Key) {
         emit Planned {told: Told.done};
     }
 
     #[override]
     #[on([{system: Service, event: Release, with: {key: event.key}, failure: PlanRefused}])]
-    operation release(key: Key) {
+    operation release(key: worker-orders::Key) {
         emit Planned {told: Told.done};
     }
 
     /// `Records` has the answer.
     #[override]
     #[on([{system: Service, event: Follow, with: {key: event.key, from: event.from}, failure: PlanRefused}])]
-    operation record(key: Key, from: Int) {}
+    operation record(key: worker-orders::Key, from: Int) {}
 
     #[on([{system: Service, event: Running}])]
     operation list() {
@@ -139,20 +140,20 @@ system AnsweringCrew {
     }
 
     #[on([{system: Service, event: Look, with: {key: event.key}, failure: PlanRefused}])]
-    operation look(key: Key) {
-        let status = lookup(state.workers, state.past, key);
+    operation look(key: worker-orders::Key) {
+        let status = agentic-sdk::worker_lookup(state.workers, state.past, key);
         require status != null else unknown-key;
         emit Planned {told: Told.status(status)};
     }
 
     #[on([{system: Service, event: Listed}])]
     operation unfinished() {
-        emit Supervised {told: Told.open(map(openOf(state.workers, if supervised { params.hazards } else { [] }, if supervised { params.bounds } else { [] }), |one| briefOf(one)))};
+        emit Supervised {told: Told.open(map(agentic-sdk::open_work(state.workers, if supervised { params.hazards } else { [] }, if supervised { params.bounds } else { [] }), |one| briefOf(one)))};
     }
 
     /// The whole order of one worker, for the supervisor that is about to start it.
     #[on([{system: Service, event: Ordered, with: {key: event.key}, failure: ReportRefused}])]
-    operation show(key: Key) {
+    operation show(key: worker-orders::Key) {
         let worker = first(filter(state.workers, |worker| worker.key == key));
         require worker != null else unknown-key;
         emit Supervised {told: Told.order(worker.task)};
@@ -160,37 +161,37 @@ system AnsweringCrew {
 
     #[override]
     #[on([{system: Service, event: Confined, with: {key: event.key, confinement: event.confinement}, failure: ReportRefused}])]
-    operation confined(key: Key, confinement: Confinement) {
+    operation confined(key: worker-orders::Key, confinement: worker-orders::Confinement) {
         emit Supervised {told: Told.done};
     }
 
     #[override]
     #[on([{system: Service, event: Routed, with: {key: event.key, model: event.model}, failure: ReportRefused}])]
-    operation routed(key: Key, model: RouteName) {
+    operation routed(key: worker-orders::Key, model: worker-orders::Name) {
         emit Supervised {told: Told.done};
     }
 
     #[override]
     #[on([{system: Service, event: Spent, with: {key: event.key, used: event.used, at: event.at}, failure: ReportRefused}])]
-    operation spent(key: Key, used: Cost, at: Tick) {
+    operation spent(key: worker-orders::Key, used: worker-orders::Cost, at: agentic-sdk::WorkforceTick) {
         emit Supervised {told: Told.done};
     }
 
     #[override]
     #[on([{system: Service, event: Finished, with: {key: event.key, reply: event.reply, used: event.used, at: event.at}, failure: ReportRefused}])]
-    operation finished(key: Key, reply: Reply, used: Cost?, at: Tick) {
+    operation finished(key: worker-orders::Key, reply: worker-orders::Reply, used: worker-orders::Cost?, at: agentic-sdk::WorkforceTick) {
         emit Supervised {told: Told.done};
     }
 
     #[override]
     #[on([{system: Service, event: Lost, with: {key: event.key}, failure: ReportRefused}])]
-    operation lost(key: Key) {
+    operation lost(key: worker-orders::Key) {
         emit Supervised {told: Told.done};
     }
 
     #[override]
     #[on([{system: Service, event: Passed, with: {at: event.at}}])]
-    operation tick(at: Tick) {}
+    operation tick(at: agentic-sdk::WorkforceTick) {}
 }
 
 /// One entry. It holds one connection and one request at a time; other callers wait in the listener's queue.
@@ -307,7 +308,7 @@ system Door {
 
 #[extends(Door)]
 system CallerDoor {
-    params { total: Cost? = null; }
+    params { total: worker-orders::Cost? = null; }
 
     #[auto(true)]
     operation listen() answers { listener: ListenerHandle?, bound: String, failure: String }
@@ -360,11 +361,11 @@ system Records {
 
     /// A run without a file has not begun, so its page is empty.
     #[on([{system: AnsweringCrew, event: Wanted, with: {key: event.key, from: event.from}}])]
-    operation follow(key: Key, from: Int) answers { content: String, version: String, failure: String }
+    operation follow(key: worker-orders::Key, from: Int) answers { content: String, version: String, failure: String }
         via boundary::fs_get { path: "workers/" + input.key + "/activity.jsonl" }
     {
         let readable = answer.failure == "" && utf8_valid(answer.content);
-        emit Followed {told: if readable { Told.record(page(octets_text(answer.content, "utf8"), input.from)) } else { Told.refused("unavailable") }};
+        emit Followed {told: if readable { Told.record(agentic-sdk::record_page(octets_text(answer.content, "utf8"), input.from)) } else { Told.refused("unavailable") }};
     }
 }
 
@@ -374,24 +375,24 @@ system Service {
     /// The user of the program sets these in the instance. The defaults are those of `Crew`.
     params {
         /// The most that all runs of the caller may cost together. Null means that nobody has set it. Then the entry `caller` stays closed.
-        total: Cost? = null;
-        limits: List<Limit> = [Limit {role: "implementer", tools: [], ceiling: 1000000, duration: 3000, writes: true}];
-        longestTask: Tick = 3000;
+        total: worker-orders::Cost? = null;
+        limits: List<worker-orders::Limit> = [worker-orders::Limit {role: "implementer", tools: [], ceiling: 1000000, duration: 3000, writes: true}];
+        longestTask: agentic-sdk::WorkforceTick = 3000;
         capacity: Int = 1; held: Int? = null;
-        mode: harness::Mode = harness::Mode.recorded;
-        hazards: List<Hazard> = [];
-        bounds: List<Bound> = [];
+        mode: agentic-sdk::HarnessMode = agentic-sdk::HarnessMode.recorded;
+        hazards: List<agentic-sdk::Hazard> = [];
+        bounds: List<agentic-sdk::Bound> = [];
         /// How many places are installed for workers. Null means none. Then a supervisor outside starts them.
         /// With places `capacity` does not count: a worker has a place or the start is refused as `busy`.
         places: Int? = null;
         /// How long a place may take to answer, in seconds.
-        patience: Tick = 30;
+        patience: agentic-sdk::WorkforceTick = 30;
         /// What the units of the places stop and which limits they set. Empty as long as nobody has shown it, and then no worker starts under `supervised`.
-        stops: List<Hazard> = [];
-        sets: List<Bound> = [];
+        stops: List<agentic-sdk::Hazard> = [];
+        sets: List<agentic-sdk::Bound> = [];
     }
 
-    part crew: AnsweringCrew { total: params.total, limits: params.limits, longestTask: params.longestTask, capacity: if params.places == null { params.capacity } else { params.places }, held: params.held, mode: params.mode, hazards: params.hazards, bounds: params.bounds };
+    part crew: AnsweringCrew { total: params.total, limits: params.limits, longest_task: params.longestTask, capacity: if params.places == null { params.capacity } else { params.places }, held: params.held, mode: params.mode, hazards: params.hazards, bounds: params.bounds };
     part records: Records;
     part caller: CallerDoor { total: params.total };
     part supervisor: SupervisorDoor { shut: params.places != null };
@@ -421,41 +422,41 @@ system Service {
 
     event Asked { form: Form; }
     event Reported { form: Form; }
-    event Start { key: Key; task: Task; at: Tick; }
-    event Stop { key: Key; }
+    event Start { key: worker-orders::Key; task: worker-orders::Task; at: agentic-sdk::WorkforceTick; }
+    event Stop { key: worker-orders::Key; }
     event Running {}
-    event Look { key: Key; }
-    event Release { key: Key; }
-    event Follow { key: Key; from: Int; }
-    event Confined { key: Key; confinement: Confinement; }
-    event Routed { key: Key; model: RouteName; }
-    event Spent { key: Key; used: Cost; at: Tick; }
-    event Finished { key: Key; reply: Reply; used: Cost?; at: Tick; }
-    event Lost { key: Key; }
+    event Look { key: worker-orders::Key; }
+    event Release { key: worker-orders::Key; }
+    event Follow { key: worker-orders::Key; from: Int; }
+    event Confined { key: worker-orders::Key; confinement: worker-orders::Confinement; }
+    event Routed { key: worker-orders::Key; model: worker-orders::Name; }
+    event Spent { key: worker-orders::Key; used: worker-orders::Cost; at: agentic-sdk::WorkforceTick; }
+    event Finished { key: worker-orders::Key; reply: worker-orders::Reply; used: worker-orders::Cost?; at: agentic-sdk::WorkforceTick; }
+    event Lost { key: worker-orders::Key; }
     event Listed {}
-    event Ordered { key: Key; }
+    event Ordered { key: worker-orders::Key; }
     event SupervisorOnly {}
     event CallerOnly {}
-    event Passed { at: Tick; }
+    event Passed { at: agentic-sdk::WorkforceTick; }
     event Listing { told: Told; }
-    event Visit { place: Place; key: Key?; }
-    event Compared { place: Place; files: Files; left: Left?; open: List<Open>; at: Tick; met: Tick?; }
-    event Waits { one: Open; at: Tick; }
+    event Visit { place: Place; key: worker-orders::Key?; }
+    event Compared { place: Place; files: Files; left: Left?; open: List<worker-orders::Open>; at: agentic-sdk::WorkforceTick; met: agentic-sdk::WorkforceTick?; }
+    event Waits { one: worker-orders::Open; at: agentic-sdk::WorkforceTick; }
     event Blind { place: Place; }
     event Put { path: String; text: String; }
-    event Noted { path: String; foreign: Bool; failed: Bool; at: Tick; }
+    event Noted { path: String; foreign: Bool; failed: Bool; at: agentic-sdk::WorkforceTick; }
 
     /// The place that was looked at last, and when.
     state { turn: Place = 0; looked: Time = 0; }
 
-    let second: Tick = floor(now);
-    let open: List<Open> = openOf(parts.crew.workers, if params.mode == harness::Mode.supervised { params.hazards } else { [] }, if params.mode == harness::Mode.supervised { params.bounds } else { [] });
+    let second: agentic-sdk::WorkforceTick = floor(now);
+    let open: List<worker-orders::Open> = agentic-sdk::open_work(parts.crew.workers, if params.mode == agentic-sdk::HarnessMode.supervised { params.hazards } else { [] }, if params.mode == agentic-sdk::HarnessMode.supervised { params.bounds } else { [] });
     let installed: List<Place> = map(range(if params.places == null { 0 } else { params.places }), |i| i + 1);
     /// The places with a run and those that nobody has looked at. When there are none, each place has its turn, so a fault shows without a run.
     let urgent: List<Place> = filter(let.installed, |place| any(parts.places.orders, |order| order.place == place) || all(parts.places.stations, |station| station.place != place));
     let due: List<Place> = if len(let.urgent) == 0 { let.installed } else { let.urgent };
     /// When something was last asked of a place, or a worker was ordered. A stop that no place has heard of is new at each look.
-    let asked: List<Tick> = flatten([
+    let asked: List<agentic-sdk::WorkforceTick> = flatten([
         map(parts.places.orders, |order| order.since),
         map(let.open, |one| one.due - one.task.duration),
         map(filter(let.open, |one| one.stop != null && any(parts.places.orders, |order| order.key == one.key && order.halting == Halting.none && !order.closed)), |one| floor(state.looked)),
@@ -463,7 +464,7 @@ system Service {
     /// Seconds to the next look: one in the first two minutes after a question. Later each place has its turn within a sixtieth of the time since.
     /// After a night in which nobody ran it, the program looks once at the start and then after this many seconds.
     let pause: Int = if len(let.asked) > 0 { max([1, floor((floor(state.looked) - max(let.asked)) / (60 * max([1, len(let.due)])))]) } else if len(let.urgent) > 0 { 1 } else { 60 };
-    let dues: List<Tick> = map(filter(parts.crew.workers, |worker| worker.end == null && worker.cause == null), |worker| worker.due);
+    let dues: List<agentic-sdk::WorkforceTick> = map(filter(parts.crew.workers, |worker| worker.end == null && worker.cause == null), |worker| worker.due);
 
     #[on([{system: CallerDoor, event: Line, with: {text: event.text}}])]
     operation ask(text: String) {
@@ -540,7 +541,7 @@ system Service {
     operation write() {
         require parts.places.let.next != null && !parts.folders.let.writing;
         let next: Write = parts.places.let.next;
-        let one: Worker? = first(filter(parts.crew.workers, |worker| worker.key == next.key));
+        let one: agentic-sdk::CrewWorker? = first(filter(parts.crew.workers, |worker| worker.key == next.key));
         require next.text != null || one != null;
         emit Put {path: next.path, text: if next.text != null { next.text } else { to_json(Begin {key: one.key, task: one.task}) }};
     }

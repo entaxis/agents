@@ -2,14 +2,14 @@ systems 2
 
 package coding;
 
-use agents;
 use runtime;
+use agentic-sdk;
 
 fn progressed(revision: runtime::Revision, mode: runtime::Mode) -> runtime::Status {
     runtime::Status {
         run: "r1", revision: revision, setup: runtime::codingSetup(), mode: mode, stage: runtime::Stage.ready,
         pending: runtime::ticketFor("r1", 1, runtime::Action.baseline), unresolved: null,
-        metrics: agents::RunMetrics {phase: agents::Phase.waitingModel, modelTurns: 1, toolReplies: 0, waitingTools: 0},
+        metrics: agentic-sdk::RunMetrics {phase: agentic-sdk::AgentRunPhase.waitingModel, modelTurns: 1, toolReplies: 0, waitingTools: 0},
         change: null, checks: [], verified: false, answer: null,
     }
 }

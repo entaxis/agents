@@ -17,7 +17,7 @@ supplies grants and dispatches the remaining events.
 
 ## Tool calls
 
-[Requests and Responses](mcp.spec) connect `mcp::Client` to `mcp::Server`.
+[Requests and Responses](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/mcp.spec) connect `agentic-sdk::McpClient` to `agentic-sdk::McpServer`.
 Publish a grant for one local operation and bind a separate caller to
 that peer. The endpoint can read one issue or evaluate a named retry
 patch. The matrix reply must name the same patch and content digest.
@@ -44,7 +44,7 @@ another and then attempts a call after revocation.
   [tools](https://modelcontextprotocol.io/specification/2025-06-18/server/tools),
   [cancellation](https://modelcontextprotocol.io/specification/2025-06-18/basic/utilities/cancellation)
   and [transport shutdown](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports).
-  Four [scenarios](../cases/tools.spec) cover handshake, schema change,
+  Four [scenarios](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/cases-tools.spec) cover handshake, schema change,
   tool error and disconnect. Four conversations exercise the initialized notification.
 - [2026-07-28 versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
   [request IDs](https://modelcontextprotocol.io/specification/2026-07-28/basic)
@@ -61,7 +61,7 @@ input, extensions, prompts, resources and sampling.
 ## Import an issue tool into a native run
 
 Run `task imported`. The [example](../cases/imported.spec) gives a
-two-turn [IssueLoop](imports.spec) one issue grant, a server identity
+two-turn [IssueLoop](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/imports.spec) one issue grant, a server identity
 and a version. The model asks for issue 42. A generated MCP client
 negotiates the version and lists the tool. A generated server receives
 the issue number and returns a status. The next model request contains
@@ -110,8 +110,8 @@ single run. Only step numbering restarts.
 
 ## Delegation
 
-[Delegation and Observations](a2a.spec) connect `a2a::Client` to
-`a2a::Server`. A review names a patch, revision and digest. A grant
+[Delegation and Observations](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/a2a.spec) connect `agentic-sdk::A2aClient` to
+`agentic-sdk::A2aServer`. A review names a patch, revision and digest. A grant
 fixes the authenticated tenant, caller, reviewer and depth limit. The
 host assigns a unique delegation ID and a fresh task and context pair. A card
 advertises only the supported review skill. Required extensions, push
@@ -135,7 +135,7 @@ requires separate authorization. Subscription returns a snapshot first
 and closes on a terminal result.
 An authentication request never accepts a credential in a message.
 
-The [13 scenarios](../cases/reviews.spec) and [three paired
+The [13 scenarios](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/cases-reviews.spec) and [three paired
 conversations](../cases/a2a.json) exercise [A2A 1.0](https://a2a-protocol.org/v1.0.0/specification/)
 sections 3.1.1, 3.1.3, 3.1.5–6, 3.3.1, 3.3.4, 3.4.1–3 and 4.1.
 The profile covers one task per binding. Task listing, push callbacks,
@@ -144,7 +144,7 @@ this profile.
 
 ## Supervised sessions
 
-[SessionControl and Observations](harness.spec) describe a long-lived
+[SessionControl and Observations](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/harness.spec) describe a long-lived
 binding. The [consumer](../cases/runner.spec) uses the same operations
 for the recorded native, Codex and Claude Code profiles. It submits a
 retry review, repeats a proposal, loses the connection, reattaches at
@@ -166,11 +166,11 @@ A supervisor must establish the binding revision, effective isolation,
 tool restrictions, model policy, budget, cancellation and reconnection
 controls before releasing a prompt. Usage must be monotone. Missing
 controls, a changed lease or a forged check fail closed. See the
-[five additional scenarios](../cases/harnesses.spec).
+[five additional scenarios](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/cases-harnesses.spec).
 
 ## Bounded workers
 
-[Workforce and Supervision](workforce.spec) describe one bounded call: one
+[Workforce and Supervision](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/workforce.spec) describe one bounded call: one
 goal, one answer, no conversation. The caller decides what runs and judges
 the result. `Crew` starts the worker, stops it, lists what runs and returns
 a typed result. It holds no item, lane or claim and names no vendor.
@@ -255,7 +255,7 @@ In `supervised` mode the supervisor runs each worker in a sandbox of its own.
 to set. With one of them empty every start is refused as `unavailable`. The
 supervisor reports the sandbox with `confined` before it starts the worker, and
 an answer without that report is refused as `unconfined`. The report is the word
-of the supervisor. `Crew` enforces nothing. See the [scenarios](../cases/workforce.spec)
+of the supervisor. `Crew` enforces nothing. See the [scenarios](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/cases-workforce.spec)
 and the [search](../cases/crewSearch.spec) over every order of two keys. Supervised
 workers have a [search](../cases/confinedSearch.spec) of their own.
 

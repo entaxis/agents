@@ -57,6 +57,24 @@ fn refused<T>(result: agents_runtime::Result<T>, expected: &str) {
     assert!(matches!(result,Err(Error::Refused(reason)) if reason==expected));
 }
 
+/// The same record with the names that its types had before they came from the package.
+fn former(raw: &str) -> String {
+    [
+        ("agentic-sdk::IssueStatus", "agents::IssueStatus"),
+        ("agentic-sdk::Checkpoint", "inbound::Checkpoint"),
+        ("agentic-sdk::InboundEntry", "inbound::Entry"),
+        ("agentic-sdk::Exhaustion", "inbound::Exhaustion"),
+        ("agentic-sdk::InboundLease", "inbound::Lease"),
+        ("agentic-sdk::Mention", "inbound::Mention"),
+        ("agentic-sdk::InboundOrigin", "inbound::Origin"),
+        ("agentic-sdk::InboundReceipt", "inbound::Receipt"),
+        ("agentic-sdk::Snapshot", "inbound::Snapshot"),
+        ("agentic-sdk::Subscription", "inbound::Subscription"),
+    ]
+    .iter()
+    .fold(raw.to_owned(), |text, (new, old)| text.replace(new, old))
+}
+
 #[test]
 fn release_exhausted_thread_after_restart() {
     let path = root("exhausted");
@@ -99,7 +117,7 @@ fn release_exhausted_thread_after_restart() {
     let old = format!(
         "d4f87bc98c66ed744c2a40a2c02e17909df135b131350d3927295d0fa6648394\n\
          cbb489c4c7928ca3cca9c0a3803ac81463101477faaf313805bc9eeccc712792\n{}",
-        String::from_utf8(V2_Json(history).into_owned()).unwrap()
+        former(std::str::from_utf8(&V2_Json(history)).unwrap())
     );
     records.save("inbox", record.version, &old).unwrap();
     drop(records);
@@ -170,19 +188,28 @@ fn a_deadline_past_the_clock_is_refused_and_the_prior_record_still_opens() {
     assert_eq!(inbox.progress().unwrap(), before);
     drop(inbox);
 
-    // The release before this limit wrote the same checkpoint under its own model digest.
+    // Two earlier releases wrote the same checkpoint under their own model digests: the one
+    // before this limit, and the last one with its own names for the types.
     let mut records = Store::open(&path).unwrap();
     let record = records.load("inbox").unwrap().unwrap();
-    let raw = record.text.splitn(3, '\n').nth(2).unwrap();
+    drop(records);
+    let raw = former(record.text.splitn(3, '\n').nth(2).unwrap());
     let relabel = |model: &str| {
         let body = format!("{model}\n{raw}");
         format!("{:x}\n{body}", Sha256::digest(body.as_bytes()))
     };
-    let prior = relabel("9be8b81874240f58e85b4af13c10f5d0091bc4f485f290a00e23cf7efc05c6f8");
-    let version = records.save("inbox", record.version, &prior).unwrap();
-    drop(records);
+    let mut version = record.version;
+    for model in [
+        "4edb34247d5b214445a0c6e240250722f718b25c9479c22521416656e310e826",
+        "9be8b81874240f58e85b4af13c10f5d0091bc4f485f290a00e23cf7efc05c6f8",
+    ] {
+        let mut records = Store::open(&path).unwrap();
+        version = records.save("inbox", version, &relabel(model)).unwrap();
+        drop(records);
+        let inbox = Inbox::open(&path, &route).unwrap();
+        assert_eq!(inbox.progress().unwrap(), before);
+    }
     let mut inbox = Inbox::open(&path, &route).unwrap();
-    assert_eq!(inbox.progress().unwrap(), before);
     let work = inbox.claim("E1", "10.200", "one", 7, 0).unwrap();
     assert_eq!(work.expires, i64::MAX);
     drop(inbox);

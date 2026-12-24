@@ -555,7 +555,7 @@ fn last(a: u8,";
 fn real_files_have_an_outline_that_names_their_lines() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut open: Vec<_> = [
-        "cases", "design", "runtime", "sdk", "spec", "tui", "website",
+        "cases", "design", "evals", "examples", "runtime", "sdk", "tui", "website",
     ]
     .map(|dir| root.join(dir))
     .into();

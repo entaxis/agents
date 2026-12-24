@@ -17,7 +17,7 @@ and a positive turn limit. The reusable system defaults to four turns with no to
   Use `cancel(run)` to stop the session. A terminal session dispatches
   `none`. Read `phase`, `answer` and `error` for the outcome.
 
-The [catalog](../spec/tools.spec) defines these operations and their payloads.
+The [catalog](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/tools.spec) defines these operations and their payloads.
 
 | Tool | Request after run and turn | Report after run and turn unless carried in receipt |
 | --- | --- | --- |
@@ -32,7 +32,7 @@ the entire list before running any tool. Each observation carries
 the original call and its result. Return the complete list in request
 order. The session counts every read in `measurements()` and rejects
 reused IDs across groups and individual calls. See the
-[workspace scenarios](../cases/workspace.spec) for examples.
+[workspace scenarios](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/cases-workspace.spec) for examples.
 
 The session stores a tagged `Call` and `ToolReply` for each exchange.
 It rejects mismatched replies, nonpositive IDs and duplicate tool grants.
@@ -53,7 +53,7 @@ If the current request cannot be satisfied, submit `fail` with its phase.
 
 ## Check a retry rule
 
-The [checker](../spec/checks.spec) runs three cases over a closed set of typed
+The [checker](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/checks.spec) runs three cases over a closed set of typed
 rules. The source lines displayed in the diff are inert text. No code is
 compiled or executed from the patch.
 

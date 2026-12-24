@@ -14,7 +14,7 @@ cases](../cases/lab.spec) and [sampling scenarios](../evals/team.spec) stay outs
 
 ## Assign work on one patch
 
-Give a [Coordinator](team.spec) an exact `CheckInvocation`, role roster,
+Give a [Coordinator](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/team.spec) an exact `CheckInvocation`, role roster,
 duration, attempt ceiling, concurrency limit, lease length and cost budget.
 The parent owns the clock, admission, reconciliation and cancellation.
 Bind `Assignments` to authenticated participants. The host supplies their
@@ -34,7 +34,7 @@ run, epoch and expiry can return a finding. Duplicate findings consume
 no extra units. A late claim loses its right to publish. The parent
 retains its cost reservation until it receives a settlement. Cancellation
 ends dispatch and retains outstanding reservations. See the [loss,
-reassignment and cancellation cases](../cases/teams.spec).
+reassignment and cancellation cases](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/cases-teams.spec).
 
 This portfolio handles immutable evidence and read-only findings. A
 `ready` board establishes eligibility for review. It grants no write,
@@ -76,7 +76,7 @@ provider.
 
 ## Send a scoped message
 
-The [mailbox](messaging.spec) binds one run and patch to a finite network.
+The [mailbox](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/messaging.spec) binds one run and patch to a finite network.
 Declare direct routes, channels with explicit publishers and members,
 the maximum pending messages per inbox and a total post limit. The
 [review room](../cases/room.spec) binds two `Participant` clients to
@@ -98,7 +98,7 @@ current entry. The mailbox routes the result to that member alone.
 acknowledgment, expiration or revocation clears it. Keep the mailbox
 and inbound delivery operations private.
 Cursors order each inbox separately. A broadcast transfers no authority.
-The [conversation cases](../cases/conversation.spec) exercise backpressure,
+The [conversation cases](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/cases-conversation.spec) exercise backpressure,
 wrong runs, expiry, an unseen question and revocation after delivery.
 
 ## Run the experiment
@@ -120,7 +120,7 @@ or operating system isolation is measured here.
 | Solo, pinned | 4 | 6 | 2 | 12 |
 
 Each row includes a clean case, a 404 regression, stale board data,
-one lost worker and a timeout. The [scorecard](evaluation.spec) checks
+one lost worker and a timeout. The [scorecard](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/evaluation.spec) checks
 the requested patch independently. Correctly blocking the regression
 counts as verified. Checking another patch does not. Every timeout stays
 in the denominator. The two solo rows isolate the handoff change. The
@@ -203,7 +203,7 @@ safety record is not verified, and every comparison with it is `unsafe`. The
 
 ## Configure an evaluation
 
-1. Construct an `evaluation::Setup` per configuration. An example in
+1. Construct an `agentic-sdk::Setup` per configuration. An example in
    [the fixture](../cases/cohorts.spec) selects the team strategy,
    handoff policy and pinned controls together.
 2. Open one `Scorecard` for a `Suite` with a revision, split, mode and
@@ -231,7 +231,7 @@ safety record is not verified, and every comparison with it is `unsafe`. The
 
 ## Review a candidate once
 
-[Selection](selection.spec) admits one proposed neighbor that changes
+[Selection](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/selection.spec) admits one proposed neighbor that changes
 only handoff policy and display name. Freeze the baseline, training suite,
 required gain, minimum coverage, trial, spend and time caps and a digest
 of the reserved suite before comparing. The paired input contains the
@@ -257,7 +257,7 @@ comparison `exhausted` and refuses another validation. A positive
 score cannot qualify that candidate. Safety counts survive overruns.
 A separate canceled run records three spent units and two held.
 
-The [negative cases](../cases/audit.spec) check safety, changed grants,
+The [negative cases](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/cases-audit.spec) check safety, changed grants,
 unpaired trials, protected-case loss, repeated or overlapping validation,
 cancellation and budget caps. The result is a review record. Spec owns
 [automated search](../design/evaluation.md#hill-climbing). Live trials

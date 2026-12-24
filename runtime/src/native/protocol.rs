@@ -113,7 +113,7 @@ impl Tool {
         }
     }
     pub(crate) fn value(self) -> Val {
-        member("agents::Tool", self.name())
+        member("agentic-sdk::Tool", self.name())
     }
 }
 
@@ -187,7 +187,7 @@ pub struct DelegatedTask {
 impl DelegatedTask {
     pub(super) fn value(&self) -> Val {
         record(
-            "agents::DelegatedTask",
+            "agentic-sdk::DelegatedWork",
             &[
                 ("title", text(&self.title)),
                 ("instruction", text(&self.instruction)),
@@ -311,13 +311,13 @@ impl Action {
 
     pub(super) fn value(&self) -> Val {
         let data = match self {
-            Self::ListFiles { path } => record("agents::ListFiles", &[("path", text(path))]),
+            Self::ListFiles { path } => record("agentic-sdk::ListFiles", &[("path", text(path))]),
             Self::ReadFile {
                 path,
                 offset,
                 limit,
             } => record(
-                "agents::ReadFile",
+                "agentic-sdk::ReadFile",
                 &[
                     ("path", text(path)),
                     ("offset", V2_Int(*offset)),
@@ -325,7 +325,7 @@ impl Action {
                 ],
             ),
             Self::Search { path, query } => record(
-                "agents::Search",
+                "agentic-sdk::FileSearch",
                 &[("path", text(path)), ("query", text(query))],
             ),
             Self::EditFile {
@@ -333,7 +333,7 @@ impl Action {
                 before,
                 after,
             } => record(
-                "agents::EditFile",
+                "agentic-sdk::EditFile",
                 &[
                     ("path", text(path)),
                     ("before", text(before)),
@@ -341,23 +341,27 @@ impl Action {
                 ],
             ),
             Self::WriteFile { path, content } => record(
-                "agents::WriteFile",
+                "agentic-sdk::WriteFile",
                 &[("path", text(path)), ("content", text(content))],
             ),
             Self::RunCheck { task } => record(
-                "agents::RunCheck",
-                &[("task", member("agents::CheckTask", task.name()))],
+                "agentic-sdk::RunCheck",
+                &[("task", member("agentic-sdk::CheckTask", task.name()))],
             ),
-            Self::DeleteFile { path } => record("agents::DeleteFile", &[("path", text(path))]),
-            Self::Outline { path } => record("agents::Outline", &[("path", text(path))]),
-            Self::CreateFolder { path } => record("agents::CreateFolder", &[("path", text(path))]),
-            Self::DeleteFolder { path } => record("agents::DeleteFolder", &[("path", text(path))]),
+            Self::DeleteFile { path } => record("agentic-sdk::DeleteFile", &[("path", text(path))]),
+            Self::Outline { path } => record("agentic-sdk::FileOutline", &[("path", text(path))]),
+            Self::CreateFolder { path } => {
+                record("agentic-sdk::CreateFolder", &[("path", text(path))])
+            }
+            Self::DeleteFolder { path } => {
+                record("agentic-sdk::DeleteFolder", &[("path", text(path))])
+            }
             Self::MoveFile { path, to } => record(
-                "agents::MoveFile",
+                "agentic-sdk::MoveFile",
                 &[("path", text(path)), ("to", text(to))],
             ),
             Self::Delegate { tasks } => record(
-                "agents::Delegate",
+                "agentic-sdk::Delegate",
                 &[(
                     "tasks",
                     V2_ListOf(&tasks.iter().map(DelegatedTask::value).collect()),
@@ -365,7 +369,7 @@ impl Action {
             ),
         };
         V2_Ctor(
-            &key("agents::WorkspaceAction"),
+            &key("agentic-sdk::WorkspaceAction"),
             &key(self.tool().name()),
             &data,
         )
@@ -381,7 +385,7 @@ pub struct Call {
 impl Call {
     pub(crate) fn value(&self) -> Val {
         record(
-            "agents::WorkspaceCall",
+            "agentic-sdk::WorkspaceCall",
             &[("id", text(&self.id)), ("action", self.action.value())],
         )
     }
@@ -396,7 +400,7 @@ pub struct Observation {
 impl Observation {
     pub(crate) fn value(&self) -> Val {
         record(
-            "agents::WorkspaceResult",
+            "agentic-sdk::WorkspaceResult",
             &[("ok", ValBool(self.ok)), ("output", text(&self.output))],
         )
     }
@@ -412,7 +416,7 @@ pub struct Exchange {
 impl Exchange {
     pub(crate) fn value(&self) -> Val {
         record(
-            "agents::WorkspaceObservation",
+            "agentic-sdk::WorkspaceObservation",
             &[("call", self.call.value()), ("result", self.result.value())],
         )
     }

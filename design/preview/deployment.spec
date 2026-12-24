@@ -2,7 +2,7 @@ systems 2
 
 package preview;
 
-use agents;
+use agentic-sdk;
 
 enum Capability { confinement, privateBindings, durableState, timer }
 enum Role { support, triage }
@@ -21,12 +21,12 @@ system TeamHost {
     let needs = [Capability.confinement, Capability.privateBindings, Capability.durableState, Capability.timer];
 
     #[end(finish), max(1)]
-    part support: agents::AgentSession[run] { model: "support", tools: [agents::Tool.issueStatus], maxTurns: 2 };
+    part support: agentic-sdk::ConversationSession[run] { model: "support", tools: [agentic-sdk::Tool.issueStatus], max_turns: 2 };
 
     state {
         online: Bool = false;
         #[persistent(true)]
-        finished: List<agents::RunId> = [];
+        finished: List<agentic-sdk::RunId> = [];
         #[persistent(true)]
         revision: Int = 0;
         #[persistent(true)]
@@ -42,7 +42,7 @@ system TeamHost {
     }
 
     let accepting = state.online && !state.paused;
-    let runs: List<agents::RunId> = keys(parts.support.parts);
+    let runs: List<agentic-sdk::RunId> = keys(parts.support.parts);
     let busy = len(runs) == 1;
     invariant len(runs) <= 1;
     invariant all(runs, |id| !contains(state.finished, id));
@@ -65,15 +65,15 @@ system TeamHost {
         update {};
     }
 
-    event Asked { run: agents::RunId; prompt: agents::Prompt; }
-    event AnsweredRun { run: agents::RunId; turn: agents::Turn; text: agents::Answer; }
+    event Asked { run: agentic-sdk::RunId; prompt: agentic-sdk::UserPrompt; }
+    event AnsweredRun { run: agentic-sdk::RunId; turn: agentic-sdk::Turn; text: agentic-sdk::ModelAnswer; }
 
     deliver {
         Asked: [support.start];
         AnsweredRun: [support.finish];
     }
 
-    operation ask(run: agents::RunId, prompt: agents::Prompt) {
+    operation ask(run: agentic-sdk::RunId, prompt: agentic-sdk::UserPrompt) {
         require accepting else unavailable;
         require !contains(state.finished, run) else already-finished;
         require !busy else busy;
@@ -82,7 +82,7 @@ system TeamHost {
         update {};
     }
 
-    operation answer(epoch: Int, run: agents::RunId, text: agents::Answer) {
+    operation answer(epoch: Int, run: agentic-sdk::RunId, text: agentic-sdk::ModelAnswer) {
         require state.online, epoch == state.epoch else stale-owner;
         require contains(runs, run) else wrong-run;
         require trim(text) != "" else invalid-answer;

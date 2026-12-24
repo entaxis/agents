@@ -2,7 +2,7 @@ systems 2
 
 package live;
 
-use agents;
+use agentic-sdk;
 
 /// A program can take a person's place at either client: it sees the same
 /// page and enters the same keys and clicks. Both clients report one sight.
@@ -182,7 +182,7 @@ struct Held {
 enum PartReply {
     text(String),
     held(Held),
-    call(agents::WorkspaceAction),
+    call(agentic-sdk::WorkspaceAction),
     costly(String),
 }
 
@@ -198,8 +198,8 @@ enum Script {
     text(String),
     lines(Int),
     held(Held),
-    call(agents::WorkspaceAction),
-    always(agents::WorkspaceAction),
+    call(agentic-sdk::WorkspaceAction),
+    always(agentic-sdk::WorkspaceAction),
     titled(Titled),
 }
 
@@ -429,7 +429,7 @@ system Person {
     }
 
     scenario reviewed-edit {
-        step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.edit_file(agentic-sdk::EditFile {path: "notes.txt", before: "first", after: "second"})));
         step answers(Script.text("You denied the edit."));
         step types("Change the note");
         step presses("Enter");
@@ -439,7 +439,7 @@ system Person {
         step sees(Sign.answered);
         step sees(Sign.text("You denied the edit."));
         step finds("notes.txt", "first\n");
-        step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.edit_file(agentic-sdk::EditFile {path: "notes.txt", before: "first", after: "second"})));
         step answers(Script.text("The note is changed."));
         step types("Try again");
         step presses("Enter");
@@ -452,7 +452,7 @@ system Person {
 
     /// No chat offers a check, but a model can still ask for one.
     scenario unoffered-check {
-        step answers(Script.call(agents::WorkspaceAction.run_check(agents::RunCheck {task: agents::CheckTask.test})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.run_check(agentic-sdk::RunCheck {task: agentic-sdk::CheckTask.test})));
         step answers(Script.text("Run `task test` and tell me what it prints."));
         step types("Test the project");
         step presses("Enter");
@@ -466,7 +466,7 @@ system Person {
     /// A new file brings the missing folders of its path. The question names
     /// them, and none is there before the answer.
     scenario folders-of-a-new-file {
-        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "docs/guide/intro.md", content: "# Intro\n"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.write_file(agentic-sdk::WriteFile {path: "docs/guide/intro.md", content: "# Intro\n"})));
         step answers(Script.text("The guide stays away."));
         step types("Start a guide");
         step presses("Enter");
@@ -477,7 +477,7 @@ system Person {
         step sees(Sign.answered);
         step sees(Sign.text("The guide stays away."));
         step misses("docs");
-        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "docs/guide/intro.md", content: "# Intro\n"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.write_file(agentic-sdk::WriteFile {path: "docs/guide/intro.md", content: "# Intro\n"})));
         step answers(Script.text("The guide is there."));
         step types("Do it now");
         step presses("Enter");
@@ -486,7 +486,7 @@ system Person {
         step sees(Sign.answered);
         step sees(Sign.text("The guide is there."));
         step finds("docs/guide/intro.md", "# Intro\n");
-        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "notes.txt/a/b.md", content: "x"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.write_file(agentic-sdk::WriteFile {path: "notes.txt/a/b.md", content: "x"})));
         step answers(Script.text("A file is in the way."));
         step types("Write below the note");
         step presses("Enter");
@@ -499,7 +499,7 @@ system Person {
     /// A new folder comes with the folders above it, after one question. One
     /// that is there already needs no question.
     scenario reviewed-folder {
-        step answers(Script.call(agents::WorkspaceAction.create_folder(agents::CreateFolder {path: "docs/guide"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.create_folder(agentic-sdk::CreateFolder {path: "docs/guide"})));
         step answers(Script.text("The folder stays away."));
         step types("Make a folder for the guide");
         step presses("Enter");
@@ -509,8 +509,8 @@ system Person {
         step sees(Sign.answered);
         step sees(Sign.text("The folder stays away."));
         step misses("docs");
-        step answers(Script.call(agents::WorkspaceAction.create_folder(agents::CreateFolder {path: "docs/guide"})));
-        step answers(Script.call(agents::WorkspaceAction.create_folder(agents::CreateFolder {path: "docs"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.create_folder(agentic-sdk::CreateFolder {path: "docs/guide"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.create_folder(agentic-sdk::CreateFolder {path: "docs"})));
         step answers(Script.text("The folder is there."));
         step types("Make it now");
         step presses("Enter");
@@ -519,7 +519,7 @@ system Person {
         step sees(Sign.answered);
         step sees(Sign.text("The folder is there."));
         step sees(Sign.text("create_folder  docs  ✓"));
-        step answers(Script.call(agents::WorkspaceAction.create_folder(agents::CreateFolder {path: "notes.txt"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.create_folder(agentic-sdk::CreateFolder {path: "notes.txt"})));
         step answers(Script.text("A file has that name."));
         step types("Make a folder of the note");
         step presses("Enter");
@@ -532,7 +532,7 @@ system Person {
     /// A person decides about each delete, and reads first that nobody can
     /// bring the content back.
     scenario reviewed-delete {
-        step answers(Script.call(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "notes.txt"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.delete_file(agentic-sdk::DeleteFile {path: "notes.txt"})));
         step answers(Script.text("The note stays."));
         step types("Delete the note");
         step presses("Enter");
@@ -544,7 +544,7 @@ system Person {
         step sees(Sign.answered);
         step sees(Sign.text("The note stays."));
         step finds("notes.txt", "first\n");
-        step answers(Script.call(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "notes.txt"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.delete_file(agentic-sdk::DeleteFile {path: "notes.txt"})));
         step answers(Script.text("The note is gone."));
         step types("Delete it now");
         step presses("Enter");
@@ -557,7 +557,7 @@ system Person {
 
     /// A move names both paths, and never takes the place of something else.
     scenario reviewed-move {
-        step answers(Script.call(agents::WorkspaceAction.move_file(agents::MoveFile {path: "notes.txt", to: "docs/note.txt"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.move_file(agentic-sdk::MoveFile {path: "notes.txt", to: "docs/note.txt"})));
         step answers(Script.text("The note stays."));
         step types("Move the note");
         step presses("Enter");
@@ -568,7 +568,7 @@ system Person {
         step sees(Sign.text("The note stays."));
         step finds("notes.txt", "first\n");
         step misses("docs");
-        step answers(Script.call(agents::WorkspaceAction.move_file(agents::MoveFile {path: "notes.txt", to: "docs/note.txt"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.move_file(agentic-sdk::MoveFile {path: "notes.txt", to: "docs/note.txt"})));
         step answers(Script.text("The note has moved."));
         step types("Move it now");
         step presses("Enter");
@@ -578,7 +578,7 @@ system Person {
         step sees(Sign.text("The note has moved."));
         step finds("docs/note.txt", "first\n");
         step misses("notes.txt");
-        step answers(Script.call(agents::WorkspaceAction.move_file(agents::MoveFile {path: "docs/note.txt", to: "docs"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.move_file(agentic-sdk::MoveFile {path: "docs/note.txt", to: "docs"})));
         step answers(Script.text("The folder is in the way."));
         step types("Name it like the folder");
         step presses("Enter");
@@ -590,7 +590,7 @@ system Person {
 
     /// A folder goes with everything in it, after one question.
     scenario reviewed-folder-delete {
-        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "docs/guide/intro.md", content: "# Intro\n"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.write_file(agentic-sdk::WriteFile {path: "docs/guide/intro.md", content: "# Intro\n"})));
         step answers(Script.text("The guide is there."));
         step types("Write a guide");
         step presses("Enter");
@@ -598,7 +598,7 @@ system Person {
         step clicks("Allow once");
         step sees(Sign.answered);
         step finds("docs/guide/intro.md", "# Intro\n");
-        step answers(Script.call(agents::WorkspaceAction.delete_folder(agents::DeleteFolder {path: "docs"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.delete_folder(agentic-sdk::DeleteFolder {path: "docs"})));
         step answers(Script.text("The guide stays."));
         step types("Delete the guide");
         step presses("Enter");
@@ -609,7 +609,7 @@ system Person {
         step sees(Sign.answered);
         step sees(Sign.text("The guide stays."));
         step finds("docs/guide/intro.md", "# Intro\n");
-        step answers(Script.call(agents::WorkspaceAction.delete_folder(agents::DeleteFolder {path: "docs"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.delete_folder(agentic-sdk::DeleteFolder {path: "docs"})));
         step answers(Script.text("The guide is gone."));
         step types("Delete it now");
         step presses("Enter");
@@ -622,7 +622,7 @@ system Person {
     }
 
     scenario tool-output {
-        step answers(Script.call(agents::WorkspaceAction.read_file(agents::ReadFile {path: "notes.txt", offset: 0, limit: 10})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.read_file(agentic-sdk::ReadFile {path: "notes.txt", offset: 0, limit: 10})));
         step answers(Script.text("The note has one word."));
         step types("Read the note");
         step presses("Enter");
@@ -640,14 +640,14 @@ system Person {
 
     /// The row of an outline tells how much there is, and its rows name lines.
     scenario outline-of-a-file {
-        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "guide.md", content: "# Guide\n\n## Install\nRun it.\n"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.write_file(agentic-sdk::WriteFile {path: "guide.md", content: "# Guide\n\n## Install\nRun it.\n"})));
         step answers(Script.text("The guide is there."));
         step types("Write a guide");
         step presses("Enter");
         step sees(Sign.review);
         step clicks("Allow once");
         step sees(Sign.answered);
-        step answers(Script.call(agents::WorkspaceAction.outline(agents::Outline {path: "guide.md"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.outline(agentic-sdk::FileOutline {path: "guide.md"})));
         step answers(Script.text("The guide has one part."));
         step types("What is in the guide?");
         step presses("Enter");
@@ -660,7 +660,7 @@ system Person {
     }
 
     scenario chat-that-needs-you {
-        step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.edit_file(agentic-sdk::EditFile {path: "notes.txt", before: "first", after: "second"})));
         step answers(Script.text("The note stays."));
         step types("Change the note");
         step presses("Enter");
@@ -681,7 +681,7 @@ system Person {
     }
 
     scenario refused-call {
-        step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "../notes.txt", before: "first", after: "second"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.edit_file(agentic-sdk::EditFile {path: "../notes.txt", before: "first", after: "second"})));
         step answers(Script.text("I stay inside the project."));
         step types("Change the note next door");
         step presses("Enter");
@@ -695,7 +695,7 @@ system Person {
     /// which limit ended the prompt, and the chat goes on.
     scenario named-limit {
         given { params: {turns: 2} }
-        step answers(Script.always(agents::WorkspaceAction.read_file(agents::ReadFile {path: "notes.txt", offset: 0, limit: 10})));
+        step answers(Script.always(agentic-sdk::WorkspaceAction.read_file(agentic-sdk::ReadFile {path: "notes.txt", offset: 0, limit: 10})));
         step types("Read the note until you know it");
         step presses("Enter");
         step sees(Sign.idle);
@@ -785,7 +785,7 @@ system Person {
 
     /// No key of a draft decides about an action.
     scenario draft-during-approval {
-        step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.edit_file(agentic-sdk::EditFile {path: "notes.txt", before: "first", after: "second"})));
         step answers(Script.text("The note stays."));
         step types("Change the note");
         step presses("Enter");
@@ -806,7 +806,7 @@ system Person {
 
     /// The row of a call says who stopped it and why, with its output closed.
     scenario denied-and-refused {
-        step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.edit_file(agentic-sdk::EditFile {path: "notes.txt", before: "first", after: "second"})));
         step answers(Script.text("You denied the edit."));
         step types("Change the note");
         step presses("Enter");
@@ -816,7 +816,7 @@ system Person {
         step sees(Sign.text("edit_file  notes.txt  denied by you"));
         step sees(Sign.lacks("  failed  "));
         step sees(Sign.lacks("Action denied"));
-        step answers(Script.call(agents::WorkspaceAction.delete_folder(agents::DeleteFolder {path: "notes.txt"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.delete_folder(agentic-sdk::DeleteFolder {path: "notes.txt"})));
         step answers(Script.text("The note is no folder."));
         step types("Delete the folder of the note");
         step presses("Enter");
@@ -829,7 +829,7 @@ system Person {
 
     /// A look at an output does not move the page.
     scenario output-and-back {
-        step answers(Script.call(agents::WorkspaceAction.read_file(agents::ReadFile {path: "notes.txt", offset: 0, limit: 10})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.read_file(agentic-sdk::ReadFile {path: "notes.txt", offset: 0, limit: 10})));
         step answers(Script.lines(120));
         step types("Read the note and count to 120");
         step presses("Enter");
@@ -852,7 +852,7 @@ system Person {
     /// The page names a key as a person presses it. A letter alone belongs to
     /// the prompt.
     scenario keys-by-their-names {
-        step answers(Script.call(agents::WorkspaceAction.read_file(agents::ReadFile {path: "notes.txt", offset: 0, limit: 10})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.read_file(agentic-sdk::ReadFile {path: "notes.txt", offset: 0, limit: 10})));
         step answers(Script.lines(120));
         step types("Read the note and count to 120");
         step presses("Enter");
@@ -903,7 +903,7 @@ system Person {
 
     /// An approval has no default answer.
     scenario neutral-approval {
-        step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.edit_file(agentic-sdk::EditFile {path: "notes.txt", before: "first", after: "second"})));
         step answers(Script.text("The note stays."));
         step types("Change the note");
         step presses("Enter");
@@ -922,11 +922,11 @@ system Person {
     /// Two parts of the work are read apart from the chat. The chat gets their
     /// answers, and each row opens to what its sub-agent did.
     scenario two-subagents {
-        step answers(Script.call(agents::WorkspaceAction.delegate(agents::Delegate {tasks: [
-            agents::DelegatedTask {title: "Start", instruction: "Read the notes and report."},
-            agents::DelegatedTask {title: "Limits", instruction: "Look for limits and report."},
+        step answers(Script.call(agentic-sdk::WorkspaceAction.delegate(agentic-sdk::Delegate {tasks: [
+            agentic-sdk::DelegatedWork {title: "Start", instruction: "Read the notes and report."},
+            agentic-sdk::DelegatedWork {title: "Limits", instruction: "Look for limits and report."},
         ]})));
-        step answers(Script.titled(Titled {title: "Start", reply: PartReply.call(agents::WorkspaceAction.read_file(agents::ReadFile {path: "notes.txt", offset: 0, limit: 10}))}));
+        step answers(Script.titled(Titled {title: "Start", reply: PartReply.call(agentic-sdk::WorkspaceAction.read_file(agentic-sdk::ReadFile {path: "notes.txt", offset: 0, limit: 10}))}));
         step answers(Script.titled(Titled {title: "Start", reply: PartReply.text("The notes hold one word.")}));
         step answers(Script.titled(Titled {title: "Limits", reply: PartReply.text("There are no limits.")}));
         step answers(Script.text("Both parts are read."));
@@ -968,13 +968,13 @@ system Person {
     /// The question names the one that asks. The other one goes on meanwhile,
     /// and its page does not hide the question.
     scenario subagent-writes-a-file {
-        step answers(Script.call(agents::WorkspaceAction.delegate(agents::Delegate {tasks: [
-            agents::DelegatedTask {title: "Guide", instruction: "Write guide.md."},
-            agents::DelegatedTask {title: "Limits", instruction: "Look for limits and report."},
+        step answers(Script.call(agentic-sdk::WorkspaceAction.delegate(agentic-sdk::Delegate {tasks: [
+            agentic-sdk::DelegatedWork {title: "Guide", instruction: "Write guide.md."},
+            agentic-sdk::DelegatedWork {title: "Limits", instruction: "Look for limits and report."},
         ]})));
-        step answers(Script.titled(Titled {title: "Guide", reply: PartReply.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "guide.md", content: "# Guide\n"}))}));
+        step answers(Script.titled(Titled {title: "Guide", reply: PartReply.call(agentic-sdk::WorkspaceAction.write_file(agentic-sdk::WriteFile {path: "guide.md", content: "# Guide\n"}))}));
         step answers(Script.titled(Titled {title: "Guide", reply: PartReply.text("The guide is there.")}));
-        step answers(Script.titled(Titled {title: "Limits", reply: PartReply.call(agents::WorkspaceAction.read_file(agents::ReadFile {path: "notes.txt", offset: 0, limit: 10}))}));
+        step answers(Script.titled(Titled {title: "Limits", reply: PartReply.call(agentic-sdk::WorkspaceAction.read_file(agentic-sdk::ReadFile {path: "notes.txt", offset: 0, limit: 10}))}));
         step answers(Script.titled(Titled {title: "Limits", reply: PartReply.text("There are no limits.")}));
         step answers(Script.text("The guide is written."));
         step types("Write the documentation");
@@ -1003,13 +1003,13 @@ system Person {
     /// Both want the same edit. The second one is compared with the file as it
     /// is then, so the first edit stands alone.
     scenario subagents-edit-one-file {
-        step answers(Script.call(agents::WorkspaceAction.delegate(agents::Delegate {tasks: [
-            agents::DelegatedTask {title: "One", instruction: "Change the note."},
-            agents::DelegatedTask {title: "Two", instruction: "Change the note."},
+        step answers(Script.call(agentic-sdk::WorkspaceAction.delegate(agentic-sdk::Delegate {tasks: [
+            agentic-sdk::DelegatedWork {title: "One", instruction: "Change the note."},
+            agentic-sdk::DelegatedWork {title: "Two", instruction: "Change the note."},
         ]})));
-        step answers(Script.titled(Titled {title: "One", reply: PartReply.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"}))}));
+        step answers(Script.titled(Titled {title: "One", reply: PartReply.call(agentic-sdk::WorkspaceAction.edit_file(agentic-sdk::EditFile {path: "notes.txt", before: "first", after: "second"}))}));
         step answers(Script.titled(Titled {title: "One", reply: PartReply.text("One is ready.")}));
-        step answers(Script.titled(Titled {title: "Two", reply: PartReply.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"}))}));
+        step answers(Script.titled(Titled {title: "Two", reply: PartReply.call(agentic-sdk::WorkspaceAction.edit_file(agentic-sdk::EditFile {path: "notes.txt", before: "first", after: "second"}))}));
         step answers(Script.titled(Titled {title: "Two", reply: PartReply.text("Two is ready.")}));
         step answers(Script.text("The note is changed."));
         step types("Change the note");
@@ -1030,9 +1030,9 @@ system Person {
 
     /// The service has no reply for one of them. The other one still answers.
     scenario one-subagent-fails {
-        step answers(Script.call(agents::WorkspaceAction.delegate(agents::Delegate {tasks: [
-            agents::DelegatedTask {title: "Start", instruction: "Read the notes and report."},
-            agents::DelegatedTask {title: "Limits", instruction: "Look for limits and report."},
+        step answers(Script.call(agentic-sdk::WorkspaceAction.delegate(agentic-sdk::Delegate {tasks: [
+            agentic-sdk::DelegatedWork {title: "Start", instruction: "Read the notes and report."},
+            agentic-sdk::DelegatedWork {title: "Limits", instruction: "Look for limits and report."},
         ]})));
         step answers(Script.titled(Titled {title: "Limits", reply: PartReply.text("There are no limits.")}));
         step answers(Script.text("One part is missing."));
@@ -1046,11 +1046,11 @@ system Person {
 
     /// A file that a sub-agent wrote stays, and its row names it.
     scenario cancelled-subagents {
-        step answers(Script.call(agents::WorkspaceAction.delegate(agents::Delegate {tasks: [
-            agents::DelegatedTask {title: "Guide", instruction: "Write guide.md."},
-            agents::DelegatedTask {title: "Limits", instruction: "Look for limits and report."},
+        step answers(Script.call(agentic-sdk::WorkspaceAction.delegate(agentic-sdk::Delegate {tasks: [
+            agentic-sdk::DelegatedWork {title: "Guide", instruction: "Write guide.md."},
+            agentic-sdk::DelegatedWork {title: "Limits", instruction: "Look for limits and report."},
         ]})));
-        step answers(Script.titled(Titled {title: "Guide", reply: PartReply.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "guide.md", content: "# Guide\n"}))}));
+        step answers(Script.titled(Titled {title: "Guide", reply: PartReply.call(agentic-sdk::WorkspaceAction.write_file(agentic-sdk::WriteFile {path: "guide.md", content: "# Guide\n"}))}));
         step answers(Script.titled(Titled {title: "Guide", reply: PartReply.held(Held {start: "The guide", rest: " is there."})}));
         step answers(Script.titled(Titled {title: "Limits", reply: PartReply.text("There are no limits.")}));
         step types("Write the documentation");
@@ -1082,9 +1082,9 @@ system Person {
     /// call, and the chat can still use what is there.
     scenario budget-ends-for-subagents {
         given { params: {cents: 1} }
-        step answers(Script.call(agents::WorkspaceAction.delegate(agents::Delegate {tasks: [
-            agents::DelegatedTask {title: "One", instruction: "Read a lot."},
-            agents::DelegatedTask {title: "Two", instruction: "Read a lot."},
+        step answers(Script.call(agentic-sdk::WorkspaceAction.delegate(agentic-sdk::Delegate {tasks: [
+            agentic-sdk::DelegatedWork {title: "One", instruction: "Read a lot."},
+            agentic-sdk::DelegatedWork {title: "Two", instruction: "Read a lot."},
         ]})));
         step answers(Script.titled(Titled {title: "One", reply: PartReply.costly("One is read.")}));
         step answers(Script.titled(Titled {title: "Two", reply: PartReply.costly("Two is read.")}));
@@ -1121,7 +1121,7 @@ system Person {
     scenario short-costs-and-changes {
         step sees(Sign.text("USD 0.00"));
         step sees(Sign.lacks("USD 0.000000"));
-        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "draft.txt", content: "one\n\ntwo\n"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.write_file(agentic-sdk::WriteFile {path: "draft.txt", content: "one\n\ntwo\n"})));
         step answers(Script.text("The draft is there."));
         step types("Write a draft");
         step presses("Enter");
@@ -1130,7 +1130,7 @@ system Person {
         step clicks("Allow once");
         step sees(Sign.answered);
         step finds("draft.txt", "one\n\ntwo\n");
-        step answers(Script.call(agents::WorkspaceAction.write_file(agents::WriteFile {path: "other.txt", content: "one"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.write_file(agentic-sdk::WriteFile {path: "other.txt", content: "one"})));
         step answers(Script.text("No other file."));
         step types("Write another one");
         step presses("Enter");
@@ -1143,7 +1143,7 @@ system Person {
 
     scenario approval-stays-with-the-person {
         given { params: {trial: false} }
-        step answers(Script.call(agents::WorkspaceAction.edit_file(agents::EditFile {path: "notes.txt", before: "first", after: "second"})));
+        step answers(Script.call(agentic-sdk::WorkspaceAction.edit_file(agentic-sdk::EditFile {path: "notes.txt", before: "first", after: "second"})));
         step types("Change the note");
         step presses("Enter");
         step sees(Sign.review);

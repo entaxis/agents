@@ -1,6 +1,5 @@
 systems 2
 
-use mcp;
 
 instance imported {
     system: ImportedIssue;
@@ -8,7 +7,7 @@ instance imported {
 
 instance disconnected {
     system: ImportedIssue;
-    params: {channel: mcp::Transport.stdio, version: mcp::Version.initialize};
+    params: {channel: agentic-sdk::McpTransport.stdio, version: agentic-sdk::McpProtocolVersion.initialize};
 }
 
 instance unavailable {

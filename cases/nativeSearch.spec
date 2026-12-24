@@ -2,67 +2,67 @@ systems 2
 
 package native;
 
-use agents;
+use agentic-sdk;
 
 /// Small limits, so that a search reaches every state. Time runs from 0 to 3.
-fn smallPolicy(routes: List<Route>, expires: Instant) -> Requirements {
-    Requirements {
-        actor: Actor {tenant: 8, role: Role.support}, revision: 7, alias: "assist", region: Region.eu,
-        classification: Classification.restricted, context: 8, maxOutput: 2, structured: false,
+fn smallPolicy(routes: List<agentic-sdk::RouteTier>, expires: agentic-sdk::TimePoint) -> agentic-sdk::Requirements {
+    agentic-sdk::Requirements {
+        actor: agentic-sdk::Actor {tenant: 8, role: agentic-sdk::ActorRole.support}, revision: 7, alias: "assist", region: agentic-sdk::ServiceRegion.eu,
+        classification: agentic-sdk::Classification.restricted, context: 8, maxOutput: 2, structured: false,
         routes: routes, budget: 5, expires: expires,
     }
 }
 
-fn smallGrant(revision: Revision) -> Grant {
-    Grant {
-        actor: Actor {tenant: 8, role: Role.support}, revision: revision, resource: Read.issue(42),
-        destination: Destination.issues, expires: 3,
+fn smallGrant(revision: agentic-sdk::PolicyRevision) -> agentic-sdk::AccessGrant {
+    agentic-sdk::AccessGrant {
+        actor: agentic-sdk::Actor {tenant: 8, role: agentic-sdk::ActorRole.support}, revision: revision, resource: agentic-sdk::Read.issue(42),
+        destination: agentic-sdk::LookupDestination.issues, expires: 3,
     }
 }
 
-fn smallOffer(route: Route, ceiling: Units, expires: Instant) -> Offer {
-    Offer {
-        actor: Actor {tenant: 8, role: Role.support}, revision: 7, alias: "assist", route: route, region: Region.eu,
+fn smallOffer(route: agentic-sdk::RouteTier, ceiling: agentic-sdk::CostUnits, expires: agentic-sdk::TimePoint) -> agentic-sdk::Offer {
+    agentic-sdk::Offer {
+        actor: agentic-sdk::Actor {tenant: 8, role: agentic-sdk::ActorRole.support}, revision: 7, alias: "assist", route: route, region: agentic-sdk::ServiceRegion.eu,
         restricted: true, tools: true, structured: false, pinned: true, context: 8, output: 3,
-        ceiling: Ceiling.guaranteed(ceiling), expires: expires,
+        ceiling: agentic-sdk::Ceiling.guaranteed(ceiling), expires: expires,
     }
 }
 
-fn smallAttempt(turn: agents::Turn, number: agents::Attempt) -> AttemptId {
-    AttemptId {run: "r", turn: turn, number: number}
+fn smallAttempt(turn: agentic-sdk::Turn, number: agentic-sdk::CheckAttempt) -> agentic-sdk::AttemptId {
+    agentic-sdk::AttemptId {run: "r", turn: turn, number: number}
 }
 
 /// The attempt itself for 0, a stale one for 1.
-fn previous(id: AttemptId, back: Int) -> AttemptId {
-    AttemptId {run: id.run, turn: id.turn, number: id.number - back}
+fn previous(id: agentic-sdk::AttemptId, back: Int) -> agentic-sdk::AttemptId {
+    agentic-sdk::AttemptId {run: id.run, turn: id.turn, number: id.number - back}
 }
 
-fn smallCall(id: AttemptId, call: FunctionId, issue: agents::IssueNumber) -> Completion {
-    Completion {
-        id: id, complete: true, projection: Projection.accepted,
-        calls: [FunctionCall {id: call, read: Read.issue(issue)}], answer: null,
+fn smallCall(id: agentic-sdk::AttemptId, call: agentic-sdk::FunctionId, issue: agentic-sdk::IssueNumber) -> agentic-sdk::ModelCompletion {
+    agentic-sdk::ModelCompletion {
+        id: id, complete: true, projection: agentic-sdk::Projection.accepted,
+        calls: [agentic-sdk::FunctionCall {id: call, read: agentic-sdk::Read.issue(issue)}], answer: null,
     }
 }
 
 /// Records what really leaves the controller. It refuses nothing, so a repeated or late request stays visible.
 system SmallProvider {
-    port model: offers Inference;
-    port tools: offers ReadTools;
+    port model: offers agentic-sdk::inference-channel;
+    port tools: offers agentic-sdk::read-tools-channel;
 
     state {
-        requests: List<Reservation> = [];
-        reads: List<FunctionCall> = [];
+        requests: List<agentic-sdk::BudgetReservation> = [];
+        reads: List<agentic-sdk::FunctionCall> = [];
         closed: Bool = false;
         late: Bool = false;
         afterClose: Bool = false;
         otherGrant: Bool = false;
-        binding: Binding? = null;
-        pending: Reservation? = null;
+        binding: agentic-sdk::EndpointBinding? = null;
+        pending: agentic-sdk::BudgetReservation? = null;
         sent: Int = 0;
         billed: Int = 0;
     }
 
-    operation infer(needs: Requirements, at: Instant, reservation: Reservation, request: agents::ModelRequest, messages: List<ToolMessage>) {
+    operation infer(needs: agentic-sdk::Requirements, at: agentic-sdk::TimePoint, reservation: agentic-sdk::BudgetReservation, request: agentic-sdk::ModelRequest, messages: List<agentic-sdk::ToolMessage>) {
         let needsGrant = len(request.tools) > 0 || len(messages) > 0;
         update {
             requests: append(state.requests, reservation),
@@ -71,7 +71,7 @@ system SmallProvider {
         };
     }
 
-    operation invoke(id: AttemptId, call: FunctionCall, grant: Grant, at: Instant) {
+    operation invoke(id: agentic-sdk::AttemptId, call: agentic-sdk::FunctionCall, grant: agentic-sdk::AccessGrant, at: agentic-sdk::TimePoint) {
         update {
             reads: append(state.reads, call), late: state.late || at >= grant.expires,
             afterClose: state.afterClose || state.closed,
@@ -79,7 +79,7 @@ system SmallProvider {
         };
     }
 
-    operation stop(run: agents::RunId) {
+    operation stop(run: agentic-sdk::RunId) {
         update { closed: true };
     }
 }
@@ -89,13 +89,13 @@ system SmallProvider {
 /// A released route is not tried again in the same turn. After both are released, the run can only be cancelled.
 system NativeSearch {
     params {
-        turns: agents::Turn = 2;
-        routes: List<Route> = [Route.primary, Route.secondary];
-        expires: Instant = 4;
+        turns: agentic-sdk::Turn = 2;
+        routes: List<agentic-sdk::RouteTier> = [agentic-sdk::RouteTier.primary, agentic-sdk::RouteTier.secondary];
+        expires: agentic-sdk::TimePoint = 4;
     }
 
-    part session: NativeSession {
-        needs: smallPolicy(params.routes, params.expires), maxTurns: params.turns,
+    part session: agentic-sdk::NativeSession {
+        needs: smallPolicy(params.routes, params.expires), max_turns: params.turns,
         grants: if params.turns > 1 { [smallGrant(7)] } else { [] },
     };
     part provider: SmallProvider {};
@@ -110,36 +110,36 @@ system NativeSearch {
     };
 
     state {
-        revision: Revision = 7;
+        revision: agentic-sdk::PolicyRevision = 7;
     }
 
-    let turn: agents::Turn = parts.session.let.turn;
-    let current: AttemptId = smallAttempt(turn, parts.session.attempts);
-    let pendingCall: FunctionId = if parts.session.pending == null { "c1" } else { parts.session.pending.call.id };
+    let turn: agentic-sdk::Turn = parts.session.let.turn;
+    let current: agentic-sdk::AttemptId = smallAttempt(turn, parts.session.attempts);
+    let pendingCall: agentic-sdk::FunctionId = if parts.session.pending == null { "c1" } else { parts.session.pending.call.id };
     let active: Bool = parts.session.let.active;
     let answered: Bool = parts.session.answered;
-    let stage: ModelStage = parts.session.stage;
-    let spent: Units = parts.session.spent;
-    let charges: List<Charge> = parts.session.charges;
-    let requests: List<Reservation> = parts.provider.requests;
-    let reads: List<FunctionCall> = parts.provider.reads;
+    let stage: agentic-sdk::ModelCallStage = parts.session.stage;
+    let spent: agentic-sdk::CostUnits = parts.session.spent;
+    let charges: List<agentic-sdk::Charge> = parts.session.charges;
+    let requests: List<agentic-sdk::BudgetReservation> = parts.provider.requests;
+    let reads: List<agentic-sdk::FunctionCall> = parts.provider.reads;
     let results: Int = len(parts.session.messages);
-    let now: Instant = parts.session.clock;
+    let now: agentic-sdk::TimePoint = parts.session.clock;
     /// The most that the provider can still ask for, from its own requests.
-    let exposure: Units = spent + sum(map(filter(requests, |r| !contains(map(charges, |c| c.id), r.id)), |r| r.ceiling));
+    let exposure: agentic-sdk::CostUnits = spent + sum(map(filter(requests, |r| !contains(map(charges, |c| c.id), r.id)), |r| r.ceiling));
 
-    event Started { run: agents::RunId; prompt: agents::Prompt; at: Instant; }
-    event Offered { run: agents::RunId; forTurn: agents::Turn; offers: List<Offer>; at: Instant; }
-    event Released { id: AttemptId; }
-    event Sent { id: AttemptId; revision: Revision; at: Instant; }
-    event ChargeLost { id: AttemptId; }
-    event Charged { charge: Charge; }
-    event Replied { reply: Completion; revision: Revision; at: Instant; }
-    event ReadStarted { id: AttemptId; call: FunctionId; current: Grant; at: Instant; }
-    event ReadLost { id: AttemptId; call: FunctionId; }
-    event ReadDone { receipt: ToolReceipt; at: Instant; }
-    event Cancelled { run: agents::RunId; }
-    event Revoked { run: agents::RunId; }
+    event Started { run: agentic-sdk::RunId; prompt: agentic-sdk::UserPrompt; at: agentic-sdk::TimePoint; }
+    event Offered { run: agentic-sdk::RunId; forTurn: agentic-sdk::Turn; offers: List<agentic-sdk::Offer>; at: agentic-sdk::TimePoint; }
+    event Released { id: agentic-sdk::AttemptId; }
+    event Sent { id: agentic-sdk::AttemptId; revision: agentic-sdk::PolicyRevision; at: agentic-sdk::TimePoint; }
+    event ChargeLost { id: agentic-sdk::AttemptId; }
+    event Charged { charge: agentic-sdk::Charge; }
+    event Replied { reply: agentic-sdk::ModelCompletion; revision: agentic-sdk::PolicyRevision; at: agentic-sdk::TimePoint; }
+    event ReadStarted { id: agentic-sdk::AttemptId; call: agentic-sdk::FunctionId; current: agentic-sdk::AccessGrant; at: agentic-sdk::TimePoint; }
+    event ReadLost { id: agentic-sdk::AttemptId; call: agentic-sdk::FunctionId; }
+    event ReadDone { receipt: agentic-sdk::ToolReceipt; at: agentic-sdk::TimePoint; }
+    event Cancelled { run: agentic-sdk::RunId; }
+    event Revoked { run: agentic-sdk::RunId; }
 
     deliver {
         Started: [session.start];
@@ -161,10 +161,10 @@ system NativeSearch {
         update {};
     }
 
-    operation reserve(at: Instant) {
+    operation reserve(at: agentic-sdk::TimePoint) {
         emit Offered {
             run: "r", forTurn: turn, at: at,
-            offers: [smallOffer(Route.secondary, 2, 9), smallOffer(Route.primary, 3, 2)],
+            offers: [smallOffer(agentic-sdk::RouteTier.secondary, 2, 9), smallOffer(agentic-sdk::RouteTier.primary, 3, 2)],
         };
         update {};
     }
@@ -174,7 +174,7 @@ system NativeSearch {
         update {};
     }
 
-    operation send(back: Int, at: Instant) {
+    operation send(back: Int, at: agentic-sdk::TimePoint) {
         emit Sent {id: previous(current, back), revision: state.revision, at: at};
         update {};
     }
@@ -184,40 +184,40 @@ system NativeSearch {
         update {};
     }
 
-    operation charge(route: Route, units: Units) {
-        emit Charged {charge: Charge {id: current, route: route, input: 1, output: 1, units: units}};
+    operation charge(route: agentic-sdk::RouteTier, units: agentic-sdk::CostUnits) {
+        emit Charged {charge: agentic-sdk::Charge {id: current, route: route, input: 1, output: 1, units: units}};
         update {};
     }
 
     operation chargeStale() {
-        let held: Reservation? = parts.session.reservation;
+        let held: agentic-sdk::BudgetReservation? = parts.session.reservation;
         emit Charged {
-            charge: Charge {id: previous(current, 1), route: if held == null { Route.primary } else { held.route }, input: 1, output: 1, units: 2},
+            charge: agentic-sdk::Charge {id: previous(current, 1), route: if held == null { agentic-sdk::RouteTier.primary } else { held.route }, input: 1, output: 1, units: 2},
         };
         update {};
     }
 
-    operation answer(back: Int, at: Instant) {
+    operation answer(back: Int, at: agentic-sdk::TimePoint) {
         emit Replied {
-            reply: Completion {id: previous(current, back), complete: true, projection: Projection.accepted, calls: [], answer: "Done."},
+            reply: agentic-sdk::ModelCompletion {id: previous(current, back), complete: true, projection: agentic-sdk::Projection.accepted, calls: [], answer: "Done."},
             revision: state.revision, at: at,
         };
         update {};
     }
 
     /// A second call takes a new id, or repeats the first one.
-    operation propose(repeat: Bool, at: Instant) {
+    operation propose(repeat: Bool, at: agentic-sdk::TimePoint) {
         let call = if results == 0 || repeat { "c1" } else { "c2" };
         emit Replied {reply: smallCall(current, call, 42), revision: state.revision, at: at};
         update {};
     }
 
-    operation overreach(at: Instant) {
+    operation overreach(at: agentic-sdk::TimePoint) {
         emit Replied {reply: smallCall(current, "c3", 43), revision: state.revision, at: at};
         update {};
     }
 
-    operation lookup(wrong: Bool, at: Instant) {
+    operation lookup(wrong: Bool, at: agentic-sdk::TimePoint) {
         emit ReadStarted {id: current, call: if wrong { "c9" } else { pendingCall }, current: smallGrant(state.revision), at: at};
         update {};
     }
@@ -226,9 +226,9 @@ system NativeSearch {
     operation lookupOther() {
         emit ReadStarted {
             id: current, call: pendingCall, at: now,
-            current: Grant {
-                actor: Actor {tenant: 8, role: Role.support}, revision: 7, resource: Read.issue(43),
-                destination: Destination.issues, expires: 3,
+            current: agentic-sdk::AccessGrant {
+                actor: agentic-sdk::Actor {tenant: 8, role: agentic-sdk::ActorRole.support}, revision: 7, resource: agentic-sdk::Read.issue(43),
+                destination: agentic-sdk::LookupDestination.issues, expires: 3,
             },
         };
         update {};
@@ -239,11 +239,11 @@ system NativeSearch {
         update {};
     }
 
-    operation observe(wrong: Bool, at: Instant) {
+    operation observe(wrong: Bool, at: agentic-sdk::TimePoint) {
         emit ReadDone {
-            receipt: ToolReceipt {
+            receipt: agentic-sdk::ToolReceipt {
                 id: current, call: if wrong { "c9" } else { pendingCall }, grant: smallGrant(state.revision),
-                projection: Projection.accepted, value: Result.issue(agents::IssueStatus.open),
+                projection: agentic-sdk::Projection.accepted, value: agentic-sdk::LookupResult.issue(agentic-sdk::IssueStatus.open),
             },
             at: at,
         };
@@ -342,7 +342,7 @@ system NativeSearch {
     }
 
     property only-the-granted-issue-is-read {
-        formula: "AG {all(let.reads, |c| c.read == Read.issue(42))}";
+        formula: "AG {all(let.reads, |c| c.read == agentic-sdk::Read.issue(42))}";
     }
 
     property a-read-uses-its-own-grant {
@@ -374,22 +374,22 @@ system NativeSearch {
     }
 
     property three-turns-stay-valid {
-        params: {turns: 3, routes: [Route.secondary]};
+        params: {turns: 3, routes: [agentic-sdk::RouteTier.secondary]};
         formula: "AG invariants";
     }
 
     property three-turns-can-read-twice {
-        params: {turns: 3, routes: [Route.secondary]};
+        params: {turns: 3, routes: [agentic-sdk::RouteTier.secondary]};
         formula: "EF {len(let.reads) == 2 && let.results == 2}";
     }
 
     property a-call-id-is-never-used-again {
-        params: {turns: 3, routes: [Route.secondary]};
+        params: {turns: 3, routes: [agentic-sdk::RouteTier.secondary]};
         formula: "AG {len(set(map(let.reads, |c| c.id))) == len(let.reads)}";
     }
 
     property three-turns-stay-in-the-budget {
-        params: {turns: 3, routes: [Route.secondary]};
+        params: {turns: 3, routes: [agentic-sdk::RouteTier.secondary]};
         formula: "AG {let.exposure <= 5}";
     }
 

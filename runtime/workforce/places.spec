@@ -2,7 +2,8 @@ systems 2
 
 package workforce;
 
-use harness;
+use agentic-sdk;
+use worker-orders;
 
 /// Workers run in places that are installed beforehand. The service has no right on the process manager and orders a worker with files alone.
 /// A place has a unit that begins a worker when a request appears, one that stops it and one that notes its end.
@@ -27,34 +28,34 @@ enum Step { order, permit, request, asked }
 enum Halting { none, wanted, asked }
 
 /// `since` is the tick of the last question to the place. `closed`: the end of the run is saved, so nothing more is written for it.
-struct Order { place: Place; key: Key; workspace: Workspace; step: Step; halting: Halting; since: Tick; closed: Bool; }
+struct Order { place: Place; key: worker-orders::Key; workspace: agentic-sdk::Workspace; step: Step; halting: Halting; since: agentic-sdk::WorkforceTick; closed: Bool; }
 
 /// `ready` is what the place wrote about itself when the process manager started, another text at each start. Null means that it is not installed.
 struct Station { place: Place; ready: String?; fault: Fault?; }
 
 /// `text` is null for the order: `Places` does not have the task, so the service adds its text.
-struct Write { place: Place; key: Key; path: String; text: String?; }
+struct Write { place: Place; key: worker-orders::Key; path: String; text: String?; }
 
 /// The words of the process manager: the result of the service and the code of its main process.
-struct Ended { key: Key; result: String; code: String; }
+struct Ended { key: worker-orders::Key; result: String; code: String; }
 
 /// What stands in the folders for one place. Read `done/` in this order: a unit writes the later file before it takes the earlier one away.
 /// `waiting`: a permit or a request still stands.
-struct Files { ready: String?; halted: Key?; begun: Key?; gone: Key?; ended: Ended?; waiting: Bool; }
+struct Files { ready: String?; halted: worker-orders::Key?; begun: worker-orders::Key?; gone: worker-orders::Key?; ended: Ended?; waiting: Bool; }
 
 /// What the worker itself left. `reply` is its answer or the reason in its record.
-struct Left { model: RouteName?; used: Cost?; reply: Reply?; }
+struct Left { model: worker-orders::Name?; used: worker-orders::Cost?; reply: worker-orders::Reply?; }
 
 /// Nothing of the run can have begun. A later step has written a permit.
 fn early(step: Step) -> Bool {
     step == Step.order || step == Step.permit
 }
 
-fn permitText(key: Key, workspace: Workspace) -> String {
+fn permitText(key: worker-orders::Key, workspace: agentic-sdk::Workspace) -> String {
     "KEY=" + key + "\nTREE=" + workspace + "\n"
 }
 
-fn stopText(key: Key) -> String {
+fn stopText(key: worker-orders::Key) -> String {
     "KEY=" + key + "\n"
 }
 
@@ -75,21 +76,21 @@ fn endedIn(text: String?) -> Ended? {
 
 /// How a unit ended. An answer that the worker left counts first. The limits of the unit come before a reason of the worker.
 /// A unit that somebody killed was stopped, also with `KILL`: its end is noted, so nothing of it runs.
-fn replyFor(ended: Ended, left: Reply?, memory: Bool) -> Reply {
-    if match left { Reply.answered(result) => true, _ => false } { left }
-    else if ended.result == "oom-kill" && memory { Reply.limited("memory") }
-    else if ended.result == "timeout" { Reply.failed(harness::Failure.timeout) }
+fn replyFor(ended: Ended, left: worker-orders::Reply?, memory: Bool) -> worker-orders::Reply {
+    if match left { worker-orders::Reply.answered(result) => true, _ => false } { left }
+    else if ended.result == "oom-kill" && memory { worker-orders::Reply.limited("memory") }
+    else if ended.result == "timeout" { worker-orders::Reply.failed(worker-orders::WorkerFailure.timeout) }
     else if left != null { left }
-    else if ended.result == "signal" || ended.result == "success" && ended.code == "killed" { Reply.stopped }
-    else { Reply.exited }
+    else if ended.result == "signal" || ended.result == "success" && ended.code == "killed" { worker-orders::Reply.stopped }
+    else { worker-orders::Reply.exited }
 }
 
 /// `overdue`: the last question is older than the service waits. Without an answer nobody knows whether the run began.
 /// A stop that was answered means that the unit is gone, also when nobody noted its end.
-fn sightAt(order: Order, files: Files, left: Reply?, memory: Bool, overdue: Bool) -> Sight {
+fn sightAt(order: Order, files: Files, left: worker-orders::Reply?, memory: Bool, overdue: Bool) -> Sight {
     if files.ended != null && files.ended.key == order.key { Sight.ended(replyFor(files.ended, left, memory)) }
-    else if files.gone == order.key { Sight.ended(Reply.lost(Proof {run: order.key, restarted: true, boots: null})) }
-    else if files.halted == order.key && (files.begun != order.key || overdue) { Sight.ended(Reply.stopped) }
+    else if files.gone == order.key { Sight.ended(worker-orders::Reply.lost(worker-orders::LossProof {run: order.key, restarted: true, boots: null})) }
+    else if files.halted == order.key && (files.begun != order.key || overdue) { Sight.ended(worker-orders::Reply.stopped) }
     else if files.begun == order.key { Sight.runs }
     else if overdue && (!early(order.step) || order.halting != Halting.none) { Sight.unknown }
     else { Sight.absent }
@@ -109,18 +110,18 @@ fn writesFor(order: Order) -> List<Write> {
 /// The service's side of the places. It keeps which run has which place and what it has written.
 /// It touches no file itself. `Folders` writes `next`, and the service reports it with `wrote`.
 system Places {
-    port work: requires Supervision;
+    port work: requires agentic-sdk::supervision-contract;
 
     params {
         /// How many places are installed. Nobody has set it: without it no worker starts.
         count: Int? = null;
         /// How long a place may take to answer, in seconds.
-        patience: Tick = 30;
+        patience: agentic-sdk::WorkforceTick = 30;
     }
 
-    event Shown { one: Open; sight: Sight; model: RouteName?; used: Cost?; at: Tick; }
+    event Shown { one: worker-orders::Open; sight: Sight; model: worker-orders::Name?; used: worker-orders::Cost?; at: agentic-sdk::WorkforceTick; }
     /// The end of a run that never had a place.
-    event Closed { key: Key; reply: Reply; used: Cost?; at: Tick; }
+    event Closed { key: worker-orders::Key; reply: worker-orders::Reply; used: worker-orders::Cost?; at: agentic-sdk::WorkforceTick; }
 
     state { orders: List<Order> = []; stations: List<Station> = []; }
 
@@ -139,9 +140,9 @@ system Places {
 
     /// A run gets one place. While all of them are taken it waits. When every place was looked at and none can be used, it ends as `unavailable`.
     #[on([{system: Supervisor, event: Send, with: {key: event.key, workspace: event.task.workspace, at: event.at}}])]
-    operation order(key: Key, workspace: Workspace, at: Tick) {
+    operation order(key: worker-orders::Key, workspace: agentic-sdk::Workspace, at: agentic-sdk::WorkforceTick) {
         let mine = any(state.orders, |order| order.key == key);
-        emit Closed {key: key, reply: Reply.failed(harness::Failure.unavailable), used: 0, at: at} when !mine && len(let.usable) == 0 && len(state.stations) == let.count;
+        emit Closed {key: key, reply: worker-orders::Reply.failed(worker-orders::WorkerFailure.unavailable), used: 0, at: at} when !mine && len(let.usable) == 0 && len(state.stations) == let.count;
         update {
             orders: if mine || len(let.free) == 0 { state.orders } else {
                 state.orders + [Order {place: min(let.free), key: key, workspace: workspace, step: Step.order, halting: Halting.none, since: at, closed: false}]
@@ -150,8 +151,8 @@ system Places {
     }
 
     #[on([{system: Supervisor, event: Halt, with: {key: event.key, at: event.at}}])]
-    operation halt(key: Key, at: Tick) {
-        emit Closed {key: key, reply: Reply.stopped, used: 0, at: at} when all(state.orders, |order| order.key != key);
+    operation halt(key: worker-orders::Key, at: agentic-sdk::WorkforceTick) {
+        emit Closed {key: key, reply: worker-orders::Reply.stopped, used: 0, at: at} when all(state.orders, |order| order.key != key);
         update {
             orders: map(state.orders, |order| if order.key == key && order.halting == Halting.none && !order.closed {
                 Order {place: order.place, key: key, workspace: order.workspace, step: order.step, halting: Halting.wanted, since: at, closed: false}
@@ -161,7 +162,7 @@ system Places {
 
     /// `foreign`: another text stands there. After a kill the service writes again and finds its own text, and that is none.
     /// A run whose order or permit could not be written has begun nowhere and gets another place.
-    operation wrote(path: String, foreign: Bool, failed: Bool, at: Tick) {
+    operation wrote(path: String, foreign: Bool, failed: Bool, at: agentic-sdk::WorkforceTick) {
         require let.next != null && let.next.path == path else not-asked;
         let place = let.next.place;
         let fault = if failed { Fault.unwritable } else if foreign { Fault.foreign } else { null };
@@ -179,7 +180,7 @@ system Places {
     /// `silent` goes away with a late answer, `foreign` with the file, and every fault when the units start anew and say so in `ready`.
     /// `met` is the first time that is known to be real since the program started, null before. The first look after a start comes at once,
     /// so a place had no time to answer before it.
-    operation look(place: Place, files: Files, left: Left?, open: List<Open>, at: Tick, met: Tick?) {
+    operation look(place: Place, files: Files, left: Left?, open: List<worker-orders::Open>, at: agentic-sdk::WorkforceTick, met: agentic-sdk::WorkforceTick?) {
         require place >= 1 && place <= let.count else no-place;
         let order = first(filter(state.orders, |order| order.place == place));
         let one = if order == null { null } else { first(filter(open, |entry| entry.key == order.key)) };
@@ -213,7 +214,7 @@ system Places {
     }
 
     /// A worker in the list that has no place yet.
-    operation unplaced(one: Open, at: Tick) {
+    operation unplaced(one: worker-orders::Open, at: agentic-sdk::WorkforceTick) {
         require all(state.orders, |order| order.key != one.key) else placed;
         emit Shown {one: one, sight: Sight.absent, model: null, used: null, at: at};
         update {};

@@ -1,9 +1,10 @@
-//! Drive the generated NativeSession and its AgentSession part. Only
+//! Drive the generated NativeSession and its ConversationSession part. Only
 //! settled, delivered workspace intents can reach the private tool runner.
 use super::{
     Result, connect, context::Touched, delegate, live::*, protocol::*, read_frame,
     sandbox::Workspace, write_frame,
 };
+use crate::names::live::{conversation_new, session_expr, session_let, session_new};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
@@ -156,7 +157,7 @@ impl Engine {
         instructions: &str,
     ) -> Result<Self> {
         let role = member(
-            "native::Role",
+            "agentic-sdk::ActorRole",
             if options.reviewer {
                 "reviewer"
             } else {
@@ -164,7 +165,7 @@ impl Engine {
             },
         );
         let workspace = member(
-            "native::WorkspaceAccess",
+            "agentic-sdk::WorkspaceAccess",
             match &options.workspace {
                 None => "disabled",
                 Some(w) if w.asks() => "ask",
@@ -201,28 +202,28 @@ impl Engine {
                 "needs",
                 profile.remove(b"needs".as_slice()).ok_or("no-policy")?,
             ),
-            ("allowedWorkspace", grants(options.allowed.as_ref())),
+            ("allowed_workspace", grants(options.allowed.as_ref())),
             ("served", grants(served.as_ref())),
             ("workspace", workspace),
             ("delegates", ValBool(options.delegates)),
             ("instructions", text(instructions)),
-            ("maxTurns", V2_Int(options.max_turns)),
+            ("max_turns", V2_Int(options.max_turns)),
             ("repairs", V2_Int(REPAIRS)),
         ]);
-        world.i0 = native_NativeSession_New(&params, &Map_::default(), &world, &V2_None());
+        world.i0 = session_new(&params, &Map_::default(), &world, &V2_None());
         world.made = 1;
         let handle = V2_Find(&world, &key(SESSION));
         if handle.k < 0 {
             return Err("missing-native-session".into());
         }
         // The four generated part parameter expressions, in declaration order.
-        let agent_params = ["model", "instructions", "tools", "maxTurns"]
+        let agent_params = ["model", "instructions", "tools", "max_turns"]
             .iter()
             .enumerate()
             .map(|(i, name)| {
                 (
                     key(name),
-                    native_NativeSession_Expr(
+                    session_expr(
                         &world.i0,
                         &world,
                         &handle,
@@ -234,7 +235,7 @@ impl Engine {
                 )
             })
             .collect();
-        world.i1 = agents_AgentSession_New(&agent_params, &Map_::default(), &world, &V2_None());
+        world.i1 = conversation_new(&agent_params, &Map_::default(), &world, &V2_None());
         world.made = 2;
         let mut bytes = [0u8; 16];
         getrandom::getrandom(&mut bytes).map_err(|_| "no-run-id")?;
@@ -271,7 +272,7 @@ impl Engine {
     }
 
     fn field(&self, name: &str) -> Val {
-        native_NativeSession_Let(&self.world.i0, &key(name), &self.world, &self.handle)
+        session_let(&self.world.i0, &key(name), &self.world, &self.handle)
     }
     /// What the chat paid, with its sub-agents.
     fn paid(&self) -> i64 {
@@ -357,10 +358,10 @@ impl Engine {
 
     fn settle(&mut self, id: &Val, bill: &Bill) -> Result<()> {
         let charge = record(
-            "native::Charge",
+            "agentic-sdk::Charge",
             &[
                 ("id", id.clone()),
-                ("route", member("native::Route", "primary")),
+                ("route", member("agentic-sdk::RouteTier", "primary")),
                 ("input", V2_Int(bill.input)),
                 ("output", V2_Int(bill.output)),
                 ("units", V2_Int(bill.units)),
@@ -374,11 +375,11 @@ impl Engine {
             Content::Answer(s) => (
                 "receive",
                 record(
-                    "native::Completion",
+                    "agentic-sdk::ModelCompletion",
                     &[
                         ("id", id.clone()),
                         ("complete", ValBool(true)),
-                        ("projection", member("native::Projection", "accepted")),
+                        ("projection", member("agentic-sdk::Projection", "accepted")),
                         ("calls", V2_ListOf(&Default::default())),
                         ("answer", text(&s)),
                     ],
@@ -387,11 +388,11 @@ impl Engine {
             Content::Call(c) => (
                 "receiveWorkspace",
                 record(
-                    "native::WorkspaceCompletion",
+                    "agentic-sdk::WorkspaceCompletion",
                     &[
                         ("id", id.clone()),
                         ("complete", ValBool(true)),
-                        ("projection", member("native::Projection", "accepted")),
+                        ("projection", member("agentic-sdk::Projection", "accepted")),
                         ("calls", V2_ListOf(&vec![c.value()].into())),
                     ],
                 ),
@@ -399,11 +400,11 @@ impl Engine {
             Content::Reads(calls) => (
                 "receiveReads",
                 record(
-                    "native::WorkspaceCompletion",
+                    "agentic-sdk::WorkspaceCompletion",
                     &[
                         ("id", id.clone()),
                         ("complete", ValBool(true)),
-                        ("projection", member("native::Projection", "accepted")),
+                        ("projection", member("agentic-sdk::Projection", "accepted")),
                         ("calls", V2_ListOf(&calls.iter().map(Call::value).collect())),
                     ],
                 ),
@@ -446,7 +447,7 @@ impl Engine {
         cancel: &AtomicBool,
         emit: &mut impl FnMut(Progress) -> Result<()>,
     ) -> Result<()> {
-        let pending = V2_MemberOf(&self.world.i0.s_readsPending, &key("calls"));
+        let pending = V2_MemberOf(&self.world.i0.s_reads_pending, &key("calls"));
         let calls: Vec<Call> = decode(&pending)?;
         self.step(
             "sendReads",
@@ -896,7 +897,7 @@ impl Run {
                 engine.reads(id, workspace, cancel, &mut emit)?;
                 continue;
             }
-            let pending = &engine.world.i0.s_workspacePending;
+            let pending = &engine.world.i0.s_workspace_pending;
             let call: Call = decode(&V2_MemberOf(pending, &key("call")))?;
             let workspace = self.workspace.as_ref().ok_or("no-workspace")?;
             let tool = call.action.tool();

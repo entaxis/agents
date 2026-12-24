@@ -2,7 +2,8 @@ systems 2
 
 package workforce;
 
-use harness;
+use agentic-sdk;
+use worker-orders;
 
 /// What the units of one place do. The worker's unit takes the request, takes the permit, begins the worker and ends with it.
 enum Phase { idle, opening, claimed, running, ending }
@@ -19,7 +20,7 @@ system Site {
         writable: Bool = true;
         ready: String? = "start 1";
         /// The run whose order stands in `may`.
-        order: Key? = null;
+        order: worker-orders::Key? = null;
         permit: String? = null;
         start: String? = null;
         stop: String? = null;
@@ -30,7 +31,7 @@ system Site {
         phase: Phase = Phase.idle;
         halter: Halter = Halter.idle;
         how: String = "";
-        begun: List<Key> = [];
+        begun: List<worker-orders::Key> = [];
         /// The worker refused a key that was used. The permit has to be enough, so this stays false.
         refused: Bool = false;
     }
@@ -117,15 +118,15 @@ system Site {
     }
 }
 
-fn work(second: Bool) -> Task {
+fn work(second: Bool) -> worker-orders::Task {
     let base = small(second);
-    Task {role: base.role, goal: base.goal, workspace: base.workspace, tools: base.tools, fields: base.fields, ceiling: base.ceiling, duration: 100}
+    worker-orders::Task {role: base.role, goal: base.goal, workspace: base.workspace, tools: base.tools, fields: base.fields, ceiling: base.ceiling, duration: 100}
 }
 
 /// The service with one place, and a kill of the service between any two steps. `seen` and `tried` are only in its memory:
 /// what it read is old when it is used, and a file that it wrote is not saved as written.
 system Installed {
-    part crew: Crew { total: 100, limits: [Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 100, writes: true}] };
+    part crew: agentic-sdk::Crew { total: 100, limits: [worker-orders::Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 100, writes: true}] };
     part supervisor: Supervisor {};
     part places: Places { count: 1, patience: 5 };
     part site: Site {};
@@ -144,13 +145,13 @@ system Installed {
         deliver places.Closed => crew.finished;
     };
 
-    event Asked { key: Key; task: Task; at: Tick; }
-    event Stopped { key: Key; }
-    event Read { key: Key; }
+    event Asked { key: worker-orders::Key; task: worker-orders::Task; at: agentic-sdk::WorkforceTick; }
+    event Stopped { key: worker-orders::Key; }
+    event Read { key: worker-orders::Key; }
     event Put { path: String; text: String; }
-    event Wrote { path: String; foreign: Bool; failed: Bool; at: Tick; }
-    event Looked { files: Files; left: Left?; open: List<Open>; at: Tick; }
-    event Waits { one: Open; at: Tick; }
+    event Wrote { path: String; foreign: Bool; failed: Bool; at: agentic-sdk::WorkforceTick; }
+    event Looked { files: Files; left: Left?; open: List<worker-orders::Open>; at: agentic-sdk::WorkforceTick; }
+    event Waits { one: worker-orders::Open; at: agentic-sdk::WorkforceTick; }
 
     deliver {
         Asked: [crew.start];
@@ -163,10 +164,10 @@ system Installed {
     }
 
     /// `met`: when the service met its first caller after its start.
-    state { clock: Tick = 0; seen: Files? = null; tried: Tried? = null; met: Tick? = 0; }
+    state { clock: agentic-sdk::WorkforceTick = 0; seen: Files? = null; tried: Tried? = null; met: agentic-sdk::WorkforceTick? = 0; }
 
-    let open: List<Open> = openOf(parts.crew.workers, [], []);
-    let one: Worker? = first(filter(parts.crew.workers, |worker| worker.key == "k1"));
+    let open: List<worker-orders::Open> = agentic-sdk::open_work(parts.crew.workers, [], []);
+    let one: agentic-sdk::CrewWorker? = first(filter(parts.crew.workers, |worker| worker.key == "k1"));
     let released: Bool = any(parts.crew.past, |past| past.key == "k1");
     let settled: Bool = released || one != null && one.reply != null;
     let files: Files = Files {
@@ -174,24 +175,24 @@ system Installed {
         ended: endedIn(parts.site.ended), waiting: parts.site.permit != null || parts.site.start != null || parts.site.stop != null,
     };
     /// The run whose worker has a process.
-    let process: Key? = if parts.site.phase == Phase.running { valueIn(parts.site.started, "KEY") } else { null };
-    let waits: Open? = first(filter(let.open, |entry| all(parts.places.orders, |order| order.key != entry.key)));
+    let process: worker-orders::Key? = if parts.site.phase == Phase.running { valueIn(parts.site.started, "KEY") } else { null };
+    let waits: worker-orders::Open? = first(filter(let.open, |entry| all(parts.places.orders, |order| order.key != entry.key)));
     /// The worker leaves its answer before it ends by itself.
     let left: Left? = if let.files.ended == null { null } else {
         Left {model: "code", used: 1, reply: if let.files.ended.result == "success" && let.files.ended.code == "exited" { seen(Seen.fits) } else { null }}
     };
 
-    operation start(key: Key) {
+    operation start(key: worker-orders::Key) {
         emit Asked {key: key, task: work(key == "k2"), at: state.clock};
         update {};
     }
 
-    operation stop(key: Key) {
+    operation stop(key: worker-orders::Key) {
         emit Stopped {key: key};
         update {};
     }
 
-    operation release(key: Key) {
+    operation release(key: worker-orders::Key) {
         emit Read {key: key};
         update {};
     }
@@ -222,7 +223,7 @@ system Installed {
         update { tried: null };
     }
 
-    operation wait(ticks: Tick) {
+    operation wait(ticks: agentic-sdk::WorkforceTick) {
         require state.clock < 6 else enough;
         update { clock: state.clock + ticks };
     }
@@ -263,7 +264,7 @@ system Placed {
         step site.take() refused(nothing-asked);
         step site.note() expect { parts.site.order == null; };
         step look();
-        step act() expect { match let.one.end { End.completed(result) => true, _ => false }; };
+        step act() expect { match let.one.end { worker-orders::End.completed(result) => true, _ => false }; };
         step look();
         step act() expect { parts.places.orders[0].closed; };
         step look();
@@ -336,7 +337,7 @@ system Placed {
         step site.halt();
         step site.answer();
         step look();
-        step act() expect { let.one.end == End.stopped; let.one.used == 0; let.one.measured; };
+        step act() expect { let.one.end == worker-orders::End.stopped; let.one.used == 0; let.one.measured; };
         step look();
         step act();
         step look();
@@ -370,7 +371,7 @@ system Placed {
         step act() expect { let.one.end == null; };
         step site.note();
         step look();
-        step act() expect { let.one.end == End.stopped; };
+        step act() expect { let.one.end == worker-orders::End.stopped; };
         expect { parts.site.begun == ["k1"]; }
     }
 
@@ -393,7 +394,7 @@ system Placed {
         step site.note();
         step look();
         step act();
-        expect { let.one.end == End.stopped; let.one.cause == null; !let.one.measured; }
+        expect { let.one.end == worker-orders::End.stopped; let.one.cause == null; !let.one.measured; }
     }
 
     /// The same with `KILL`. The end is noted, so nothing of the worker runs.
@@ -415,7 +416,7 @@ system Placed {
         step site.note();
         step look();
         step act();
-        expect { let.one.end == End.stopped; let.one.cause == null; !let.one.measured; }
+        expect { let.one.end == worker-orders::End.stopped; let.one.cause == null; !let.one.measured; }
     }
 
     /// The process manager was killed with the worker. At its next start it finds the mark, and the worker reads `lost`.
@@ -434,7 +435,7 @@ system Placed {
         step site.begin();
         step site.reboot();
         step look();
-        step act() expect { let.one.end == End.lost; !let.one.measured; };
+        step act() expect { let.one.end == worker-orders::End.lost; !let.one.measured; };
         step release(key: "k1");
         step look();
         step act();
@@ -460,7 +461,7 @@ system Placed {
         step act() expect { let.one.end == null; parts.places.let.broken == []; };
         step wait(ticks: 1);
         step look();
-        step act() expect { let.one.end == End.unknown; parts.places.let.broken == [Station {place: 1, ready: "start 1", fault: Fault.silent}]; };
+        step act() expect { let.one.end == worker-orders::End.unknown; parts.places.let.broken == [Station {place: 1, ready: "start 1", fault: Fault.silent}]; };
         step release(key: "k1") refused(unfinished);
         step site.take();
         step site.claim();
@@ -470,7 +471,7 @@ system Placed {
         step site.fall(result: "success", code: "exited");
         step site.note();
         step look();
-        step act() expect { match let.one.end { End.completed(result) => true, _ => false }; };
+        step act() expect { match let.one.end { worker-orders::End.completed(result) => true, _ => false }; };
         expect { parts.site.begun == ["k1"]; }
     }
 
@@ -484,7 +485,7 @@ system Placed {
         step write();
         step save() expect { parts.places.let.broken == [Station {place: 1, ready: "start 1", fault: Fault.unwritable}]; parts.places.orders == []; };
         step look();
-        step act() expect { let.one.end == End.failed(harness::Failure.unavailable); let.one.used == 0; let.one.measured; };
+        step act() expect { let.one.end == worker-orders::End.failed(worker-orders::WorkerFailure.unavailable); let.one.used == 0; let.one.measured; };
         step site.lock(writable: true);
         step look();
         step act() expect { len(parts.places.let.broken) == 1; };
@@ -508,10 +509,10 @@ system Placed {
         step save() expect { len(parts.places.orders) == 1; parts.places.let.next == null; };
         step wait(ticks: 6);
         step look();
-        step act() expect { let.one.end == End.unknown; map(parts.places.let.broken, |station| station.fault) == [Fault.unwritable]; };
+        step act() expect { let.one.end == worker-orders::End.unknown; map(parts.places.let.broken, |station| station.fault) == [Fault.unwritable]; };
         step stop(key: "k1");
         step look();
-        step act() expect { parts.places.let.next == null; let.one.end == End.abandoned; };
+        step act() expect { parts.places.let.next == null; let.one.end == worker-orders::End.abandoned; };
         step site.lock(writable: true);
         step site.reboot();
         step look();
@@ -522,7 +523,7 @@ system Placed {
         step site.halt();
         step site.answer();
         step look();
-        step act() expect { let.one.end == End.stopped; };
+        step act() expect { let.one.end == worker-orders::End.stopped; };
         expect { parts.site.begun == []; }
     }
 }
@@ -590,7 +591,7 @@ system PlacedStop {
     }
 
     property a-run-without-an-answer-is-stopped-or-lost {
-        formula: "AG {!let.settled || let.one.end == End.stopped || let.one.end == End.lost}";
+        formula: "AG {!let.settled || let.one.end == worker-orders::End.stopped || let.one.end == worker-orders::End.lost}";
     }
 
     property every-run-can-be-ended {
@@ -629,11 +630,11 @@ system PlacedLate {
     }
 
     property a-silent-place-reads-as-unknown {
-        formula: "EF {let.one != null && let.one.end == End.unknown && len(parts.places.let.broken) == 1}";
+        formula: "EF {let.one != null && let.one.end == worker-orders::End.unknown && len(parts.places.let.broken) == 1}";
     }
 
     property an-unknown-run-can-still-run {
-        formula: "EF ({let.one != null && let.one.end == End.unknown} && EF {let.process == \"k1\"})";
+        formula: "EF ({let.one != null && let.one.end == worker-orders::End.unknown} && EF {let.process == \"k1\"})";
     }
 
     property every-run-can-be-ended {
@@ -738,7 +739,7 @@ extend system Places {
     scenario noPlaceIsInstalled {
         step look(1, quiet(null), null, [], 0, 0) when params.count != null;
         step order("k1", "copy-1", 7);
-        expect { state.orders == []; map(events, |e| e.data.reply) == [Reply.failed(harness::Failure.unavailable)]; map(events, |e| e.data.used) == [0]; }
+        expect { state.orders == []; map(events, |e| e.data.reply) == [worker-orders::Reply.failed(worker-orders::WorkerFailure.unavailable)]; map(events, |e| e.data.used) == [0]; }
     }
 
     /// Before the first look nobody knows whether a place is installed.
@@ -752,7 +753,7 @@ extend system Places {
     #[cases([{name: "one", params: {count: 1}}])]
     scenario stoppedWithoutAPlace {
         step halt("k1", 3);
-        expect { map(events, |e| e.data.reply) == [Reply.stopped]; map(events, |e| e.data.used) == [0]; }
+        expect { map(events, |e| e.data.reply) == [worker-orders::Reply.stopped]; map(events, |e| e.data.used) == [0]; }
     }
 
     /// The permit of an old store stands in place 1. The run goes to place 2, and nobody overwrites the old file.
@@ -773,7 +774,7 @@ extend system Places {
 
 /// How the words of the process manager and what the worker left become one answer.
 system EndOfAUnit {
-    query read(result: String, code: String, left: Reply?, memory: Bool) -> Reply {
+    query read(result: String, code: String, left: worker-orders::Reply?, memory: Bool) -> worker-orders::Reply {
         replyFor(endedIn("KEY=k1\nRESULT=" + input.result + "\nCODE=" + input.code + "\n"), input.left, input.memory)
     }
 
@@ -782,13 +783,13 @@ system EndOfAUnit {
     scenario oneAnswer {
         step read("success", "exited", seen(Seen.fits), true) expect { result == seen(Seen.fits); };
         step read("signal", "killed", seen(Seen.fits), true) expect { result == seen(Seen.fits); };
-        step read("success", "killed", null, true) expect { result == Reply.stopped; };
-        step read("signal", "killed", null, true) expect { result == Reply.stopped; };
-        step read("oom-kill", "killed", null, true) expect { result == Reply.limited("memory"); };
-        step read("oom-kill", "killed", null, false) expect { result == Reply.exited; };
-        step read("timeout", "killed", null, true) expect { result == Reply.failed(harness::Failure.timeout); };
-        step read("exit-code", "exited", Reply.failed(harness::Failure.outputLimit), true) expect { result == Reply.failed(harness::Failure.outputLimit); };
-        step read("exit-code", "exited", null, true) expect { result == Reply.exited; };
+        step read("success", "killed", null, true) expect { result == worker-orders::Reply.stopped; };
+        step read("signal", "killed", null, true) expect { result == worker-orders::Reply.stopped; };
+        step read("oom-kill", "killed", null, true) expect { result == worker-orders::Reply.limited("memory"); };
+        step read("oom-kill", "killed", null, false) expect { result == worker-orders::Reply.exited; };
+        step read("timeout", "killed", null, true) expect { result == worker-orders::Reply.failed(worker-orders::WorkerFailure.timeout); };
+        step read("exit-code", "exited", worker-orders::Reply.failed(worker-orders::WorkerFailure.outputLimit), true) expect { result == worker-orders::Reply.failed(worker-orders::WorkerFailure.outputLimit); };
+        step read("exit-code", "exited", null, true) expect { result == worker-orders::Reply.exited; };
     }
 
     /// A note that is empty, half written or not clear is no end.

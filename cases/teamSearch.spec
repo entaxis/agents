@@ -3,54 +3,55 @@ systems 2
 package team;
 
 use agents;
+use agentic-sdk;
 
 enum Trial { reviewed, growing, slow }
 
-fn searchedTopic(subject: String) -> Topic {
-    Topic {aspect: Aspect.caller, subject: subject}
+fn searchedTopic(subject: String) -> agentic-sdk::Topic {
+    agentic-sdk::Topic {aspect: agentic-sdk::TeamAspect.caller, subject: subject}
 }
 
 /// The smallest limits that still allow a loss, a second attempt and an unread subject.
-fn searchedPlan(trial: Trial) -> Plan {
-    let pair = [Member {id: "writer", duty: Duty.author}, Member {id: "review", duty: Duty.reviewer}];
-    let one = Member {id: "one", duty: Duty.investigator};
-    let two = Member {id: "two", duty: Duty.investigator};
-    let first = [Seed {topic: searchedTopic("rule"), needs: []}];
+fn searchedPlan(trial: Trial) -> agentic-sdk::Plan {
+    let pair = [agentic-sdk::TeamMember {id: "writer", duty: agentic-sdk::Duty.author}, agentic-sdk::TeamMember {id: "review", duty: agentic-sdk::Duty.reviewer}];
+    let one = agentic-sdk::TeamMember {id: "one", duty: agentic-sdk::Duty.investigator};
+    let two = agentic-sdk::TeamMember {id: "two", duty: agentic-sdk::Duty.investigator};
+    let first = [agentic-sdk::Seed {topic: searchedTopic("rule"), needs: []}];
     match trial {
-        Trial.reviewed => Plan {revision: 1, strategy: Strategy.reviewed, members: pair, parallel: 2, attempts: 3, duration: 2,
+        Trial.reviewed => agentic-sdk::Plan {revision: 1, strategy: agentic-sdk::Strategy.reviewed, members: pair, parallel: 2, attempts: 3, duration: 2,
             lease: 1, budget: 2, reserve: 1, search: null},
-        Trial.growing => Plan {revision: 1, strategy: Strategy.swarm, members: pair + [one, two], parallel: 2, attempts: 4, duration: 2,
+        Trial.growing => agentic-sdk::Plan {revision: 1, strategy: agentic-sdk::Strategy.swarm, members: pair + [one, two], parallel: 2, attempts: 4, duration: 2,
             lease: 1, budget: 4, reserve: 1,
-            search: Search {first: first, questions: 3, depth: 1, tries: 2, renewals: 0, patience: 1, retry: 2}},
-        Trial.slow => Plan {revision: 1, strategy: Strategy.swarm, members: pair + [one], parallel: 1, attempts: 4, duration: 4,
+            search: agentic-sdk::PlanSearch {first: first, questions: 3, depth: 1, tries: 2, renewals: 0, patience: 1, retry: 2}},
+        Trial.slow => agentic-sdk::Plan {revision: 1, strategy: agentic-sdk::Strategy.swarm, members: pair + [one], parallel: 1, attempts: 4, duration: 4,
             lease: 2, budget: 5, reserve: 1,
-            search: Search {first: first, questions: 1, depth: 0, tries: 2, renewals: 1, patience: 2, retry: 2}},
+            search: agentic-sdk::PlanSearch {first: first, questions: 1, depth: 0, tries: 2, renewals: 1, patience: 2, retry: 2}},
     }
 }
 
-fn searchedTarget(rule: agents::RetryRule) -> agents::CheckInvocation {
-    agents::retryInvocation("r", 1, agents::PatchRef {id: "p1"}, rule)
+fn searchedTarget(rule: agentic-sdk::RetryRule) -> agentic-sdk::CheckInvocation {
+    agentic-sdk::retry_invocation("r", 1, agentic-sdk::PatchRef {id: "p1"}, rule)
 }
 
-fn searchedFinding(job: Job, target: agents::CheckInvocation, verdict: Verdict) -> Finding {
-    if job == Job.candidate { Finding.checked(agents::runChecks(target)) } else { Finding.reviewed(Review {artifact: target.target, verdict: verdict}) }
+fn searchedFinding(job: agentic-sdk::Job, target: agentic-sdk::CheckInvocation, verdict: agentic-sdk::TeamVerdict) -> agentic-sdk::Finding {
+    if job == agentic-sdk::Job.candidate { agentic-sdk::Finding.checked(agentic-sdk::run_checks(target)) } else { agentic-sdk::Finding.reviewed(agentic-sdk::TeamReview {artifact: target.target, verdict: verdict}) }
 }
 
 /// Drives a real board with small values. A worker can use every lease the board ever gave, so
 /// a lost one still reports, proposes and renews. A step the board refuses changes nothing.
 system BoardSearch {
     params { trial: Trial = Trial.reviewed; }
-    part board: Coordinator {};
+    part board: agentic-sdk::Coordinator {};
 
-    event Opened { run: agents::RunId; plan: Plan; target: agents::CheckInvocation; }
-    event Advanced { run: agents::RunId; at: Tick; }
-    event Claimed { run: agents::RunId; owner: MemberId; job: Job; at: Tick; }
-    event Renewed { run: agents::RunId; owner: MemberId; lease: Lease; at: Tick; }
-    event Proposed { run: agents::RunId; owner: MemberId; lease: Lease; topic: Topic; at: Tick; }
-    event Submitted { run: agents::RunId; owner: MemberId; report: Report; at: Tick; }
-    event Settled { run: agents::RunId; value: Settlement; }
-    event Canceled { run: agents::RunId; }
-    event Halted { run: agents::RunId; }
+    event Opened { run: agentic-sdk::RunId; plan: agentic-sdk::Plan; target: agentic-sdk::CheckInvocation; }
+    event Advanced { run: agentic-sdk::RunId; at: agentic-sdk::TeamTick; }
+    event Claimed { run: agentic-sdk::RunId; owner: agentic-sdk::MemberId; job: agentic-sdk::Job; at: agentic-sdk::TeamTick; }
+    event Renewed { run: agentic-sdk::RunId; owner: agentic-sdk::MemberId; lease: agentic-sdk::TeamLease; at: agentic-sdk::TeamTick; }
+    event Proposed { run: agentic-sdk::RunId; owner: agentic-sdk::MemberId; lease: agentic-sdk::TeamLease; topic: agentic-sdk::Topic; at: agentic-sdk::TeamTick; }
+    event Submitted { run: agentic-sdk::RunId; owner: agentic-sdk::MemberId; report: agentic-sdk::TeamReport; at: agentic-sdk::TeamTick; }
+    event Settled { run: agentic-sdk::RunId; value: agentic-sdk::TeamSettlement; }
+    event Canceled { run: agentic-sdk::RunId; }
+    event Halted { run: agentic-sdk::RunId; }
 
     deliver {
         Opened: [board.open];
@@ -64,38 +65,38 @@ system BoardSearch {
         Halted: [board.halt];
     }
 
-    let stage: Stage = parts.board.let.stage;
-    let clock: Tick = parts.board.clock;
-    let claims: List<Lease> = parts.board.claims;
-    let lost: List<Lease> = parts.board.lost;
-    let results: List<Report> = parts.board.results;
-    let settled: List<Settlement> = parts.board.settled;
-    let active: List<Job> = parts.board.let.active;
-    let finished: List<Job> = parts.board.let.finished;
-    let leases: List<Lease> = parts.board.let.leases;
-    let spent: Units = parts.board.let.spent;
-    let held: Units = parts.board.let.held;
+    let stage: agentic-sdk::TeamStage = parts.board.let.stage;
+    let clock: agentic-sdk::TeamTick = parts.board.clock;
+    let claims: List<agentic-sdk::TeamLease> = parts.board.claims;
+    let lost: List<agentic-sdk::TeamLease> = parts.board.lost;
+    let results: List<agentic-sdk::TeamReport> = parts.board.results;
+    let settled: List<agentic-sdk::TeamSettlement> = parts.board.settled;
+    let active: List<agentic-sdk::Job> = parts.board.let.active;
+    let finished: List<agentic-sdk::Job> = parts.board.let.finished;
+    let leases: List<agentic-sdk::TeamLease> = parts.board.let.leases;
+    let spent: agentic-sdk::TeamUnits = parts.board.let.spent;
+    let held: agentic-sdk::TeamUnits = parts.board.let.held;
     let attempts: Int = parts.board.attempts;
     let expired: Int = parts.board.expired;
-    let unread: List<Topic> = parts.board.unread;
-    let questions: List<Question> = parts.board.questions;
-    let progress: Tick = parts.board.progress;
+    let unread: List<agentic-sdk::Topic> = parts.board.unread;
+    let questions: List<agentic-sdk::Question> = parts.board.questions;
+    let progress: agentic-sdk::TeamTick = parts.board.progress;
     let renewals: Int = len(parts.board.renewed);
-    let going: Bool = stage == Stage.running || stage == Stage.reconciling;
+    let going: Bool = stage == agentic-sdk::TeamStage.running || stage == agentic-sdk::TeamStage.reconciling;
 
-    operation start(rule: agents::RetryRule) {
+    operation start(rule: agentic-sdk::RetryRule) {
         emit Opened {run: "r", plan: searchedPlan(params.trial), target: searchedTarget(rule)};
         update {};
     }
 
     /// Opens a search whose check has already passed. ReviewedSearch covers the author.
     operation begin() {
-        let target = searchedTarget(agents::RetryRule.first503);
-        let author = Lease {run: "r", owner: "writer", job: Job.candidate, epoch: 1, expires: searchedPlan(params.trial).lease};
+        let target = searchedTarget(agentic-sdk::RetryRule.first503);
+        let author = agentic-sdk::TeamLease {run: "r", owner: "writer", job: agentic-sdk::Job.candidate, epoch: 1, expires: searchedPlan(params.trial).lease};
         emit Opened {run: "r", plan: searchedPlan(params.trial), target: target};
-        emit Claimed {run: "r", owner: "writer", job: Job.candidate, at: 0};
+        emit Claimed {run: "r", owner: "writer", job: agentic-sdk::Job.candidate, at: 0};
         emit Submitted {run: "r", owner: "writer", at: 0,
-            report: Report {lease: author, finding: searchedFinding(Job.candidate, target, Verdict.accept), units: 1}};
+            report: agentic-sdk::TeamReport {lease: author, finding: searchedFinding(agentic-sdk::Job.candidate, target, agentic-sdk::TeamVerdict.accept), units: 1}};
         update {};
     }
 
@@ -104,24 +105,24 @@ system BoardSearch {
         update {};
     }
 
-    operation take(owner: MemberId, duty: Duty) {
-        require duty != Duty.investigator else unknown;
-        emit Claimed {run: "r", owner: owner, job: if duty == Duty.author { Job.candidate } else { Job.review }, at: clock};
+    operation take(owner: agentic-sdk::MemberId, duty: agentic-sdk::Duty) {
+        require duty != agentic-sdk::Duty.investigator else unknown;
+        emit Claimed {run: "r", owner: owner, job: if duty == agentic-sdk::Duty.author { agentic-sdk::Job.candidate } else { agentic-sdk::Job.review }, at: clock};
         update {};
     }
 
     /// The investigators are alike, so the first question always goes to the same one.
-    operation ask(owner: MemberId, subject: String) {
+    operation ask(owner: agentic-sdk::MemberId, subject: String) {
         require attempts > 1 || owner == "one" else unknown;
-        emit Claimed {run: "r", owner: owner, job: Job.question(searchedTopic(subject)), at: clock};
+        emit Claimed {run: "r", owner: owner, job: agentic-sdk::Job.question(searchedTopic(subject)), at: clock};
         update {};
     }
 
     /// `back` names the lease as it was before a renewal.
-    operation keep(epoch: Int, back: Tick) {
+    operation keep(epoch: Int, back: agentic-sdk::TeamTick) {
         let own = filter(leases, |l| l.epoch == epoch);
         require len(own) == 1 else unknown;
-        let used = Lease {run: "r", owner: own[0].owner, job: own[0].job, epoch: epoch, expires: own[0].expires - back};
+        let used = agentic-sdk::TeamLease {run: "r", owner: own[0].owner, job: own[0].job, epoch: epoch, expires: own[0].expires - back};
         emit Renewed {run: "r", owner: used.owner, lease: used, at: clock};
         update {};
     }
@@ -135,19 +136,19 @@ system BoardSearch {
         update {};
     }
 
-    operation answer(epoch: Int, back: Tick, rule: agents::RetryRule, verdict: Verdict, units: Units) {
+    operation answer(epoch: Int, back: agentic-sdk::TeamTick, rule: agentic-sdk::RetryRule, verdict: agentic-sdk::TeamVerdict, units: agentic-sdk::TeamUnits) {
         let own = filter(leases, |l| l.epoch == epoch);
         require len(own) == 1 else unknown;
-        let used = Lease {run: "r", owner: own[0].owner, job: own[0].job, epoch: epoch, expires: own[0].expires - back};
+        let used = agentic-sdk::TeamLease {run: "r", owner: own[0].owner, job: own[0].job, epoch: epoch, expires: own[0].expires - back};
         emit Submitted {run: "r", owner: used.owner, at: clock,
-            report: Report {lease: used, finding: searchedFinding(used.job, searchedTarget(rule), verdict), units: units}};
+            report: agentic-sdk::TeamReport {lease: used, finding: searchedFinding(used.job, searchedTarget(rule), verdict), units: units}};
         update {};
     }
 
-    operation settle(epoch: Int, units: Units) {
+    operation settle(epoch: Int, units: agentic-sdk::TeamUnits) {
         let own = filter(leases, |l| l.epoch == epoch);
         require len(own) == 1 else unknown;
-        emit Settled {run: "r", value: Settlement {lease: own[0], units: units}};
+        emit Settled {run: "r", value: agentic-sdk::TeamSettlement {lease: own[0], units: units}};
         update {};
     }
 
@@ -209,47 +210,47 @@ system ReviewedSearch {
     }
 
     property ready-needs-a-review-of-this-patch {
-        formula: "AG ({let.stage == Stage.ready} -> {any(let.results, |r| r.lease.job == Job.review && r.lease.owner == \"review\" && r.finding == searchedFinding(Job.review, searchedTarget(agents::RetryRule.first503), Verdict.accept))})";
+        formula: "AG ({let.stage == agentic-sdk::TeamStage.ready} -> {any(let.results, |r| r.lease.job == agentic-sdk::Job.review && r.lease.owner == \"review\" && r.finding == searchedFinding(agentic-sdk::Job.review, searchedTarget(agentic-sdk::RetryRule.first503), agentic-sdk::TeamVerdict.accept))})";
     }
 
     property a-failed-check-is-never-ready {
-        formula: "AG ({any(let.results, |r| r.finding == searchedFinding(Job.candidate, searchedTarget(agents::RetryRule.never), Verdict.accept))} -> AG {let.stage != Stage.ready})";
+        formula: "AG ({any(let.results, |r| r.finding == searchedFinding(agentic-sdk::Job.candidate, searchedTarget(agentic-sdk::RetryRule.never), agentic-sdk::TeamVerdict.accept))} -> AG {let.stage != agentic-sdk::TeamStage.ready})";
     }
 
     property the-check-comes-first {
-        formula: "AG ({contains(let.active + let.finished, Job.review)} -> {contains(let.finished, Job.candidate)})";
+        formula: "AG ({contains(let.active + let.finished, agentic-sdk::Job.review)} -> {contains(let.finished, agentic-sdk::Job.candidate)})";
     }
 
     property ready-is-final {
-        formula: "AG ({let.stage == Stage.ready} -> AG {let.stage == Stage.ready})";
+        formula: "AG ({let.stage == agentic-sdk::TeamStage.ready} -> AG {let.stage == agentic-sdk::TeamStage.ready})";
     }
 
     property blocked-is-final {
-        formula: "AG ({let.stage == Stage.blocked} -> AG {let.stage == Stage.blocked})";
+        formula: "AG ({let.stage == agentic-sdk::TeamStage.blocked} -> AG {let.stage == agentic-sdk::TeamStage.blocked})";
     }
 
     property exhausted-is-final {
-        formula: "AG ({let.stage == Stage.exhausted} -> AG {let.stage == Stage.exhausted})";
+        formula: "AG ({let.stage == agentic-sdk::TeamStage.exhausted} -> AG {let.stage == agentic-sdk::TeamStage.exhausted})";
     }
 
     property late-is-final {
-        formula: "AG ({let.stage == Stage.timedOut} -> AG {let.stage == Stage.timedOut && len(let.claims) == 0})";
+        formula: "AG ({let.stage == agentic-sdk::TeamStage.timedOut} -> AG {let.stage == agentic-sdk::TeamStage.timedOut && len(let.claims) == 0})";
     }
 
     property a-stopped-board-starts-nothing {
-        formula: "AG ({let.stage == Stage.canceled && let.attempts == 1} -> AG {let.stage == Stage.canceled && let.attempts == 1 && len(let.claims) == 0})";
+        formula: "AG ({let.stage == agentic-sdk::TeamStage.canceled && let.attempts == 1} -> AG {let.stage == agentic-sdk::TeamStage.canceled && let.attempts == 1 && len(let.claims) == 0})";
     }
 
     property a-running-board-can-end {
-        formula: "AG ({let.going} -> EF {let.stage == Stage.ready || let.stage == Stage.blocked || let.stage == Stage.exhausted || let.stage == Stage.timedOut})";
+        formula: "AG ({let.going} -> EF {let.stage == agentic-sdk::TeamStage.ready || let.stage == agentic-sdk::TeamStage.blocked || let.stage == agentic-sdk::TeamStage.exhausted || let.stage == agentic-sdk::TeamStage.timedOut})";
     }
 
     property a-running-board-has-work {
-        formula: "AG ({let.stage == Stage.running && len(let.claims) == 0} -> EX {len(let.claims) == 1})";
+        formula: "AG ({let.stage == agentic-sdk::TeamStage.running && len(let.claims) == 0} -> EX {len(let.claims) == 1})";
     }
 
     property a-stopped-worker-is-settled {
-        formula: "AG ({let.stage == Stage.canceled && len(let.lost) == 1} -> EF {len(let.lost) == 0 && let.held == 0})";
+        formula: "AG ({let.stage == agentic-sdk::TeamStage.canceled && len(let.lost) == 1} -> EF {len(let.lost) == 0 && let.held == 0})";
     }
 
     property a-charge-is-settled-once {
@@ -257,19 +258,19 @@ system ReviewedSearch {
     }
 
     property can-become-ready {
-        formula: "EF {let.stage == Stage.ready && let.expired == 0}";
+        formula: "EF {let.stage == agentic-sdk::TeamStage.ready && let.expired == 0}";
     }
 
     property can-replace-a-lost-author {
-        formula: "EF {let.stage == Stage.ready && let.expired == 1}";
+        formula: "EF {let.stage == agentic-sdk::TeamStage.ready && let.expired == 1}";
     }
 
     property can-be-blocked {
-        formula: "EF {let.stage == Stage.blocked}";
+        formula: "EF {let.stage == agentic-sdk::TeamStage.blocked}";
     }
 
     property can-run-out {
-        formula: "EF {let.stage == Stage.exhausted}";
+        formula: "EF {let.stage == agentic-sdk::TeamStage.exhausted}";
     }
 }
 
@@ -321,15 +322,15 @@ system GrowingSearch {
     }
 
     property a-second-attempt-holds-the-large-price {
-        formula: "AG ({any(let.claims, |c| any(let.lost, |l| c.job != Job.review && l.job == c.job))} -> {let.held >= 3})";
+        formula: "AG ({any(let.claims, |c| any(let.lost, |l| c.job != agentic-sdk::Job.review && l.job == c.job))} -> {let.held >= 3})";
     }
 
     property two-attempts-per-question {
-        formula: "AG {all(let.questions, |q| count(let.leases, |l| l.job == Job.question(q.topic)) <= 2)}";
+        formula: "AG {all(let.questions, |q| count(let.leases, |l| l.job == agentic-sdk::Job.question(q.topic)) <= 2)}";
     }
 
     property the-review-comes-last {
-        formula: "AG ({contains(let.active + let.finished, Job.review)} -> {len(let.unread) == 0 && all(let.questions, |q| contains(let.finished, Job.question(q.topic)))})";
+        formula: "AG ({contains(let.active + let.finished, agentic-sdk::Job.review)} -> {len(let.unread) == 0 && all(let.questions, |q| contains(let.finished, agentic-sdk::Job.question(q.topic)))})";
     }
 
     property an-unread-subject-is-not-forgotten {
@@ -341,39 +342,39 @@ system GrowingSearch {
     }
 
     property unread-means-no-verdict {
-        formula: "AG ({len(let.unread) > 0} -> {let.stage != Stage.ready && let.stage != Stage.blocked})";
+        formula: "AG ({len(let.unread) > 0} -> {let.stage != agentic-sdk::TeamStage.ready && let.stage != agentic-sdk::TeamStage.blocked})";
     }
 
     property incomplete-is-final {
-        formula: "AG ({let.stage == Stage.incomplete} -> AG {let.stage == Stage.incomplete})";
+        formula: "AG ({let.stage == agentic-sdk::TeamStage.incomplete} -> AG {let.stage == agentic-sdk::TeamStage.incomplete})";
     }
 
     property exhausted-is-final {
-        formula: "AG ({let.stage == Stage.exhausted} -> AG {let.stage == Stage.exhausted})";
+        formula: "AG ({let.stage == agentic-sdk::TeamStage.exhausted} -> AG {let.stage == agentic-sdk::TeamStage.exhausted})";
     }
 
     property a-running-board-can-end {
-        formula: "AG ({let.going} -> EF {let.stage == Stage.ready || let.stage == Stage.incomplete || let.stage == Stage.exhausted || let.stage == Stage.timedOut})";
+        formula: "AG ({let.going} -> EF {let.stage == agentic-sdk::TeamStage.ready || let.stage == agentic-sdk::TeamStage.incomplete || let.stage == agentic-sdk::TeamStage.exhausted || let.stage == agentic-sdk::TeamStage.timedOut})";
     }
 
     property a-running-board-has-work {
-        formula: "AG ({let.stage == Stage.running && len(let.claims) == 0} -> EX {len(let.claims) == 1})";
+        formula: "AG ({let.stage == agentic-sdk::TeamStage.running && len(let.claims) == 0} -> EX {len(let.claims) == 1})";
     }
 
     property can-become-ready {
-        formula: "EF {let.stage == Stage.ready && len(let.questions) == 2}";
+        formula: "EF {let.stage == agentic-sdk::TeamStage.ready && len(let.questions) == 2}";
     }
 
     property can-replace-a-lost-investigator {
-        formula: "EF {contains(let.finished, Job.question(searchedTopic(\"rule\"))) && any(let.lost, |l| l.job == Job.question(searchedTopic(\"rule\")))}";
+        formula: "EF {contains(let.finished, agentic-sdk::Job.question(searchedTopic(\"rule\"))) && any(let.lost, |l| l.job == agentic-sdk::Job.question(searchedTopic(\"rule\")))}";
     }
 
     property can-stay-incomplete {
-        formula: "EF {let.stage == Stage.incomplete}";
+        formula: "EF {let.stage == agentic-sdk::TeamStage.incomplete}";
     }
 
     property can-run-out {
-        formula: "EF {let.stage == Stage.exhausted}";
+        formula: "EF {let.stage == agentic-sdk::TeamStage.exhausted}";
     }
 
     property a-shorter-way-returns-a-subject {
@@ -434,19 +435,19 @@ system SlowSearch {
     }
 
     property only-a-search-without-progress-is-halted {
-        formula: "AG ({let.stage == Stage.stalled} -> {let.progress + 2 <= let.clock})";
+        formula: "AG ({let.stage == agentic-sdk::TeamStage.stalled} -> {let.progress + 2 <= let.clock})";
     }
 
     property a-search-without-progress-can-be-halted {
-        formula: "AG ({let.stage == Stage.running && len(let.claims) == 1 && let.progress + 2 <= let.clock} -> EX {let.stage == Stage.stalled})";
+        formula: "AG ({let.stage == agentic-sdk::TeamStage.running && len(let.claims) == 1 && let.progress + 2 <= let.clock} -> EX {let.stage == agentic-sdk::TeamStage.stalled})";
     }
 
     property a-halted-search-starts-nothing {
-        formula: "AG ({let.stage == Stage.stalled && let.attempts == 2} -> AG {let.stage == Stage.stalled && let.attempts == 2 && len(let.claims) == 0 && len(let.results) == 1})";
+        formula: "AG ({let.stage == agentic-sdk::TeamStage.stalled && let.attempts == 2} -> AG {let.stage == agentic-sdk::TeamStage.stalled && let.attempts == 2 && len(let.claims) == 0 && len(let.results) == 1})";
     }
 
     property a-subject-over-the-limit-is-named {
-        formula: "AG ({len(let.unread) == 1} -> AG {let.unread == [searchedTopic(\"billing\")] && len(let.questions) == 1 && !contains(let.active, Job.review)})";
+        formula: "AG ({len(let.unread) == 1} -> AG {let.unread == [searchedTopic(\"billing\")] && len(let.questions) == 1 && !contains(let.active, agentic-sdk::Job.review)})";
     }
 
     property within-the-budget {
@@ -454,22 +455,22 @@ system SlowSearch {
     }
 
     property a-running-board-can-end {
-        formula: "AG ({let.going} -> EF {!let.going && let.stage != Stage.stalled})";
+        formula: "AG ({let.going} -> EF {!let.going && let.stage != agentic-sdk::TeamStage.stalled})";
     }
 
     property can-become-ready {
-        formula: "EF {let.stage == Stage.ready && let.renewals == 1}";
+        formula: "EF {let.stage == agentic-sdk::TeamStage.ready && let.renewals == 1}";
     }
 
     property can-replace-a-lost-investigator {
-        formula: "EF {let.stage == Stage.ready && let.expired == 1}";
+        formula: "EF {let.stage == agentic-sdk::TeamStage.ready && let.expired == 1}";
     }
 
     property can-stay-incomplete {
-        formula: "EF {let.stage == Stage.incomplete}";
+        formula: "EF {let.stage == agentic-sdk::TeamStage.incomplete}";
     }
 
     property can-be-halted {
-        formula: "EF {let.stage == Stage.stalled}";
+        formula: "EF {let.stage == agentic-sdk::TeamStage.stalled}";
     }
 }

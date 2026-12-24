@@ -2,56 +2,56 @@ systems 2
 
 package native;
 
-use agents;
+use agentic-sdk;
 
 enum SmallReceipt { right, otherCall, otherGrant, unsafe, otherType }
 
 /// The first generation of a read binding expires at 2, the second at 4. The grant itself expires at 3.
-fn smallBinding(number: agents::Attempt, generation: Int) -> Binding {
-    Binding {
+fn smallBinding(number: agentic-sdk::CheckAttempt, generation: Int) -> agentic-sdk::EndpointBinding {
+    agentic-sdk::EndpointBinding {
         id: smallAttempt(number, number), generation: generation, usable: true,
-        expires: if generation == 1 { 2 } else { 4 }, purpose: Purpose.read(smallGrant(7)),
+        expires: if generation == 1 { 2 } else { 4 }, purpose: agentic-sdk::BindingPurpose.read(smallGrant(7)),
     }
 }
 
 /// Counts what reaches the tool and what comes back to the controller. It refuses nothing.
 system SmallTool {
-    port issues: offers IssueLookup;
-    port orders: offers OrderLookup;
-    port results: offers ReadResults;
+    port issues: offers agentic-sdk::issue-lookup-channel;
+    port orders: offers agentic-sdk::order-lookup-channel;
+    port results: offers agentic-sdk::read-results-channel;
 
     state {
-        read: List<agents::IssueNumber> = [];
+        read: List<agentic-sdk::IssueNumber> = [];
         orderReads: Int = 0;
         returned: Int = 0;
         unsafe: Bool = false;
-        messages: List<ToolMessage> = [];
+        messages: List<agentic-sdk::ToolMessage> = [];
     }
 
-    operation issue_status(issue: agents::IssueNumber) {
+    operation issue_status(issue: agentic-sdk::IssueNumber) {
         update { read: append(state.read, issue) };
     }
 
-    operation lookup(order: agents::OrderNumber) {
+    operation lookup(order: agentic-sdk::OrderNumber) {
         update { orderReads: state.orderReads + 1 };
     }
 
-    operation observe(receipt: ToolReceipt, at: Instant) {
+    operation observe(receipt: agentic-sdk::ToolReceipt, at: agentic-sdk::TimePoint) {
         update {
             returned: state.returned + 1,
-            unsafe: state.unsafe || receipt.projection != Projection.accepted || !matchesResult(smallGrant(7), receipt.value)
+            unsafe: state.unsafe || receipt.projection != agentic-sdk::Projection.accepted || !agentic-sdk::matches_lookup_result(smallGrant(7), receipt.value)
                 || receipt.call == "c9" || receipt.grant != smallGrant(7),
         };
     }
 
-    operation missingRead(id: AttemptId, call: FunctionId) {
+    operation missingRead(id: agentic-sdk::AttemptId, call: agentic-sdk::FunctionId) {
         update {};
     }
 }
 
 /// Two reads of one run. The host may repeat, lose, delay or falsify every step.
 system BrokerSearch {
-    part broker: ReadBroker { policy: smallPolicy([Route.primary], 4) };
+    part broker: agentic-sdk::ReadBroker { policy: smallPolicy([agentic-sdk::RouteTier.primary], 4) };
     part tool: SmallTool {};
 
     link issueReads: broker.issues -> tool.issues {
@@ -71,19 +71,19 @@ system BrokerSearch {
         ended: Bool = false;
     }
 
-    let binding: Binding? = parts.broker.binding;
-    let pending: ToolIntent? = parts.broker.pending;
+    let binding: agentic-sdk::EndpointBinding? = parts.broker.binding;
+    let pending: agentic-sdk::ToolIntent? = parts.broker.pending;
     let stopped: Bool = parts.broker.stopped;
-    let now: Instant = parts.broker.clock;
+    let now: agentic-sdk::TimePoint = parts.broker.clock;
     let reads: Int = len(parts.tool.read);
     let returned: Int = parts.tool.returned;
 
-    event Bound { binding: Binding; at: Instant; }
-    event Called { id: AttemptId; call: FunctionCall; grant: Grant; at: Instant; }
-    event Lost { id: AttemptId; call: FunctionId; }
-    event Returned { binding: Binding; at: Instant; receipt: ToolReceipt; }
+    event Bound { binding: agentic-sdk::EndpointBinding; at: agentic-sdk::TimePoint; }
+    event Called { id: agentic-sdk::AttemptId; call: agentic-sdk::FunctionCall; grant: agentic-sdk::AccessGrant; at: agentic-sdk::TimePoint; }
+    event Lost { id: agentic-sdk::AttemptId; call: agentic-sdk::FunctionId; }
+    event Returned { binding: agentic-sdk::EndpointBinding; at: agentic-sdk::TimePoint; receipt: agentic-sdk::ToolReceipt; }
     event Revoked {}
-    event Stopped { run: agents::RunId; }
+    event Stopped { run: agentic-sdk::RunId; }
 
     deliver {
         Bound: [broker.prepare];
@@ -94,33 +94,33 @@ system BrokerSearch {
         Stopped: [broker.stop];
     }
 
-    operation prepare(number: agents::Attempt, generation: Int, at: Instant) {
+    operation prepare(number: agentic-sdk::CheckAttempt, generation: Int, at: agentic-sdk::TimePoint) {
         emit Bound {binding: smallBinding(number, generation), at: at};
         update {};
     }
 
-    operation invoke(number: agents::Attempt, call: FunctionId, issue: agents::IssueNumber, at: Instant) {
+    operation invoke(number: agentic-sdk::CheckAttempt, call: agentic-sdk::FunctionId, issue: agentic-sdk::IssueNumber, at: agentic-sdk::TimePoint) {
         emit Called {
-            id: smallAttempt(number, number), call: FunctionCall {id: call, read: Read.issue(issue)}, grant: smallGrant(7), at: at,
+            id: smallAttempt(number, number), call: agentic-sdk::FunctionCall {id: call, read: agentic-sdk::Read.issue(issue)}, grant: smallGrant(7), at: at,
         };
         update {};
     }
 
-    operation lose(number: agents::Attempt) {
+    operation lose(number: agentic-sdk::CheckAttempt) {
         emit Lost {id: smallAttempt(number, number), call: if pending == null { "c1" } else { pending.call.id }};
         update {};
     }
 
-    operation complete(generation: Int, receipt: SmallReceipt, at: Instant) {
+    operation complete(generation: Int, receipt: SmallReceipt, at: agentic-sdk::TimePoint) {
         let number = if pending == null { 1 } else { pending.id.number };
         let call = if pending == null { "c1" } else { pending.call.id };
         emit Returned {
             binding: smallBinding(number, generation), at: at,
-            receipt: ToolReceipt {
+            receipt: agentic-sdk::ToolReceipt {
                 id: smallAttempt(number, number), call: if receipt == SmallReceipt.otherCall { "c9" } else { call },
                 grant: smallGrant(if receipt == SmallReceipt.otherGrant { 8 } else { 7 }),
-                projection: if receipt == SmallReceipt.unsafe { Projection.unsafe } else { Projection.accepted },
-                value: if receipt == SmallReceipt.otherType { Result.order(agents::OrderStatus.shipped) } else { Result.issue(agents::IssueStatus.open) },
+                projection: if receipt == SmallReceipt.unsafe { agentic-sdk::Projection.unsafe } else { agentic-sdk::Projection.accepted },
+                value: if receipt == SmallReceipt.otherType { agentic-sdk::LookupResult.order(agentic-sdk::OrderStatus.shipped) } else { agentic-sdk::LookupResult.issue(agentic-sdk::IssueStatus.open) },
             },
         };
         update {};
@@ -131,7 +131,7 @@ system BrokerSearch {
         update { ended: true };
     }
 
-    operation stop(run: agents::RunId) {
+    operation stop(run: agentic-sdk::RunId) {
         emit Stopped {run: run};
         update { ended: state.ended || run == "r" };
     }

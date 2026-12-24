@@ -2,15 +2,15 @@ systems 2
 
 package native;
 
-use agents;
+use agentic-sdk;
 
-fn part(title: String) -> agents::DelegatedTask {
-    agents::DelegatedTask {title: title, instruction: "Read your files and report."}
+fn part(title: String) -> agentic-sdk::DelegatedWork {
+    agentic-sdk::DelegatedWork {title: title, instruction: "Read your files and report."}
 }
 
-fn on(tool: agents::Tool, target: String) -> Act { Act {tool: tool, target: target, to: null} }
+fn on(tool: agentic-sdk::Tool, target: String) -> Act { Act {tool: tool, target: target, to: null} }
 
-fn moving(path: String, to: String) -> Act { Act {tool: agents::Tool.move_file, target: path, to: to} }
+fn moving(path: String, to: String) -> Act { Act {tool: agentic-sdk::Tool.move_file, target: path, to: to} }
 
 /// A text of `size` characters.
 fn long(size: Int) -> String { fold(range(size), "", |text, i| text + "x") }
@@ -28,10 +28,10 @@ extend system Delegation {
         step reserve(1, 10);
         step expect { held == 20; };
         step settle(1, 4);
-        step act(1, on(agents::Tool.read_file, "tui/README.md"));
+        step act(1, on(agentic-sdk::Tool.read_file, "tui/README.md"));
         step view() expect {
             result.rows[0].state == "working";
-            result.rows[1].doing == Doing {tool: agents::Tool.read_file, target: "tui/README.md"};
+            result.rows[1].doing == Doing {tool: agentic-sdk::Tool.read_file, target: "tui/README.md"};
             result.rows[1].calls == 1;
             result.spent == 4;
             result.held == 10;
@@ -68,7 +68,7 @@ extend system Delegation {
     scenario wrong-tasks {
         step begin([], 10, 0) refused(invalid-tasks);
         step begin([part("Same"), part("Same")], 10, 0) refused(invalid-tasks);
-        step begin(map(range(agents::mostTasks() + 1), |i| part("Part " + str(i))), 10, 0) refused(invalid-tasks);
+        step begin(map(range(agentic-sdk::delegated_work_cap() + 1), |i| part("Part " + str(i))), 10, 0) refused(invalid-tasks);
         step begin([part("One")], -1, 0) refused(invalid-budget);
         step begin([part("One")], 10, -1) refused(invalid-budget);
         step part() refused(not-started);
@@ -86,9 +86,9 @@ extend system Delegation {
         step start(0);
         step start(1);
         step start(2);
-        step act(1, on(agents::Tool.write_file, "docs/usage.md"));
-        step act(0, on(agents::Tool.write_file, "docs/start.md"));
-        step act(2, on(agents::Tool.read_file, "README.md"));
+        step act(1, on(agentic-sdk::Tool.write_file, "docs/usage.md"));
+        step act(0, on(agentic-sdk::Tool.write_file, "docs/start.md"));
+        step act(2, on(agentic-sdk::Tool.read_file, "README.md"));
         step acted(2, true);
         step expect { holder == 1; state.asking == [1, 0]; };
         step view() expect {
@@ -116,12 +116,12 @@ extend system Delegation {
         step begin([part("One"), part("Two")], 100, 0);
         step start(0);
         step start(1);
-        step act(0, on(agents::Tool.run_check, "test"));
-        step act(1, on(agents::Tool.delete_file, "new.txt"));
-        step act(1, on(agents::Tool.delete_file, "other.txt")) refused(outstanding);
-        step act(0, on(agents::Tool.delegate, "")) refused(outstanding);
+        step act(0, on(agentic-sdk::Tool.run_check, "test"));
+        step act(1, on(agentic-sdk::Tool.delete_file, "new.txt"));
+        step act(1, on(agentic-sdk::Tool.delete_file, "other.txt")) refused(outstanding);
+        step act(0, on(agentic-sdk::Tool.delegate, "")) refused(outstanding);
         step acted(0, false);
-        step act(0, on(agents::Tool.delegate, "")) refused(tool-denied);
+        step act(0, on(agentic-sdk::Tool.delegate, "")) refused(tool-denied);
         expect { state.asking == [1]; }
     }
 
@@ -132,14 +132,14 @@ extend system Delegation {
         step begin([part("One"), part("Two")], 100, 0);
         step start(0);
         step start(1);
-        step act(0, on(agents::Tool.edit_file, "notes.txt"));
-        step act(1, on(agents::Tool.edit_file, "notes.txt"));
+        step act(0, on(agentic-sdk::Tool.edit_file, "notes.txt"));
+        step act(1, on(agentic-sdk::Tool.edit_file, "notes.txt"));
         step acted(1, true) refused(not-asked);
         step acted(0, true);
         step acted(1, false);
-        step act(1, on(agents::Tool.read_file, "notes.txt"));
+        step act(1, on(agentic-sdk::Tool.read_file, "notes.txt"));
         step acted(1, true);
-        step act(1, on(agents::Tool.edit_file, "notes.txt"));
+        step act(1, on(agentic-sdk::Tool.edit_file, "notes.txt"));
         step acted(1, true);
         expect { map(state.members, |m| places(m.changed)) == [["notes.txt"], ["notes.txt"]]; }
     }
@@ -149,14 +149,14 @@ extend system Delegation {
     scenario moved-file {
         step begin([part("Move")], 100, 0);
         step start(0);
-        step act(0, on(agents::Tool.write_file, "a.md"));
+        step act(0, on(agentic-sdk::Tool.write_file, "a.md"));
         step acted(0, true);
-        step act(0, on(agents::Tool.edit_file, "a.md"));
+        step act(0, on(agentic-sdk::Tool.edit_file, "a.md"));
         step acted(0, true);
         step act(0, moving("a.md", "docs/b.md"));
         step view() expect {
             result.rows[0].state == "asks you";
-            result.rows[0].doing == Doing {tool: agents::Tool.move_file, target: "a.md → docs/b.md"};
+            result.rows[0].doing == Doing {tool: agentic-sdk::Tool.move_file, target: "a.md → docs/b.md"};
             result.rows[0].changed == ["a.md"];
         };
         step acted(0, true);
@@ -219,7 +219,7 @@ extend system Delegation {
         step start(0);
         step start(1);
         step start(2);
-        step act(0, on(agents::Tool.write_file, "a.md"));
+        step act(0, on(agentic-sdk::Tool.write_file, "a.md"));
         step acted(0, true);
         step fail(0, "invalid-provider-result");
         step fail(2, "turn-limit");
@@ -238,19 +238,19 @@ extend system Delegation {
         step begin([part("One"), part("Two")], 100, 0);
         step start(0);
         step start(1);
-        step act(0, on(agents::Tool.edit_file, "a.md"));
+        step act(0, on(agentic-sdk::Tool.edit_file, "a.md"));
         step acted(0, true);
         step act(1, moving("b.md", "c.md"));
         step acted(1, true);
-        step act(1, on(agents::Tool.delete_file, "d.md"));
+        step act(1, on(agentic-sdk::Tool.delete_file, "d.md"));
         step acted(1, false);
-        step act(1, on(agents::Tool.read_file, "e.md"));
+        step act(1, on(agentic-sdk::Tool.read_file, "e.md"));
         step acted(1, true);
         step fail(0, "invalid-provider-result");
         step changes() refused(not-ended);
         step fail(1, "turn-limit");
         step report() expect { !result.ok; };
-        step changes() expect { result == [on(agents::Tool.edit_file, "a.md"), moving("b.md", "c.md")]; };
+        step changes() expect { result == [on(agentic-sdk::Tool.edit_file, "a.md"), moving("b.md", "c.md")]; };
     }
 
     /// A bill still comes for the call that was open. A file stays.
@@ -266,10 +266,10 @@ extend system Delegation {
         step begin(map(range(4), |i| part("Part " + str(i))), 100, 0);
         step start(0);
         step start(1);
-        step act(0, on(agents::Tool.write_file, "a.md"));
+        step act(0, on(agentic-sdk::Tool.write_file, "a.md"));
         step acted(0, true);
         step reserve(0, 10);
-        step act(1, on(agents::Tool.write_file, "b.md"));
+        step act(1, on(agentic-sdk::Tool.write_file, "b.md"));
         step cancel();
         step cancel() refused(halted);
         step expect { next == null; !ended; };
@@ -296,7 +296,7 @@ extend system Delegation {
         step start(1);
         step start(2);
         step finish(0, "All read.");
-        step act(1, on(agents::Tool.write_file, "b.md"));
+        step act(1, on(agentic-sdk::Tool.write_file, "b.md"));
         step expire();
         step expect { next == null; };
         step fail(1, "approval-timeout");
@@ -332,70 +332,71 @@ extend system Delegation {
     }
 }
 
-extend system NativeSession {
+#[extends(agentic-sdk::NativeSession)]
+system NativeSession {
     /// What the sub-agents cost is gone for the chat too.
     scenario delegate-spends-the-budget {
         given { params: {
-            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.ask, maxTurns: 4, delegates: true,
-            served: append(workspaceTools(WorkspaceAccess.ask, Role.coder), agents::Tool.delegate),
+            needs: workspacePolicy(agentic-sdk::ActorRole.coder), workspace: agentic-sdk::WorkspaceAccess.ask, max_turns: 4, delegates: true,
+            served: append(agentic-sdk::workspace_tool_grants(agentic-sdk::WorkspaceAccess.ask, agentic-sdk::ActorRole.coder), agentic-sdk::Tool.delegate),
         } }
         step start("r", "Write the documentation.", 1);
-        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step reserve("r", 1, workspaceOffers(agentic-sdk::ActorRole.coder), 2);
         step sendModel(attempt(1, 1), 7, 3);
-        step expect { contains(modelRequest.tools, agents::Tool.delegate); };
-        step settle(charge(attempt(1, 1), Route.primary, 2));
+        step expect { contains(modelRequest.tools, agentic-sdk::Tool.delegate); };
+        step settle(charge(attempt(1, 1), agentic-sdk::RouteTier.primary, 2));
         step bookDelegated(attempt(1, 1), "d", 1) refused(not-sent);
-        step receiveWorkspace(workspaceReply(1, "d", agents::WorkspaceAction.delegate(agents::Delegate {tasks: [part("One"), part("Two")]})), 7, 4);
+        step receiveWorkspace(workspaceReply(1, "d", agentic-sdk::WorkspaceAction.delegate(agentic-sdk::Delegate {tasks: [part("One"), part("Two")]})), 7, 4);
         step bookDelegated(attempt(1, 1), "d", 1) refused(not-sent);
         step sendWorkspace(attempt(1, 1), "d", 7, 5);
         step bookDelegated(attempt(1, 1), "other", 1) refused(wrong-call);
         step bookDelegated(attempt(1, 1), "d", 9) refused(invalid-charge);
         step bookDelegated(attempt(1, 1), "d", 5);
-        step observeWorkspace(attempt(1, 1), "d", agents::Tool.delegate, resultOf("Two answers."), 7, 6);
-        step workspaceCounts() expect { last(result).tool == agents::Tool.delegate; last(result).dispatched == 1; };
-        step reserve("r", 2, workspaceOffers(Role.coder), 7) refused(no-route);
-        expect { state.spent == 2; state.delegated == 5; phase == agents::Phase.waitingModel; }
+        step observeWorkspace(attempt(1, 1), "d", agentic-sdk::Tool.delegate, resultOf("Two answers."), 7, 6);
+        step workspaceCounts() expect { last(result).tool == agentic-sdk::Tool.delegate; last(result).dispatched == 1; };
+        step reserve("r", 2, workspaceOffers(agentic-sdk::ActorRole.coder), 7) refused(no-route);
+        expect { state.spent == 2; state.delegated == 5; phase == agentic-sdk::AgentRunPhase.waitingModel; }
     }
 
     /// Read-only work is shared as well. Nobody writes.
     scenario delegate-read-only {
         given { params: {
-            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.read, maxTurns: 3, delegates: true,
-            served: append(agents::readTools(), agents::Tool.delegate),
+            needs: workspacePolicy(agentic-sdk::ActorRole.coder), workspace: agentic-sdk::WorkspaceAccess.read, max_turns: 3, delegates: true,
+            served: append(agentic-sdk::read_tools(), agentic-sdk::Tool.delegate),
         } }
         step start("r", "Explain the project.", 1);
-        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step reserve("r", 1, workspaceOffers(agentic-sdk::ActorRole.coder), 2);
         step sendModel(attempt(1, 1), 7, 3);
-        step expect { modelRequest.tools == append(agents::readTools(), agents::Tool.delegate); };
-        step settle(charge(attempt(1, 1), Route.primary, 1));
-        expect { phase == agents::Phase.waitingModel; }
+        step expect { modelRequest.tools == append(agentic-sdk::read_tools(), agentic-sdk::Tool.delegate); };
+        step settle(charge(attempt(1, 1), agentic-sdk::RouteTier.primary, 1));
+        expect { phase == agentic-sdk::AgentRunPhase.waitingModel; }
     }
 
     /// The run of a sub-agent and every other caller get no `delegate`.
     scenario one-level {
         given { params: {
-            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.ask, maxTurns: 3,
-            served: append(workspaceTools(WorkspaceAccess.ask, Role.coder), agents::Tool.delegate),
+            needs: workspacePolicy(agentic-sdk::ActorRole.coder), workspace: agentic-sdk::WorkspaceAccess.ask, max_turns: 3,
+            served: append(agentic-sdk::workspace_tool_grants(agentic-sdk::WorkspaceAccess.ask, agentic-sdk::ActorRole.coder), agentic-sdk::Tool.delegate),
         } }
         step start("r", "Read your files.", 1);
-        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step reserve("r", 1, workspaceOffers(agentic-sdk::ActorRole.coder), 2);
         step sendModel(attempt(1, 1), 7, 3);
-        step expect { !contains(modelRequest.tools, agents::Tool.delegate); };
-        step settle(charge(attempt(1, 1), Route.primary, 1));
-        step receiveWorkspace(workspaceReply(1, "d", agents::WorkspaceAction.delegate(agents::Delegate {tasks: [part("One")]})), 7, 4) refused(tool-denied);
-        expect { state.workspacePending == null; }
+        step expect { !contains(modelRequest.tools, agentic-sdk::Tool.delegate); };
+        step settle(charge(attempt(1, 1), agentic-sdk::RouteTier.primary, 1));
+        step receiveWorkspace(workspaceReply(1, "d", agentic-sdk::WorkspaceAction.delegate(agentic-sdk::Delegate {tasks: [part("One")]})), 7, 4) refused(tool-denied);
+        expect { state.workspace_pending == null; }
     }
 
     /// A gateway from before `delegate` knows outline, and the chat goes on.
     scenario gateway-without-delegate {
         given { params: {
-            needs: workspacePolicy(Role.coder), workspace: WorkspaceAccess.ask, maxTurns: 3, delegates: true,
-            served: workspaceTools(WorkspaceAccess.ask, Role.coder),
+            needs: workspacePolicy(agentic-sdk::ActorRole.coder), workspace: agentic-sdk::WorkspaceAccess.ask, max_turns: 3, delegates: true,
+            served: agentic-sdk::workspace_tool_grants(agentic-sdk::WorkspaceAccess.ask, agentic-sdk::ActorRole.coder),
         } }
         step start("r", "Write the documentation.", 1);
-        step reserve("r", 1, workspaceOffers(Role.coder), 2);
+        step reserve("r", 1, workspaceOffers(agentic-sdk::ActorRole.coder), 2);
         step sendModel(attempt(1, 1), 7, 3);
-        step expect { contains(modelRequest.tools, agents::Tool.outline); !contains(modelRequest.tools, agents::Tool.delegate); };
+        step expect { contains(modelRequest.tools, agentic-sdk::Tool.outline); !contains(modelRequest.tools, agentic-sdk::Tool.delegate); };
         expect { state.delegated == 0; }
     }
 }

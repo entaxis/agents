@@ -63,8 +63,8 @@ These previews use synthetic observations. They require no live keyboard,
 provider credentials, OS sandbox or network peers. `task test` also
 checks the [harness contract](preview/harness.spec) and [publication
 rules](preview/publication.spec). [Go and Rust builds](../.spec)
-contain the [session](../spec/session.spec), [tool contracts](../spec/tools.spec)
-and [run metrics](../spec/measurements.spec). The previews are excluded.
+contain the [session](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/session.spec), [tool contracts](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/tools.spec)
+and [run metrics](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/measurements.spec). The previews are excluded.
 The live integrations, automated optimization and deployment are proposals.
 
 ## How it fits together

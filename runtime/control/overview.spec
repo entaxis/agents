@@ -2,13 +2,13 @@ systems 2
 
 package runtime;
 
-use agents;
+use agentic-sdk;
 
 /// Only the run ID comes from a client. Omit prompts, replies, paths, request IDs and tool arguments.
 enum RunState { running, paused, blocked, completed, failed, cancelled }
 
 struct RunSummary {
-    run: agents::RunId;
+    run: agentic-sdk::RunId;
     backend: Backend;
     revision: Revision;
     state: RunState;
@@ -22,13 +22,13 @@ struct RunSummary {
 
 struct RunPage {
     runs: List<RunSummary>;
-    next: agents::RunId?;
+    next: agentic-sdk::RunId?;
 }
 
 fn runState(snapshot: Status) -> RunState {
-    if snapshot.metrics.phase == agents::Phase.cancelled { RunState.cancelled }
-    else if snapshot.metrics.phase == agents::Phase.failed { RunState.failed }
-    else if snapshot.metrics.phase == agents::Phase.completed { RunState.completed }
+    if snapshot.metrics.phase == agentic-sdk::AgentRunPhase.cancelled { RunState.cancelled }
+    else if snapshot.metrics.phase == agentic-sdk::AgentRunPhase.failed { RunState.failed }
+    else if snapshot.metrics.phase == agentic-sdk::AgentRunPhase.completed { RunState.completed }
     else if snapshot.unresolved != null { RunState.blocked }
     else if snapshot.mode == Mode.paused { RunState.paused }
     else { RunState.running }
@@ -51,8 +51,8 @@ fn summaryOf(snapshot: Status) -> RunSummary {
 
 #[operations([list, status])]
 #[signatures({
-    list: {kind: query, input: {after: agents::RunId?}, returns: RunPage, refuses: [invalid-cursor]},
-    status: {kind: query, input: {run: agents::RunId}, returns: RunSummary, refuses: [invalid-request, unknown-run]},
+    list: {kind: query, input: {after: agentic-sdk::RunId?}, returns: RunPage, refuses: [invalid-cursor]},
+    status: {kind: query, input: {run: agentic-sdk::RunId}, returns: RunSummary, refuses: [invalid-request, unknown-run]},
 })]
 contract RunDirectory {}
 
@@ -64,13 +64,13 @@ system Directory {
         more: Bool = false;
     }
 
-    query list(after: agents::RunId?) -> RunPage {
+    query list(after: agentic-sdk::RunId?) -> RunPage {
         require after == null || validName(after) else invalid-cursor;
         let rows: List<RunSummary> = map(params.snapshots, |s| summaryOf(s));
         RunPage {runs: rows, next: if params.more && len(rows) > 0 { last(rows).run } else { null }}
     }
 
-    query status(run: agents::RunId) -> RunSummary {
+    query status(run: agentic-sdk::RunId) -> RunSummary {
         require validName(run) else invalid-request;
         let found = first(filter(params.snapshots, |s| s.run == run));
         require found != null else unknown-run;
@@ -89,22 +89,22 @@ enum ReadOp { list, status }
 
 struct ListRuns {
     op: ReadOp;
-    after: agents::RunId?;
+    after: agentic-sdk::RunId?;
 }
 
 struct ReadRun {
     op: ReadOp;
-    run: agents::RunId;
+    run: agentic-sdk::RunId;
 }
 
 system DirectoryClient {
     port remote: requires RunDirectory;
 
-    query list(after: agents::RunId?) -> ListRuns {
+    query list(after: agentic-sdk::RunId?) -> ListRuns {
         ListRuns {op: ReadOp.list, after: after}
     }
 
-    query status(run: agents::RunId) -> ReadRun {
+    query status(run: agentic-sdk::RunId) -> ReadRun {
         ReadRun {op: ReadOp.status, run: run}
     }
 

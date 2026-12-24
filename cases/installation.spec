@@ -1,14 +1,10 @@
 systems 2
 
-use agents;
-use fleet;
-use inbound;
-
-fn outstandingPair(status: fleet::Status) -> Bool {
+fn outstandingPair(status: agentic-sdk::FleetStatus) -> Bool {
     status.started == 2 && status.running == 2 && status.completed == 0 && status.recovered == 0
 }
 
-fn settledRuns(status: fleet::Status, total: Int) -> Bool {
+fn settledRuns(status: agentic-sdk::FleetStatus, total: Int) -> Bool {
     status.started == total && status.completed == total && status.recovered == 2
         && status.running == 0 && status.unresolved == 0 && status.skipped == 1
 }
@@ -16,26 +12,26 @@ fn settledRuns(status: fleet::Status, total: Int) -> Bool {
 /// The host owns the durable source and placement observations.
 /// A fresh process can resume the same two outstanding assignments.
 system InstalledTeam {
-    part service: fleet::Fleet {};
-    part source: inbound::MentionInbox {};
+    part service: agentic-sdk::FleetCoordinator {};
+    part source: agentic-sdk::MentionInbox {};
 
-    event Staged { release: fleet::Release; }
-    event Active { owner: fleet::Owner; proof: fleet::PlacementReceipt; }
-    event Recovered { owner: fleet::Owner; proof: fleet::PlacementReceipt; }
-    event Restored { owner: fleet::Owner; failed: fleet::Revision; proof: fleet::PlacementReceipt; }
-    event Scheduled { owner: fleet::Owner; instant: Time; }
-    event Notified { owner: fleet::Owner; snapshot: inbound::Snapshot; event: inbound::EventId; at: inbound::Instant; }
+    event Staged { release: agentic-sdk::Release; }
+    event Active { owner: agentic-sdk::Owner; proof: agentic-sdk::PlacementReceipt; }
+    event Recovered { owner: agentic-sdk::Owner; proof: agentic-sdk::PlacementReceipt; }
+    event Restored { owner: agentic-sdk::Owner; failed: agentic-sdk::FleetRevision; proof: agentic-sdk::PlacementReceipt; }
+    event Scheduled { owner: agentic-sdk::Owner; instant: Time; }
+    event Notified { owner: agentic-sdk::Owner; snapshot: agentic-sdk::Snapshot; event: agentic-sdk::EventId; at: agentic-sdk::InboundInstant; }
     event Settled {
-        event: inbound::EventId;
-        worker: inbound::Worker;
-        generation: inbound::Epoch;
-        revision: inbound::Revision;
-        at: inbound::Instant;
-        status: agents::IssueStatus;
+        event: agentic-sdk::EventId;
+        worker: agentic-sdk::InboundWorker;
+        generation: agentic-sdk::Epoch;
+        revision: agentic-sdk::InboundRevision;
+        at: agentic-sdk::InboundInstant;
+        status: agentic-sdk::IssueStatus;
     }
-    event Recorded { owner: fleet::Owner; result: fleet::Result; origin: fleet::Origin; }
-    event Installed { subscription: inbound::Subscription; }
-    event Delivered { tenant: inbound::Tenant; app: String; installation: String; revision: inbound::Revision; message: inbound::Mention; }
+    event Recorded { owner: agentic-sdk::Owner; result: agentic-sdk::FleetResult; origin: agentic-sdk::FleetOrigin; }
+    event Installed { subscription: agentic-sdk::Subscription; }
+    event Delivered { tenant: agentic-sdk::InboundTenant; app: String; installation: String; revision: agentic-sdk::InboundRevision; message: agentic-sdk::Mention; }
 
     deliver {
         Staged: [service.stage];
@@ -76,22 +72,22 @@ system InstalledTeam {
     }
 
     operation reconcile() {
-        emit Recorded {owner: 2, result: fleet::done(fleet::thread(1, 1)), origin: fleet::Origin.recovery};
-        emit Recorded {owner: 2, result: fleet::done(fleet::scheduled(60, 1, 1)), origin: fleet::Origin.recovery};
+        emit Recorded {owner: 2, result: fleet::done(fleet::thread(1, 1)), origin: agentic-sdk::FleetOrigin.recovery};
+        emit Recorded {owner: 2, result: fleet::done(fleet::scheduled(60, 1, 1)), origin: agentic-sdk::FleetOrigin.recovery};
         update {};
     }
 
     operation observe() {
-        let job: fleet::Assignment? = fleet::lookup(parts.service.jobs, fleet::thread(1, 1).run);
+        let job: agentic-sdk::FleetAssignment? = agentic-sdk::assignment_lookup(parts.service.jobs, fleet::thread(1, 1).run);
         require job != null else pending;
-        emit Recorded {owner: parts.service.owner, result: fleet::done(job), origin: fleet::Origin.worker};
+        emit Recorded {owner: parts.service.owner, result: fleet::done(job), origin: agentic-sdk::FleetOrigin.worker};
         update {};
     }
 
-    operation settle(at: inbound::Instant) {
-        let answers: List<fleet::Receipt> = filter(parts.service.receipts, |r| r.result.assignment.run == fleet::thread(1, 1).run);
+    operation settle(at: agentic-sdk::InboundInstant) {
+        let answers: List<agentic-sdk::FleetReceipt> = filter(parts.service.receipts, |r| r.result.assignment.run == fleet::thread(1, 1).run);
         require len(answers) == 1 else pending;
-        let delivery: fleet::Delivery? = fleet::settleable(answers[0].result.assignment, parts.source.let.snapshot, at);
+        let delivery: agentic-sdk::FleetDelivery? = agentic-sdk::settleable(answers[0].result.assignment, parts.source.let.snapshot, at);
         require delivery != null else stale;
         emit Settled {
             event: delivery.claim.event, worker: delivery.claim.worker, generation: delivery.claim.generation, revision: delivery.source.revision, at: at,
@@ -112,7 +108,7 @@ system InstalledTeam {
     }
 
     operation finish() {
-        emit Recorded {owner: 4, result: fleet::done(fleet::scheduled(180, 1, 4)), origin: fleet::Origin.worker};
+        emit Recorded {owner: 4, result: fleet::done(fleet::scheduled(180, 1, 4)), origin: agentic-sdk::FleetOrigin.worker};
         update {};
     }
 
@@ -167,7 +163,7 @@ system InstalledTeam {
         step service.drain(owner: 4);
         step service.retire(owner: 4);
         step service.status() expect {
-            result.mode == fleet::Mode.retired; !result.online; result.owner == 4; result.deadlineVersion == 4;
+            result.mode == agentic-sdk::FleetMode.retired; !result.online; result.owner == 4; result.deadlineVersion == 4;
             result.revision == 1; result.bindings == 8; result.rollbacks == 1; settledRuns(result, 3);
         };
         expect {

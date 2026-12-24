@@ -1,13 +1,11 @@
 systems 2
 
-use inbound;
-
 /// Normalized observations only. An envelope is local to the authenticated connection.
 system MentionCase {
-    part inbox: inbound::MentionInbox {};
+    part inbox: agentic-sdk::MentionInbox {};
 
-    event Installed { subscription: inbound::Subscription; }
-    event Delivered { tenant: inbound::Tenant; app: String; installation: String; revision: inbound::Revision; message: inbound::Mention; }
+    event Installed { subscription: agentic-sdk::Subscription; }
+    event Delivered { tenant: agentic-sdk::InboundTenant; app: String; installation: String; revision: agentic-sdk::InboundRevision; message: agentic-sdk::Mention; }
 
     deliver {
         Installed: [inbox.install];
@@ -19,7 +17,7 @@ system MentionCase {
         update {};
     }
 
-    operation receive(sender: String, origin: inbound::Origin) {
+    operation receive(sender: String, origin: agentic-sdk::InboundOrigin) {
         emit Delivered {
             tenant: 8, app: "A1", installation: "I1", revision: 7,
             message: inbound::mention("E1", sender, origin, "10.200", null),

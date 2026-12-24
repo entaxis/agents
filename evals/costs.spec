@@ -5,7 +5,7 @@ part native;
 /// Distinguish reservations from sends and peak exposure from the closing balance.
 extend system NativeSession {
     scenario sampleCancellation {
-        given { params: {needs: testPolicy(), grants: [issueGrant(7)], maxTurns: 2} }
+        given { params: {needs: testPolicy(), grants: [issueGrant(7)], max_turns: 2} }
         step start("r", "Check my issue.", 1);
         step reserve("r", 1, routes(), 2);
         step expect { measures.reservedUnits == 6; measures.modelSends == 0; };
@@ -15,7 +15,7 @@ extend system NativeSession {
         step cancel("r");
         step usage() expect { result.attempts == 1; result.uncertain; result.reserved == 6; result.spent == 0; };
         step expect { measures.reservedUnits == 6; measures.spentUnits == 0; };
-        step settle(charge(attempt(1, 1), Route.primary, 3));
+        step settle(charge(attempt(1, 1), agentic-sdk::RouteTier.primary, 3));
         step usage() expect { result.attempts == 1; !result.uncertain; result.spent == 3; result.reserved == 0; };
         expect {
             measures.peakReserved == 6; measures.reservedUnits == 0; measures.spentUnits == 3;
@@ -24,7 +24,7 @@ extend system NativeSession {
     }
 
     scenario sampleReleased {
-        given { params: {needs: testPolicy(), maxTurns: 1} }
+        given { params: {needs: testPolicy(), max_turns: 1} }
         step start("r", "Check my request.", 1);
         step reserve("r", 1, routes(), 2);
         step releaseUnsent(attempt(1, 1));
@@ -38,34 +38,34 @@ extend system NativeSession {
 }
 
 Measure reservedUnits {
-    of: NativeSession.let.reserved;
+    of: agentic-sdk::NativeSession.let.reserved;
     unit: "unsettled units";
     better: Better.Lower;
 }
 
 Measure peakReserved {
-    of: NativeSession.let.reserved;
+    of: agentic-sdk::NativeSession.let.reserved;
     over: Aggregate.Max;
     unit: "maximum units held";
 }
 
 Measure spentUnits {
-    of: NativeSession.state.spent;
+    of: agentic-sdk::NativeSession.state.spent;
     unit: "settled units";
     better: Better.Lower;
 }
 
 Measure modelSends {
-    of: NativeSession.counts.sendModel.accepted;
+    of: agentic-sdk::NativeSession.counts.sendModel.accepted;
     unit: "model requests";
 }
 
 Measure blockedReservations {
-    of: NativeSession.counts.reserve.refused;
+    of: agentic-sdk::NativeSession.counts.reserve.refused;
     unit: "refused reservations";
 }
 
 Measure readSends {
-    of: NativeSession.counts.sendRead.accepted;
+    of: agentic-sdk::NativeSession.counts.sendRead.accepted;
     unit: "tool requests";
 }

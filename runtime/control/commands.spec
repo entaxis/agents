@@ -2,12 +2,12 @@ systems 2
 
 package runtime;
 
-use agents;
+use agentic-sdk;
 
 /// Principal is supplied by the local host after authentication. It is absent from every request.
 #[operations([start, resume, cancel, interrupt, inspect, watch, snapshot])]
 #[signatures({
-    start: {input: {owner: Principal, request: RequestId, expected: Revision, run: agents::RunId, prompt: agents::Prompt, paused: Bool},
+    start: {input: {owner: Principal, request: RequestId, expected: Revision, run: agentic-sdk::RunId, prompt: agentic-sdk::UserPrompt, paused: Bool},
         refuses: [already-started, stale, invalid-request, unsupported-setup, unsupported-prompt]},
     resume: {input: {owner: Principal, request: RequestId, expected: Revision, single: Bool},
         refuses: [denied, invalid-request, used-request, stale, needs-reconciliation, not-paused]},
@@ -33,7 +33,7 @@ extend system RecordedRun {
 enum Verb { start, resume, cancel, interrupt, inspect, watch, snapshot }
 
 struct Request<C> {
-    run: agents::RunId;
+    run: agentic-sdk::RunId;
     command: C;
 }
 
@@ -41,7 +41,7 @@ struct Begin {
     op: Verb;
     request: RequestId;
     expected: Revision;
-    prompt: agents::Prompt;
+    prompt: agentic-sdk::UserPrompt;
     paused: Bool;
 }
 
@@ -77,31 +77,31 @@ struct Watch {
 system RunClient {
     port remote: requires Control;
 
-    query start(run: agents::RunId, request: RequestId, expected: Revision, prompt: agents::Prompt, paused: Bool) -> Request<Begin> {
+    query start(run: agentic-sdk::RunId, request: RequestId, expected: Revision, prompt: agentic-sdk::UserPrompt, paused: Bool) -> Request<Begin> {
         Request {run: run, command: Begin {op: Verb.start, request: request, expected: expected, prompt: prompt, paused: paused}}
     }
 
-    query resume(run: agents::RunId, request: RequestId, expected: Revision, single: Bool) -> Request<Continue> {
+    query resume(run: agentic-sdk::RunId, request: RequestId, expected: Revision, single: Bool) -> Request<Continue> {
         Request {run: run, command: Continue {op: Verb.resume, request: request, expected: expected, single: single}}
     }
 
-    query interrupt(run: agents::RunId, request: RequestId, since: Revision) -> Request<Interrupt> {
+    query interrupt(run: agentic-sdk::RunId, request: RequestId, since: Revision) -> Request<Interrupt> {
         Request {run: run, command: Interrupt {op: Verb.interrupt, request: request, since: since}}
     }
 
-    query cancel(run: agents::RunId, request: RequestId, expected: Revision) -> Request<Cancel> {
+    query cancel(run: agentic-sdk::RunId, request: RequestId, expected: Revision) -> Request<Cancel> {
         Request {run: run, command: Cancel {op: Verb.cancel, request: request, expected: expected}}
     }
 
-    query inspect(run: agents::RunId) -> Request<Read> {
+    query inspect(run: agentic-sdk::RunId) -> Request<Read> {
         Request {run: run, command: Read {op: Verb.inspect}}
     }
 
-    query watch(run: agents::RunId, after: Revision) -> Request<Watch> {
+    query watch(run: agentic-sdk::RunId, after: Revision) -> Request<Watch> {
         Request {run: run, command: Watch {op: Verb.watch, after: after}}
     }
 
-    query snapshot(run: agents::RunId) -> Request<Read> {
+    query snapshot(run: agentic-sdk::RunId) -> Request<Read> {
         Request {run: run, command: Read {op: Verb.snapshot}}
     }
 }

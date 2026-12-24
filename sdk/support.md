@@ -5,7 +5,7 @@ The [consumer](../cases/escalation.spec) receives a committed mention and
 a lease from the same `MentionInbox` as [the local reader](../runtime/inbox.md).
 It projects ticket 7 and issue `OPS-42`, proposes a Jira bug and a reply
 to the original Slack thread. Both are approved. A shared
-[Outbox](outbox.spec) reserves both intents, restarts and issues exactly
+[Outbox](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/outbox.spec) reserves both intents, restarts and issues exactly
 one command for each. The owner restarts again. Both receipts are lost.
 Repeating the proposals makes no further handoff.
 An independent lookup for each effect confirms `OPS-43` and timestamp
@@ -67,7 +67,7 @@ observations. They do not contact Slack, Jira or Zendesk.
 
 ## Configure a binding
 
-Use a [Desk](desk.spec) per run and effect. The [fixture](../cases/desks.spec)
+Use a [Desk](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/desk.spec) per run and effect. The [fixture](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/cases-desks.spec)
 uses different permissions for escalation and conversation. Bind the
 desk to the current durable claim, tenant, actor, route revision, expiry,
 fixed Jira project, Zendesk ticket, template revision and explicit rights.
@@ -90,7 +90,7 @@ resource separately. Observing a created issue confers no read access to it.
 
 ## Commit an effect
 
-Use a single [Outbox](outbox.spec) per installation with all desks linked
+Use a single [Outbox](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/outbox.spec) per installation with all desks linked
 to its `Reservations` port. Run the entire composition under one writer.
 The effect ID depends on the run and the action, so a replacement worker
 cannot reserve a second send. A reused ID with different content fails.
@@ -112,7 +112,7 @@ At capacity, new effects fail closed. No record is removed to admit one.
    with the same proof is refused with `conflict` and stays unresolved.
 
 The journal limits attempts. It cannot prove a remote effect occurred.
-The [cases](../cases/effects.spec) include lost receipts, duplicate
+The [cases](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/cases-effects.spec) include lost receipts, duplicate
 approval, conflicting content, expiry and revocation.
 
 ## Integrate the owners

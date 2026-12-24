@@ -30,8 +30,8 @@ observations. Never expose it to models, remote tools or ordinary clients.
 
 The [local host](../runtime/README.md) implements these commands for the
 recorded coding task. It runs the generated [composition](../runtime/model/run.spec)
-and [session](../spec/session.spec) on one writer. The client can retrieve
-[metrics](../spec/measurements.spec) and committed events. Live provider
+and [session](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/session.spec) on one writer. The client can retrieve
+[metrics](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/measurements.spec) and committed events. Live provider
 reconciliation and deployment still need their own bindings.
 
 ## From one run to an installed team
@@ -66,7 +66,7 @@ name and revision. Client code needs no vendor switch.
 
 ### Harness contract
 
-The [session contract](../sdk/harness.spec) and [recorded consumer](../cases/runner.spec)
+The [session contract](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/harness.spec) and [recorded consumer](../cases/runner.spec)
 exercise admission, reconnect, scoped checks, bounded usage and cancellation.
 Run `task harness`. Process launches still require Host enforcement.
 

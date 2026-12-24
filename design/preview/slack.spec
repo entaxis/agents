@@ -2,7 +2,7 @@ systems 2
 
 package preview;
 
-use agents;
+use agentic-sdk;
 
 enum Source { member, app, bot, external }
 enum SocketPhase { offline, open, draining, disabled }
@@ -229,7 +229,7 @@ system SocketInbox {
 struct ThreadReply {
     eventId: String;
     destination: Thread;
-    text: agents::Answer;
+    text: agentic-sdk::ModelAnswer;
 }
 
 enum Post { none, reserved, delivered, uncertain, refused }
@@ -242,16 +242,16 @@ system SupportDesk {
         grants: [DeskGrant.readIssue],
         existing: IssueRef {project: ProjectKey {key: "OPS"}, number: 42},
     };
-    part worker: agents::AgentSession { model: "support", tools: [agents::Tool.issueStatus], maxTurns: 2 };
+    part worker: agentic-sdk::ConversationSession { model: "support", tools: [agentic-sdk::Tool.issueStatus], max_turns: 2 };
     state {
-        boundRun: agents::RunId? = null;
+        boundRun: agentic-sdk::RunId? = null;
         requested: IssueRef? = null;
-        result: agents::IssueStatus? = null;
+        result: agentic-sdk::IssueStatus? = null;
         post: Post = Post.none;
     }
-    event Started { run: agents::RunId; prompt: agents::Prompt; }
-    event ReadIssue { run: agents::RunId; turn: agents::Turn; issue: agents::IssueNumber; }
-    event IssueRead { run: agents::RunId; turn: agents::Turn; status: agents::IssueStatus; }
+    event Started { run: agentic-sdk::RunId; prompt: agentic-sdk::UserPrompt; }
+    event ReadIssue { run: agentic-sdk::RunId; turn: agentic-sdk::Turn; issue: agentic-sdk::IssueNumber; }
+    event IssueRead { run: agentic-sdk::RunId; turn: agentic-sdk::Turn; status: agentic-sdk::IssueStatus; }
 
     deliver {
         Started: [worker.start];
@@ -262,25 +262,25 @@ system SupportDesk {
     let bound = state.boundRun != null && state.boundRun == parts.worker.run;
     let verified = if state.requested == null { len(parts.worker.history) == 0 } else {
         state.result != null && len(parts.worker.history) == 1
-            && parts.worker.history[0].call == agents::Call.issueStatus(state.requested.number)
-            && parts.worker.history[0].reply == agents::ToolReply.issueStatus(state.result)
+            && parts.worker.history[0].call == agentic-sdk::Call.issueStatus(state.requested.number)
+            && parts.worker.history[0].reply == agentic-sdk::ToolReply.issueStatus(state.result)
     };
-    invariant state.post == Post.none || parts.worker.phase == agents::Phase.completed;
-    invariant parts.worker.phase == agents::Phase.idle || parts.inbox.stored != null;
+    invariant state.post == Post.none || parts.worker.phase == agentic-sdk::AgentRunPhase.completed;
+    invariant parts.worker.phase == agentic-sdk::AgentRunPhase.idle || parts.inbox.stored != null;
     invariant state.post == Post.none || bound && verified;
 
-    operation dispatch(run: agents::RunId) {
+    operation dispatch(run: agentic-sdk::RunId) {
         require parts.inbox.stored != null else not-stored;
         require parts.inbox.phase != SocketPhase.disabled else disabled;
-        require parts.worker.phase == agents::Phase.idle else already-dispatched;
+        require parts.worker.phase == agentic-sdk::AgentRunPhase.idle else already-dispatched;
         require trim(run) != "" else invalid-run;
         emit Started {run: run, prompt: parts.inbox.stored.text};
         update { boundRun: run };
     }
 
-    operation lookup(run: agents::RunId, issue: agents::IssueNumber) {
+    operation lookup(run: agentic-sdk::RunId, issue: agentic-sdk::IssueNumber) {
         require parts.inbox.phase != SocketPhase.disabled else disabled;
-        require bound, parts.worker.run == run, parts.worker.phase == agents::Phase.waitingModel else not-waiting;
+        require bound, parts.worker.run == run, parts.worker.phase == agentic-sdk::AgentRunPhase.waitingModel else not-waiting;
         require len(parts.worker.history) == 0 else turn-limit;
         require parts.jira.let.canReadIssue, parts.jira.params.existing != null,
             parts.jira.params.existing.project == parts.jira.params.project,
@@ -291,18 +291,18 @@ system SupportDesk {
     }
 
     // Project the authorized connector result down to the enum the worker can see.
-    operation observed(run: agents::RunId) {
+    operation observed(run: agentic-sdk::RunId) {
         require parts.inbox.phase != SocketPhase.disabled else disabled;
-        require bound, parts.worker.run == run, parts.worker.phase == agents::Phase.waitingTool else not-waiting;
-        require state.requested != null, parts.worker.pending == agents::Call.issueStatus(state.requested.number) else wrong-issue;
+        require bound, parts.worker.run == run, parts.worker.phase == agentic-sdk::AgentRunPhase.waitingTool else not-waiting;
+        require state.requested != null, parts.worker.pending == agentic-sdk::Call.issueStatus(state.requested.number) else wrong-issue;
         require parts.jira.observed != null, parts.jira.observed.issue == state.requested else unavailable;
         emit IssueRead {run: run, turn: 1, status: parts.jira.observed.status};
         update { result: parts.jira.observed.status };
     }
 
     // A trusted grant must cover this exact event, destination and approved text.
-    operation approved(eventId: String, destination: Thread, text: agents::Answer) {
-        require parts.worker.phase == agents::Phase.completed else unfinished;
+    operation approved(eventId: String, destination: Thread, text: agentic-sdk::ModelAnswer) {
+        require parts.worker.phase == agentic-sdk::AgentRunPhase.completed else unfinished;
         require bound, verified else untrusted-answer;
         require parts.inbox.phase != SocketPhase.disabled else disabled;
         require state.post == Post.none else already-reserved;
@@ -341,7 +341,7 @@ system SupportDesk {
             + "\n  Run              " + default(parts.worker.run, "queued")
             + (if state.result != null {
                 "\n  Jira             " + state.requested.project.key + "-" + str(state.requested.number)
-                    + (if state.result == agents::IssueStatus.open { " open" } else { " closed" })
+                    + (if state.result == agentic-sdk::IssueStatus.open { " open" } else { " closed" })
             } else { "" })
             + "\n  Reply            " + (if state.post == Post.delivered { "delivered" }
                 else if state.post == Post.uncertain { "reconcile before retry" }
@@ -360,7 +360,7 @@ system SupportDesk {
         step dispatch("r1");
         step worker.requestIssue(run: "r1", turn: 1, issue: 43);
         step observed("r1") refused(wrong-issue);
-        step worker.reportIssue(run: "r1", turn: 1, status: agents::IssueStatus.open);
+        step worker.reportIssue(run: "r1", turn: 1, status: agentic-sdk::IssueStatus.open);
         step worker.finish(run: "r1", turn: 2, text: "Issue 43 is open.");
         step approved("e1", conversation(parts.inbox.stored), "Issue 43 is open.") refused(untrusted-answer);
         step pendingReply() refused(no-intent);
@@ -420,9 +420,9 @@ system SupportDesk {
         step lookup("r1", 42);
         step observed("r1") refused(unavailable);
         step jira.issueRead(summary: IssueSummary {
-            issue: IssueRef {project: ProjectKey {key: "OTHER"}, number: 42}, status: agents::IssueStatus.open,
+            issue: IssueRef {project: ProjectKey {key: "OTHER"}, number: 42}, status: agentic-sdk::IssueStatus.open,
         }) refused(wrong-issue);
-        step jira.issueRead(summary: IssueSummary {issue: state.requested, status: agents::IssueStatus.open});
+        step jira.issueRead(summary: IssueSummary {issue: state.requested, status: agentic-sdk::IssueStatus.open});
         step observed("r1");
         step observed("r1") refused(not-waiting);
         step worker.finish(run: "r1", turn: 2, text: "Issue 42 is open.");
@@ -438,7 +438,7 @@ system SupportDesk {
             parts.inbox.acks == 2;
             parts.worker.run == "r1";
             len(parts.worker.history) == 1;
-            verified && state.result == agents::IssueStatus.open;
+            verified && state.result == agentic-sdk::IssueStatus.open;
             parts.jira.observed.issue == IssueRef {project: ProjectKey {key: "OPS"}, number: 42};
             parts.jira.intent == null;
             state.post == case.expected;

@@ -104,7 +104,7 @@ Retry a 503 once. Never retry a 404.
 Ready for review    No files changed    [t] Team
 ```
 
-The example uses zero-based attempt `n`. The [SDK checker](../spec/checks.spec)
+The example uses zero-based attempt `n`. The [SDK checker](https://github.com/entaxis/systems/blob/30858b3b6ec4e61499902662b3649b7d83fe648c/specs/domains/agentic-sdk/checks.spec)
 evaluates three cases in memory. The original rule fails the 404 case.
 The proposed rule retries the first 503 and stops on a repeat or a 404.
 The preview uses this receipt and compares both the proposed change and

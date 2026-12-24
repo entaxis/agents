@@ -2,7 +2,7 @@ systems 2
 
 package native;
 
-use agents;
+use agentic-sdk;
 
 /// The agent of a chat hands parts of its work to sub-agents. Each one is a
 /// run of its own with an empty history, so what it reads never enters the
@@ -23,14 +23,14 @@ enum SubagentState { waiting, working, done, failed(String), stopped(DelegateLim
 
 /// One tool call. `to` is the new path of a move.
 struct Act {
-    tool: agents::Tool;
+    tool: agentic-sdk::Tool;
     target: String;
     to: String?;
 }
 
 /// The same for the person. A move names both paths in `target`.
 struct Doing {
-    tool: agents::Tool;
+    tool: agentic-sdk::Tool;
     target: String;
 }
 
@@ -38,19 +38,19 @@ struct Doing {
 /// a bill keeps it.
 struct SubagentMeter {
     calls: Int;
-    units: Units;
-    open: Units?;
+    units: agentic-sdk::CostUnits;
+    open: agentic-sdk::CostUnits?;
 }
 
 /// A change waits in `doing` until the person decides. `changed` holds those
 /// that ran.
 struct Subagent {
-    task: agents::DelegatedTask;
+    task: agentic-sdk::DelegatedWork;
     state: SubagentState;
     doing: Act?;
     meter: SubagentMeter;
     changed: List<Act>;
-    answer: agents::Answer;
+    answer: agentic-sdk::ModelAnswer;
 }
 
 /// Both clients draw one row from this. `state` and `note` are words for the
@@ -65,15 +65,15 @@ struct SubagentRow {
     queued: Bool;
     ended: Bool;
     calls: Int;
-    units: Units;
+    units: agentic-sdk::CostUnits;
     changed: List<String>;
 }
 
 /// `spent` counts bills, and `held` what open or unbilled calls can still cost.
 struct DelegateView {
     rows: List<SubagentRow>;
-    spent: Units;
-    held: Units;
+    spent: agentic-sdk::CostUnits;
+    held: agentic-sdk::CostUnits;
     ended: Bool;
     /// The one that the host starts now.
     next: Int?;
@@ -168,14 +168,14 @@ fn reported(one: Subagent, number: Int, part: Int) -> String {
         + (if one.answer == "" { "" } else { "\n" + cutAnswer(one.answer, part) })
 }
 
-fn fresh(task: agents::DelegatedTask) -> Subagent {
+fn fresh(task: agentic-sdk::DelegatedWork) -> Subagent {
     Subagent {
         task: task, state: SubagentState.waiting, doing: null, meter: SubagentMeter {calls: 0, units: 0, open: null},
         changed: [], answer: "",
     }
 }
 
-fn entered(one: Subagent, state: SubagentState, answer: agents::Answer) -> Subagent {
+fn entered(one: Subagent, state: SubagentState, answer: agentic-sdk::ModelAnswer) -> Subagent {
     Subagent {task: one.task, state: state, doing: null, meter: one.meter, changed: one.changed, answer: answer}
 }
 
@@ -198,7 +198,7 @@ system Delegation {
     state {
         members: List<Subagent> = [];
         /// What all of them can spend together.
-        budget: Units = 0;
+        budget: agentic-sdk::CostUnits = 0;
         /// Those that want to change a file, in the order of their wish. The
         /// first one holds the only question until its change has run.
         asking: List<Int> = [];
@@ -206,10 +206,10 @@ system Delegation {
         halted: SubagentState? = null;
     }
 
-    let spent: Units = sum(map(state.members, |m| m.meter.units));
-    let held: Units = sum(map(state.members, |m| default(m.meter.open, 0)));
+    let spent: agentic-sdk::CostUnits = sum(map(state.members, |m| m.meter.units));
+    let held: agentic-sdk::CostUnits = sum(map(state.members, |m| default(m.meter.open, 0)));
     /// Held for good: the run ended and no bill came.
-    let lost: Units = sum(map(filter(state.members, |m| !unfinished(m)), |m| default(m.meter.open, 0)));
+    let lost: agentic-sdk::CostUnits = sum(map(filter(state.members, |m| !unfinished(m)), |m| default(m.meter.open, 0)));
     let busy: Int = len(filter(state.members, |m| working(m)));
     let ended: Bool = len(state.members) > 0 && !any(state.members, |m| unfinished(m));
     /// The one that starts next. Null while all places are taken.
@@ -220,7 +220,7 @@ system Delegation {
 
     invariant spent + held <= state.budget;
     invariant busy <= atOnce();
-    invariant len(state.members) <= agents::mostTasks();
+    invariant len(state.members) <= agentic-sdk::delegated_work_cap();
     invariant len(set(state.asking)) == len(state.asking);
     invariant all(state.asking, |i| working(state.members[i]));
     invariant all(state.members, |m| m.meter.units >= 0 && default(m.meter.open, 0) >= 0);
@@ -229,9 +229,9 @@ system Delegation {
 
     /// `rest` is what the chat has left. One call that costs `kept` stays with
     /// the chat, or nobody could use the answers.
-    operation begin(tasks: List<agents::DelegatedTask>, rest: Units, kept: Units) {
+    operation begin(tasks: List<agentic-sdk::DelegatedWork>, rest: agentic-sdk::CostUnits, kept: agentic-sdk::CostUnits) {
         require len(state.members) == 0 else already-started;
-        require agents::validTasks(tasks) else invalid-tasks;
+        require agentic-sdk::valid_delegated_work(tasks) else invalid-tasks;
         require rest >= 0, kept >= 0 else invalid-budget;
         update { members: map(tasks, |t| fresh(t)), budget: max(rest - kept, 0) };
     }
@@ -244,7 +244,7 @@ system Delegation {
     /// Hold the most that a call can cost before it leaves. `no-room-yet` waits
     /// for the bill of another one. Nothing that is still to come can cover a
     /// call that is `over-budget`.
-    operation reserve(who: Int, ceiling: Units) {
+    operation reserve(who: Int, ceiling: agentic-sdk::CostUnits) {
         require who >= 0, who < len(state.members), working(state.members[who]) else not-working;
         require state.halted == null else cancelled;
         let meter = state.members[who].meter;
@@ -256,7 +256,7 @@ system Delegation {
             SubagentMeter {calls: meter.calls + 1, units: meter.units, open: ceiling})) };
     }
 
-    operation settle(who: Int, units: Units) {
+    operation settle(who: Int, units: agentic-sdk::CostUnits) {
         require who >= 0, who < len(state.members), working(state.members[who]) else not-working;
         let meter = state.members[who].meter;
         require meter.open != null else not-reserved;
@@ -270,10 +270,10 @@ system Delegation {
     operation act(who: Int, what: Act) {
         require who >= 0, who < len(state.members), working(state.members[who]) else not-working;
         require !contains(state.asking, who) else outstanding;
-        require what.tool != agents::Tool.delegate else tool-denied;
+        require what.tool != agentic-sdk::Tool.delegate else tool-denied;
         update {
             members: swapped(state.members, who, acting(state.members[who], what, state.members[who].changed)),
-            asking: if contains(agents::readTools(), what.tool) { state.asking } else { append(state.asking, who) },
+            asking: if contains(agentic-sdk::read_tools(), what.tool) { state.asking } else { append(state.asking, who) },
         };
     }
 
@@ -290,7 +290,7 @@ system Delegation {
         };
     }
 
-    operation finish(who: Int, text: agents::Answer) {
+    operation finish(who: Int, text: agentic-sdk::ModelAnswer) {
         require who >= 0, who < len(state.members), working(state.members[who]) else not-working;
         require state.members[who].meter.open == null, !contains(state.asking, who) else outstanding;
         require trim(text) != "" else invalid-answer;
@@ -346,7 +346,7 @@ system Delegation {
     }
 
     query limits() -> DelegateLimits {
-        DelegateLimits {tasks: agents::mostTasks(), atOnce: atOnce(), characters: answerRoom()}
+        DelegateLimits {tasks: agentic-sdk::delegated_work_cap(), atOnce: atOnce(), characters: answerRoom()}
     }
 
     /// The characters that every answer has for sure.
@@ -363,10 +363,10 @@ system Delegation {
     }
 
     /// What the agent of the chat reads. It went well when one answer came.
-    query report() -> agents::WorkspaceResult {
+    query report() -> agentic-sdk::WorkspaceResult {
         require ended else not-ended;
         let parts = answerParts(map(state.members, |m| len(m.answer)), answerRoom());
-        agents::WorkspaceResult {
+        agentic-sdk::WorkspaceResult {
             ok: any(state.members, |m| m.state == SubagentState.done),
             output: join_with(map(range(len(state.members)), |i| reported(state.members[i], i + 1, parts[i])), "\n\n"),
         }

@@ -7,3 +7,8 @@ extend system References {
     invariant known(state.modelPath) == ready;
     invariant known(state.toolPath) == ready;
 }
+
+/// The recorded peers of the cases, also around the private loop.
+extend system PrivateLoop {
+    mixins [NativeLoop];
+}

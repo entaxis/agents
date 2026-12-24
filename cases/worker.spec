@@ -1,16 +1,11 @@
 systems 2
 
-use agents;
-use inbound;
-use native;
-use support;
-
 /// Independent identity from the fixture's original envelope and first lease.
 /// A different attempt or generation must reject this loss report.
-fn unpaidAttempt() -> native::AttemptId {
-    let source = inbound::mention("E1", "U1", inbound::Origin.member, "10.200", null);
-    let task = inbound::runId(inbound::support(), source);
-    native::AttemptId {run: inbound::sessionFor(task, 1), turn: 1, number: 1}
+fn unpaidAttempt() -> agentic-sdk::AttemptId {
+    let source = inbound::mention("E1", "U1", agentic-sdk::InboundOrigin.member, "10.200", null);
+    let task = agentic-sdk::route_run_id(inbound::support(), source);
+    agentic-sdk::AttemptId {run: agentic-sdk::responder_session_for(task, 1), turn: 1, number: 1}
 }
 
 /// The first ten ticks leave the model's first send unpaid. A fresh Host
@@ -28,20 +23,20 @@ system WorkerExample {
     event Install {}
     event Deliver {}
     event Claim {
-        event: inbound::EventId; root: inbound::Timestamp; revision: inbound::Revision;
-        worker: inbound::Worker; at: inbound::Instant;
+        event: agentic-sdk::EventId; root: agentic-sdk::Timestamp; revision: agentic-sdk::InboundRevision;
+        worker: agentic-sdk::InboundWorker; at: agentic-sdk::InboundInstant;
     }
-    event Assign { event: inbound::EventId; worker: inbound::Worker; revision: inbound::Revision; at: inbound::Instant; }
-    event Reserve { turn: agents::Turn; at: native::Instant; }
-    event Prepare { at: native::Instant; }
-    event Send { at: native::Instant; }
-    event Missing { id: native::AttemptId; }
-    event Bill { turn: agents::Turn; units: native::Units; }
-    event Ask { at: native::Instant; }
-    event Inspect { at: native::Instant; }
-    event Observe { at: native::Instant; }
-    event Answer { at: native::Instant; }
-    event Complete { worker: inbound::Worker; revision: inbound::Revision; at: inbound::Instant; }
+    event Assign { event: agentic-sdk::EventId; worker: agentic-sdk::InboundWorker; revision: agentic-sdk::InboundRevision; at: agentic-sdk::InboundInstant; }
+    event Reserve { turn: agentic-sdk::Turn; at: agentic-sdk::TimePoint; }
+    event Prepare { at: agentic-sdk::TimePoint; }
+    event Send { at: agentic-sdk::TimePoint; }
+    event Missing { id: agentic-sdk::AttemptId; }
+    event Bill { turn: agentic-sdk::Turn; units: agentic-sdk::CostUnits; }
+    event Ask { at: agentic-sdk::TimePoint; }
+    event Inspect { at: agentic-sdk::TimePoint; }
+    event Observe { at: agentic-sdk::TimePoint; }
+    event Answer { at: agentic-sdk::TimePoint; }
+    event Complete { worker: agentic-sdk::InboundWorker; revision: agentic-sdk::InboundRevision; at: agentic-sdk::InboundInstant; }
 
     deliver {
         Install: [desk.install];
@@ -96,12 +91,12 @@ system WorkerExample {
         };
         step desk.worker.bot.usage() at 1.5 expect {
             !result.uncertain; result.reserved == 0; result.attempts == 1;
-            result.charges == [native::charge(unpaidAttempt(), native::Route.primary, 3)];
+            result.charges == [native::charge(unpaidAttempt(), agentic-sdk::RouteTier.primary, 3)];
         };
         step desk.worker.progress() at 1.75 expect { result.toolReplies == 1; };
         step desk.worker.progress() at 2 expect { result.attempts == 2; result.spent == 3; result.reserved == 6; };
         step desk.worker.progress() at 2.5 expect {
-            result.generation == 1; result.closed; result.phase == agents::Phase.completed;
+            result.generation == 1; result.closed; result.phase == agentic-sdk::AgentRunPhase.completed;
             result.spent == 5; result.reserved == 0; result.toolReplies == 1;
         };
         step desk.worker.bot.transmitted() expect {

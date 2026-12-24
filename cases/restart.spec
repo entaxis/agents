@@ -1,7 +1,5 @@
 systems 2
 
-use agents;
-
 /// Host supplies the two process traces. Keep only the public identifiers
 /// needed to check the restart. Record contents never enter this system.
 enum ServiceKind { resident, dispatch, worker, rehearsal }
@@ -15,7 +13,7 @@ struct HostStep {
     instance: RecordKey;
     event: OperationName;
     at: Time;
-    run: agents::RunId?;
+    run: agentic-sdk::RunId?;
     version: Int?;
 }
 
@@ -23,7 +21,7 @@ struct RunSignal {
     step: Int;
     event: OperationName;
     cause: OperationName;
-    run: agents::RunId;
+    run: agentic-sdk::RunId;
 }
 
 struct RecordChange {
@@ -75,7 +73,7 @@ fn resumedCrew(first: ProcessTrace, second: ProcessTrace) -> Bool {
         && len(first.refusals) == 0 && second.refusals == ["over-duration", "tool-not-allowed", "conflict"]
 }
 
-fn runs(trace: ProcessTrace, event: OperationName) -> List<agents::RunId> {
+fn runs(trace: ProcessTrace, event: OperationName) -> List<agentic-sdk::RunId> {
     map(filter(trace.signals, |s| s.event == event), |s| s.run)
 }
 
@@ -152,7 +150,7 @@ system RestartAudit {
         update { found: if restored { append(state.found, id) } else { state.found } };
     }
 
-    operation observed(step: Int, instance: RecordKey, event: OperationName, outcome: MoveResult, at: Time, run: agents::RunId?, version: Int?, refusal: String?) {
+    operation observed(step: Int, instance: RecordKey, event: OperationName, outcome: MoveResult, at: Time, run: agentic-sdk::RunId?, version: Int?, refusal: String?) {
         require outcome == if refusal == null { MoveResult.moved } else { MoveResult.refused } else unexpected;
         let row = HostStep {step: step, instance: instance, event: event, at: at, run: run, version: version};
         update {
@@ -161,7 +159,7 @@ system RestartAudit {
         };
     }
 
-    operation signalled(step: Int, event: OperationName, cause: OperationName, run: agents::RunId) {
+    operation signalled(step: Int, event: OperationName, cause: OperationName, run: agentic-sdk::RunId) {
         update { signals: append(state.signals, RunSignal {step: step, event: event, cause: cause, run: run}) };
     }
 

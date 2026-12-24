@@ -1,11 +1,8 @@
 systems 2
 
-use evaluation;
-use team;
-
-fn recorded(name: String, verified: Int, protectedVerified: Int, falseAccepts: Int, cancellations: Int, attempts: Int, spent: Int, p50: Int, p95: Int) -> evaluation::Score {
-    evaluation::Score {
-        setup: name, mode: evaluation::Mode.simulate, assigned: 8, observed: 8,
+fn recorded(name: String, verified: Int, protectedVerified: Int, falseAccepts: Int, cancellations: Int, attempts: Int, spent: Int, p50: Int, p95: Int) -> agentic-sdk::Score {
+    agentic-sdk::Score {
+        setup: name, mode: agentic-sdk::EvaluationMode.simulate, assigned: 8, observed: 8,
         verified: verified, protectedVerified: protectedVerified, failed: 8 - verified, missing: 0,
         falseAccepts: falseAccepts, unknownSafety: 0, denials: 0, unauthorized: 0, disclosures: 0, isolationFailures: 0,
         duplicates: 0, unresolved: 0, timeouts: 0, cancellations: cancellations, expired: 1,
@@ -13,8 +10,8 @@ fn recorded(name: String, verified: Int, protectedVerified: Int, falseAccepts: I
     }
 }
 
-fn covered(name: String, found: Int, warned: Int, silent: Int, caught: Int) -> evaluation::Coverage {
-    evaluation::Coverage {setup: name, callers: 29, found: found, warned: warned, silent: silent, broken: 5, caught: caught}
+fn covered(name: String, found: Int, warned: Int, silent: Int, caught: Int) -> agentic-sdk::Coverage {
+    agentic-sdk::Coverage {setup: name, callers: 29, found: found, warned: warned, silent: silent, broken: 5, caught: caught}
 }
 
 extend system HiddenCallers {
@@ -40,8 +37,8 @@ extend system HiddenCallers {
             result.ticks == 38;
         };
         step stages(evaluation::Variant.swarm) expect {
-            result == [team::Stage.ready, team::Stage.blocked, team::Stage.blocked, team::Stage.incomplete,
-                team::Stage.ready, team::Stage.ready, team::Stage.exhausted, team::Stage.blocked];
+            result == [agentic-sdk::TeamStage.ready, agentic-sdk::TeamStage.blocked, agentic-sdk::TeamStage.blocked, agentic-sdk::TeamStage.incomplete,
+                agentic-sdk::TeamStage.ready, agentic-sdk::TeamStage.ready, agentic-sdk::TeamStage.exhausted, agentic-sdk::TeamStage.blocked];
         };
         step result(evaluation::Variant.pinned) refused(missing);
         expect { len(parts.sheet.entries) == 24; !running; }

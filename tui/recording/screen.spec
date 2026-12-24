@@ -2,9 +2,9 @@ systems 2
 
 package recording;
 
-use agents;
 use runtime;
 use coding;
+use agentic-sdk;
 
 /// The records of tui/screen/model.spec, computed from the public run status and the terminal.
 struct Participant {
@@ -37,7 +37,7 @@ struct Screen {
     name: String;
     run: String;
     revision: runtime::Revision;
-    task: agents::Prompt;
+    task: agentic-sdk::UserPrompt;
     status: String;
     detail: String;
     tone: coding::Tone;
@@ -86,11 +86,11 @@ fn participants(status: runtime::Status?) -> List<Participant> {
     }
 }
 
-fn decided(value: agents::RetryDecision?) -> String {
-    if value == null { "-" } else if value == agents::RetryDecision.retry { "retry" } else { "stop" }
+fn decided(value: agentic-sdk::RetryDecision?) -> String {
+    if value == null { "-" } else if value == agentic-sdk::RetryDecision.retry { "retry" } else { "stop" }
 }
 
-fn check(name: String, before: agents::RetryDecision?, after: agents::RetryDecision?, want: agents::RetryDecision) -> Check {
+fn check(name: String, before: agentic-sdk::RetryDecision?, after: agentic-sdk::RetryDecision?, want: agentic-sdk::RetryDecision) -> Check {
     Check {
         name: name, base: decided(before), patch: decided(after),
         result: if after == null { "waiting" } else if after == want { "pass" } else { "FAIL" },
@@ -102,14 +102,14 @@ fn checks(status: runtime::Status?) -> List<Check> {
     let base = if status != null && len(status.checks) >= 1 { status.checks[0].results } else { null };
     let fix = if status != null && len(status.checks) == 2 { status.checks[1].results } else { null };
     [
-        check("First 503", if base != null { base.first503 } else { null }, if fix != null { fix.first503 } else { null }, agents::RetryDecision.retry),
-        check("Second 503", if base != null { base.second503 } else { null }, if fix != null { fix.second503 } else { null }, agents::RetryDecision.stop),
-        check("First 404", if base != null { base.first404 } else { null }, if fix != null { fix.first404 } else { null }, agents::RetryDecision.stop),
+        check("First 503", if base != null { base.first503 } else { null }, if fix != null { fix.first503 } else { null }, agentic-sdk::RetryDecision.retry),
+        check("Second 503", if base != null { base.second503 } else { null }, if fix != null { fix.second503 } else { null }, agentic-sdk::RetryDecision.stop),
+        check("First 404", if base != null { base.first404 } else { null }, if fix != null { fix.first404 } else { null }, agentic-sdk::RetryDecision.stop),
     ]
 }
 
-fn receipt(value: agents::CheckReceipt) -> Receipt {
-    let passed = agents::grade(value.results) == agents::CheckResult.pass;
+fn receipt(value: agentic-sdk::CheckReceipt) -> Receipt {
+    let passed = agentic-sdk::grade(value.results) == agentic-sdk::CheckResult.pass;
     Receipt {
         revision: value.invocation.target.patch.id,
         digest: slice(replace(value.invocation.target.content.sha256, "sha256:", ""), 0, 12),

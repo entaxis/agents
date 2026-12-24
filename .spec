@@ -2,13 +2,21 @@ systems 2
 
 version = 2;
 
+Dependency catalog {
+    name: "entaxis-agent-sdk";
+    install: "task catalog";
+    digest: "sha256:223865d25385e8a1d68996bb94ddac6116184e514524ea50769daa48c21762f6";
+}
+
 Project project {
     name: "agents";
-    sources: ["spec", "evals", "examples", "design/preview", "runtime/model", "runtime/control", "runtime/authority", "runtime/workforce", "runtime/native", "tui/native", "tui/coding-agent", "tui/recording", "sdk", "cases"];
+    deps: [catalog];
+    sources: ["evals", "examples", "design/preview", "runtime/model", "runtime/control", "runtime/authority", "runtime/workforce", "runtime/native", "tui/native", "tui/coding-agent", "tui/recording", "sdk", "cases"];
 }
 
 Build agents {
-    sources: ["spec", "sdk"];
+    deps: [catalog];
+    sources: ["sdk"];
     languages: [Language.Rust, Language.Go];
     platforms: [Platform.Host];
     opt: OptLevel.O0;
@@ -17,69 +25,69 @@ Build agents {
 
 #[context(build, authority)]
 amend agents {
-    sources: ["spec", "sdk/gateway.spec", "sdk/grants.spec", "sdk/native.spec", "sdk/bindings.spec", "sdk/router.spec", "sdk/broker.spec", "runtime/authority"];
+    sources: ["runtime/authority"];
     out: "build/authority";
 }
 
 #[context(build, demo)]
 amend agents {
-    sources: ["spec", "examples"];
+    sources: ["examples"];
     opt: OptLevel.O1;
     out: "build/demo";
 }
 
 #[context(build, local)]
 amend agents {
-    sources: ["spec", "runtime/model", "runtime/control", "tui/coding-agent", "sdk/inbox.spec"];
+    sources: ["runtime/model", "runtime/control", "tui/coding-agent"];
     languages: [Language.Rust];
     out: "build/local";
 }
 
 #[context(build, interactive)]
 amend agents {
-    sources: ["spec", "sdk/gateway.spec", "sdk/grants.spec", "sdk/native.spec", "sdk/delegation.spec", "runtime/native", "tui/native"];
+    sources: ["sdk/delegation.spec", "runtime/native", "tui/native"];
     languages: [Language.Rust];
     out: "build/native";
 }
 
 #[context(build, resident)]
 amend agents {
-    sources: ["spec", "sdk/inbox.spec", "sdk/fleet.spec", "sdk/timer.spec", "cases/mentions.spec", "cases/lifetimes.spec", "cases/resident.spec", "cases/service.spec"];
+    sources: ["cases/inboundFixtures.spec", "cases/fleetFixtures.spec", "cases/resident.spec", "cases/service.spec"];
     languages: [Language.Cir];
     out: "build/resident";
 }
 
 #[context(build, dispatch)]
 amend agents {
-    sources: ["spec", "sdk/inbox.spec", "sdk/desk.spec", "sdk/outbox.spec", "cases/mentions.spec", "cases/desks.spec", "cases/escalation.spec", "cases/dispatch.spec"];
+    sources: ["cases/inboundFixtures.spec", "cases/deskFixtures.spec", "cases/escalation.spec", "cases/dispatch.spec"];
     languages: [Language.Cir];
     out: "build/dispatch";
 }
 
 #[context(build, worker)]
 amend agents {
-    sources: ["spec", "sdk/gateway.spec", "sdk/grants.spec", "sdk/native.spec", "sdk/bindings.spec", "sdk/router.spec", "sdk/broker.spec", "cases/support.spec", "cases/authorizations.spec", "sdk/inbox.spec", "sdk/responder.spec", "cases/mentions.spec", "cases/responses.spec", "cases/triage.spec", "cases/prior.spec", "cases/worker.spec"];
+    sources: ["cases/nativeFixtures.spec", "cases/authorizations.spec", "cases/inboundFixtures.spec", "cases/responses.spec", "cases/triage.spec", "cases/prior.spec", "cases/worker.spec"];
     languages: [Language.Cir];
     out: "build/worker";
 }
 
 #[context(build, rehearsal)]
 amend agents {
-    sources: ["spec", "sdk/harness.spec", "sdk/workforce.spec", "runtime/workforce/service.spec", "runtime/workforce/supervisor.spec", "runtime/workforce/places.spec", "runtime/workforce/folders.spec", "cases/workforceRestart.spec", "cases/workforceRehearsal.spec"];
+    sources: ["runtime/workforce/service.spec", "runtime/workforce/supervisor.spec", "runtime/workforce/places.spec", "runtime/workforce/folders.spec", "cases/workforceRestart.spec", "cases/workforceRehearsal.spec"];
     languages: [Language.Cir];
     out: "build/rehearsal";
 }
 
 #[context(build, errand)]
 amend agents {
-    sources: ["spec", "sdk/harness.spec", "sdk/workforce.spec", "runtime/workforce/service.spec", "runtime/workforce/supervisor.spec", "runtime/workforce/places.spec", "runtime/workforce/folders.spec", "cases/workforceRestart.spec", "cases/workforceErrand.spec"];
+    sources: ["runtime/workforce/service.spec", "runtime/workforce/supervisor.spec", "runtime/workforce/places.spec", "runtime/workforce/folders.spec", "cases/workforceRestart.spec", "cases/workforceErrand.spec"];
     languages: [Language.Cir];
     out: "build/errand";
 }
 
 #[context(build, workforce)]
 amend agents {
-    sources: ["spec", "sdk/harness.spec", "sdk/workforce.spec", "runtime/workforce"];
+    sources: ["runtime/workforce"];
     languages: [Language.Cir];
     out: "build/workforce";
 }
