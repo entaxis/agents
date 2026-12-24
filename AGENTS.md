@@ -12,7 +12,8 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   `.spec` names the digest of the package and `CATALOG_REV` in `Taskfile.yml`
   its commit: change both together. `task catalog` installs it below `target/`
   from the checkout of `systems` beside this one, or from `SYSTEMS_REPO`. A
-  build node has neither: send `target/catalog` along.
+  build node has neither: send `target/catalog` along. A direct call of the
+  compiler needs `XDG_DATA_HOME=$PWD/target/catalog/<revision>`.
 - A system of the package cannot be continued with `extend system`. Declare one
   here with `#[extends(agentic-sdk::X)]`, and replace a part with `#[override]`.
 - Use `evals/` for the evaluation suite and its standard measure

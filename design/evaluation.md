@@ -27,10 +27,13 @@ Each measure names its unit. Its subjects identify the scenarios that
 produced the values. Both cost runs use the same six measures.
 
 For a step-by-step view of a particular run, use the same pinned
-compiler as the task. For example, replay the cancellation scenario.
+compiler as the task, with `XDG_DATA_HOME` set to the folder of
+`target/catalog` that holds the package. For example, replay the
+cancellation scenario.
 
 ```sh
-spec sim --member native::NativeSession/sampleCancellation spec sdk runtime/authority cases evals
+spec sim --member native::NativeSession/sampleCancellation \
+  sdk/delegation.spec cases/nativeFixtures.spec cases/subagents.spec evals/costs.spec
 ```
 
 - The session refuses two replies and accepts one. A stale claim holds
@@ -104,7 +107,7 @@ the entire generated model for those targets. For the project including
 evaluations it checks all systems, contracts, functions, instances and
 types defined outside the standard library, including inferred types.
 For example, the list of active runs in the [deployment
-preview](preview/deployment.spec) declares `List<agents::RunId>` because
+preview](preview/deployment.spec) declares `List<agentic-sdk::RunId>` because
 the compiler cannot infer the key type of a keyed part.
 
 The pinned
