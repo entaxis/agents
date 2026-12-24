@@ -625,9 +625,7 @@ tasks:
         vars: {D: '{{.D}}', KILL: '{{.KILL}}', PART: '{{.ITEM}}'}
       - printf 'KEY=k1\nTREE=copy-1\nKEY=k2\nTREE=copy-1\n' | cmp - {{.D}}/begun
       - test -z "$(ls {{.D}}/may)"
-      - >-
-        jq -nRe 'any(inputs|fromjson?; .event=="complete" and .outcome=="moved")' {{.D}}/trace
-        {{if ne .KILL "0"}}{{.D}}/killed{{end}}
+      - jq -se 'any(.[].t|fromjson; .name=="workforce::errand" and .state.closed.b)' {{.D}}/store/instances/*.rec
       - rm -r {{.D}}
 
   errand:part:
