@@ -440,4 +440,39 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_change_needs_write_access_and_a_yes() {
+        #[derive(Debug)]
+        struct Denied;
+        impl Approval for Denied {
+            fn confirm(&self, _: &Action) -> Result<bool> {
+                Ok(false)
+            }
+        }
+        // Without its tool and its folder this workspace could start nothing.
+        let asking = Workspace::without_tools(Path::new("/nowhere"))
+            .with_approval(Denied)
+            .unwrap();
+        let reading = Workspace {
+            writes: false,
+            ..asking.clone()
+        };
+        for change in [
+            Action::EditFile {
+                path: "file".into(),
+                before: "old".into(),
+                after: "new".into(),
+            },
+            Action::WriteFile {
+                path: "file".into(),
+                content: "new".into(),
+            },
+        ] {
+            assert_eq!(reading.execute(&change).unwrap_err(), "read-only");
+            let result = asking.execute(&change).unwrap();
+            assert!(!result.ok);
+            assert_eq!(result.output, "User denied this action. Do not retry it.");
+        }
+    }
 }

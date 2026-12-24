@@ -839,3 +839,219 @@ fn a_change_makes_an_outline_old_and_a_moved_file_the_listings_above_it() {
         assert_eq!(fitted(&calls, 1), [Shown::Room, Whole], "{calls:?}");
     }
 }
+
+fn coder() -> Run {
+    Run {
+        gateway: "".into(),
+        model: "code".into(),
+        instructions: "Edit files.".into(),
+        workspace: None,
+        #[cfg(feature = "worker")]
+        task: None,
+        allowed: None,
+        reviewer: false,
+        max_turns: 4,
+        budget: 50000,
+        timeout: std::time::Duration::from_secs(30),
+    }
+}
+
+/// Hold one conversation with a gateway that gives these replies in order and
+/// then closes. Return its end, the units it reported and what it asked.
+fn converse(run: Run, replies: Vec<Response>) -> (Result<String>, Vec<i64>, Vec<Request>) {
+    let dir = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir_in(std::env::current_dir().unwrap())
+        .unwrap();
+    let socket = dir.path().join("model.sock");
+    let listener = listen(&socket).unwrap();
+    // A request that never comes fails the test and does not hold it for ever.
+    let limit = Some(std::time::Duration::from_secs(30));
+    use rustix::net::sockopt::{Timeout, set_socket_timeout};
+    set_socket_timeout(&listener.listener, Timeout::Recv, limit).unwrap();
+    // A run that can ask a person first asks for the tools of the gateway.
+    let mut first = vec![Response::Quote(quote())];
+    if run.workspace.as_ref().is_some_and(|w| w.asks()) {
+        let names = Tool::ALL.map(|tool| tool.name().to_owned());
+        first.push(Response::Tools(names.into()));
+    }
+    let service = std::thread::spawn(move || {
+        for reply in first {
+            let (mut client, _) = listener.listener.accept().unwrap();
+            read_frame::<Command>(&mut client).unwrap();
+            write_frame(&mut client, &reply).unwrap();
+        }
+        let mut asked = Vec::new();
+        for reply in replies {
+            let (mut client, _) = listener.listener.accept().unwrap();
+            let Command::Infer(body) = read_frame(&mut client).unwrap() else {
+                panic!("no request")
+            };
+            body.admit(&quote()).unwrap();
+            asked.push(body);
+            write_frame(&mut client, &reply).unwrap();
+        }
+        asked
+    });
+    let run = Run {
+        gateway: socket,
+        ..run
+    };
+    let mut charged = Vec::new();
+    let end = run.perform("Greet", &[], &AtomicBool::new(false), |e| {
+        if let Progress::Charged(usage) = e {
+            charged.push(usage.units);
+        }
+        Ok(())
+    });
+    (end, charged, service.join().unwrap())
+}
+
+fn billed(content: Content) -> Response {
+    let bill = Bill {
+        input: 20,
+        output: 4,
+        units: 30,
+    };
+    Response::Billed { bill, content }
+}
+
+#[test]
+fn a_budget_below_the_ceiling_sends_no_request() {
+    let limited = |budget| Run { budget, ..coder() };
+    let (end, charged, asked) = converse(limited(4999), vec![]);
+    assert_eq!(end.unwrap_err(), "over-budget");
+    assert!(charged.is_empty() && asked.is_empty());
+    let hello = billed(Content::Answer("Hello".into()));
+    let (end, charged, asked) = converse(limited(5000), vec![hello]);
+    assert_eq!(end.unwrap(), "Hello");
+    assert_eq!((charged, asked.len()), (vec![30], 1));
+}
+
+/// The provider may have worked and billed. Asking again could pay twice.
+#[test]
+fn an_uncertain_charge_ends_the_run_without_another_request() {
+    let lost = Response::Uncertain("provider-transport".into());
+    let (end, charged, asked) = converse(coder(), vec![lost]);
+    assert_eq!(end.unwrap_err(), "provider-transport");
+    assert!(charged.is_empty());
+    assert_eq!(asked.len(), 1);
+}
+
+#[derive(Debug)]
+struct Decision(Result<bool>);
+
+impl sandbox::Approval for Decision {
+    fn confirm(&self, _: &Action) -> Result<bool> {
+        self.0.clone()
+    }
+}
+
+/// No tool can start in this workspace.
+fn deciding(decision: Result<bool>) -> Run {
+    let workspace = sandbox::Workspace::without_tools(std::path::Path::new("/nowhere"));
+    Run {
+        workspace: Some(workspace.with_approval(Decision(decision)).unwrap()),
+        ..coder()
+    }
+}
+
+fn call(id: &str, action: Action) -> Response {
+    let id = id.into();
+    billed(Content::Call(Call { id, action }))
+}
+
+fn write() -> Action {
+    Action::WriteFile {
+        path: "file".into(),
+        content: "value".into(),
+    }
+}
+
+/// The write may have happened. The run ends and nothing repeats it.
+#[test]
+fn a_write_without_a_result_ends_the_run() {
+    let run = deciding(Err("lost".into()));
+    let (end, charged, asked) = converse(run, vec![call("c1", write())]);
+    assert_eq!(end.unwrap_err(), "lost");
+    assert_eq!((charged, asked.len()), (vec![30], 1));
+}
+
+#[test]
+fn a_tool_result_has_exactly_two_fields() {
+    let read = serde_json::from_str::<Observation>;
+    assert!(read(r#"{"ok":true,"output":"text"}"#).is_ok());
+    for reply in [
+        r#"{"ok":true,"output":"text","path":"file"}"#,
+        r#"{"ok":true}"#,
+        r#"{"output":"text"}"#,
+        r#"{"ok":"true","output":"text"}"#,
+        r#"{"ok":true,"output":["text"]}"#,
+        r#"{"ok":true,"output":"text"} more"#,
+    ] {
+        assert!(read(reply).is_err(), "{reply}");
+    }
+}
+
+/// Every result comes back under the ID of its own call, then the turn ends.
+#[test]
+fn results_return_under_the_id_of_their_call() {
+    let delete = Action::DeleteFile {
+        path: "other".into(),
+    };
+    let replies = vec![
+        call("c7", delete),
+        call("c3", write()),
+        billed(Content::Answer("Done".into())),
+    ];
+    let (end, charged, asked) = converse(deciding(Ok(false)), replies);
+    assert_eq!(end.unwrap(), "Done");
+    assert_eq!(charged, [30, 60, 90]);
+    let returned = |request: &Request| -> Vec<(String, Tool, bool, String)> {
+        let entries = request.history.iter().flat_map(ToolRound::entries);
+        entries
+            .map(|e| {
+                let result = e.result.clone();
+                let tool = e.call.action.tool();
+                (e.call.id.clone(), tool, result.ok, result.output)
+            })
+            .collect()
+    };
+    let foreign = "Not deleted: you can delete only a file that you created in this chat and that nobody else changed. Ask the user to delete it.";
+    let denied = "User denied this action. Do not retry it.";
+    let first = ("c7".into(), Tool::DeleteFile, false, foreign.into());
+    let second = ("c3".into(), Tool::WriteFile, false, denied.into());
+    let expected = [vec![], vec![first.clone()], vec![first, second]];
+    assert_eq!(asked.iter().map(returned).collect::<Vec<_>>(), expected);
+}
+
+/// A task asks for one call at a time, so a group gets no part of it done.
+#[cfg(feature = "worker")]
+#[test]
+fn a_task_refuses_a_group_of_reads() {
+    let list = |id: &str| Call {
+        id: id.into(),
+        action: Action::ListFiles { path: ".".into() },
+    };
+    let task = work::Task {
+        key: "k".into(),
+        role: "coder".into(),
+        goal: "List the files".into(),
+        directory: "/nowhere".into(),
+        returns: vec![work::Field {
+            name: "passed".into(),
+            kind: work::Kind::Flag,
+            required: true,
+        }],
+        ceiling: 50000,
+        deadline: 30,
+    };
+    let run = Run {
+        task: Some(task),
+        ..deciding(Ok(false))
+    };
+    let group = billed(Content::reads(vec![list("c1"), list("c2")]).unwrap());
+    let (end, charged, asked) = converse(run, vec![group]);
+    assert_eq!(end.unwrap_err(), "tool-denied");
+    assert_eq!((charged, asked.len()), (vec![30], 1));
+}

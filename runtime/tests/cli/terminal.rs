@@ -152,27 +152,25 @@ impl Drop for Terminal {
 
 #[test]
 fn private_host_values_do_not_change_either_client_or_the_checkpoint() {
-    // All values are invented. The test host starts with no inherited environment.
-    let values = [
-        "MODEL_TEST_CANARY_7",
-        "TOOL_TEST_CANARY_9",
-        "synthetic/model/reference",
-        "synthetic/tool/reference",
-    ];
+    // All values are invented. The host and both clients hold the path of the
+    // store, so the marked store lies under both references. Each value also
+    // arrives as a prompt that is refused.
+    let references = ["synthetic/model/reference", "synthetic/tool/reference"];
+    let values = ["MODEL_TEST_CANARY_7", "TOOL_TEST_CANARY_9"];
+    let values = [values, references].concat();
     let run = |marked: bool| {
-        let dir = root(if marked { "marked" } else { "clean" });
+        let dir = if marked {
+            root("marked").join(references.join("/"))
+        } else {
+            root("clean")
+        };
         let open = || {
             let mut command = cli(&dir);
             command.env_clear();
-            if marked {
-                for (i, value) in values.iter().enumerate() {
-                    command.env(format!("TEST_ONLY_{i}"), value);
-                }
-            }
             Server::spawn(command)
         };
         let host = open();
-        for value in values {
+        for value in &values {
             refusal(&dir, &["start", "fix", value], "unsupported-prompt");
         }
         let start = call(&dir, &["start", "fix", PROMPT, "--paused"]);
@@ -192,6 +190,7 @@ fn private_host_values_do_not_change_either_client_or_the_checkpoint() {
         assert!(sent.contains("\"stage\":\"dispatched\""));
         let screen = print(&dir, "fix");
         drop(host);
+        refusal(&dir, &["inspect", "fix"], "local host unavailable");
         let host = open();
         assert_eq!(sent, call(&dir, &["inspect", "fix"]));
         assert_eq!(screen, print(&dir, "fix"));
@@ -200,7 +199,7 @@ fn private_host_values_do_not_change_either_client_or_the_checkpoint() {
         let mut store = agents_runtime::storage::Store::open(&dir.join("data")).unwrap();
         let checkpoint = store.load("fix").unwrap().unwrap().text;
         let surfaces = [start, step, sent, screen, events, checkpoint];
-        for value in values {
+        for value in &values {
             assert!(surfaces.iter().all(|text| !text.contains(value)));
         }
         surfaces

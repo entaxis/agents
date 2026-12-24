@@ -1186,6 +1186,26 @@ fn main() {
         assert_eq!(result, SAMPLE);
         println!("{model} read_file + answer");
     }
+    // This tool sends its order back instead of a result.
+    let echo = f.base.join("echo");
+    fs::create_dir(&echo).unwrap();
+    fs::copy(f.bin.join("coding-agent"), echo.join("coding-agent")).unwrap();
+    fs::copy("/usr/bin/cat", echo.join("agents-tool")).unwrap();
+    let bin = std::mem::replace(&mut f.bin, echo);
+    let refused = f
+        .program("coding-agent", "chat")
+        .args(["--native", "--max-turns", "2", "--workspace"])
+        .arg(&f.workspace)
+        .args(["-p", "read"])
+        .output()
+        .unwrap();
+    f.bin = bin;
+    assert!(
+        !refused.status.success()
+            && String::from_utf8_lossy(&refused.stderr).contains("invalid-tool-output"),
+        "{refused:?}"
+    );
+    println!("a tool that returns its order is refused");
     for (model, says) in [
         ("reader", "40 reads of 16 KiB on a route of 65,536 + answer"),
         (

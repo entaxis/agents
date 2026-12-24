@@ -205,12 +205,12 @@ private operations. This leaves the journal and replay digest unchanged.
 at three stages of the patch check, duplicate and foreign commands, corrupt
 checkpoints and an interrupted file commit. The tests use temporary stores.
 
-The [client comparison](tests/cli/terminal.rs) starts the recorded host
-twice with an empty environment and twice with four synthetic private
-values. It submits rejected inputs, pauses after dispatch and reopens the
-same run. The two command replies, status, event stream, plain terminal
-view and stored checkpoint must be byte-identical across the two
-environments. This check covers the local recorded path. A live provider
+The [client comparison](tests/cli/terminal.rs) runs the same task in a plain
+store and in one whose path holds two synthetic references. It submits four
+synthetic private values as rejected prompts, pauses after dispatch and reopens
+the same run. The two command replies, status, event stream, plain terminal
+view and stored checkpoint must be byte-identical for the two stores and hold
+none of the values. This check covers the local recorded path. A live provider
 still needs its own [isolation evidence](../design/isolation.md#what-to-verify).
 
 The recorded checker interprets a typed rule. This host has no subprocess,

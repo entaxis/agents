@@ -2,8 +2,9 @@
 //! API, without forwarding a URL, authentication, or a routing override.
 use super::{Config, Route, Upstream, Wire, stream, wire};
 use agents_runtime::native::{Result, protocol::*};
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 pub(super) fn routes(config: &Config) -> Vec<RouteInfo> {
     config
@@ -150,6 +151,12 @@ pub(super) fn decode(
     let mut final_usage = false;
     let mut decoded = String::new();
     let mut parts = String::new();
+    // Tool arguments are JSON in a string: whole ones, and pieces. Each stands
+    // with the place of its call in the reply.
+    let mut whole = Vec::new();
+    let mut pieces = BTreeMap::<_, String>::new();
+    // Whether the reply says that it ended at its output limit.
+    let mut cut = false;
     let mut preview = stream::Preview::default();
     if streaming {
         stream::events(reader, |data| {
@@ -169,7 +176,12 @@ pub(super) fn decode(
                 return Err("invalid-event".into());
             }
             match (upstream.wire, ty.as_str()) {
-                (Wire::Responses, "response.completed") => {
+                // Without its usage a cut reply cannot be settled.
+                (Wire::Responses, "response.completed" | "response.incomplete")
+                    if ty == "response.completed"
+                        || at_limit(&item["response"]) && item["response"]["usage"].is_object() =>
+                {
+                    cut = ty == "response.incomplete";
                     let response = &mut item["response"];
                     check_model(route, upstream, response)?;
                     response["model"] = json!(route.alias);
@@ -185,6 +197,9 @@ pub(super) fn decode(
                         parts.push_str(delta);
                         if ty == "response.output_text.delta" {
                             preview.push(delta, upstream, &mut send)?;
+                        } else if ty == "response.function_call_arguments.delta" {
+                            let call = item["output_index"].as_u64();
+                            pieces.entry(call).or_default().push_str(delta);
                         }
                     }
                 }
@@ -202,6 +217,7 @@ pub(super) fn decode(
                         }
                     }
                     final_usage = delta.get("output_tokens").is_some_and(Value::is_i64);
+                    cut |= item["delta"]["stop_reason"] == "max_tokens";
                 }
                 (Wire::Messages, "message_stop") if final_usage => done = true,
                 (
@@ -213,6 +229,12 @@ pub(super) fn decode(
                             parts.push_str(delta);
                         }
                     }
+                    let piece = item["delta"]["partial_json"].as_str();
+                    if piece.is_some() || item["content_block"]["type"] == "tool_use" {
+                        let call = item["index"].as_u64();
+                        let text = pieces.entry(call).or_default();
+                        text.push_str(piece.unwrap_or_default());
+                    }
                     if ty == "content_block_delta"
                         && item["delta"]["type"] == "text_delta"
                         && let Some(delta) = item["delta"]["text"].as_str()
@@ -223,6 +245,7 @@ pub(super) fn decode(
                 _ => return Err("unsupported-event".into()),
             }
             collect_strings(&item, &mut decoded);
+            whole.extend(arguments(&item));
             body.push_str(&format!("event: {ty}\ndata: {item}\n\n"));
             Ok(())
         })?;
@@ -235,13 +258,21 @@ pub(super) fn decode(
         item["model"] = json!(route.alias);
         usage = item["usage"].clone();
         collect_strings(&item, &mut decoded);
+        whole.extend(arguments(&item));
+        cut = at_limit(&item);
         body = item.to_string();
     }
-    if upstream.secret.as_ref().is_some_and(|s| {
-        [&parts, &decoded, &body]
-            .iter()
-            .any(|v| v.contains(s.as_str()))
-    }) {
+    whole.extend(pieces);
+    let last = whole.iter().map(|(call, _)| *call).max();
+    // An empty text belongs to a call that takes nothing or has only begun.
+    for (call, text) in whole.iter().filter(|(_, text)| !text.is_empty()) {
+        let unfinished = cut && Some(*call) == last;
+        decoded.push_str(&strings(text, unfinished).ok_or("invalid-arguments")?);
+    }
+    if [&parts, &decoded, &body]
+        .iter()
+        .any(|v| upstream.private_in(v))
+    {
         return Err("private-provider-reply".into());
     }
     let usage = serde_json::from_value(usage).map_err(|_| "missing-usage")?;
@@ -254,6 +285,69 @@ pub(super) fn decode(
         bill,
         body,
         streaming,
+    })
+}
+
+/// Whether a Responses reply says that it ended at its output limit.
+fn at_limit(response: &Value) -> bool {
+    response["incomplete_details"]["reason"] == "max_output_tokens"
+}
+
+/// The arguments of each function call that an event or a reply holds as one
+/// text, with the place of the call. A custom call holds plain text instead.
+fn arguments(item: &Value) -> impl Iterator<Item = (Option<u64>, String)> {
+    let output = [&item["output"], &item["response"]["output"]];
+    let output = output.into_iter().filter_map(Value::as_array);
+    let calls = output.flat_map(|calls| (0..).map(Some).zip(calls));
+    let place = item["output_index"].as_u64();
+    calls
+        .chain([(place, item), (place, &item["item"])])
+        .filter(|(_, call)| {
+            matches!(
+                call["type"].as_str(),
+                Some("function_call" | "response.function_call_arguments.done")
+            )
+        })
+        .filter_map(|(place, call)| Some((place, call["arguments"].as_str()?.to_owned())))
+}
+
+/// Every name and string of a JSON text as its reader decodes them, also
+/// under a repeated name. An unfinished text can stop anywhere, but what it
+/// holds must be the start of JSON.
+fn strings(mut text: &str, unfinished: bool) -> Option<String> {
+    let ends_early = |text: &str| {
+        let read = serde_json::from_str::<IgnoredAny>(text);
+        read.is_err_and(|e| e.is_eof())
+    };
+    // After a sign or a decimal point the reader wants a digit first.
+    let started = unfinished && (ends_early(text) || ends_early(&format!("{text}0")));
+    if !started {
+        serde_json::from_str::<IgnoredAny>(text).ok()?;
+    }
+    let mut out = String::new();
+    while let Some(start) = text.find('"') {
+        text = &text[start..];
+        let mut next = serde_json::Deserializer::from_str(text).into_iter::<String>();
+        let Some(Ok(string)) = next.next() else {
+            return open_string(text).filter(|_| started).map(|end| out + &end);
+        };
+        out.push_str(&string);
+        out.push('\n');
+        text = &text[next.byte_offset()..];
+    }
+    Some(out)
+}
+
+/// A string without its end, up to the last escape that is complete. At most
+/// 11 letters go: a surrogate pair without its last digit.
+fn open_string(text: &str) -> Option<String> {
+    (0..12).find_map(|n| {
+        let (head, escape) = text.split_at_checked(text.len().checked_sub(n)?)?;
+        let second = escape.get(6..).unwrap_or_default();
+        if !(second.is_empty() || second == "\\" || second.starts_with("\\u")) {
+            return None;
+        }
+        serde_json::from_str(&format!("{head}\"")).ok()
     })
 }
 
