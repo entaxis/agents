@@ -122,6 +122,7 @@ fn proposal(action: &Action, look: &Look) -> Result<String> {
 }
 
 /// One side of a proposal diff after the debug quotes are stripped.
+#[cfg(any(feature = "gpu", test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct DiffLine {
     pub sign: char,
@@ -130,6 +131,7 @@ pub(super) struct DiffLine {
     pub number: usize,
 }
 
+#[cfg(any(feature = "gpu", test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct ProposalFooter {
     pub path: Option<String>,
@@ -137,6 +139,7 @@ pub(super) struct ProposalFooter {
     pub raw: String,
 }
 
+#[cfg(any(feature = "gpu", test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct ProposalParts {
     pub entries: Vec<DiffLine>,
@@ -147,6 +150,7 @@ pub(super) struct ProposalParts {
 
 /// Unescape a `{:?}` quoted string such as `"b\\t \\u{1b}"`. Anything that
 /// is not a single quoted string returns `None` and keeps its own text.
+#[cfg(any(feature = "gpu", test))]
 fn unquote(raw: &str) -> Option<String> {
     let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
     let mut out = String::with_capacity(inner.len());
@@ -193,10 +197,12 @@ fn unquote(raw: &str) -> Option<String> {
     Some(out)
 }
 
+#[cfg(any(feature = "gpu", test))]
 fn decode_line(rest: &str) -> String {
     unquote(rest).unwrap_or_else(|| rest.to_owned())
 }
 
+#[cfg(any(feature = "gpu", test))]
 fn parse_footer(line: &str) -> ProposalFooter {
     let path = line.split_once(" \"").and_then(|(_, rest)| {
         let end = rest.find("\" ").unwrap_or(rest.len());
@@ -210,6 +216,7 @@ fn parse_footer(line: &str) -> ProposalFooter {
 
 /// Split the quoted preview that `proposal` wrote into decoded diff lines,
 /// notes and its footer, which is the last line. No line is lost.
+#[cfg(any(feature = "gpu", test))]
 pub(super) fn parse_proposal(text: &str) -> ProposalParts {
     let mut entries = Vec::new();
     let mut notes = Vec::new();

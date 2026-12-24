@@ -72,7 +72,7 @@ impl Mark {
     fn wait(&self, times: usize) {
         let count = self.0.lock().unwrap();
         let limit = Duration::from_secs(5);
-        let (_, late) = self
+        let (_count, late) = self
             .1
             .wait_timeout_while(count, limit, |count| *count < times)
             .unwrap();
