@@ -1583,6 +1583,27 @@ fn saved_chats_open_again_with_the_newest_on_the_page() {
     assert_eq!(initial_chats(&sample(), &now, Vec::new()).len(), 1);
 }
 
+/// The new chat in its place never writes over the saved file.
+#[test]
+fn a_saved_chat_that_does_not_open_says_why() {
+    let saved = history::Session {
+        id: "lost".into(),
+        agent: "gone".into(),
+        model: "code".into(),
+        workspace: None,
+        spent: 5,
+        rounds: Vec::new(),
+        messages: vec![Message::User("Question".into())],
+        timestamp: 0,
+    };
+    let now = Preferences::at(None, None, &[], &[]).unwrap().now;
+    let chat = Chat::restored(&sample(), &now, saved);
+    let reason = chat.status.strip_prefix("A saved chat did not open · ");
+    assert!(reason.is_some_and(|why| !why.is_empty()), "{}", chat.status);
+    assert_ne!(chat.session, "lost");
+    assert!(chat.log.is_empty());
+}
+
 /// A chat whose only turn was cancelled has a cost and no exchange.
 #[test]
 fn a_saved_chat_keeps_what_it_spent() {

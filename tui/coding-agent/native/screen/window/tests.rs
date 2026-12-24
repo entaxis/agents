@@ -160,6 +160,60 @@ fn decisions_only_appear_during_review_and_share_the_terminal_keys() {
     assert!(!idle.contains("Ctrl+Y"));
 }
 
+/// A person decides about the change, so a long line is never cut.
+#[test]
+fn a_long_changed_line_goes_on_below_and_the_next_keeps_its_number() {
+    let long = "x".repeat(600);
+    let messages = [Message::Proposal(format!(
+        "- {long}\n- short\n+ new\nedit_file \"a\" · 2 → 1 lines"
+    ))];
+    let view = View {
+        messages: &messages,
+        busy: true,
+        approval: true,
+        ..sample()
+    };
+    for width in [480., 1140.] {
+        let mut canvas = Canvas::default();
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                Default::default(),
+                Vec2::new(width, 900.),
+            )),
+            ..RawInput::default()
+        };
+        let output = Context::default().run(input, |ctx| {
+            canvas.draw(ctx, &view, &mut 0, 0, Theme::Terminal).unwrap();
+        });
+        let texts: Vec<_> = output
+            .shapes
+            .into_iter()
+            .filter_map(|shape| match shape.shape {
+                Shape::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        let card = texts
+            .iter()
+            .find(|text| text.galley.job.text.contains(&long))
+            .unwrap();
+        let rows = &card.galley.rows;
+        let drawn: usize = rows.iter().map(|r| r.char_count_excluding_newline()).sum();
+        let whole = card.galley.job.text.chars().filter(|c| *c != '\n').count();
+        assert_eq!(drawn, whole);
+        assert!(card.pos.x + card.galley.size().x <= width);
+        let first = rows.iter().position(|row| row.ends_with_newline).unwrap();
+        assert!(first > 3, "{first}");
+        let next = card.pos.y + rows[first + 1].rect.center().y;
+        let beside = texts.iter().any(|text| {
+            text.galley.job.text == "2"
+                && text.pos.x < card.pos.x
+                && (text.pos.y + text.galley.size().y / 2. - next).abs() < 1.
+        });
+        assert!(beside, "the number of the second line at {width}");
+    }
+}
+
 #[test]
 fn a_narrow_window_leaves_out_whole_hints_from_the_right() {
     let all = [
