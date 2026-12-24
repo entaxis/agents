@@ -1,12 +1,13 @@
 //! The private protocol between trusted local processes, never the upstream wire.
 use super::{
     Result,
-    context::{Room, cost},
+    context::{EXCHANGE, Room, calls, cost, packed},
     live::*,
-    local::MAX,
+    sandbox::Found,
     work::{Field, Fields},
 };
 use serde::{Deserialize, Serialize};
+use std::mem::take;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,11 +66,23 @@ pub enum Tool {
     RunCheck,
     DeleteFile,
     Outline,
+    CreateFolder,
+    DeleteFolder,
+    MoveFile,
     Delegate,
 }
 
 impl Tool {
-    pub const ALL: [Self; 9] = [
+    /// A person decides about each call of these tools. No run without a
+    /// person has them. The rule for a chat is `askedTools` in the Spec.
+    pub fn needs_person(self) -> bool {
+        matches!(
+            self,
+            Self::DeleteFile | Self::CreateFolder | Self::DeleteFolder | Self::MoveFile
+        )
+    }
+
+    pub const ALL: [Self; 12] = [
         Self::ListFiles,
         Self::ReadFile,
         Self::Search,
@@ -78,6 +91,9 @@ impl Tool {
         Self::RunCheck,
         Self::DeleteFile,
         Self::Outline,
+        Self::CreateFolder,
+        Self::DeleteFolder,
+        Self::MoveFile,
         Self::Delegate,
     ];
     pub fn name(self) -> &'static str {
@@ -90,12 +106,35 @@ impl Tool {
             Self::RunCheck => "run_check",
             Self::DeleteFile => "delete_file",
             Self::Outline => "outline",
+            Self::CreateFolder => "create_folder",
+            Self::DeleteFolder => "delete_folder",
+            Self::MoveFile => "move_file",
             Self::Delegate => "delegate",
         }
     }
     pub(crate) fn value(self) -> Val {
         member("agents::Tool", self.name())
     }
+}
+
+/// The name of what is wrong with the arguments of a call, one of `Fault` in
+/// `runtime/native/activity.spec`. Only the Spec makes one.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
+pub struct Fault(String);
+
+impl Fault {
+    pub fn name(&self) -> &str {
+        &self.0
+    }
+}
+
+/// `why` is for the model and `fault` for a record.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Objection {
+    pub fault: Option<Fault>,
+    pub why: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -198,6 +237,16 @@ pub enum Action {
     Outline {
         path: String,
     },
+    CreateFolder {
+        path: String,
+    },
+    DeleteFolder {
+        path: String,
+    },
+    MoveFile {
+        path: String,
+        to: String,
+    },
     Delegate {
         tasks: Vec<DelegatedTask>,
     },
@@ -214,6 +263,9 @@ impl Action {
             Self::RunCheck { .. } => Tool::RunCheck,
             Self::DeleteFile { .. } => Tool::DeleteFile,
             Self::Outline { .. } => Tool::Outline,
+            Self::CreateFolder { .. } => Tool::CreateFolder,
+            Self::DeleteFolder { .. } => Tool::DeleteFolder,
+            Self::MoveFile { .. } => Tool::MoveFile,
             Self::Delegate { .. } => Tool::Delegate,
         }
     }
@@ -227,6 +279,9 @@ impl Action {
             | Self::WriteFile { path, .. }
             | Self::DeleteFile { path }
             | Self::Outline { path } => path,
+            Self::CreateFolder { path } => path,
+            Self::DeleteFolder { path } => path,
+            Self::MoveFile { path, .. } => path,
             Self::RunCheck { task } => task.name(),
             Self::Delegate { tasks } => match tasks.len() {
                 1 => "1 sub-agent",
@@ -240,38 +295,10 @@ impl Action {
         }
     }
 
-    /// Why the session refuses this action. The rule itself is
-    /// `validWorkspaceCall` in the Spec. This text only explains it.
-    pub fn objection(&self) -> &'static str {
-        let outside = |path: &str| {
-            path.trim().is_empty()
-                || path
-                    .split('/')
-                    .any(|part| matches!(part, "" | ".." | ".git"))
-        };
-        match self {
-            Self::ListFiles { path }
-            | Self::ReadFile { path, .. }
-            | Self::Search { path, .. }
-            | Self::EditFile { path, .. }
-            | Self::WriteFile { path, .. }
-            | Self::DeleteFile { path }
-            | Self::Outline { path }
-                if outside(path) =>
-            {
-                "the path must be relative to the project, without `..`, `.git` or a slash at its start or end"
-            }
-            Self::ReadFile { .. } => "a read takes 1 to 1000 lines from line 0 on",
-            Self::Search { .. } => "the search text is empty",
-            Self::EditFile { before, .. } if before.is_empty() => "the text to replace is empty",
-            Self::EditFile { before, after, .. } if before == after => {
-                "the old and the new text are the same"
-            }
-            Self::Delegate { .. } => {
-                "each task needs a full instruction and a title of its own with at most 80 characters, and a call takes no more tasks than the tool says"
-            }
-            _ => "its arguments are not valid",
-        }
+    /// Why the session refuses the arguments of this action.
+    pub fn objection(&self) -> Result<Objection> {
+        let answer = client("objection", &[("action", self.value())])?;
+        decode_record("live::Objection", answer)
     }
 
     pub(super) fn value(&self) -> Val {
@@ -315,6 +342,12 @@ impl Action {
             ),
             Self::DeleteFile { path } => record("agents::DeleteFile", &[("path", text(path))]),
             Self::Outline { path } => record("agents::Outline", &[("path", text(path))]),
+            Self::CreateFolder { path } => record("agents::CreateFolder", &[("path", text(path))]),
+            Self::DeleteFolder { path } => record("agents::DeleteFolder", &[("path", text(path))]),
+            Self::MoveFile { path, to } => record(
+                "agents::MoveFile",
+                &[("path", text(path)), ("to", text(to))],
+            ),
             Self::Delegate { tasks } => record(
                 "agents::Delegate",
                 &[(
@@ -578,6 +611,38 @@ pub fn outlined(lines: usize, size: &str, items: Option<usize>, hidden: usize) -
     decode(&line.ok_or("missing-outline")?)
 }
 
+/// What a person reads before this goes. A line with `!` is a warning.
+pub fn going(found: &Found) -> Result<Vec<String>> {
+    let count = |files: usize| V2_Int(files as i64);
+    let first = |names: &mut dyn Iterator<Item = &String>| {
+        V2_ListOf(
+            &names
+                .take(5)
+                .map(|name| text(&format!("{name:?}")))
+                .collect(),
+        )
+    };
+    let what = record(
+        "live::Going",
+        &[
+            ("folder", ValBool(found.folder)),
+            ("files", count(found.files.len())),
+            ("size", text(&found.size)),
+            ("names", first(&mut found.files.iter().map(|f| &f.path))),
+            ("lost", count(found.lost.len())),
+            ("lostNames", first(&mut found.lost.iter())),
+        ],
+    );
+    let mut values = vec![("what", what)];
+    values.extend(found.lines.map(|lines| ("lines", count(lines))));
+    let mut answer = client("going", &values)?;
+    decode(
+        &answer
+            .remove(b"returns".as_slice())
+            .ok_or("missing-facts")?,
+    )
+}
+
 /// How many items an outline holds, in the words of `outlined`, and its rows.
 pub fn structure(output: &str) -> Option<(&str, &str)> {
     let (line, rows) = output.split_once('\n')?;
@@ -638,9 +703,36 @@ pub fn held(output: &str) -> Option<(&str, &str)> {
     (lines.starts_with("lines ") && lines.contains(" of ")).then_some((lines, text))
 }
 
+/// Why nobody can read a reply with this many output tokens.
+pub(crate) fn unreadable(output: i64, quote: &Quote) -> Result<String> {
+    let values = [("output", V2_Int(output)), ("limit", V2_Int(quote.output))];
+    decode(&ingress("unreadable", &values)?)
+}
+
+/// Whether the model may replace a reply that was refused for this reason.
+pub(crate) fn replaceable(reason: &str, task: bool) -> Result<bool> {
+    let values = [("reason", text(reason)), ("task", ValBool(task))];
+    decode(&ingress("replaceable", &values)?)
+}
+
 /// The prompt, then the note to the model when the prompt has one.
 pub fn spoken(prompt: &str) -> Result<Vec<String>> {
     decode(&ingress("spoken", &[("prompt", text(prompt))])?)
+}
+
+/// The earlier exchanges that one request takes.
+pub fn recent(prior: &[Round]) -> &[Round] {
+    &prior[prior.len().saturating_sub(32)..]
+}
+
+/// The line that stands for the oldest prompts and answers when they are gone.
+pub fn forgotten() -> Result<String> {
+    decode(&ingress("forgotten", &[])?)
+}
+
+/// The line that stands for the oldest rounds when they are gone.
+pub fn removed(rounds: usize) -> Result<String> {
+    decode(&ingress("removed", &[("rounds", V2_Int(rounds as i64))])?)
 }
 
 pub fn price(input: i64, output: i64, prompt_rate: i64, completion_rate: i64) -> Result<i64> {
@@ -699,16 +791,19 @@ impl Request {
         quote: &Quote,
         prior: &[Round],
         fields: &[Field],
+        call: i64,
         limit: i64,
         refusal: &str,
     ) -> Result<Self> {
+        let sent = recent(prior);
         let mut fields = client(
             "project",
             &[
                 ("request", request),
                 ("quote", quote.value()),
-                ("previous", previous(prior)),
+                ("previous", previous(sent)),
                 ("fields", schema(fields)),
+                ("call", V2_Int(call)),
                 ("limit", V2_Int(limit)),
                 ("refusal", text(refusal)),
             ],
@@ -729,45 +824,88 @@ impl Request {
             .iter()
             .map(|k| fields.remove(k).ok_or("missing-projection".into()))
             .collect::<Result<Vec<_>>>()?;
-        // The command around the request takes the other bytes of a frame.
-        decode::<Self>(&V2_RecOf(&key("live::Request"), &names, &values))?.framed(MAX - 16)
+        decode::<Self>(&V2_RecOf(&key("live::Request"), &names, &values))?
+            .framed(sent.len() < prior.len())
     }
 
-    /// A chat that has outgrown one frame to the gateway gives up its oldest
-    /// results here, by the rule that the gateway applies to its route.
-    pub(super) fn framed(mut self, budget: usize) -> Result<Self> {
-        if !self.fields.is_empty() || cost(&self)? <= budget {
+    /// The bytes that this request can fill on its route. The gateway defines
+    /// the tools on offer, and those of older calls when there are none.
+    fn room(&self) -> Result<usize> {
+        let called = |tool: &Tool| {
+            let mut entries = self.history.iter().flat_map(ToolRound::entries);
+            entries.any(|entry| entry.call.action.tool() == *tool)
+        };
+        let tools = Tool::ALL
+            .iter()
+            .filter(|tool| self.tools.contains(tool) || called(tool))
+            .count();
+        let mut answer = client(
+            "room",
+            &[
+                ("quote", self.quote.value()),
+                ("tools", V2_Int(tools as i64)),
+            ],
+        )?;
+        let size: i64 = decode(&answer.remove(b"returns".as_slice()).ok_or("missing-room")?)?;
+        usize::try_from(size).map_err(|_| "invalid-room".into())
+    }
+
+    /// A chat that has outgrown its route gives up its oldest results here, by
+    /// the rule that the gateway applies. A gateway from before that rule cuts
+    /// every result to one short length, so it must get a request that fits.
+    /// `older` says that the chat has exchanges before those of this request.
+    pub fn framed(mut self, older: bool) -> Result<Self> {
+        if !self.fields.is_empty() {
             return Ok(self);
         }
-        let bare = Self {
-            previous: vec![],
-            history: vec![],
-            ..self.clone()
-        };
+        let budget = self.room()?;
+        let mut previous = take(&mut self.previous);
+        let mut history = take(&mut self.history);
+        let line = forgotten()?;
         let room = Room {
             budget,
-            base: cost(&bare)?,
-            note: 0,
-            earlier: self.previous.iter().map(cost).collect::<Result<_>>()?,
+            base: cost(&self)? + cost(&line)?,
+            note: if history.is_empty() {
+                0
+            } else {
+                cost(&removed(history.len())?)?
+            },
+            earlier: previous
+                .iter()
+                .map(|round| Ok(cost(round)? + EXCHANGE))
+                .collect::<Result<_>>()?,
         };
-        let calls = |round: &ToolRound| -> Result<usize> {
-            let mut size = cost(round)?;
+        let mut size = room.base + room.earlier.iter().sum::<usize>();
+        for round in &history {
+            size += calls(round)?;
             for entry in round.entries() {
-                size -= cost(&entry.result)?;
+                size += packed(&entry.result)?;
             }
-            Ok(size)
+        }
+        // Without room even for the prompt, the gateway refuses the request.
+        let fit = if size > room.budget {
+            room.fit(&history, calls, packed).ok()
+        } else {
+            None
         };
-        // The gateway cannot learn that rounds are missing. When the calls
-        // alone are too large, the frame is refused before it costs anything.
-        if let Ok(fit) = room.fit(&self.history, calls, cost)
-            && fit.rounds == 0
-        {
-            self.previous.drain(..fit.earlier);
-            let entries = self.history.iter_mut().flat_map(ToolRound::entries_mut);
+        let mut lines = String::new();
+        if older || fit.as_ref().is_some_and(|fit| fit.earlier > 0) {
+            lines.push_str(&format!("\n\n{line}"));
+        }
+        if let Some(fit) = fit {
+            previous.drain(..fit.earlier);
+            history.drain(..fit.rounds);
+            if fit.rounds > 0 {
+                lines.push_str(&format!("\n\n{}", removed(fit.rounds)?));
+            }
+            let entries = history.iter_mut().flat_map(ToolRound::entries_mut);
             for (entry, shown) in entries.zip(fit.shown) {
                 entry.result = shown.result(entry);
             }
         }
+        let said = spoken(&self.prompt)?[0].len();
+        self.prompt.insert_str(said, &lines);
+        (self.previous, self.history) = (previous, history);
         Ok(self)
     }
 

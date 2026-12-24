@@ -65,8 +65,22 @@ impl Page<'_> {
         }
     }
 
-    pub(super) fn settings(&mut self, body: Rect, page: &Settings) {
+    /// The question of the reset, in the colour of an approval.
+    fn question(&self, body: &mut Rect, text: &str) {
+        let tint = self.colors.warning;
+        let text = self.paragraph(text, 15., tint, body.width() - 2. * PAD);
+        let rect = area(body.left(), body.top(), body.width(), text.size().y + 20.);
+        let (back, edge) = (tint.gamma_multiply(0.10), tint.gamma_multiply(0.45));
+        shell(&self.p, rect, 12, back, edge);
+        emoji::paint(&self.p, rect.min + vec2(PAD, 10.), text, tint);
+        body.min.y = rect.bottom() + 12.;
+    }
+
+    pub(super) fn settings(&mut self, mut body: Rect, page: &Settings) {
         let c = self.colors;
+        if page.asks {
+            self.question(&mut body, &page.notice);
+        }
         let clip = self.p.clip_rect().intersect(body.expand2(vec2(30., 2.)));
         let p = self.p.with_clip_rect(clip);
         let palette = self.layout.focus == PageFocus::Palette;
@@ -95,10 +109,14 @@ impl Page<'_> {
             top += GAP;
         }
 
-        // The page moves for the pointer, and for a row that is out of view.
+        // The page moves for the pointer. A key works on the chosen row, so it
+        // brings that row back into view, and so does another size.
         let overflow = (top - GAP - body.height()).max(0.);
-        let (last, mut goal) = self.canvas.settings.unwrap_or((usize::MAX, 0.));
-        if last != selected {
+        let first = (usize::MAX, 0., Vec2::ZERO);
+        let (last, mut goal, size) = self.canvas.settings.unwrap_or(first);
+        let key = |event: &egui::Event| matches!(event, egui::Event::Key { pressed: true, .. });
+        let keyed = self.ui.input(|i| i.events.iter().any(key));
+        if last != selected || size != body.size() || keyed {
             let least = chosen.end + 8. - body.height();
             goal = goal.max(least).min((chosen.start - 8.).max(0.));
         }
@@ -106,7 +124,19 @@ impl Page<'_> {
             goal -= self.ui.input(|i| i.raw_scroll_delta.y);
         }
         goal = goal.clamp(0., overflow);
-        self.canvas.settings = Some((selected, goal));
+        // The bar of the chat, beside the cards. It counts from the end.
+        let max = overflow.ceil() as usize;
+        if max > 0 && !palette {
+            let mut side = body;
+            side.max.x += 14.;
+            let place = max - (goal.ceil() as usize).min(max);
+            let mut scroll = place;
+            self.scrollbar(&p, side, &mut scroll, max, &[]);
+            if scroll != place {
+                goal = ((max - scroll) as f32).min(overflow);
+            }
+        }
+        self.canvas.settings = Some((selected, goal, body.size()));
         let shift = body.top() - self.glide("settings-top", goal, 0.1);
 
         let mut index = 0;

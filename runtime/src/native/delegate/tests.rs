@@ -5,7 +5,7 @@ use crate::native::{
     listen,
     protocol::{Action, Bill, Call, Command, Content, Quote, Request, Response},
     read_frame,
-    sandbox::{Approval, Workspace},
+    sandbox::{Approval, Look, Workspace},
     write_frame,
 };
 use std::sync::{Arc, Condvar, Mutex};
@@ -289,7 +289,7 @@ struct Person {
 }
 
 impl Approval for Person {
-    fn confirm(&self, action: &Action, asker: Option<&Asker>) -> Result<bool> {
+    fn confirm(&self, action: &Action, _: &Look, asker: Option<&Asker>) -> Result<bool> {
         let asker = asker.expect("a sub-agent asks");
         assert!(!self.open.swap(true, Ordering::SeqCst), "two questions");
         self.asked.lock().unwrap().push(format!(

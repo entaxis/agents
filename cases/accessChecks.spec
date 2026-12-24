@@ -39,7 +39,7 @@ fn settled(usage: native::Accounting, spent: native::Units) -> Bool {
     usage.spent == spent && usage.reserved == 0 && !usage.uncertain
 }
 
-enum Fault { swapped, storeChanged, locked, expired, wrongPurpose, rotated, stale }
+enum Fault { swapped, storeChanged, locked, expired, wrongPurpose, rotated, stale, modelEcho, toolEcho }
 
 extend system AccessCase {
     params { fault: Fault = Fault.swapped; direct: Bool = false; }
@@ -49,6 +49,9 @@ extend system AccessCase {
     let reply: native::Completion = native::proposal(native::attempt(1, 1), "c1", read.resource);
     let receipt: native::ToolReceipt = native::observed(native::attempt(1, 1), "c1", read, native::Projection.accepted,
         if params.orders { native::Result.order(agents::OrderStatus.shipped) } else { native::Result.issue(agents::IssueStatus.open) });
+    let repeated: String = if params.fault == Fault.modelEcho { "sample-A" } else { "sample-B" };
+    let echo: native::Completion = if params.direct { native::proposal(native::attempt(1, 1), repeated, read.resource) }
+        else { native::answer(native::attempt(1, 1), "Use " + repeated + ".") };
     let closed: Bool = parts.guard.let.released && !parts.guard.let.active;
 
     scenario withdrawBeforeOpen {
@@ -168,6 +171,26 @@ extend system AccessCase {
         step guard.send(fact: readAt(read, 23, 5), path: "sample-B") refused(closed);
         step guard.bot.transmitted() expect { result == projected(1, 0, 0); };
         step guard.bot.usage() expect { settled(result, 4); };
+        expect { closed; parts.guard.denials == 1; }
+    }
+
+    /// A billed reply that repeats a reference ends the run. The session never sees it.
+    #[cases([
+        {name: "modelInAnswer", params: {fault: Fault.modelEcho}}, {name: "toolInAnswer", params: {fault: Fault.toolEcho}},
+        {name: "modelInCall", params: {fault: Fault.modelEcho, direct: true}}, {name: "toolInCall", params: {fault: Fault.toolEcho, direct: true}},
+    ])]
+    scenario echoedReply {
+        step guard.refs.bind(model: keychain(), modelPath: "sample-A", tool: mounted(), toolPath: "sample-B", at: 1);
+        step guard.open(run: "r", prompt: question, at: 1);
+        step guard.reserve(forTurn: 1, at: 2);
+        step guard.send(fact: inferenceAt(1, 3), path: "sample-A");
+        step guard.bot.bill(turn: 1, units: 4);
+        step guard.completion(fact: inferenceAt(1, 4), path: "sample-A", reply: echo);
+        step guard.send(fact: readAt(read, 23, 5), path: "sample-B") refused(closed);
+        step guard.reserve(forTurn: 2, at: 5) refused(closed);
+        step guard.bot.transmitted() expect { result == projected(1, 0, 0); };
+        step guard.bot.usage() expect { settled(result, 4); };
+        step guard.bot.session.measurements() expect { result.phase == agents::Phase.cancelled; };
         expect { closed; parts.guard.denials == 1; }
     }
 

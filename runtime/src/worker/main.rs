@@ -352,7 +352,7 @@ fn supervise(place: &Place) -> Result<()> {
             budget: task.budget(0)?,
             timeout: Duration::from_secs(task.deadline.try_into().map_err(|_| "over-deadline")?),
         };
-        run.perform(&task.goal, &[], &AtomicBool::new(false), |event| {
+        run.perform_stream(&task.goal, &[], &AtomicBool::new(false), |event| {
             let noted = activity.note(&event);
             match event {
                 Progress::Reserved { turn, .. } => {

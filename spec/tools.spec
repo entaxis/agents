@@ -3,7 +3,7 @@ systems 2
 package agents;
 
 /// The closed set of operations in this SDK build. A deployment can bind or omit each one.
-enum Tool { lookup, proposePatch, retryMatrix, issueStatus, list_files, read_file, search, edit_file, write_file, run_check, delete_file, outline, delegate }
+enum Tool { lookup, proposePatch, retryMatrix, issueStatus, list_files, read_file, search, edit_file, write_file, run_check, delete_file, outline, create_folder, delete_folder, move_file, delegate }
 
 type OrderNumber = Int;
 type IssueNumber = Int;
@@ -63,9 +63,25 @@ struct RunCheck {
     task: CheckTask;
 }
 
-/// Only a file from this chat can go. `OwnFiles` holds that rule.
 struct DeleteFile {
     path: String;
+}
+
+/// Makes a folder and the missing folders above it.
+struct CreateFolder {
+    path: String;
+}
+
+/// Takes a folder away with everything in it.
+struct DeleteFolder {
+    path: String;
+}
+
+/// Gives a file or a folder another path in the project. Something that has
+/// this path already stays as it is.
+struct MoveFile {
+    path: String;
+    to: String;
 }
 
 /// One part of the work, for a sub-agent that sees nothing of the chat. The
@@ -81,7 +97,8 @@ struct Delegate {
 
 enum WorkspaceAction {
     list_files(ListFiles), read_file(ReadFile), search(Search), edit_file(EditFile), write_file(WriteFile), run_check(RunCheck),
-    delete_file(DeleteFile), outline(Outline), delegate(Delegate)
+    delete_file(DeleteFile), outline(Outline), create_folder(CreateFolder), delete_folder(DeleteFolder), move_file(MoveFile),
+    delegate(Delegate)
 }
 
 struct WorkspaceCall {
@@ -130,6 +147,9 @@ fn workspaceTool(action: WorkspaceAction) -> Tool {
         WorkspaceAction.run_check(details) => Tool.run_check,
         WorkspaceAction.delete_file(details) => Tool.delete_file,
         WorkspaceAction.outline(details) => Tool.outline,
+        WorkspaceAction.create_folder(details) => Tool.create_folder,
+        WorkspaceAction.delete_folder(details) => Tool.delete_folder,
+        WorkspaceAction.move_file(details) => Tool.move_file,
         WorkspaceAction.delegate(details) => Tool.delegate,
     }
 }
@@ -137,6 +157,18 @@ fn workspaceTool(action: WorkspaceAction) -> Tool {
 fn workspacePath(path: String) -> Bool {
     let segments = split(path, "/");
     trim(path) != "" && !contains(segments, "") && !contains(segments, "..") && !contains(segments, ".git")
+}
+
+/// A path below the project folder. That folder itself can neither go nor move.
+fn innerPath(path: String) -> Bool {
+    workspacePath(path) && any(split(path, "/"), |part| part != ".")
+}
+
+/// Whether a path names this folder or something below it.
+fn within(path: String, folder: String) -> Bool {
+    let inner = filter(split(path, "/"), |part| part != ".");
+    let outer = filter(split(folder, "/"), |part| part != ".");
+    len(inner) >= len(outer) && slice(inner, 0, len(outer)) == outer
 }
 
 /// The parts of one `delegate` call. A person can follow this many rows, and
@@ -164,8 +196,11 @@ fn validWorkspaceCall(call: WorkspaceCall) -> Bool {
             WorkspaceAction.write_file(details) => type_problems(details, WriteFile) == [] && workspacePath(details.path),
             WorkspaceAction.run_check(details) => type_problems(details, RunCheck) == []
                 && contains([CheckTask.check, CheckTask.test, CheckTask.build, CheckTask.validate], details.task),
-            WorkspaceAction.delete_file(details) => type_problems(details, DeleteFile) == [] && workspacePath(details.path),
+            WorkspaceAction.delete_file(details) => type_problems(details, DeleteFile) == [] && innerPath(details.path),
             WorkspaceAction.outline(details) => type_problems(details, Outline) == [] && workspacePath(details.path),
+            WorkspaceAction.create_folder(details) => type_problems(details, CreateFolder) == [] && innerPath(details.path),
+            WorkspaceAction.delete_folder(details) => type_problems(details, DeleteFolder) == [] && innerPath(details.path),
+            WorkspaceAction.move_file(details) => type_problems(details, MoveFile) == [] && innerPath(details.path) && innerPath(details.to) && !within(details.to, details.path),
             WorkspaceAction.delegate(details) => type_problems(details, Delegate) == [] && validTasks(details.tasks),
         }
 }
@@ -344,6 +379,42 @@ extend system AgentSession {
         update { phase: Phase.waitingTool, pending: Call.workspace(call) };
     }
 
+    operation requestCreateFolder(run: RunId, turn: Turn, id: String, details: CreateFolder) {
+        require state.phase == Phase.waitingModel else not-waiting-model;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        require contains(params.tools, Tool.create_folder) else tool-denied;
+        require turn < params.maxTurns else turn-limit;
+        let call = WorkspaceCall {id: id, action: WorkspaceAction.create_folder(details)};
+        require validWorkspaceCall(call) else invalid-call;
+        require !contains(workspaceIds(state.history), id) else reused-id;
+        update { phase: Phase.waitingTool, pending: Call.workspace(call) };
+    }
+
+    operation requestDeleteFolder(run: RunId, turn: Turn, id: String, details: DeleteFolder) {
+        require state.phase == Phase.waitingModel else not-waiting-model;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        require contains(params.tools, Tool.delete_folder) else tool-denied;
+        require turn < params.maxTurns else turn-limit;
+        let call = WorkspaceCall {id: id, action: WorkspaceAction.delete_folder(details)};
+        require validWorkspaceCall(call) else invalid-call;
+        require !contains(workspaceIds(state.history), id) else reused-id;
+        update { phase: Phase.waitingTool, pending: Call.workspace(call) };
+    }
+
+    operation requestMoveFile(run: RunId, turn: Turn, id: String, details: MoveFile) {
+        require state.phase == Phase.waitingModel else not-waiting-model;
+        require run == state.run else wrong-run;
+        require turn == currentTurn else wrong-turn;
+        require contains(params.tools, Tool.move_file) else tool-denied;
+        require turn < params.maxTurns else turn-limit;
+        let call = WorkspaceCall {id: id, action: WorkspaceAction.move_file(details)};
+        require validWorkspaceCall(call) else invalid-call;
+        require !contains(workspaceIds(state.history), id) else reused-id;
+        update { phase: Phase.waitingTool, pending: Call.workspace(call) };
+    }
+
     operation requestDelegate(run: RunId, turn: Turn, id: String, details: Delegate) {
         require state.phase == Phase.waitingModel else not-waiting-model;
         require run == state.run else wrong-run;
@@ -397,6 +468,7 @@ extend system AgentSession {
         step requestDeleteFile("r", 1, "d", DeleteFile {path: "/etc/hosts"}) refused(invalid-call);
         step requestDeleteFile("r", 1, "d", DeleteFile {path: "../other"}) refused(invalid-call);
         step requestDeleteFile("r", 1, "d", DeleteFile {path: ".git/config"}) refused(invalid-call);
+        step requestDeleteFile("r", 1, "d", DeleteFile {path: "."}) refused(invalid-call);
         step requestDeleteFile("r", 1, "d", DeleteFile {path: "new.toml"});
         step reportWorkspace("r", 1, "d", WorkspaceReport {tool: Tool.write_file, result: WorkspaceResult {ok: true, output: "deleted"}}) refused(wrong-tool);
         step reportWorkspace("r", 1, "d", WorkspaceReport {tool: Tool.delete_file, result: WorkspaceResult {ok: true, output: "deleted"}});
@@ -405,11 +477,62 @@ extend system AgentSession {
         expect { workspaceIds(state.history) == ["d"]; }
     }
 
+    scenario delete-folder-inputs {
+        given { params: {tools: [Tool.delete_file, Tool.delete_folder], maxTurns: 3} }
+        step start("r", "Remove the old guide.");
+        step requestDeleteFolder("r", 1, "d", DeleteFolder {path: "."}) refused(invalid-call);
+        step requestDeleteFolder("r", 1, "d", DeleteFolder {path: "./."}) refused(invalid-call);
+        step requestDeleteFolder("r", 1, "d", DeleteFolder {path: ".git"}) refused(invalid-call);
+        step requestDeleteFolder("r", 1, "d", DeleteFolder {path: "docs/.git/hooks"}) refused(invalid-call);
+        step requestDeleteFolder("r", 1, "d", DeleteFolder {path: "docs/.."}) refused(invalid-call);
+        step requestDeleteFolder("r", 1, "d", DeleteFolder {path: "/"}) refused(invalid-call);
+        step requestDeleteFolder("r", 1, "d", DeleteFolder {path: "docs/old"});
+        step reportWorkspace("r", 1, "d", WorkspaceReport {tool: Tool.delete_file, result: WorkspaceResult {ok: true, output: "deleted"}}) refused(wrong-tool);
+        step reportWorkspace("r", 1, "d", WorkspaceReport {tool: Tool.delete_folder, result: WorkspaceResult {ok: true, output: "deleted"}});
+        step finish("r", 2, "The folder is gone.");
+        expect { workspaceIds(state.history) == ["d"]; }
+    }
+
+    scenario move-inputs {
+        given { params: {tools: [Tool.write_file, Tool.move_file], maxTurns: 3} }
+        step start("r", "Rename the guide.");
+        step requestMoveFile("r", 1, "m", MoveFile {path: ".", to: "docs"}) refused(invalid-call);
+        step requestMoveFile("r", 1, "m", MoveFile {path: "docs", to: "."}) refused(invalid-call);
+        step requestMoveFile("r", 1, "m", MoveFile {path: "docs", to: "../docs"}) refused(invalid-call);
+        step requestMoveFile("r", 1, "m", MoveFile {path: "docs", to: "/srv/docs"}) refused(invalid-call);
+        step requestMoveFile("r", 1, "m", MoveFile {path: ".git/config", to: "config"}) refused(invalid-call);
+        step requestMoveFile("r", 1, "m", MoveFile {path: "config", to: ".git/config"}) refused(invalid-call);
+        // Neither to its own path nor into itself.
+        step requestMoveFile("r", 1, "m", MoveFile {path: "docs", to: "./docs"}) refused(invalid-call);
+        step requestMoveFile("r", 1, "m", MoveFile {path: "./docs", to: "docs/old/docs"}) refused(invalid-call);
+        step requestMoveFile("r", 1, "m", MoveFile {path: "docs", to: "docs-old"});
+        step reportWorkspace("r", 1, "m", WorkspaceReport {tool: Tool.write_file, result: WorkspaceResult {ok: true, output: "Moved"}}) refused(wrong-tool);
+        step reportWorkspace("r", 1, "m", WorkspaceReport {tool: Tool.move_file, result: WorkspaceResult {ok: true, output: "Moved"}});
+        step finish("r", 2, "The folder has its new name.");
+        expect { workspaceIds(state.history) == ["m"]; }
+    }
+
     scenario delete-needs-grant {
         given { params: {tools: [Tool.write_file, Tool.edit_file], maxTurns: 3} }
         step start("r", "Undo the new file.");
         step requestDeleteFile("r", 1, "d", DeleteFile {path: "new.toml"}) refused(tool-denied);
         expect { state.phase == Phase.waitingModel; }
+    }
+
+    scenario folder-inputs {
+        given { params: {tools: [Tool.write_file, Tool.create_folder], maxTurns: 3} }
+        step start("r", "Start the guide.");
+        step requestCreateFolder("r", 1, "f", CreateFolder {path: "."}) refused(invalid-call);
+        step requestCreateFolder("r", 1, "f", CreateFolder {path: "./."}) refused(invalid-call);
+        step requestCreateFolder("r", 1, "f", CreateFolder {path: "/srv/docs"}) refused(invalid-call);
+        step requestCreateFolder("r", 1, "f", CreateFolder {path: "docs/../../other"}) refused(invalid-call);
+        step requestCreateFolder("r", 1, "f", CreateFolder {path: ".git/hooks"}) refused(invalid-call);
+        step requestCreateFolder("r", 1, "f", CreateFolder {path: "docs/guide"});
+        step reportWorkspace("r", 1, "f", WorkspaceReport {tool: Tool.write_file, result: WorkspaceResult {ok: true, output: "Created"}}) refused(wrong-tool);
+        step reportWorkspace("r", 1, "f", WorkspaceReport {tool: Tool.create_folder, result: WorkspaceResult {ok: true, output: "Created"}});
+        step requestCreateFolder("r", 2, "f", CreateFolder {path: "docs/guide"}) refused(reused-id);
+        step finish("r", 2, "The folder is there.");
+        expect { workspaceIds(state.history) == ["f"]; }
     }
 
     scenario outline-inputs {
@@ -636,92 +759,5 @@ extend system AgentSession {
         step cancel("r");
         step reportChecks(runChecks(retryInvocation("r", 1, PatchRef {id: "p"}, RetryRule.first503))) refused(not-waiting-tool);
         expect { len(state.checks) == 0; state.phase == Phase.cancelled; }
-    }
-}
-
-/// A file that the agent created in this chat, with the text it last wrote.
-struct OwnFile {
-    path: String;
-    content: String;
-}
-
-/// `./a` and `a` name the same file.
-fn place(path: String) -> List<String> {
-    filter(split(path, "/"), |part| part != ".")
-}
-
-/// The known text after an edit. Nothing when the text cannot give this edit.
-fn afterEdit(file: OwnFile, before: String, after: String) -> List<OwnFile> {
-    let parts = split(file.content, before);
-    if len(parts) == 2 { [OwnFile {path: file.path, content: parts[0] + after + parts[1]}] } else { [] }
-}
-
-/// What the agent of one chat may take back. An agent can delete a file only
-/// when it created the file in the same chat and nobody changed it since. The
-/// host reports each change that succeeded, asks the user before it deletes,
-/// and compares the file with the text from `written`.
-system OwnFiles {
-    state { files: List<OwnFile> = []; }
-
-    invariant len(set(map(state.files, |f| place(f.path)))) == len(state.files);
-
-    operation wrote(path: String, content: String) {
-        require workspacePath(path) else invalid-path;
-        update { files: append(filter(state.files, |f| place(f.path) != place(path)), OwnFile {path: path, content: content}) };
-    }
-
-    /// An edit keeps an own file and changes nothing for any other file. When
-    /// the known text cannot give the same edit, someone else changed the file.
-    operation edited(path: String, before: String, after: String) {
-        require before != "" else invalid-edit;
-        update {
-            files: flatten(map(state.files, |f| if place(f.path) == place(path) { afterEdit(f, before, after) } else { [f] })),
-        };
-    }
-
-    operation deleted(path: String) {
-        require any(state.files, |f| place(f.path) == place(path)) else not-created;
-        update { files: filter(state.files, |f| place(f.path) != place(path)) };
-    }
-
-    query written(path: String) -> String {
-        let own = filter(state.files, |f| place(f.path) == place(path));
-        require len(own) == 1 else not-created;
-        own[0].content
-    }
-
-    scenario only-own-files {
-        step written("README.md") refused(not-created);
-        step wrote("rust-toolchain.toml", "[toolchain]");
-        step written("./rust-toolchain.toml") expect { result == "[toolchain]"; };
-        step written("README.md") refused(not-created);
-        step edited("README.md", "a", "b");
-        step written("README.md") refused(not-created);
-        step deleted("README.md") refused(not-created);
-        step deleted("./rust-toolchain.toml");
-        step written("rust-toolchain.toml") refused(not-created);
-        step wrote(".git/config", "") refused(invalid-path);
-        expect { state.files == []; }
-    }
-
-    /// The version to compare follows the agent's own edits, down to an empty file.
-    scenario own-edits {
-        step wrote("a/new.txt", "one two");
-        step edited("a/new.txt", "two", "three");
-        step written("a/new.txt") expect { result == "one three"; };
-        step edited("a/new.txt", "one three", "");
-        step written("a/new.txt") expect { result == ""; };
-        step edited("a/new.txt", "", "x") refused(invalid-edit);
-        expect { len(state.files) == 1; }
-    }
-
-    /// The edit worked on the disk but cannot work on the known text.
-    scenario changed-by-others {
-        step wrote("new.txt", "one");
-        step edited("new.txt", "added by the user", "x");
-        step written("new.txt") refused(not-created);
-        step wrote("new.txt", "a b a");
-        step edited("new.txt", "a", "c");
-        expect { state.files == []; }
     }
 }

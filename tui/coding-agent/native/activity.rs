@@ -1,6 +1,8 @@
 //! Timings are local monotonic observations. Tokens come only from the
 //! gateway's cumulative charge for this prompt, never from counting text.
-use super::{Duration, Instant, LIMIT, Message, Progress, Result, permission, price, visible};
+use super::{
+    Duration, FORGOTTEN, Instant, LIMIT, Message, Progress, Result, permission, price, visible,
+};
 use agents_runtime::native::{
     Usage, delegate,
     protocol::{Tool, held, structure},
@@ -27,7 +29,7 @@ pub(super) fn denied(ok: bool, output: &str) -> bool {
 
 /// The tool said no, so nothing ran and nothing failed. The text says why.
 pub(super) fn refused(ok: bool, output: &str) -> bool {
-    !ok && (output.starts_with("Not deleted: ") || output == "path-denied")
+    !ok && (output.starts_with("Not done: ") || output == "path-denied")
 }
 
 /// The text of a tool result without the escape sequences of a program. A row
@@ -354,6 +356,7 @@ impl Activity {
                 log.push(Message::Tool(row.into()));
                 log.push(Message::Note(note));
             }
+            Progress::Forgotten => log.push(Message::Note(FORGOTTEN.into())),
             Progress::Delegated(rows) => self.members = rows.rows.clone(),
             Progress::Delta(_)
             | Progress::Completed(_)
@@ -428,7 +431,8 @@ fn the_same_refusal_again_is_one_row_with_a_count() {
         let event = Progress::Refused {
             call: Some((Tool::ReadFile, target.into())),
             reason: "tool-denied".into(),
-            why: "this request offered no tool",
+            fault: None,
+            why: "this request offered no tool".into(),
         };
         activity.observe(&event, true, &mut log);
     };
@@ -570,6 +574,15 @@ fn the_wait_for_a_decision_is_no_time_of_the_tool() {
 }
 
 #[test]
+fn the_page_says_that_the_oldest_prompts_are_gone() {
+    let mut activity = Activity::default();
+    let mut log = Vec::new();
+    activity.start("Go on");
+    activity.observe(&Progress::Forgotten, true, &mut log);
+    assert!(matches!(&log[..], [Message::Note(text)] if text == FORGOTTEN));
+}
+
+#[test]
 fn a_check_is_handed_over_and_has_not_failed() {
     let mut activity = Activity::default();
     let mut log = Vec::new();
@@ -602,7 +615,7 @@ fn a_denied_action_has_not_failed_and_a_refused_one_says_why() {
     activity.start("Change the files");
     for output in [
         "User denied this action. Do not retry it.",
-        "Not deleted: ask the user",
+        "Not done: ask the user",
         "Not changed\nline 2",
     ] {
         let tool = Progress::Tool {
@@ -629,7 +642,7 @@ fn a_denied_action_has_not_failed_and_a_refused_one_says_why() {
             ("edit_file  a.rs  denied by you", None, None),
             (
                 "edit_file  a.rs  refused  0ms",
-                Some("Not deleted: ask the user"),
+                Some("Not done: ask the user"),
                 None,
             ),
             (failed, Some("Not changed"), Some("Not changed\nline 2")),

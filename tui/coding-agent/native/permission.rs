@@ -2,8 +2,8 @@
 //! channel is consumed by one decision and never reused by the next tool.
 use super::{Instant, Result, Update, mpsc, visible};
 use agents_runtime::native::{
-    protocol::Action,
-    sandbox::{Approval, Asker},
+    protocol::{Action, going},
+    sandbox::{Approval, Asker, Look},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::{
@@ -53,7 +53,21 @@ fn lines(text: &mut String, sign: char, value: &str) {
     }
 }
 
-fn proposal(action: &Action) -> Result<String> {
+fn folders(text: &mut String, look: &Look) {
+    for folder in &look.folders {
+        writeln!(text, "new folder {folder:?}").unwrap();
+    }
+}
+
+/// Nobody decides about a delete without the facts.
+fn goes(text: &mut String, look: &Look) -> Result<()> {
+    for line in going(look.found.as_ref().ok_or("missing-facts")?)? {
+        writeln!(text, "{line}").unwrap();
+    }
+    Ok(())
+}
+
+fn proposal(action: &Action, look: &Look) -> Result<String> {
     let mut text = String::new();
     let label = match action {
         Action::EditFile {
@@ -77,10 +91,30 @@ fn proposal(action: &Action) -> Result<String> {
             } else if !content.ends_with('\n') {
                 text.push_str("no line break at the end of the file\n");
             }
+            folders(&mut text, look);
             format!("write_file {path:?} · create file")
         }
+        Action::CreateFolder { path } => {
+            folders(&mut text, look);
+            format!("create_folder {path:?} · create folder")
+        }
         Action::DeleteFile { path } => {
-            format!("delete_file {path:?} · delete the file created in this chat")
+            goes(&mut text, look)?;
+            format!("delete_file {path:?} · delete this file")
+        }
+        Action::DeleteFolder { path } => {
+            goes(&mut text, look)?;
+            format!("delete_folder {path:?} · delete the folder with everything in it")
+        }
+        Action::MoveFile { path, to } => {
+            folders(&mut text, look);
+            let found = look.found.as_ref().ok_or("missing-facts")?;
+            let what = if found.folder {
+                "the folder with everything in it"
+            } else {
+                "this file"
+            };
+            format!("move_file {path:?} → {to:?} · move {what}")
         }
         _ => return Err("unexpected-approval".into()),
     };
@@ -88,12 +122,12 @@ fn proposal(action: &Action) -> Result<String> {
 }
 
 impl Approval for Prompt {
-    fn confirm(&self, action: &Action, asker: Option<&Asker>) -> Result<bool> {
+    fn confirm(&self, action: &Action, look: &Look, asker: Option<&Asker>) -> Result<bool> {
         if self.stop.load(Ordering::Acquire) {
             return Err("cancelled".into());
         }
         let (reply, wait) = mpsc::channel();
-        let mut text = proposal(action)?;
+        let mut text = proposal(action, look)?;
         let mut deadline = self.deadline;
         if let Some(asker) = asker {
             let title = visible(&asker.title);
@@ -127,6 +161,7 @@ impl Approval for Prompt {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agents_runtime::native::sandbox::{Found, Item};
 
     #[test]
     fn only_dedicated_control_presses_decide() {
@@ -170,7 +205,8 @@ mod tests {
             until,
         };
         std::thread::scope(|scope| {
-            let asked = scope.spawn(|| prompt.confirm(&write, Some(&asker(hour))));
+            let asked =
+                scope.spawn(|| prompt.confirm(&write, &Look::default(), Some(&asker(hour))));
             let (_, Update::Approval { text, asker, reply }) = rx.recv().unwrap() else {
                 panic!("no question")
             };
@@ -180,28 +216,112 @@ mod tests {
             reply.send(Decision::Allow).unwrap();
             assert_eq!(asked.join().unwrap(), Ok(true));
         });
-        let late = prompt.confirm(&write, Some(&asker(Instant::now())));
+        let late = prompt.confirm(&write, &Look::default(), Some(&asker(Instant::now())));
         assert_eq!(late, Err("approval-timeout".into()));
     }
 
     #[test]
     fn edit_preview_quotes_controls_and_shows_both_sides() {
-        let text = proposal(&Action::EditFile {
+        let edit = Action::EditFile {
             path: "a\u{202e}.txt".into(),
             before: "a\n".into(),
             after: "b\t \u{1b}".into(),
-        })
-        .unwrap();
+        };
+        let text = proposal(&edit, &Look::default()).unwrap();
         assert!(!text.contains(['\u{202e}', '\u{1b}']));
         let change = "- \"a\"\n+ \"b\\t \\u{1b}\"\nremoves the line break at the end\n";
         assert!(text.starts_with(change), "{text}");
     }
 
     #[test]
+    fn a_proposal_names_each_folder_that_a_new_file_brings() {
+        let write = Action::WriteFile {
+            path: "a/b\u{202e}/new.txt".into(),
+            content: "one\n".into(),
+        };
+        let look = Look {
+            folders: vec!["a".into(), "a/b\u{202e}".into()],
+            ..Look::default()
+        };
+        assert_eq!(
+            proposal(&write, &look).unwrap(),
+            "+ \"one\"\nnew folder \"a\"\nnew folder \"a/b\\u{202e}\"\nwrite_file \"a/b\\u{202e}/new.txt\" · create file"
+        );
+    }
+
+    #[test]
+    fn a_proposal_for_a_folder_names_it_and_those_above() {
+        let create = Action::CreateFolder { path: "a/b".into() };
+        let look = Look {
+            folders: vec!["a".into(), "a/b".into()],
+            ..Look::default()
+        };
+        assert_eq!(
+            proposal(&create, &look).unwrap(),
+            "new folder \"a\"\nnew folder \"a/b\"\ncreate_folder \"a/b\" · create folder"
+        );
+    }
+
+    #[test]
+    fn a_proposal_for_a_delete_starts_with_what_nobody_can_restore() {
+        let path = || "docs".to_owned();
+        let file = Action::DeleteFile { path: path() };
+        let folder = Action::DeleteFolder { path: path() };
+        let look = |folder, lost: &[&str]| Look {
+            found: Some(Found {
+                folder,
+                version: "0".into(),
+                size: "1.5 KiB".into(),
+                lines: (!folder).then_some(12),
+                files: ["docs/a\u{202e}", "docs/b"][..if folder { 2 } else { 1 }]
+                    .iter()
+                    .map(|path| Item {
+                        path: path.to_string(),
+                        link: false,
+                        sum: "0".into(),
+                    })
+                    .collect(),
+                lost: lost.iter().map(|path| path.to_string()).collect(),
+            }),
+            ..Look::default()
+        };
+        let label = "delete_file \"docs\" · delete this file";
+        assert_eq!(
+            proposal(&file, &look(false, &["docs/a"])).unwrap(),
+            format!(
+                "! Git does not hold this content. Nobody can restore it\n  12 lines, 1.5 KiB\n{label}"
+            )
+        );
+        assert_eq!(
+            proposal(&file, &look(false, &[])).unwrap(),
+            format!(
+                "  12 lines, 1.5 KiB\n  Git holds this content. `git restore` brings it back\n{label}"
+            )
+        );
+        assert_eq!(
+            proposal(&folder, &look(true, &["docs/b"])).unwrap(),
+            "! Git does not hold 1 of 2 files as they are now. Nobody can restore \"docs/b\"\n  2 files, 1.5 KiB: \"docs/a\\u{202e}\", \"docs/b\"\ndelete_folder \"docs\" · delete the folder with everything in it"
+        );
+        assert!(proposal(&folder, &Look::default()).is_err());
+        // A move names both paths and the folders that it needs.
+        let step = Action::MoveFile {
+            path: path(),
+            to: "old/docs".into(),
+        };
+        let mut look = look(true, &[]);
+        look.folders.push("old".into());
+        assert_eq!(
+            proposal(&step, &look).unwrap(),
+            "new folder \"old\"\nmove_file \"docs\" → \"old/docs\" · move the folder with everything in it"
+        );
+        assert!(proposal(&step, &Look::default()).is_err());
+    }
+
+    #[test]
     fn a_proposal_names_the_line_break_at_the_end_in_words() {
         let write = |content: &str| {
             let (path, content) = ("a.txt".into(), content.into());
-            proposal(&Action::WriteFile { path, content }).unwrap()
+            proposal(&Action::WriteFile { path, content }, &Look::default()).unwrap()
         };
         let label = "write_file \"a.txt\" · create file";
         for (content, change) in [
@@ -215,12 +335,12 @@ mod tests {
         }
         let edit = |before: &str, after: &str| {
             let (path, before, after) = ("a.txt".into(), before.into(), after.into());
-            proposal(&Action::EditFile {
+            let edit = Action::EditFile {
                 path,
                 before,
                 after,
-            })
-            .unwrap()
+            };
+            proposal(&edit, &Look::default()).unwrap()
         };
         let label = "edit_file \"a.txt\" · replace one match";
         for (before, after, change) in [

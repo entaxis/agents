@@ -67,6 +67,7 @@ struct Step {
 #[serde(rename_all = "lowercase", deny_unknown_fields)]
 enum Deed {
     Answers { script: Script },
+    Prompts { count: usize },
     Resumes {},
     Types { text: String },
     Presses { key: String },
@@ -514,9 +515,39 @@ impl World {
         self.ask(Ask::Press { key: key.into() })
     }
 
+    /// Send one prompt after the other, each with the input of a person.
+    fn prompt(&self, count: usize) -> Result<()> {
+        for n in 1..=count {
+            let answer = format!("Answer {n}.");
+            let steps = [
+                Deed::Answers {
+                    script: Script::Text(answer.clone()),
+                },
+                Deed::Types {
+                    text: format!("Prompt {n}"),
+                },
+                Deed::Presses {
+                    key: "Enter".into(),
+                },
+                Deed::Sees {
+                    sign: Sign::Text(answer),
+                },
+                Deed::Sees {
+                    sign: Sign::Answered,
+                },
+            ];
+            for step in steps {
+                self.carry(step)
+                    .map_err(|why| format!("prompt {n}: {why}"))?;
+            }
+        }
+        Ok(())
+    }
+
     fn carry(&self, deed: Deed) -> Result<()> {
         match deed {
             Deed::Answers { script } => self.scripts.send(script).map_err(|e| e.to_string()),
+            Deed::Prompts { count } => self.prompt(count),
             Deed::Resumes {} => self.resume.send(()).map_err(|e| e.to_string()),
             Deed::Types { text } => self.ask(Ask::Type { text }),
             Deed::Presses { key } => self.ask(Ask::Press { key }),
@@ -582,6 +613,7 @@ fn play(stage: &Stage, side: Side, scenario: &Scenario) -> Result<()> {
             _ if step.refused => format!("the refusal {}", step.reason),
             "sees" => "the page shows this sign".into(),
             "finds" => "the file holds this text".into(),
+            "prompts" => "each prompt gets its answer".into(),
             "misses" => "the project has no such file".into(),
             _ => "the client takes this input".into(),
         };

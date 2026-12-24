@@ -10,7 +10,7 @@ struct Line {
 }
 
 enum Event {
-    run_begun(Setup), turn_begun(Asked), turn_ended(Answered), tool_begun(Named), tool_ended(Observed), tool_denied(Denied), full, run_ended(End)
+    run_begun(Setup), turn_begun(Asked), remarked(Asked), turn_ended(Answered), tool_begun(Named), tool_ended(Observed), tool_denied(Denied), full, run_ended(End)
 }
 
 /// `cents` is the ceiling of the run and `deadline` a number of seconds.
@@ -60,13 +60,24 @@ struct Observed {
     exit: Int?;
 }
 
+/// What is wrong with the arguments of a refused call. The name is all that a
+/// record tells about them. `project_folder` and `same_place` belong to tools
+/// that ask a person and `tasks` to `delegate`, so no worker has them. `other`
+/// has no name of its own.
+enum Fault {
+    empty_path, absolute_path, parent_folder, protected_folder, extra_slash, line_range, empty_query, empty_text, same_text,
+    project_folder, same_place, tasks, other
+}
+
 /// A reply without a single call names no tool. `reason` tells a limit of the
-/// role, `tool-denied`, from a wrong call of the model.
+/// role, `tool-denied`, from a wrong call of the model. `fault` is null unless
+/// the arguments are the reason.
 struct Denied {
     turn: Int;
     call: Int?;
     tool: agents::Tool?;
     target: Target?;
+    fault: Fault?;
     reason: String;
 }
 
@@ -89,6 +100,84 @@ fn printable(path: String) -> Bool {
 /// A reason is a name. A record holds no other text of one.
 fn nameOr(reason: String, other: String) -> String {
     if matches_regex(reason, "[a-z][a-z0-9-]{0,63}") { reason } else { other }
+}
+
+fn pathOf(action: agents::WorkspaceAction) -> String? {
+    match action {
+        agents::WorkspaceAction.list_files(v) => v.path,
+        agents::WorkspaceAction.read_file(v) => v.path,
+        agents::WorkspaceAction.search(v) => v.path,
+        agents::WorkspaceAction.edit_file(v) => v.path,
+        agents::WorkspaceAction.write_file(v) => v.path,
+        agents::WorkspaceAction.delete_file(v) => v.path,
+        agents::WorkspaceAction.outline(v) => v.path,
+        agents::WorkspaceAction.create_folder(v) => v.path,
+        agents::WorkspaceAction.delete_folder(v) => v.path,
+        agents::WorkspaceAction.move_file(v) => v.path,
+        agents::WorkspaceAction.run_check(v) => null,
+        agents::WorkspaceAction.delegate(v) => null,
+    }
+}
+
+fn pathFault(path: String) -> Fault? {
+    let segments = split(path, "/");
+    if trim(path) == "" { Fault.empty_path }
+    else if segments[0] == "" { Fault.absolute_path }
+    else if contains(segments, "..") { Fault.parent_folder }
+    else if contains(segments, ".git") { Fault.protected_folder }
+    else if contains(segments, "") { Fault.extra_slash }
+    else { null }
+}
+
+fn innerFault(path: String) -> Fault {
+    if agents::innerPath(path) { Fault.other } else { Fault.project_folder }
+}
+
+/// The path that a move starts from has no fault of its own here.
+fn moveFault(move: agents::MoveFile) -> Fault {
+    let wrong = pathFault(move.to);
+    if wrong != null { wrong }
+    else if !agents::innerPath(move.path) || !agents::innerPath(move.to) { Fault.project_folder }
+    else if agents::within(move.to, move.path) { Fault.same_place }
+    else { Fault.other }
+}
+
+/// `agents::validWorkspaceCall` decides whether a call is refused. This only
+/// names the first fault.
+fn fault(action: agents::WorkspaceAction) -> Fault {
+    let path = pathOf(action);
+    let wrong = if path != null { pathFault(path) } else { null };
+    if wrong != null { wrong }
+    else {
+        match action {
+            agents::WorkspaceAction.read_file(v) => if v.offset < 0 || v.limit < 1 || v.limit > 1000 { Fault.line_range } else { Fault.other },
+            agents::WorkspaceAction.search(v) => if trim(v.query) == "" { Fault.empty_query } else { Fault.other },
+            agents::WorkspaceAction.edit_file(v) => if v.before == "" { Fault.empty_text } else if v.before == v.after { Fault.same_text } else { Fault.other },
+            agents::WorkspaceAction.create_folder(v) => innerFault(v.path),
+            agents::WorkspaceAction.delete_file(v) => innerFault(v.path),
+            agents::WorkspaceAction.delete_folder(v) => innerFault(v.path),
+            agents::WorkspaceAction.move_file(v) => moveFault(v),
+            agents::WorkspaceAction.delegate(v) => Fault.tasks,
+            _ => Fault.other,
+        }
+    }
+}
+
+/// The words for the model.
+fn faultText(fault: Fault) -> String {
+    match fault {
+        Fault.empty_path => "the path is empty. The project itself is `.`",
+        Fault.extra_slash => "the path has a slash at its end or two in a row",
+        Fault.line_range => "a read takes 1 to 1000 lines from line 0 on",
+        Fault.empty_query => "the search text is empty",
+        Fault.empty_text => "the text to replace is empty",
+        Fault.same_text => "the old and the new text are the same",
+        Fault.project_folder => "the path names the project folder itself",
+        Fault.same_place => "nothing can move to its own path or into itself",
+        Fault.tasks => "a call takes 1 to " + str(agents::mostTasks()) + " tasks, each with a full instruction and a title of its own with at most 80 characters",
+        Fault.other => "its arguments are not valid",
+        _ => "the path must be relative to the project, without `..`, `.git` or a slash at its start",
+    }
 }
 
 fn target(tool: agents::Tool, text: String) -> Target {
@@ -123,6 +212,7 @@ fn fitting(lines: Int, at: Int, events: List<Event>) -> List<Line> {
 system Activity {
     state {
         turn: Int = 0;
+        remarked: Int = 0;
         waiting: Bool = false;
         used: Used = {turns: 0, units: 0, input: 0, output: 0};
         calls: Int = 0;
@@ -147,6 +237,13 @@ system Activity {
         require !state.waiting, state.open == [], turn >= state.turn else wrong-turn;
         let added = fitting(state.lines, at, [Event.turn_begun(Asked {turn: turn})]);
         update { turn: turn, waiting: true, added: added, lines: state.lines + len(added) };
+    }
+
+    /// The model wrote text beside its call. A turn has one line for it, and
+    /// the text itself goes nowhere.
+    operation remark(at: Int) {
+        let added = if state.remarked == state.turn { [] } else { fitting(state.lines, at, [Event.remarked(Asked {turn: state.turn})]) };
+        update { remarked: state.turn, added: added, lines: state.lines + len(added) };
     }
 
     /// A request that got no reply and is not billed repeats the count before
@@ -180,14 +277,14 @@ system Activity {
     }
 
     /// The session refused the reply, so no tool ran and none failed.
-    operation deny(tool: agents::Tool?, text: String?, reason: String, at: Int) {
+    operation deny(tool: agents::Tool?, text: String?, fault: Fault?, reason: String, at: Int) {
         require !state.waiting else waiting;
-        require (tool == null) == (text == null) else incomplete-call;
+        require (tool == null) == (text == null), fault == null || tool != null else incomplete-call;
         let named = tool != null;
         let event = Event.tool_denied(Denied {
             turn: state.turn, call: if named { state.calls + 1 } else { null }, tool: tool,
             target: if tool != null && text != null { target(tool, text) } else { null },
-            reason: nameOr(reason, "refused"),
+            fault: fault, reason: nameOr(reason, "refused"),
         });
         let added = fitting(state.lines, at, [event]);
         update { calls: if named { state.calls + 1 } else { state.calls }, added: added, lines: state.lines + len(added) };
@@ -230,16 +327,37 @@ system Activity {
         step finish(11, "completed", 130) expect { added == [Line {at: 130, event: Event.run_ended(End {reason: "completed"})}]; state.lines == 12; };
     }
 
+    scenario text-beside-a-call {
+        step ask(1, 10);
+        step remark(20) expect { added == [Line {at: 20, event: Event.remarked(Asked {turn: 1})}]; state.lines == 2; };
+        step remark(20) expect { added == []; state.lines == 2; };
+        step answer(Used {turns: 1, units: 11, input: 91, output: 9}, 20);
+        step call(agents::Tool.edit_file, "src/main.rs", 30) expect { state.lines == 4; };
+        step observe(true, null, 40);
+        step ask(2, 50);
+        step remark(60) expect { added == [Line {at: 60, event: Event.remarked(Asked {turn: 2})}]; };
+    }
+
     scenario refused-replies {
         step ask(1, 10);
         step answer(Used {turns: 1, units: 11, input: 91, output: 9}, 20);
-        step deny(agents::Tool.write_file, "/etc/planted", "tool-denied", 30)
+        step deny(agents::Tool.write_file, "/etc/planted", null, "tool-denied", 30)
             expect { added == [Line {at: 30, event: Event.tool_denied(Denied {turn: 1, call: 1, tool: agents::Tool.write_file, target: Target.outside, reason: "tool-denied"})}]; };
-        step deny(null, null, "the path is not valid", 40)
+        step deny(null, null, null, "the path is not valid", 40)
             expect { added == [Line {at: 40, event: Event.tool_denied(Denied {turn: 1, reason: "refused"})}]; state.calls == 1; };
-        step deny(agents::Tool.write_file, null, "invalid-call", 50) refused(incomplete-call);
+        step deny(agents::Tool.write_file, null, null, "invalid-call", 50) refused(incomplete-call);
+        step deny(null, null, Fault.other, "invalid-call", 50) refused(incomplete-call);
         step call(agents::Tool.list_files, ".", 60)
             expect { added == [Line {at: 60, event: Event.tool_begun(Named {turn: 1, call: 2, tool: agents::Tool.list_files, target: Target.path(".")})}]; };
+    }
+
+    scenario refused-argument {
+        step ask(1, 10);
+        step answer(Used {turns: 1, units: 11, input: 91, output: 9}, 20);
+        step deny(agents::Tool.write_file, "/etc/planted", Fault.absolute_path, "invalid-call", 30)
+            expect { added == [Line {at: 30, event: Event.tool_denied(Denied {turn: 1, call: 1, tool: agents::Tool.write_file, target: Target.outside, fault: Fault.absolute_path, reason: "invalid-call"})}]; };
+        step deny(agents::Tool.edit_file, "a", Fault.same_text, "invalid-call", 40)
+            expect { added == [Line {at: 40, event: Event.tool_denied(Denied {turn: 1, call: 2, tool: agents::Tool.edit_file, target: Target.path("a"), fault: Fault.same_text, reason: "invalid-call"})}]; };
     }
 
     scenario failed-check {
@@ -310,7 +428,7 @@ system Activity {
 
     scenario full-record {
         step start("code", Limits {turns: 64, cents: 100, deadline: 1800}, 10);
-        step deny(null, null, "invalid-batch", 20) * 996 expect { state.lines == 997; };
+        step deny(null, null, null, "invalid-batch", 20) * 996 expect { state.lines == 997; };
         step call(agents::Tool.read_file, "a", 30) expect { state.lines == 998; len(added) == 1; };
         step observe(true, null, 40) expect { added == [Line {at: 40, event: Event.full}]; state.lines == 999; };
         step ask(1, 50) expect { added == []; state.lines == 999; };
@@ -321,7 +439,7 @@ system Activity {
     scenario last-room {
         step call(agents::Tool.read_file, "a", 10);
         step call(agents::Tool.read_file, "b", 10);
-        step deny(null, null, "invalid-batch", 20) * 995 expect { state.lines == 997; };
+        step deny(null, null, null, "invalid-batch", 20) * 995 expect { state.lines == 997; };
         step leave(30) expect { len(added) == 2; added[1] == Line {at: 30, event: Event.full}; state.lines == 999; };
     }
 }

@@ -59,7 +59,7 @@ impl Shown {
         };
         let why = match (self, action) {
             (Self::Changed, Action::ListFiles { .. }) => {
-                "A later call created or deleted a file below it. Call it again if you need the new list"
+                "A later call created, moved or deleted something below it. Call it again if you need the new list"
             }
             _ => self.reason(),
         };
@@ -83,9 +83,17 @@ pub struct Fit {
 /// The file that a call changes.
 fn change(action: &Action) -> Option<&str> {
     match action {
-        Action::EditFile { path, .. }
-        | Action::WriteFile { path, .. }
-        | Action::DeleteFile { path } => Some(path),
+        Action::EditFile { path, .. } | Action::WriteFile { path, .. } => Some(path),
+        _ => None,
+    }
+}
+
+/// The path that is empty after this call, with all that was below it.
+fn emptied(action: &Action) -> Option<Vec<&str>> {
+    match action {
+        Action::DeleteFile { path }
+        | Action::DeleteFolder { path }
+        | Action::MoveFile { path, .. } => Some(parts(path)),
         _ => None,
     }
 }
@@ -95,13 +103,21 @@ fn parts(path: &str) -> Vec<&str> {
     path.split('/').filter(|part| *part != ".").collect()
 }
 
-/// Every folder above a file that a call creates or deletes.
+/// Every folder above a path that a call creates, moves or deletes.
 fn above(action: &Action) -> Vec<Vec<&str>> {
-    let (Action::WriteFile { path, .. } | Action::DeleteFile { path }) = action else {
-        return Vec::new();
+    let paths = match action {
+        Action::WriteFile { path, .. }
+        | Action::DeleteFile { path }
+        | Action::CreateFolder { path }
+        | Action::DeleteFolder { path } => vec![path.as_str()],
+        Action::MoveFile { path, to } => vec![path.as_str(), to.as_str()],
+        _ => Vec::new(),
     };
-    let parts = parts(path);
-    (0..parts.len()).map(|n| parts[..n].to_vec()).collect()
+    let folders = |path| {
+        let parts = parts(path);
+        (0..parts.len()).map(move |n| parts[..n].to_vec())
+    };
+    paths.into_iter().flat_map(folders).collect()
 }
 
 /// The bytes that a value adds to a JSON array.
@@ -109,6 +125,26 @@ pub fn cost(value: &impl Serialize) -> Result<usize> {
     serde_json::to_vec(value)
         .map(|bytes| bytes.len() + 1)
         .map_err(|_| "cannot-encode".into())
+}
+
+/// The bytes of a value that a message holds as text. A wire sends each
+/// result and the arguments of a call in this way.
+pub fn packed(value: &impl Serialize) -> Result<usize> {
+    cost(&serde_json::to_string(value).map_err(|_| "cannot-encode")?)
+}
+
+/// What a wire writes at most around a call with its result, around a round,
+/// and around an earlier exchange.
+const CALL: usize = 101;
+const ROUND: usize = 63;
+pub const EXCHANGE: usize = 40;
+
+/// The bytes of a round without its results, on the wire that takes the most.
+/// Only the gateway knows the wire of a route.
+pub fn calls(round: &ToolRound) -> Result<usize> {
+    round.entries().iter().try_fold(ROUND, |size, entry| {
+        Ok(size + CALL + 2 * cost(&entry.call.id)? + packed(&entry.call.action)?)
+    })
 }
 
 /// The room of a dialogue and what already takes a part of it: `base` always,
@@ -133,6 +169,7 @@ impl Room {
         // came after each.
         let (mut calls_after, mut changed_after) = (HashSet::new(), HashSet::new());
         let mut moved_after = HashSet::new();
+        let mut emptied_after: HashSet<Vec<&str>> = HashSet::new();
         let mut age = 0;
         let mut rounds = Vec::with_capacity(history.len());
         for round in history.iter().rev() {
@@ -145,10 +182,11 @@ impl Room {
                 for shown in [Shown::Newer, Shown::Changed, Shown::Room, Shown::Large] {
                     line = line.max(result(&shown.result(entry))?);
                 }
+                let place = parts(action.target());
                 let changed = match action {
-                    Action::ListFiles { path } => moved_after.contains(&parts(path)),
+                    Action::ListFiles { .. } => moved_after.contains(&place),
                     _ => changed_after.contains(action.target()),
-                };
+                } || (1..=place.len()).any(|n| emptied_after.contains(&place[..n]));
                 results.push(record(
                     "live::Piece",
                     &[
@@ -164,6 +202,7 @@ impl Room {
                     calls_after.insert(action);
                     changed_after.extend(change(action));
                     moved_after.extend(above(action));
+                    emptied_after.extend(emptied(action));
                 }
                 all += whole;
                 age += 1;

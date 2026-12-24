@@ -4,7 +4,7 @@
 use super::{
     Instant, LIMIT, Message, Progress,
     activity::{Activity, tool_label},
-    ending, price, problem,
+    ending, introduced, price, problem,
     screen::Call,
     stream, visible,
 };
@@ -125,9 +125,7 @@ impl Member {
                 self.log.push(Message::Agent(visible(&text)));
             }
             step => {
-                if matches!(step, Progress::Tool { .. } | Progress::Refused { .. }) {
-                    self.preview = None;
-                }
+                introduced(&mut self.preview, &mut self.log, &step);
                 self.activity.observe(&step, true, &mut self.log);
             }
         }
@@ -211,7 +209,7 @@ impl Crew {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::super::{Chat, Need, Update, charged, permission::Decision, sample, screen};
+    use super::super::{Chat, Need, Update, charged, permission::Decision, remark, sample, screen};
     use super::*;
     use agents_runtime::native::{Usage, delegate::Doing, protocol::Tool};
     use std::sync::mpsc;
@@ -346,6 +344,27 @@ pub(super) mod tests {
         // The bill of the sub-agents belongs to their call.
         let costs: Vec<_> = chat.activity.steps.iter().map(|s| s.cost).collect();
         assert_eq!(costs, [90]);
+    }
+
+    /// The page of a sub-agent quotes them as the chat does.
+    #[test]
+    fn words_of_a_sub_agent_beside_a_change_are_quoted() {
+        let mut chat = chat();
+        chat.update(
+            Instant::now(),
+            rows(
+                vec![row("Start", "working", 1), row("Limits", "waiting", 0)],
+                0,
+            ),
+        );
+        let (tool, target) = (Tool::WriteFile, "guide.md".into());
+        for step in [
+            Progress::Delta("I write it.".into()),
+            Progress::Tool { tool, target },
+        ] {
+            chat.update(Instant::now(), sub(0, step));
+        }
+        assert_eq!(page(&chat, 0)[1], remark("I write it."));
     }
 
     #[test]

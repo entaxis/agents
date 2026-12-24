@@ -607,6 +607,8 @@ fn proposal_ink(part: &str) -> Ink {
         Literal
     } else if part.starts_with("- ") {
         Error
+    } else if part.starts_with("  ") {
+        Body
     } else {
         Warning
     }

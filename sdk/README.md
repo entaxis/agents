@@ -68,8 +68,10 @@ different enums. Neither accepts a URL or a credential reference.
 4. Only the trusted decoder may call `receive`. It must assemble a complete
    frame, check the exact wire schema, remove private material and attest
    the projection. Submit one answer or one typed call with its original ID.
-   Reject partial frames, mixed output, unknown fields, wrong types,
-   multiple calls and reused IDs before dispatch. Cancel on unusable output,
+   Reject partial frames, unknown fields, wrong types, multiple calls and
+   reused IDs before dispatch. Text beside a call is a remark of the model:
+   show it apart from the call, and keep it out of the action, the approval
+   and the history. Cancel on unusable output,
    or call `discard` when the policy sets `repairs`. The reply stays paid,
    runs nothing and enters no history. Then reserve a new attempt of the
    same turn and tell the model why its reply was refused.

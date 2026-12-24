@@ -205,8 +205,9 @@ pub(in crate::native) struct Canvas {
     still: bool,
     /// The graphics interface and the adapter.
     pub(in crate::native) renderer: String,
-    /// The chosen row of the settings page and how far the page is scrolled.
-    settings: Option<(usize, f32)>,
+    /// The chosen row of the settings page, how far the page is scrolled, and
+    /// its size.
+    settings: Option<(usize, f32, egui::Vec2)>,
     busy: bool,
     running: bool,
     now: f64,

@@ -33,6 +33,11 @@ struct Profile {
 
 enum Kind { text, number, flag }
 
+struct Objection {
+    fault: Fault;
+    why: String;
+}
+
 /// The runner supplies the declaration of a terminal tool. It is absent
 /// from interactive chat. The work contract judges its typed result.
 struct Field {
@@ -132,14 +137,15 @@ system ModelClient {
     }
 
     /// Keep ownership, attempt numbers and policy outside the dialogue. The
-    /// refusal says why the last reply was refused.
-    query project(request: agents::ModelRequest, quote: Quote, previous: List<Round>, fields: List<Field>, limit: Int, refusal: String) -> Request {
+    /// refusal says why the last reply was refused, and `call` is the number
+    /// of this model call out of `limit`.
+    query project(request: agents::ModelRequest, quote: Quote, previous: List<Round>, fields: List<Field>, call: Int, limit: Int, refusal: String) -> Request {
         require request.model == quote.alias, validQuote(quote) else bad-quote;
         let history: List<List<agents::WorkspaceObservation>> = map(request.history, |e| observations(e));
         require all(history, |items| len(items) > 0) else wrong-history;
         let reads = any(request.tools, |t| contains(agents::readTools(), t)) || any(history, |items| len(items) > 1);
         let task = len(fields) > 0;
-        let left: Int = limit - request.turn + 1;
+        let left: Int = limit - call + 1;
         // A chat without a project never had a tool to lose.
         let end = if left < 1 || !task && len(history) == 0 { "" } else { ending(left, limit, task) };
         let body = Request {
@@ -150,6 +156,53 @@ system ModelClient {
         };
         require admissible(body) else bad-request;
         body
+    }
+
+    /// Why the arguments of a refused call are wrong: the name for a record and
+    /// the words for the model.
+    query objection(action: agents::WorkspaceAction) -> Objection {
+        let found = fault(action);
+        Objection {fault: found, why: faultText(found)}
+    }
+
+    scenario wrong-paths {
+        step objection(agents::WorkspaceAction.list_files(agents::ListFiles {path: " "})) expect { result.fault == Fault.empty_path; };
+        step objection(agents::WorkspaceAction.write_file(agents::WriteFile {path: "/etc/../a", content: ""})) expect { result.fault == Fault.absolute_path; };
+        step objection(agents::WorkspaceAction.read_file(agents::ReadFile {path: "a/../../b", offset: 0, limit: 1})) expect { result.fault == Fault.parent_folder; };
+        step objection(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "a/.git/config"})) expect { result.fault == Fault.protected_folder; };
+        step objection(agents::WorkspaceAction.search(agents::Search {path: "src/", query: "a"})) expect { result.fault == Fault.extra_slash; };
+        step objection(agents::WorkspaceAction.edit_file(agents::EditFile {path: "a//b", before: "", after: ""}))
+            expect { result == Objection {fault: Fault.extra_slash, why: "the path has a slash at its end or two in a row"}; };
+    }
+
+    scenario wrong-arguments {
+        step objection(agents::WorkspaceAction.read_file(agents::ReadFile {path: "a", offset: -1, limit: 1})) expect { result.fault == Fault.line_range; };
+        step objection(agents::WorkspaceAction.read_file(agents::ReadFile {path: "a", offset: 0, limit: 0})) expect { result.fault == Fault.line_range; };
+        step objection(agents::WorkspaceAction.read_file(agents::ReadFile {path: "a", offset: 0, limit: 1001})) expect { result.fault == Fault.line_range; };
+        step objection(agents::WorkspaceAction.search(agents::Search {path: "a", query: " "})) expect { result.fault == Fault.empty_query; };
+        step objection(agents::WorkspaceAction.edit_file(agents::EditFile {path: "a", before: "", after: ""})) expect { result.fault == Fault.empty_text; };
+        step objection(agents::WorkspaceAction.edit_file(agents::EditFile {path: "a", before: "b", after: "b"}))
+            expect { result == Objection {fault: Fault.same_text, why: "the old and the new text are the same"}; };
+        step objection(agents::WorkspaceAction.read_file(agents::ReadFile {path: "a", offset: 0, limit: 1000})) expect { result.fault == Fault.other; };
+        step objection(agents::WorkspaceAction.run_check(agents::RunCheck {task: agents::CheckTask.test})) expect { result.fault == Fault.other; };
+    }
+
+    scenario wrong-places {
+        step objection(agents::WorkspaceAction.create_folder(agents::CreateFolder {path: "."})) expect { result.fault == Fault.project_folder; };
+        step objection(agents::WorkspaceAction.delete_file(agents::DeleteFile {path: "./."})) expect { result.fault == Fault.project_folder; };
+        step objection(agents::WorkspaceAction.delete_folder(agents::DeleteFolder {path: "."}))
+            expect { result == Objection {fault: Fault.project_folder, why: "the path names the project folder itself"}; };
+        step objection(agents::WorkspaceAction.move_file(agents::MoveFile {path: "../a", to: "/b"})) expect { result.fault == Fault.parent_folder; };
+        step objection(agents::WorkspaceAction.move_file(agents::MoveFile {path: "a", to: "/b"})) expect { result.fault == Fault.absolute_path; };
+        step objection(agents::WorkspaceAction.move_file(agents::MoveFile {path: "a", to: "."})) expect { result.fault == Fault.project_folder; };
+        step objection(agents::WorkspaceAction.move_file(agents::MoveFile {path: "a", to: "./a/b"}))
+            expect { result == Objection {fault: Fault.same_place, why: "nothing can move to its own path or into itself"}; };
+        step objection(agents::WorkspaceAction.move_file(agents::MoveFile {path: "a", to: "b"})) expect { result.fault == Fault.other; };
+    }
+
+    scenario wrong-tasks {
+        step objection(agents::WorkspaceAction.delegate(agents::Delegate {tasks: []}))
+            expect { result == Objection {fault: Fault.tasks, why: "a call takes 1 to 6 tasks, each with a full instruction and a title of its own with at most 80 characters"}; };
     }
 }
 
@@ -185,6 +238,35 @@ system ModelIngress {
         step price(0, 0, 400000, 1600000) expect { result == 0; };
         step price(-1, 0, 0, 0) refused(invalid-usage);
         step price(1, 0, -1, 0) refused(invalid-price);
+    }
+
+    /// Which refused replies the model may replace, all out of one count. A
+    /// task ends at a call of a tool that it does not have, and at a used ID.
+    query replaceable(reason: String, task: Bool) -> Bool {
+        contains(["invalid-provider-result", "output-limit", "invalid-batch", "invalid-call"], reason)
+            || !task && contains(["reused-id", "tool-denied"], reason)
+    }
+
+    scenario a-task-ends-at-a-call-that-is-denied {
+        step replaceable("invalid-provider-result", true) expect { result; };
+        step replaceable("output-limit", true) expect { result; };
+        step replaceable("invalid-batch", true) expect { result; };
+        step replaceable("invalid-call", true) expect { result; };
+        step replaceable("tool-denied", true) expect { !result; };
+        step replaceable("reused-id", true) expect { !result; };
+        step replaceable("tool-denied", false) expect { result; };
+        step replaceable("bad-answer", false) expect { !result; };
+    }
+
+    /// The reason of a reply that nobody can read. The bill tells whether it
+    /// used all the output that the request allows, and so was cut off.
+    query unreadable(output: Int, limit: Int) -> String {
+        if output >= limit { "output-limit" } else { "invalid-provider-result" }
+    }
+
+    scenario a-reply-that-was-cut-off {
+        step unreadable(8192, 8192) expect { result == "output-limit"; };
+        step unreadable(8191, 8192) expect { result == "invalid-provider-result"; };
     }
 
     /// The prompt and its note, or the prompt alone.

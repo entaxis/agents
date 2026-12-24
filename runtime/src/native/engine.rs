@@ -27,7 +27,8 @@ pub enum Progress {
         turn: i64,
         ceiling: i64,
     },
-    /// Preview only. The final, settled answer replaces this text.
+    /// Preview only. The final, settled answer replaces this text. Before a
+    /// call it is a remark of the model and no part of the call.
     Delta(String),
     Charged(Usage),
     Tool {
@@ -41,13 +42,18 @@ pub enum Progress {
     },
     /// The session refused this reply, so nothing ran. `call` is absent when
     /// the reply holds no single call. `reason` is a name such as
-    /// `tool-denied`, and `why` says it in words.
+    /// `tool-denied`, and `why` says it in words. `fault` names what is wrong
+    /// with the arguments, when they are the reason.
     Refused {
         call: Option<(Tool, String)>,
         reason: String,
-        why: &'static str,
+        fault: Option<Fault>,
+        why: String,
     },
     Completed(super::work::Fields),
+    /// The oldest prompts and answers of the chat have no room. It comes once
+    /// for a prompt.
+    Forgotten,
     /// The running gateway does not know the tool for sub-agents.
     OlderGateway,
     /// The sub-agents of the open `delegate` call, after each of their steps.
@@ -194,7 +200,7 @@ impl Engine {
             ("delegates", ValBool(options.delegates)),
             ("instructions", text(instructions)),
             ("maxTurns", V2_Int(options.max_turns)),
-            ("repairs", V2_Int(options.repairs())),
+            ("repairs", V2_Int(REPAIRS)),
         ]);
         world.i0 = native_NativeSession_New(&params, &Map_::default(), &world, &V2_None());
         world.made = 1;
@@ -316,13 +322,14 @@ impl Engine {
         self.verify()
     }
 
+    /// Reserve and send. Returns the attempt and the number of its model call.
     fn reserve(&mut self) -> Result<(Val, i64)> {
-        let turn = self.field("turn");
+        let (turn, call) = (self.field("turn"), self.field("modelCall"));
         self.step(
             "reserve",
             &[
                 ("run", self.run.clone()),
-                ("forTurn", turn.clone()),
+                ("forTurn", turn),
                 ("offers", V2_ListOf(&vec![self.offer.clone()])),
                 ("at", self.at()),
             ],
@@ -336,7 +343,7 @@ impl Engine {
                 ("at", self.at()),
             ],
         )?;
-        Ok((id, turn.n))
+        Ok((id, call.n))
     }
 
     fn settle(&mut self, id: &Val, bill: &Bill) -> Result<()> {
@@ -583,8 +590,25 @@ fn reads_overlap_and_report_in_call_order() {
 }
 
 /// Why a reply cannot be used, for the refusals that a new reply can avoid.
-fn objection(reason: &str, action: Option<&Action>, tools: bool) -> Option<&'static str> {
-    Some(match (reason, action) {
+/// `limit` is the number of output tokens that a reply can have.
+fn objection(
+    reason: &str,
+    action: Option<&Action>,
+    tools: bool,
+    limit: i64,
+) -> Result<Option<Objection>> {
+    let why = match (reason, action) {
+        ("output-limit", _) => {
+            let next = if tools {
+                "Send a smaller edit now and the rest in later ones, or a shorter answer"
+            } else {
+                "Send a shorter answer"
+            };
+            return Ok(Some(Objection {
+                fault: None,
+                why: format!("the reply was cut off at the output limit of {limit} tokens. {next}"),
+            }));
+        }
         (
             "invalid-call"
             | "invalid-provider-result"
@@ -593,41 +617,41 @@ fn objection(reason: &str, action: Option<&Action>, tools: bool) -> Option<&'sta
             | "tool-denied",
             _,
         ) if !tools => "this request offered no tool, so only an answer in text counts",
-        ("invalid-call", Some(action)) => action.objection(),
+        ("invalid-call", Some(action)) => return action.objection().map(Some),
         ("invalid-provider-result", _) => {
-            "a change or check must be the only call in a reply, without text and with valid arguments"
+            "a change or check must be the only call in a reply and its arguments must be valid"
         }
         ("invalid-batch", _) => "a group takes 2 to 8 valid reads and nothing else",
         ("reused-id", _) => "the call repeats the ID of an earlier call",
         ("tool-denied", _) => "this tool is not offered",
-        _ => return None,
-    })
+        _ => return Ok(None),
+    };
+    Ok(Some(Objection {
+        fault: None,
+        why: why.into(),
+    }))
 }
 
 impl Run {
-    /// A task ends at its first refused reply. Its caller judges the reason.
-    fn repairs(&self) -> i64 {
+    /// A worker runs an assigned task, a chat has none.
+    fn works(&self) -> bool {
         #[cfg(feature = "worker")]
-        if self.task.is_some() {
-            return 0;
-        }
-        REPAIRS
+        let works = self.task.is_some();
+        #[cfg(not(feature = "worker"))]
+        let works = false;
+        works
     }
 
     /// The rest of the budget of a chat does not cover another call.
     fn spent_up(&self, engine: &Engine, quote: &Quote) -> bool {
-        #[cfg(feature = "worker")]
-        if self.task.is_some() {
-            return false;
-        }
-        self.budget - engine.paid() < quote.ceiling
+        !self.works() && self.budget - engine.paid() < quote.ceiling
     }
 
     /// The tools that the gateway knows. Only a session that can offer
-    /// delete_file or outline has to ask. A gateway from before both refuses
-    /// the question, and the Spec then leaves them out.
+    /// delete_file or a later tool has to ask. A gateway from before them
+    /// refuses the question, and the Spec then leaves them out.
     fn served(&self) -> Result<Option<Vec<Tool>>> {
-        let later = |tool: &Tool| matches!(tool, Tool::DeleteFile | Tool::Outline);
+        let later = |tool: &Tool| tool.needs_person() || *tool == Tool::Outline;
         let named = self.allowed.as_ref();
         if self.workspace.is_none() || named.is_some_and(|tools| !tools.iter().any(later)) {
             return Ok(None);
@@ -706,6 +730,7 @@ impl Run {
             ],
         )?;
         let mut usage = Usage::default();
+        let mut forgotten = false;
         // Why the last reply was refused. The history does not hold that
         // reply, so only the attempt that replaces it carries the reason.
         let mut refusal = String::new();
@@ -725,8 +750,13 @@ impl Run {
             #[cfg(not(feature = "worker"))]
             let fields = &[];
             let asked = engine.field("modelRequest");
-            let body = Request::project(asked, &quote, prior, fields, self.max_turns, &refusal)?;
+            let limit = self.max_turns;
+            let body = Request::project(asked, &quote, prior, fields, turn, limit, &refusal)?;
             refusal.clear();
+            if !forgotten && body.previous.len() < prior.len() {
+                forgotten = true;
+                emit(Progress::Forgotten)?;
+            }
             emit(Progress::Reserved {
                 turn,
                 ceiling: quote.ceiling,
@@ -797,6 +827,7 @@ impl Run {
                     Err("tool-denied".into())
                 }
                 Content::Reads(_) if !body.parallel() => Err("tool-denied".into()),
+                Content::Invalid => Err(unreadable(bill.output, &quote)?),
                 other => engine.receive(&id, other),
             };
             match received {
@@ -804,12 +835,15 @@ impl Run {
                 Ok(None) => {}
                 Err(reason) => {
                     let tools = !body.tools.is_empty();
-                    let Some(mut why) = objection(&reason, action.as_ref(), tools) else {
+                    let works = self.works();
+                    let limit = quote.output;
+                    let found = objection(&reason, action.as_ref(), tools || works, limit)?;
+                    let Some(Objection { fault, mut why }) = found else {
                         return Err(reason);
                     };
                     // An older gateway drops the name of a tool it does not know.
                     if older && tools && reason == "invalid-provider-result" {
-                        why = "a change must be the only call in a reply, without text and with valid arguments, and the running gateway is older than this app, so it has no delegate";
+                        why.push_str(", and the running gateway is older than this app, so it has no delegate");
                     }
                     let call = action.map(|action| (action.tool(), action.target().to_owned()));
                     let subject = call.as_ref().map_or(String::new(), |(tool, target)| {
@@ -820,23 +854,21 @@ impl Run {
                     } else {
                         ""
                     };
+                    let end = if works { "finish" } else { "the answer" };
                     refusal = format!(
-                        "Your last reply was refused and nothing ran.{subject} {why}. Continue with {next}the answer."
+                        "Your last reply was refused and nothing ran.{subject} {why}. Continue with {next}{end}."
                     );
                     emit(Progress::Refused {
                         call,
                         reason: reason.clone(),
+                        fault,
                         why,
                     })?;
-                    if engine.discard(&id)? {
+                    if replaceable(&reason, works)? && engine.discard(&id)? {
                         continue;
                     }
-                    #[cfg(feature = "worker")]
-                    if self.task.is_some() {
-                        return Err(reason);
-                    }
                     // The prompt is out of calls. That is no fault of its reply.
-                    let ended = !tools && !body.history.is_empty();
+                    let ended = !works && !tools && !body.history.is_empty();
                     return Err(if ended { "turn-limit".into() } else { reason });
                 }
             }
