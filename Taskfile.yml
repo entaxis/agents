@@ -612,6 +612,23 @@ tasks:
 
   derive:
     desc: Derive bounded paths and compare both native SDKs
+    cmds:
+      - for: ['1', '2', '3', '4']
+        task: derive:part
+        vars: {PART: '{{.ITEM}}'}
+
+  derive:part:
+    desc: Compare one of four parts of the derived paths; pass PART=1 to PART=4
+    requires:
+      vars: [{name: PART, enum: ['1', '2', '3', '4']}]
+    cmds:
+      - task: derive:paths
+      - task: derive:compare
+        vars: {PART: '{{.PART}}'}
+
+  derive:paths:
+    internal: true
+    run: once
     deps: [spec:tool]
     cmds:
       - mkdir -p build/derived
@@ -625,18 +642,21 @@ tasks:
         paths:[.scenarios|unique_by(.steps)|.[].name]}}' build/derived/suite.json > build/coverage.json
       - task: verify
         vars: {NAME: coverage}
-      - task: derive:compare
+      - >-
+        jq -e '.args.paths as $all|[range(4) as $part|[$all|to_entries[]|select(.key%4==$part)|.value]]
+        |if (add|sort)==($all|sort) and all(.[];length>0) then . else error("the four parts are not the whole list") end'
+        build/coverage.json > build/derived/parts.json
 
   derive:compare:
     internal: true
     vars:
-      NAMES: {sh: 'jq -er ''.args.paths[]'' build/coverage.json'}
+      NAMES: {sh: 'jq -er ''.[{{.PART}}-1][]'' build/derived/parts.json'}
     cmds:
       - for: {var: NAMES}
         task: derive:path
         vars: {ID: '{{.ITEM}}', OUT: 'build/derived/cases/{{.ITEM}}'}
       - >-
-        {{.SPEC | shellQuote}} conformance --dir build/derived/cases --executor go --executor rust --opt both
+        {{.SPEC | shellQuote}} conformance --dir build/derived/cases --out build/derived/out-{{.PART}} --executor go --executor rust --opt both
         {{range $n := splitLines .NAMES}}--case {{$n | shellQuote}} {{end}}
 
   derive:path:

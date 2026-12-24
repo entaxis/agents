@@ -93,7 +93,9 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   `OptLevel.O0` to retain the standalone world and handle constructors.
   Both native executors must agree with every fixture in `task test`
   at O0 and O1. Run `task derive` for session or compiler changes and
-  `task derive:run` for changes to the recorded run. Keep
+  `task derive:run` for changes to the recorded run. A job on a build node ends
+  after 1 h, so start `task derive:part PART=1` to `PART=4` there as four jobs,
+  each in a tree of its own. Keep
   the suite generated and label hand-authored conformance cases as interim.
 - Never write a `Time` or a `Duration` as text with `str` or `to_json` in an
   identity or a digest. The unit of that text belongs to the compiler: at
