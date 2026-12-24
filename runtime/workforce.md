@@ -85,13 +85,10 @@ A store that was written before tasks named their tools, or before `total`,
 
 ## Requests
 
-Each entry is a TCP stream. A request is one line of JSON, at most 65536
-bytes long on the entry `caller` and 262144 on `supervisor`. A longer line is
-dropped and answers `{"refused":"too-long"}`. Each request gets one line of
-JSON back, in the order of the requests. An answer has no such limit: `open`
-holds the whole task of every open worker. Nine open workers with the longest
-line fit in the default memory of the host, 256 MiB. An entry serves one
-connection at a time, and other connections wait.
+Each entry is a TCP stream. A request is one line of JSON, at most 262144
+bytes long. A longer line is dropped and answers `{"refused":"too-long"}`. Each
+request gets one line of JSON back, in the order of the requests. An answer has no
+such limit. An entry serves one connection at a time, and other connections wait.
 
 | Entry | Request | Answer |
 |---|---|---|
@@ -108,6 +105,7 @@ connection at a time, and other connections wait.
 | `supervisor` | `{"finished":{"key":"k1","reply":{…},"used":300}}` | `"done"` |
 | `supervisor` | `{"lost":{"key":"k1"}}` | `"done"` |
 | `supervisor` | `{"open":{}}` | `{"open":[{…}]}` |
+| `supervisor` | `{"order":{"key":"k1"}}` | `{"order":{…}}` |
 
 A refused operation answers `{"refused":"busy"}` with the name of the refusal in
 the contract. A request of the other entry answers `supervisor-only` or
@@ -159,11 +157,14 @@ The program sends no notice to the supervisor. The supervisor asks with `open`.
 with `finished`.
 
 ```json
-{"open":[{"key":"k1","task":{…},"writes":true,"due":1797960000,"used":200,"stop":null,"lost":false,"hazards":[],"bounds":[],"confined":false,"model":null}]}
+{"open":[{"key":"k1","role":"implementer","workspace":"copy-1","goal":"7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d","writes":true,"due":1797960000,"used":200,"stop":null,"lost":false,"hazards":[],"bounds":[],"confined":false,"model":null}]}
 ```
 
-- `task` is the whole task as it was started. The supervisor gives the worker the
-  tools in it and no other.
+- `goal` is the SHA-256 of the goal, as in `result`. The list has no order in it,
+  because a supervisor asks for it again and again.
+- `order` answers the whole task of one worker as it was started, until its release.
+  It never changes, so ask once, before the start. The supervisor gives the worker
+  the tools in it and no other.
 - `due` is the tick of the deadline, `used` the last reported cost.
 - `stop` is `null`, or why the worker has to stop: `caller`, `deadline` or `ceiling`.
 - `model` is the route that the supervisor has reported with `routed`, else `null`.
@@ -410,14 +411,15 @@ A second `release` of the same key answers `"done"`. A worker whose end nobody s
 answers `unfinished`.
 
 `held` is the most workers whose content is kept, with those that still run. It is
-twice `capacity` if you set none. Below `capacity` or above 40 every `start`
-answers `invalid-limit`. At that number a new `start` answers `unreleased` and
-stores nothing. Release an ended worker, then send the same start again. A
-`start` that repeats a known key is still answered.
+twice `capacity` if you set none. Below `capacity` or above 16 every `start`
+answers `invalid-limit`, so set `held` when `capacity` is above 8. At that number a
+new `start` answers `unreleased` and stores nothing. Release an ended worker, then
+send the same start again. A `start` that repeats a known key is still answered.
 
-50 results of the longest line fit in the default memory of the host, 256 MiB.
-Each one makes every request slower, so release early. After a release the store
-still keeps a short entry for each key, without the goal and the result.
+16 workers with the longest order and the longest result fit in the default memory
+of the host, 256 MiB. Each one makes every request slower, so release early. After a
+release the store still keeps a short entry for each key, without the goal and the
+result.
 
 ## Values
 

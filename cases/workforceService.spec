@@ -18,10 +18,14 @@ fn begin(key: String, workspace: String) -> String {
 }
 
 fn listed(stop: Cause?) -> String {
-    line(to_json_nulls(Told.open([Open {
-        key: "k1", writes: true, due: 99, used: 0, stop: stop, lost: false, hazards: [], bounds: [], confined: false, model: null,
-        task: Task {role: "implementer", goal: "Fix the retry rule.", workspace: "copy-1", tools: [], fields: [Field {name: "summary", kind: FieldType.text, required: true}], ceiling: 500, duration: 99},
+    line(to_json_nulls(Told.open([Brief {
+        key: "k1", role: "implementer", workspace: "copy-1", goal: "7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d",
+        writes: true, due: 99, used: 0, stop: stop, lost: false, hazards: [], bounds: [], confined: false, model: null,
     }])))
+}
+
+fn ordered() -> String {
+    line(to_json_nulls(Told.order(Task {role: "implementer", goal: "Fix the retry rule.", workspace: "copy-1", tools: [], fields: [Field {name: "summary", kind: FieldType.text, required: true}], ceiling: 500, duration: 99})))
 }
 
 fn answered(value: String) -> String {
@@ -132,7 +136,7 @@ extend system Service {
         step caller.receive(data: line("{\"result\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.caller.output == told(0, false, End.stopped); };
     }
 
-    /// The supervisor reads what to start and what to stop from its own entry. The caller has no use for the list.
+    /// The supervisor reads what to start and what to stop from its own entry, and the order of the worker that it is about to start. The caller has no use for either.
     #[cases([{name: "paid", params: {total: 100000}}])]
     scenario openWorkers {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
@@ -149,6 +153,10 @@ extend system Service {
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false);
         step supervisor.receive(data: line("{\"open\":{}}"), closed: false, failure: "") expect { parts.supervisor.output == listed(null); };
         step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
+        step supervisor.receive(data: line("{\"order\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.supervisor.output == ordered(); };
+        step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
+        step supervisor.receive(data: line("{\"order\":{\"key\":\"k2\"}}"), closed: false, failure: "") expect { parts.supervisor.output == line("{\"refused\":\"unknown-key\"}"); };
+        step supervisor.send(sent: octets_len(parts.supervisor.output), failure: "", pending: false);
         step caller.receive(data: line("{\"stop\":{\"key\":\"k1\"}}"), closed: false, failure: "");
         step supervisor.receive(data: line("{\"open\":{}}"), closed: false, failure: "") expect { parts.supervisor.output == listed(Cause.caller); };
     }
@@ -163,20 +171,20 @@ extend system Service {
         step supervisor.accept(stream: 12, peer: "127.0.0.1:4", failure: "");
         step supervisor.identify(secure: true, peer_fingerprint: "5e");
         step caller.receive(data: octets(long(begin("k1", "copy-1")), "utf8"), closed: false, failure: "");
-        step supervisor.receive(data: line("{\"open\":{}}"), closed: false, failure: "") expect { parts.supervisor.output == octets(slice(long(listed(null)), 0, 16384), "utf8"); };
-        step supervisor.send(sent: 16000, failure: "", pending: false) expect { parts.supervisor.output == octets(slice(long(listed(null)), 16000, 16384), "utf8"); };
-        step supervisor.send(sent: 384, failure: "", pending: false) expect { parts.supervisor.output == octets(slice(long(listed(null)), 16384, len(long(listed(null)))), "utf8"); };
-        step supervisor.send(sent: len(long(listed(null))) - 16384, failure: "", pending: false) expect { parts.supervisor.output == ""; len(parts.supervisor.rest) == 0; };
+        step supervisor.receive(data: line("{\"order\":{\"key\":\"k1\"}}"), closed: false, failure: "") expect { parts.supervisor.output == octets(slice(long(ordered()), 0, 16384), "utf8"); };
+        step supervisor.send(sent: 16000, failure: "", pending: false) expect { parts.supervisor.output == octets(slice(long(ordered()), 16000, 16384), "utf8"); };
+        step supervisor.send(sent: 384, failure: "", pending: false) expect { parts.supervisor.output == octets(slice(long(ordered()), 16384, len(long(ordered()))), "utf8"); };
+        step supervisor.send(sent: len(long(ordered())) - 16384, failure: "", pending: false) expect { parts.supervisor.output == ""; len(parts.supervisor.rest) == 0; };
     }
 
-    /// A line over the limit arrives in three parts, the last one with the next request. Only the long one is refused.
+    /// A line of 262144 octets is read. One over the limit arrives in three parts, the last one with the next request. Only the long one is refused.
     #[cases([{name: "paid", params: {total: 100000}}])]
     scenario tooLong {
         step caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
         step caller.identify(secure: true, peer_fingerprint: "c1");
-        step caller.receive(data: octets(join_with(map(range(4000), |i| "0123456789"), ""), "utf8"), closed: false, failure: "") expect { parts.caller.output == ""; !parts.caller.skipping; };
-        step caller.receive(data: octets(join_with(map(range(4000), |i| "0123456789"), ""), "utf8"), closed: false, failure: "") expect { parts.caller.output == ""; parts.caller.skipping; octets_len(parts.caller.input) == 0; };
+        step caller.receive(data: octets(join_with(map(range(16000), |i| "0123456789"), ""), "utf8"), closed: false, failure: "") expect { parts.caller.output == ""; !parts.caller.skipping; };
+        step caller.receive(data: octets(join_with(map(range(16000), |i| "0123456789"), ""), "utf8"), closed: false, failure: "") expect { parts.caller.output == ""; parts.caller.skipping; octets_len(parts.caller.input) == 0; };
         step caller.receive(data: octets("0\n{\"running\":{}}\n", "utf8"), closed: false, failure: "") expect { parts.caller.output == line("{\"refused\":\"too-long\"}"); !parts.caller.skipping; };
         step caller.send(sent: octets_len(parts.caller.output), failure: "", pending: false) expect { parts.caller.output == line("{\"running\":[]}"); };
     }
@@ -428,10 +436,10 @@ system LongestTask {
 
 /// More places than the memory has room for are refused at the first start and not by the end of the program.
 system WideLimits {
-    params { held: Int = 40; answer: String = "\"done\""; }
+    params { held: Int = 16; answer: String = "\"done\""; }
     part service: Service { total: 100000, capacity: 9, held: params.held };
 
-    #[cases([{name: "most", params: {held: 40}}, {name: "over", params: {held: 41, answer: "{\"refused\":\"invalid-limit\"}"}}, {name: "below", params: {held: 8, answer: "{\"refused\":\"invalid-limit\"}"}}])]
+    #[cases([{name: "most", params: {held: 16}}, {name: "over", params: {held: 17, answer: "{\"refused\":\"invalid-limit\"}"}}, {name: "below", params: {held: 8, answer: "{\"refused\":\"invalid-limit\"}"}}])]
     scenario heldIsBounded {
         step service.caller.listen(listener: 7, bound: "127.0.0.1:1", failure: "");
         step service.caller.accept(stream: 11, peer: "127.0.0.1:3", failure: "");
@@ -451,6 +459,7 @@ system ForeignRequests {
         {name: "lost", params: {text: "{\"lost\":{\"key\":\"k1\"}}"}},
         {name: "confined", params: {text: "{\"confined\":{\"key\":\"k1\",\"confinement\":{\"stops\":[],\"sets\":[]}}}"}},
         {name: "open", params: {text: "{\"open\":{}}"}},
+        {name: "order", params: {text: "{\"order\":{\"key\":\"k1\"}}"}},
         {name: "routed", params: {text: "{\"routed\":{\"key\":\"k1\",\"model\":\"code\"}}"}},
     ])]
     scenario supervisorOnly {

@@ -35,10 +35,16 @@ struct Closing { key: Key; reply: ReplyForm; used: Cost?; }
 /// Both entries read every request, so each can refuse by name what belongs to the other one.
 struct Form {
     start: Begin?; stop: Named?; running: Nothing?; result: Named?; release: Named?; record: Following?; broken: Nothing?;
-    confined: Confining?; routed: Routing?; spent: Spending?; finished: Closing?; lost: Named?; open: Nothing?;
+    confined: Confining?; routed: Routing?; spent: Spending?; finished: Closing?; lost: Named?; open: Nothing?; order: Named?;
 }
 
-enum Told { done, refused(String), running(List<Key>), status(Status), record(Page), broken(List<Station>), open(List<Open>) }
+/// An open worker without its order, because a supervisor asks for the list again and again. `goal` is the digest that `result` has too.
+struct Brief {
+    key: Key; role: Role; workspace: Workspace; goal: GoalDigest; writes: Bool; model: RouteName?; due: Tick; used: Cost; stop: Cause?; lost: Bool;
+    hazards: List<Hazard>; bounds: List<Bound>; confined: Bool;
+}
+
+enum Told { done, refused(String), running(List<Key>), status(Status), record(Page), broken(List<Station>), open(List<Brief>), order(Task) }
 
 fn given(flags: List<Bool>) -> Bool {
     len(filter(flags, |flag| flag)) == 1
@@ -59,7 +65,14 @@ fn planned(form: Form) -> List<Bool> {
 }
 
 fn supervised(form: Form) -> List<Bool> {
-    [form.confined != null, form.routed != null, form.spent != null, form.finished != null, form.lost != null, form.open != null]
+    [form.confined != null, form.routed != null, form.spent != null, form.finished != null, form.lost != null, form.open != null, form.order != null]
+}
+
+fn briefOf(one: Open) -> Brief {
+    Brief {
+        key: one.key, role: one.task.role, workspace: one.task.workspace, goal: goalDigest(one.task.goal), writes: one.writes, model: one.model, due: one.due,
+        used: one.used, stop: one.stop, lost: one.lost, hazards: one.hazards, bounds: one.bounds, confined: one.confined,
+    }
 }
 
 fn answerOf(form: AnswerForm) -> Answer? {
@@ -98,8 +111,8 @@ system AnsweringCrew {
     #[override]
     #[on([{system: Service, event: Start, with: {key: event.key, task: event.task, at: event.at}, failure: PlanRefused}])]
     operation start(key: Key, task: Task, at: Tick) {
-        /// More results of the longest line are not proven to fit in the default memory of the host.
-        require held <= 40 else invalid-limit;
+        /// So many workers with the longest order and the longest result fit in the default memory of the host, 256 MiB.
+        require held <= 16 else invalid-limit;
         emit Planned {told: Told.done};
     }
 
@@ -134,7 +147,15 @@ system AnsweringCrew {
 
     #[on([{system: Service, event: Listed}])]
     operation unfinished() {
-        emit Supervised {told: Told.open(openOf(state.workers, if supervised { params.hazards } else { [] }, if supervised { params.bounds } else { [] }))};
+        emit Supervised {told: Told.open(map(openOf(state.workers, if supervised { params.hazards } else { [] }, if supervised { params.bounds } else { [] }), |one| briefOf(one)))};
+    }
+
+    /// The whole order of one worker, for the supervisor that is about to start it.
+    #[on([{system: Service, event: Ordered, with: {key: event.key}, failure: ReportRefused}])]
+    operation show(key: Key) {
+        let worker = first(filter(state.workers, |worker| worker.key == key));
+        require worker != null else unknown-key;
+        emit Supervised {told: Told.order(worker.task)};
     }
 
     #[override]
@@ -176,7 +197,7 @@ system AnsweringCrew {
 system Door {
     effects network, clock;
 
-    params { longest: Int = 65536; }
+    params { longest: Int = 262144; }
 
     event Line { text: String; }
 
@@ -373,7 +394,7 @@ system Service {
     part crew: AnsweringCrew { total: params.total, limits: params.limits, longestTask: params.longestTask, capacity: if params.places == null { params.capacity } else { params.places }, held: params.held, mode: params.mode, hazards: params.hazards, bounds: params.bounds };
     part records: Records;
     part caller: CallerDoor { total: params.total };
-    part supervisor: SupervisorDoor { longest: 262144, shut: params.places != null };
+    part supervisor: SupervisorDoor { shut: params.places != null };
     part keeper: Supervisor { stops: params.stops, sets: params.sets };
     part places: Places { count: params.places, patience: params.patience };
     part folders: Folders;
@@ -412,6 +433,7 @@ system Service {
     event Finished { key: Key; reply: Reply; used: Cost?; at: Tick; }
     event Lost { key: Key; }
     event Listed {}
+    event Ordered { key: Key; }
     event SupervisorOnly {}
     event CallerOnly {}
     event Passed { at: Tick; }
@@ -481,6 +503,7 @@ system Service {
         emit Finished {key: form.finished.key, reply: reply, used: form.finished.used, at: second} when form.finished != null;
         emit Lost {key: form.lost.key} when form.lost != null;
         emit Listed {} when form.open != null;
+        emit Ordered {key: form.order.key} when form.order != null;
         emit CallerOnly {} when given(planned(form));
     }
 
