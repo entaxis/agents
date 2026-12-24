@@ -130,8 +130,8 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   scenarios are in `tui/native/drive.spec` and play a person in the terminal
   and in the window.
 - After a change to the recorder or the tool sandbox run `task tests:compile`,
-  then `task audio:test` on a machine that runs the clients. It uses virtual
-  devices only. `gpu:gallery` also needs `task tests:compile` first.
+  then `task audio:test sandbox:test` on a machine that runs the clients. The
+  sound is virtual. `gpu:gallery` also needs `task tests:compile` first.
 - `agents-worker activity <key>` prints what a run did. The file
   `runtime/native/activity.spec` owns its lines and limits. Never add content
   of a message, a file or an argument.
