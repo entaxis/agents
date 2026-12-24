@@ -259,7 +259,7 @@ impl Activity {
                     call.cost += cost;
                 }
             }
-            Progress::Tool { tool, target } => {
+            Progress::Tool { tool, target, .. } => {
                 self.tools += 1;
                 // Native emits all starts, then results in the same order.
                 // A vendor can report a start without a matching result.
@@ -521,6 +521,7 @@ fn the_wait_for_a_decision_is_no_time_of_the_tool() {
     let tool = || Progress::Tool {
         tool: Tool::EditFile,
         target: "a.rs".into(),
+        to: None,
     };
     let result = |ok| Progress::Observed {
         ok,
@@ -592,6 +593,7 @@ fn a_check_is_handed_over_and_has_not_failed() {
         let tool = Progress::Tool {
             tool: Tool::RunCheck,
             target: "test".into(),
+            to: None,
         };
         activity.observe(&tool, true, &mut log);
         let output = output.into();
@@ -621,6 +623,7 @@ fn a_denied_action_has_not_failed_and_a_refused_one_says_why() {
         let tool = Progress::Tool {
             tool: Tool::EditFile,
             target: "a.rs".into(),
+            to: None,
         };
         activity.observe(&tool, true, &mut log);
         let (ok, output) = (false, output.into());
@@ -678,6 +681,7 @@ fn a_read_shows_its_lines_in_its_row_and_only_the_text_below() {
         let tool = Progress::Tool {
             tool: Tool::ReadFile,
             target: "a.md".into(),
+            to: None,
         };
         activity.observe(&tool, native, &mut log);
         let (ok, output) = (true, output.into());
@@ -723,7 +727,8 @@ fn an_outline_shows_its_number_of_items_and_opens_like_a_read() {
         (false, Tool::Outline, true, output),
     ] {
         let target = "a.rs".into();
-        activity.observe(&Progress::Tool { tool, target }, native, &mut log);
+        let to = None;
+        activity.observe(&Progress::Tool { tool, target, to }, native, &mut log);
         let output = output.into();
         activity.observe(&Progress::Observed { ok, output }, native, &mut log);
     }
@@ -761,6 +766,7 @@ fn native_reads_finish_on_their_own_rows_in_dispatch_order() {
     let read = |tool| Progress::Tool {
         tool,
         target: "src".into(),
+        to: None,
     };
     for (ms, tool) in [(1, Tool::ListFiles), (3, Tool::ReadFile), (7, Tool::Search)] {
         activity.stamp(start + Duration::from_millis(ms));

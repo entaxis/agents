@@ -21,7 +21,14 @@ enum DelegateLimit { calls, budget, time }
 
 enum SubagentState { waiting, working, done, failed(String), stopped(DelegateLimit), cancelled }
 
-/// What one does now. A change waits here until the person decides.
+/// One tool call. `to` is the new path of a move.
+struct Act {
+    tool: agents::Tool;
+    target: String;
+    to: String?;
+}
+
+/// The same for the person. A move names both paths in `target`.
 struct Doing {
     tool: agents::Tool;
     target: String;
@@ -35,12 +42,14 @@ struct SubagentMeter {
     open: Units?;
 }
 
+/// A change waits in `doing` until the person decides. `changed` holds those
+/// that ran.
 struct Subagent {
     task: agents::DelegatedTask;
     state: SubagentState;
-    doing: Doing?;
+    doing: Act?;
     meter: SubagentMeter;
-    changed: List<String>;
+    changed: List<Act>;
     answer: agents::Answer;
 }
 
@@ -135,6 +144,16 @@ fn endOf(reason: String, halted: SubagentState?) -> SubagentState {
     else { SubagentState.failed(reason) }
 }
 
+fn place(act: Act) -> String { if act.to == null { act.target } else { act.target + " → " + act.to } }
+
+fn shown(act: Act?) -> Doing? { if act == null { null } else { Doing {tool: act.tool, target: place(act)} } }
+
+/// Each place once, however often it changed.
+fn places(acts: List<Act>) -> List<String> {
+    let nothing: List<String> = [];
+    fold(acts, nothing, |all, act| if contains(all, place(act)) { all } else { append(all, place(act)) })
+}
+
 /// A list of files for a person and for the model, never longer than this.
 fn someFiles(files: List<String>) -> String {
     let shown = 20;
@@ -145,7 +164,7 @@ fn someFiles(files: List<String>) -> String {
 fn reported(one: Subagent, number: Int, part: Int) -> String {
     let note = stateNote(one.state);
     "[" + str(number) + "] " + one.task.title + ": " + stateWord(one.state) + (if note == "" { "" } else { ", " + note })
-        + (if len(one.changed) == 0 { "" } else { "\nChanged files, which stay as they are: " + someFiles(one.changed) })
+        + (if len(one.changed) == 0 { "" } else { "\nChanged files, which stay as they are: " + someFiles(places(one.changed)) })
         + (if one.answer == "" { "" } else { "\n" + cutAnswer(one.answer, part) })
 }
 
@@ -164,7 +183,7 @@ fn metered(one: Subagent, meter: SubagentMeter) -> Subagent {
     Subagent {task: one.task, state: one.state, doing: one.doing, meter: meter, changed: one.changed, answer: one.answer}
 }
 
-fn acting(one: Subagent, doing: Doing?, changed: List<String>) -> Subagent {
+fn acting(one: Subagent, doing: Act?, changed: List<Act>) -> Subagent {
     Subagent {task: one.task, state: one.state, doing: doing, meter: one.meter, changed: changed, answer: one.answer}
 }
 
@@ -248,13 +267,13 @@ system Delegation {
 
     /// Every tool that is not a read changes something, also one that comes
     /// later. A read goes on while another one waits for the person.
-    operation act(who: Int, tool: agents::Tool, target: String) {
+    operation act(who: Int, what: Act) {
         require who >= 0, who < len(state.members), working(state.members[who]) else not-working;
         require !contains(state.asking, who) else outstanding;
-        require tool != agents::Tool.delegate else tool-denied;
+        require what.tool != agents::Tool.delegate else tool-denied;
         update {
-            members: swapped(state.members, who, acting(state.members[who], Doing {tool: tool, target: target}, state.members[who].changed)),
-            asking: if contains(agents::readTools(), tool) { state.asking } else { append(state.asking, who) },
+            members: swapped(state.members, who, acting(state.members[who], what, state.members[who].changed)),
+            asking: if contains(agents::readTools(), what.tool) { state.asking } else { append(state.asking, who) },
         };
     }
 
@@ -263,10 +282,10 @@ system Delegation {
         require who >= 0, who < len(state.members), working(state.members[who]) else not-working;
         require !contains(state.asking, who) || holder == who else not-asked;
         let one = state.members[who];
-        let file = if holder == who && ok && one.doing != null { one.doing.target } else { null };
+        let made: Act? = if holder == who && ok { one.doing } else { null };
         update {
             members: swapped(state.members, who, acting(one, null,
-                if file == null || contains(one.changed, file) { one.changed } else { append(one.changed, file) })),
+                if made == null || contains(one.changed, made) { one.changed } else { append(one.changed, made) })),
             asking: filter(state.asking, |i| i != who),
         };
     }
@@ -316,11 +335,11 @@ system Delegation {
                 state: if contains(state.asking, i) { if holder == i { "asks you" } else { "waits to ask you" } }
                     else { stateWord(state.members[i].state) },
                 note: stateNote(state.members[i].state),
-                doing: state.members[i].doing, asks: holder == i,
+                doing: shown(state.members[i].doing), asks: holder == i,
                 queued: contains(state.asking, i) && holder != i, ended: !unfinished(state.members[i]),
                 calls: state.members[i].meter.calls,
                 units: state.members[i].meter.units + default(state.members[i].meter.open, 0),
-                changed: state.members[i].changed,
+                changed: places(state.members[i].changed),
             }),
             spent: spent, held: held, ended: ended, next: next,
         }

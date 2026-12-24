@@ -320,6 +320,7 @@ fn work(stage: Stage, log: &mut Vec<Message>) -> Activity {
         Beat::Event(Progress::Tool {
             tool,
             target: target.into(),
+            to: None,
         })
     };
     let usage = |turns| {

@@ -295,6 +295,14 @@ impl Action {
         }
     }
 
+    /// The new path of a move.
+    pub fn to(&self) -> Option<&str> {
+        match self {
+            Self::MoveFile { to, .. } => Some(to),
+            _ => None,
+        }
+    }
+
     /// Why the session refuses the arguments of this action.
     pub fn objection(&self) -> Result<Objection> {
         let answer = client("objection", &[("action", self.value())])?;

@@ -29,7 +29,8 @@ pub const PART: &str = "Do this part: ";
 /// How soon a cancelled prompt reaches the sub-agents.
 const TICK: Duration = Duration::from_millis(100);
 
-/// The tool that a sub-agent runs or wants to run now.
+/// The tool that a sub-agent runs or wants to run now. For a move the target
+/// names both paths.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Doing {
@@ -282,9 +283,16 @@ impl Desk<'_> {
                 self.held.push(Held { who, call, go });
                 return self.release(false);
             }
-            Progress::Tool { tool, target } => {
-                let fields = [("tool", tool.value()), ("target", text(target))];
-                self.note("act", who, &fields)?;
+            Progress::Tool { tool, target, to } => {
+                let what = record(
+                    "native::Act",
+                    &[
+                        ("tool", tool.value()),
+                        ("target", text(target)),
+                        ("to", to.as_deref().map_or_else(none, text)),
+                    ],
+                );
+                self.note("act", who, &[("what", what)])?;
                 self.pass(who, step)?;
                 self.held.push(Held {
                     who,

@@ -74,7 +74,7 @@ impl Activity {
                 );
                 self.fire("answer", &[("used", used)])
             }
-            Progress::Tool { tool, target } => self.fire(
+            Progress::Tool { tool, target, .. } => self.fire(
                 "call",
                 &[("tool", tool_value(*tool)), ("text", text(target))],
             ),
@@ -259,6 +259,7 @@ mod tests {
             self.note(Progress::Tool {
                 tool: action.tool(),
                 target: action.target().to_owned(),
+                to: None,
             });
         }
 
@@ -544,6 +545,7 @@ mod tests {
         log.note(Progress::Tool {
             tool: Tool::RunCheck,
             target: "test".into(),
+            to: None,
         });
         log.observe(false);
         log.note(Progress::Reserved {

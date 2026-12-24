@@ -253,6 +253,7 @@ pub(super) mod tests {
             Update::Step(Progress::Tool {
                 tool: Tool::Delegate,
                 target: "2 sub-agents".into(),
+                to: None,
             }),
             rows(
                 vec![row("Start", "waiting", 0), row("Limits", "waiting", 0)],
@@ -360,7 +361,11 @@ pub(super) mod tests {
         let (tool, target) = (Tool::WriteFile, "guide.md".into());
         for step in [
             Progress::Delta("I write it.".into()),
-            Progress::Tool { tool, target },
+            Progress::Tool {
+                tool,
+                target,
+                to: None,
+            },
         ] {
             chat.update(Instant::now(), sub(0, step));
         }
@@ -412,7 +417,8 @@ pub(super) mod tests {
                 rows(vec![asks("asks you", true), limits()], 0),
             );
             let (tool, target) = (Tool::WriteFile, "guide.md".into());
-            chat.update(Instant::now(), sub(0, Progress::Tool { tool, target }));
+            let to = None;
+            chat.update(Instant::now(), sub(0, Progress::Tool { tool, target, to }));
             chat.update(Instant::now(), Update::Approval { text, asker, reply });
             answer
         };

@@ -179,6 +179,7 @@ impl CodexState {
                     emit(Progress::Tool {
                         tool,
                         target: action.path.or(action.name).unwrap_or_default(),
+                        to: None,
                     })?;
                 }
             }
@@ -335,6 +336,7 @@ impl Claude {
             emit(Progress::Tool {
                 tool,
                 target: String::new(),
+                to: None,
             })?;
         }
         Ok(None)

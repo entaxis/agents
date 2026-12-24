@@ -167,7 +167,7 @@ impl Turn {
                 self.replies = u.turns;
                 format!("{} in · {} out · {}", u.input, u.output, price(u.units))
             }
-            Progress::Tool { tool, target } => {
+            Progress::Tool { tool, target, .. } => {
                 self.tools.push(Deed {
                     tool: tool.name().into(),
                     target: visible(&target),
@@ -1145,6 +1145,7 @@ fn words_beside_a_change_are_quoted_and_stay_out_of_it() {
         show(Update::Step(Progress::Tool {
             tool,
             target: "a.rs".into(),
+            to: None,
         }));
         let (reply, _wait) = mpsc::channel();
         show(Update::Approval {
@@ -1207,6 +1208,7 @@ fn a_prompt_that_ends_at_a_limit_is_not_lost() {
         turn.update(Progress::Tool {
             tool: Tool::ReadFile,
             target: "src/main.rs".into(),
+            to: None,
         });
         turn.update(Progress::Observed {
             ok: true,
@@ -1252,11 +1254,19 @@ fn the_next_prompt_carries_the_error_of_a_failed_turn() {
     let edit = || (Tool::EditFile, "README.md".to_owned());
     let (tool, target) = edit();
     turn.update(charged(1));
-    turn.update(Progress::Tool { tool, target });
+    turn.update(Progress::Tool {
+        tool,
+        target,
+        to: None,
+    });
     let output = String::new();
     turn.update(Progress::Observed { ok: true, output });
     let (tool, target) = (Tool::RunCheck, "test".into());
-    turn.update(Progress::Tool { tool, target });
+    turn.update(Progress::Tool {
+        tool,
+        target,
+        to: None,
+    });
     let output = "The app runs no checks. Run this yourself: task test".into();
     turn.update(Progress::Observed { ok: false, output });
     turn.update(charged(2));

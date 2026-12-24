@@ -31,9 +31,11 @@ pub enum Progress {
     /// call it is a remark of the model and no part of the call.
     Delta(String),
     Charged(Usage),
+    /// `to` is the new path of a move.
     Tool {
         tool: Tool,
         target: String,
+        to: Option<String>,
     },
     /// The result of the oldest open tool call, with the text that came back.
     Observed {
@@ -452,6 +454,7 @@ impl Engine {
             emit(Progress::Tool {
                 tool: call.action.tool(),
                 target: call.action.target().to_owned(),
+                to: None,
             })?;
         }
         if cancel.load(Ordering::Acquire) {
@@ -896,6 +899,7 @@ impl Run {
             emit(Progress::Tool {
                 tool,
                 target: call.action.target().to_owned(),
+                to: call.action.to().map(str::to_owned),
             })?;
             let ran = match &call.action {
                 Action::Delegate { tasks } => {

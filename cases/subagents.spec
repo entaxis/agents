@@ -8,6 +8,10 @@ fn part(title: String) -> agents::DelegatedTask {
     agents::DelegatedTask {title: title, instruction: "Read your files and report."}
 }
 
+fn on(tool: agents::Tool, target: String) -> Act { Act {tool: tool, target: target, to: null} }
+
+fn moving(path: String, to: String) -> Act { Act {tool: agents::Tool.move_file, target: path, to: to} }
+
 /// A text of `size` characters.
 fn long(size: Int) -> String { fold(range(size), "", |text, i| text + "x") }
 
@@ -24,7 +28,7 @@ extend system Delegation {
         step reserve(1, 10);
         step expect { held == 20; };
         step settle(1, 4);
-        step act(1, agents::Tool.read_file, "tui/README.md");
+        step act(1, on(agents::Tool.read_file, "tui/README.md"));
         step view() expect {
             result.rows[0].state == "working";
             result.rows[1].doing == Doing {tool: agents::Tool.read_file, target: "tui/README.md"};
@@ -82,9 +86,9 @@ extend system Delegation {
         step start(0);
         step start(1);
         step start(2);
-        step act(1, agents::Tool.write_file, "docs/usage.md");
-        step act(0, agents::Tool.write_file, "docs/start.md");
-        step act(2, agents::Tool.read_file, "README.md");
+        step act(1, on(agents::Tool.write_file, "docs/usage.md"));
+        step act(0, on(agents::Tool.write_file, "docs/start.md"));
+        step act(2, on(agents::Tool.read_file, "README.md"));
         step acted(2, true);
         step expect { holder == 1; state.asking == [1, 0]; };
         step view() expect {
@@ -112,12 +116,12 @@ extend system Delegation {
         step begin([part("One"), part("Two")], 100, 0);
         step start(0);
         step start(1);
-        step act(0, agents::Tool.run_check, "test");
-        step act(1, agents::Tool.delete_file, "new.txt");
-        step act(1, agents::Tool.delete_file, "other.txt") refused(outstanding);
-        step act(0, agents::Tool.delegate, "") refused(outstanding);
+        step act(0, on(agents::Tool.run_check, "test"));
+        step act(1, on(agents::Tool.delete_file, "new.txt"));
+        step act(1, on(agents::Tool.delete_file, "other.txt")) refused(outstanding);
+        step act(0, on(agents::Tool.delegate, "")) refused(outstanding);
         step acted(0, false);
-        step act(0, agents::Tool.delegate, "") refused(tool-denied);
+        step act(0, on(agents::Tool.delegate, "")) refused(tool-denied);
         expect { state.asking == [1]; }
     }
 
@@ -128,16 +132,41 @@ extend system Delegation {
         step begin([part("One"), part("Two")], 100, 0);
         step start(0);
         step start(1);
-        step act(0, agents::Tool.edit_file, "notes.txt");
-        step act(1, agents::Tool.edit_file, "notes.txt");
+        step act(0, on(agents::Tool.edit_file, "notes.txt"));
+        step act(1, on(agents::Tool.edit_file, "notes.txt"));
         step acted(1, true) refused(not-asked);
         step acted(0, true);
         step acted(1, false);
-        step act(1, agents::Tool.read_file, "notes.txt");
+        step act(1, on(agents::Tool.read_file, "notes.txt"));
         step acted(1, true);
-        step act(1, agents::Tool.edit_file, "notes.txt");
+        step act(1, on(agents::Tool.edit_file, "notes.txt"));
         step acted(1, true);
-        expect { state.members[0].changed == ["notes.txt"]; state.members[1].changed == ["notes.txt"]; }
+        expect { map(state.members, |m| places(m.changed)) == [["notes.txt"], ["notes.txt"]]; }
+    }
+
+    /// The person and the chat read where a file went. Two changes of one file
+    /// name it once.
+    scenario moved-file {
+        step begin([part("Move")], 100, 0);
+        step start(0);
+        step act(0, on(agents::Tool.write_file, "a.md"));
+        step acted(0, true);
+        step act(0, on(agents::Tool.edit_file, "a.md"));
+        step acted(0, true);
+        step act(0, moving("a.md", "docs/b.md"));
+        step view() expect {
+            result.rows[0].state == "asks you";
+            result.rows[0].doing == Doing {tool: agents::Tool.move_file, target: "a.md → docs/b.md"};
+            result.rows[0].changed == ["a.md"];
+        };
+        step acted(0, true);
+        step view() expect { result.rows[0].changed == ["a.md", "a.md → docs/b.md"]; };
+        step act(0, moving("docs/b.md", "c.md"));
+        step acted(0, false);
+        step finish(0, "It is there.");
+        step report() expect {
+            result.output == "[1] Move: done\nChanged files, which stay as they are: a.md, a.md → docs/b.md\nIt is there.";
+        };
     }
 
     /// A call waits while the bill of another one can make room, and its
@@ -190,7 +219,7 @@ extend system Delegation {
         step start(0);
         step start(1);
         step start(2);
-        step act(0, agents::Tool.write_file, "a.md");
+        step act(0, on(agents::Tool.write_file, "a.md"));
         step acted(0, true);
         step fail(0, "invalid-provider-result");
         step fail(2, "turn-limit");
@@ -217,10 +246,10 @@ extend system Delegation {
         step begin(map(range(4), |i| part("Part " + str(i))), 100, 0);
         step start(0);
         step start(1);
-        step act(0, agents::Tool.write_file, "a.md");
+        step act(0, on(agents::Tool.write_file, "a.md"));
         step acted(0, true);
         step reserve(0, 10);
-        step act(1, agents::Tool.write_file, "b.md");
+        step act(1, on(agents::Tool.write_file, "b.md"));
         step cancel();
         step cancel() refused(halted);
         step expect { next == null; !ended; };
@@ -247,7 +276,7 @@ extend system Delegation {
         step start(1);
         step start(2);
         step finish(0, "All read.");
-        step act(1, agents::Tool.write_file, "b.md");
+        step act(1, on(agents::Tool.write_file, "b.md"));
         step expire();
         step expect { next == null; };
         step fail(1, "approval-timeout");
