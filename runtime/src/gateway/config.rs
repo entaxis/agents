@@ -79,6 +79,8 @@ pub struct Route {
     pub prompt_micros_per_million: i64,
     pub completion_micros_per_million: i64,
     pub provider: Option<Provider>,
+    /// How much the model may think. Absent sends nothing about it.
+    pub effort: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -340,6 +342,19 @@ impl Config {
                 return Err("invalid-route".into());
             }
             self.select(&r.alias, &[], 0, 1)?;
+            if let Some(effort) = &r.effort {
+                if !["none", "low", "high", "max"].contains(&effort.as_str()) {
+                    return Err("unknown-effort".into());
+                }
+                // The messages wire has no such field.
+                let mut used = self
+                    .upstreams
+                    .iter()
+                    .filter(|u| r.upstreams.contains(&u.name));
+                if used.any(|u| u.wire == Wire::Messages) {
+                    return Err("effort-not-on-messages".into());
+                }
+            }
             let uses_router = self
                 .upstreams
                 .iter()

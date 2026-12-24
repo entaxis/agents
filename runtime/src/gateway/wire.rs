@@ -9,6 +9,7 @@ use serde::{
     de::{Error, MapAccess, Visitor},
 };
 use serde_json::{Value, json};
+use std::io::Write;
 
 /// The arguments of `delegate`. How many tasks it takes is a rule of the Spec.
 fn tasks() -> Value {
@@ -343,6 +344,15 @@ fn render(
 }
 
 pub(super) fn packet(r: &Route, u: &Upstream, mut body: Value) -> Result<Vec<u8>> {
+    if let Some(effort) = &r.effort {
+        // The route decides. A supervised client keeps its other wishes.
+        match body.get_mut("reasoning").and_then(Value::as_object_mut) {
+            Some(wishes) => {
+                wishes.insert("effort".into(), json!(effort));
+            }
+            None => body["reasoning"] = json!({"effort":effort}),
+        }
+    }
     if u.openrouter() {
         let provider = r.provider.as_ref().ok_or("provider-required")?;
         body["provider"] = json!({
@@ -371,6 +381,20 @@ pub(super) struct Usage {
     cache_creation_input_tokens: Option<i64>,
     cache_read_input_tokens: Option<i64>,
     cost: Option<f64>,
+    // Any value may stand in these two. They cannot make the bill invalid.
+    completion_tokens_details: Option<Value>,
+    output_tokens_details: Option<Value>,
+}
+
+impl Usage {
+    /// The part of the output that the model spent on thinking, if the
+    /// provider counts it.
+    pub(super) fn thinking(&self) -> Option<i64> {
+        [&self.completion_tokens_details, &self.output_tokens_details]
+            .into_iter()
+            .flatten()
+            .find_map(|details| details.get("reasoning_tokens")?.as_i64())
+    }
 }
 
 pub(super) fn bill(u: &Usage, r: &Route, upstream: &Upstream) -> Option<Bill> {
@@ -406,6 +430,14 @@ pub(super) fn bill(u: &Usage, r: &Route, upstream: &Upstream) -> Option<Bill> {
         None if !upstream.openrouter() => r.cost(input, output).ok()?,
         _ => return None,
     };
+    if let Some(thinking) = u.thinking() {
+        // Numbers alone. A caller finds its call by the input and output.
+        let _ = writeln!(
+            std::io::stdout(),
+            "usage {} input {input} output {output} thinking {thinking}",
+            r.alias
+        );
+    }
     Some(Bill {
         input,
         output,

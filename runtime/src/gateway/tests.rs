@@ -2393,3 +2393,76 @@ fn a_partial_reply_or_a_change_beside_another_call_is_billed_and_refused() {
         }
     }
 }
+
+#[test]
+fn effort_adds_one_field_and_changes_no_other_byte() {
+    // The request of a route without the setting, as sent before there was one.
+    const BEFORE: &str = r#"{"max_tokens":2048,"messages":[{"content":"Answer","role":"system"},{"content":"Greet","role":"user"}],"model":"openai/gpt-4.1-mini","provider":{"allow_fallbacks":false,"data_collection":"deny","max_price":{"completion":1.6,"prompt":0.4,"request":0},"only":["openai"],"order":["openai"],"require_parameters":true,"zdr":true},"stream":false}"#;
+    let mut cfg = example();
+    let request = plain(cfg.quote("code").unwrap());
+    let sent = |cfg: &Config| -> Result<String> {
+        cfg.validate()?;
+        let data = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &request, false)?;
+        Ok(String::from_utf8(data).unwrap())
+    };
+    assert_eq!(sent(&cfg).unwrap(), BEFORE);
+    for effort in ["none", "low", "high", "max"] {
+        cfg.routes[0].effort = Some(effort.into());
+        let added = format!(r#""reasoning":{{"effort":"{effort}"}},"stream""#);
+        assert_eq!(sent(&cfg).unwrap(), BEFORE.replace("\"stream\"", &added));
+    }
+    cfg.routes[0].effort = Some("medium".into());
+    assert_eq!(sent(&cfg).unwrap_err(), "unknown-effort");
+    cfg.routes[0].effort = Some("low".into());
+    cfg.upstreams[0].wire = Wire::Messages;
+    assert_eq!(sent(&cfg).unwrap_err(), "effort-not-on-messages");
+}
+
+#[test]
+fn a_supervised_client_cannot_raise_the_effort_of_its_route() {
+    let mut cfg = routes();
+    cfg.routes[0].effort = Some("low".into());
+    let quote = cfg.quote("a").unwrap();
+    for (wish, sent) in [
+        ("{}", json!({"effort":"low"})),
+        (
+            r#"{"effort":"high","summary":"auto"}"#,
+            json!({"effort":"low","summary":"auto"}),
+        ),
+        (r#""high""#, json!({"effort":"low"})),
+    ] {
+        let request = RelayRequest {
+            alias: "a".into(),
+            path: "/v1/responses".into(),
+            body: serde_json::from_str(&format!(
+                r#"{{"model":"a","input":[],"reasoning":{wish}}}"#
+            ))
+            .unwrap(),
+            budget: quote.ceiling,
+        };
+        let data = relay::encode(&cfg.routes[0], &cfg.upstreams[1], &request, &quote).unwrap();
+        let body: Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(body["reasoning"], sent);
+    }
+}
+
+#[test]
+fn an_odd_thinking_count_spoils_no_bill() {
+    let cfg = example();
+    for (name, details, read) in [
+        ("completion", json!({"reasoning_tokens":7}), Some(7)),
+        ("output", json!({"reasoning_tokens":7}), Some(7)),
+        ("completion", json!({"reasoning_tokens":"7"}), None),
+        ("completion", json!([7]), None),
+        ("completion", Value::Null, None),
+        ("other", json!({"reasoning_tokens":7}), None),
+    ] {
+        let mut usage = json!({"prompt_tokens":60,"completion_tokens":9,"cost":0.000015,
+            "completion_tokens_details":null,"output_tokens_details":null});
+        usage[format!("{name}_tokens_details")] = details;
+        let usage: wire::Usage = serde_json::from_value(usage).unwrap();
+        assert_eq!(usage.thinking(), read);
+        let bill = wire::bill(&usage, &cfg.routes[0], &cfg.upstreams[0]).unwrap();
+        assert_eq!((bill.input, bill.output, bill.units), (60, 9, 15));
+    }
+}

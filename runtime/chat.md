@@ -611,6 +611,15 @@ usage is known. Cancellation suppresses the rest of the preview and
 waits for that charge. Tool activity appears inline. The transcript
 never runs terminal commands from an answer.
 
+A route can bound how much its model thinks. `"effort"` is `none`, `low`,
+`high` or `max`, and the gateway sends it with each request. Thinking is
+paid as output and counts against the route's `output`. Without the setting
+the provider decides. The gateway refuses another word with
+`unknown-effort`, and the setting on a Messages upstream with
+`effort-not-on-messages`. For Codex the route's setting replaces the one of
+the client. When a provider counts the thinking, the gateway prints a line
+for each reply: `usage code input 91 output 9 thinking 7`.
+
 ### Example configuration
 
 This example expects a gateway serving a Responses endpoint under

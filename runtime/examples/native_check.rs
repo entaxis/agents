@@ -698,14 +698,19 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
         "usage" => return json!({"model":model,"choices":[]}),
         _ => panic!("unexpected model"),
     };
+    let thinks = model == "review";
+    let effort = thinks.then(|| json!({"effort":"low"}));
+    assert_eq!(body.get("reasoning"), effort.as_ref());
     let usage = json!({"input_tokens":91,"output_tokens":9});
     if chat {
+        let details = thinks.then(|| json!({"reasoning_tokens":7}));
         let message = if let Some(call) = &call {
             json!({"role":"assistant","content":remark,"tool_calls":[call]})
         } else {
             json!({"role":"assistant","content":text})
         };
-        json!({"model":model,"usage":{"prompt_tokens":91,"completion_tokens":9,"total_tokens":100},
+        json!({"model":model,"usage":{"prompt_tokens":91,"completion_tokens":9,"total_tokens":100,
+                "completion_tokens_details":details},
             "choices":[{"finish_reason":if call.is_some(){"tool_calls"}else{"stop"},"message":message}]})
     } else if messages {
         let block = if let Some(c) = &call {
@@ -743,6 +748,7 @@ fn table(port: u16) -> Value {
             _ => (32768, 1024),
         };
         json!({"alias":alias,"model":alias,"upstreams":upstreams,"context":context,"output":output,"limit":0,
+            "effort":(*alias=="review").then_some("low"),
             "prompt_micros_per_million":100000,"completion_micros_per_million":200000})
     }).collect();
     json!({"version":1,"routes":routes,"upstreams":[upstream("chat","chat-completions","v1"),
@@ -1315,9 +1321,8 @@ fn main() {
             .unwrap(),
     );
     let mut ready = String::new();
-    BufReader::new(gateway.0.stdout.take().unwrap())
-        .read_line(&mut ready)
-        .unwrap();
+    let mut log = BufReader::new(gateway.0.stdout.take().unwrap());
+    log.read_line(&mut ready).unwrap();
     assert!(ready.starts_with("ready "), "{ready}");
     if preview {
         let mut client = f.program(
@@ -1602,6 +1607,13 @@ fn main() {
         assert_eq!(unstarted.stdout, b"unknown-worker\n");
     }
     drop(gateway);
+    let mut counted = String::new();
+    log.read_to_string(&mut counted).unwrap();
+    let line = "usage review input 91 output 9 thinking 7\n";
+    assert!(
+        !counted.is_empty() && counted.replace(line, "").is_empty(),
+        "{counted}"
+    );
     drop(TcpStream::connect(addr).unwrap());
     fixture.join().unwrap();
     println!("native host check passed");
