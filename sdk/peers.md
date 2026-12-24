@@ -177,8 +177,10 @@ a typed result. It holds no item, lane or claim and names no vendor.
 
 The caller supplies the key of a start. The same key with the same task
 starts nothing, also after the end. The same key with another task is
-refused. A task names its role, goal, workspace, expected fields, ceiling
-and running time. The host limits the last two for each role.
+refused. A task names its role, goal, workspace, tools, expected fields, ceiling
+and running time. The host limits the tools and the last two for each role. A
+tool that the role does not have is refused as `tool-not-allowed` before
+anything starts.
 The workspace is a name. The private binding resolves it to a directory, so
 no path of the machine reaches the caller.
 
@@ -192,27 +194,52 @@ result. An answer that arrives over the ceiling or after the deadline is
 not a result. An answer must have each required field in its type and no
 field that nobody asked for. A change comes back as the text of a patch
 against a full commit id. The tree of the worker stays with its supervisor.
+A worker that somebody stopped from outside reads `stopped`: it is not done and
+made no mistake.
 
 A worker ended by a kill or its deadline can report no cost. The status then
 says `measured: false` and gives the last reported cost. A total that
-contains it is a lower bound. `unknown` means that nobody saw the end.
+contains it is a lower bound. So `total`, the most that all runs may cost
+together, counts the whole ceiling of such a worker. It has no default: without
+it every start is refused as `over-total`. `unknown` means that nobody saw the end.
 The worker can still run and can have done its work, so the caller must not
-treat the task as not done. After a stop it is `abandoned` until its end is
+treat the task as not done. When it is proven that nothing of it runs any more,
+it is `lost`: it can be released, and it is neither stopped nor done. After a
+stop an unknown worker is `abandoned` until its end is
 seen. Neither counts against the capacity.
 
+The status names the SHA-256 of the goal, so the caller can check which text the
+worker got, and the model as the supervisor reported it.
+
 The caller releases a worker with `release` after it has read the end. The goal
-and the result are then gone. The key, a digest of the task, the kind of the end
-and the cost stay, so the key still starts nothing twice. `result` then answers
+and the result are then gone. The key, the digests of the task and of its goal,
+the model, the kind of the end and the cost stay, so the key still starts nothing twice. `result` then answers
 `released` with the kind of the end. A worker without a seen end cannot be
 released. `held` is the most workers whose content is kept, twice the capacity if you set
 none. At that number a new start is refused as `unreleased` until the caller
 releases one. A worker whose end nobody saw counts too, until the supervisor
 reports its end.
 
+With `record` the caller follows what a worker did, while it runs and after its
+end, in pages of 100 lines. A run has 1000 lines at most. The record stays with
+the supervisor, and the [lines](../runtime/native/activity.spec) hold no text of
+the task, a reply or a file. After the release `record` answers `released`.
+
 The supervisor asks with `open` which workers have no seen end, with their
 tasks and with the cause of a stop. It compares that list with its processes.
-The [supervisor of the scenarios](../cases/workforceSupervisor.spec) shows the
-rules, also for its own restart. It starts no worker twice.
+The [rule](../runtime/workforce/supervisor.spec) takes one entry and what can be
+seen of its unit, and names the next step. It keeps nothing, so its own restart
+loses nothing. The [scenarios](../cases/workforceSupervisor.spec) show it with
+two workers at the same time. It starts no worker twice.
+
+The service can be killed between any two steps while its workers run on. The
+[search of a kill](../cases/workforceKill.spec) shows that no second worker
+begins, that a stop also holds for a start still on its way, and that a worker
+without a recorded end is `unknown`.
+
+With the rule of the [places](../runtime/workforce.md#places) the service orders a
+worker with files alone and needs no right on the process manager. The served
+program does not use it yet.
 
 A worker can write in its workspace until its end is seen. A start in the same
 workspace is refused as `occupied`, also after a stop that was only asked for.

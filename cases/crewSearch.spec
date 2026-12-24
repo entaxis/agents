@@ -4,7 +4,7 @@ package workforce;
 
 use harness;
 
-enum Seen { fits, misses, failed, exited }
+enum Seen { fits, misses, failed, exited, stopped }
 
 fn seen(what: Seen) -> Reply {
     match what {
@@ -12,13 +12,14 @@ fn seen(what: Seen) -> Reply {
         Seen.misses => Reply.answered(Result {fields: [], change: null}),
         Seen.failed => Reply.failed(harness::Failure.rateLimited),
         Seen.exited => Reply.exited,
+        Seen.stopped => Reply.stopped,
     }
 }
 
 fn small(second: Bool) -> Task {
     Task {
         role: "implementer", goal: if second { "Second goal." } else { "First goal." }, workspace: if second { "copy-2" } else { "copy-1" },
-        fields: [Field {name: "passed", kind: FieldType.flag, required: true}], ceiling: 2, duration: 2,
+        tools: ["read_file"], fields: [Field {name: "passed", kind: FieldType.flag, required: true}], ceiling: 2, duration: 2,
     }
 }
 
@@ -26,7 +27,7 @@ fn small(second: Bool) -> Task {
 /// The search cannot write a task or a reply as an input. So this owner builds them.
 system CrewSearch {
     params { held: Int? = null; }
-    part crew: Crew { limits: [Limit {role: "implementer", ceiling: 2, duration: 2, writes: true}], held: params.held };
+    part crew: Crew { total: 100, limits: [Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 2, writes: true}], held: params.held };
 
     event Asked { key: Key; task: Task; at: Tick; }
     event Stopped { key: Key; }

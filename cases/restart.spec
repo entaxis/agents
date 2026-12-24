@@ -36,6 +36,7 @@ struct ProcessTrace {
     loaded: List<RecordKey>;
     steps: List<HostStep>;
     signals: List<RunSignal>;
+    refusals: List<String>;
 }
 
 fn occurrences(trace: ProcessTrace, key: RecordKey, event: OperationName) -> Int {
@@ -62,14 +63,16 @@ fn resumedDispatch(first: ProcessTrace, second: ProcessTrace) -> Bool {
         && occurrences(second, "delivery.support", "audit") == 1
 }
 
-/// The first process hears five right answers, the second one the other ten. The two repeated starts in the second one make no new worker.
+/// The first process hears five right answers, the second one the other eleven. The two repeated starts in the second one make no new worker.
+/// The last start asks for too long a task. It is the only refused step of the two processes.
 fn resumedCrew(first: ProcessTrace, second: ProcessTrace) -> Bool {
     let users = "workforce::rehearsal";
     let crew = users + ".service.crew";
     contains(second.loaded, users) && contains(second.loaded, crew)
-        && occurrences(first, users, "hear") == 5 && occurrences(second, users, "hear") == 10
+        && occurrences(first, users, "hear") == 5 && occurrences(second, users, "hear") == 11
         && occurrences(first, crew, "start") == 2 && occurrences(second, crew, "start") == 2
         && occurrences(first, users, "complete") == 0 && occurrences(second, users, "complete") == 1
+        && len(first.refusals) == 0 && second.refusals == ["over-duration"]
 }
 
 fn runs(trace: ProcessTrace, event: OperationName) -> List<agents::RunId> {
@@ -125,9 +128,10 @@ system RestartAudit {
         found: List<RecordKey> = [];
         steps: List<HostStep> = [];
         signals: List<RunSignal> = [];
+        refusals: List<String> = [];
         first: ProcessTrace? = null;
     }
-    let trace: ProcessTrace = ProcessTrace {workers: state.workers, loaded: state.found, steps: state.steps, signals: state.signals};
+    let trace: ProcessTrace = ProcessTrace {workers: state.workers, loaded: state.found, steps: state.steps, signals: state.signals, refusals: state.refusals};
 
     operation rec_commit(writes: Int, conflict: String, failure: String, unknown: Bool) {
         require conflict == "" && failure == "" && !unknown else uncertain;
@@ -148,10 +152,13 @@ system RestartAudit {
         update { found: if restored { append(state.found, id) } else { state.found } };
     }
 
-    operation observed(step: Int, instance: RecordKey, event: OperationName, outcome: MoveResult, at: Time, run: agents::RunId?, version: Int?) {
-        require outcome == MoveResult.moved else refused;
+    operation observed(step: Int, instance: RecordKey, event: OperationName, outcome: MoveResult, at: Time, run: agents::RunId?, version: Int?, refusal: String?) {
+        require outcome == if refusal == null { MoveResult.moved } else { MoveResult.refused } else unexpected;
         let row = HostStep {step: step, instance: instance, event: event, at: at, run: run, version: version};
-        update { steps: append(state.steps, row) };
+        update {
+            steps: if refusal == null { append(state.steps, row) } else { state.steps },
+            refusals: if refusal == null { state.refusals } else { append(state.refusals, refusal) },
+        };
     }
 
     operation signalled(step: Int, event: OperationName, cause: OperationName, run: agents::RunId) {
@@ -160,13 +167,14 @@ system RestartAudit {
 
     operation restart() {
         require state.first == null && state.pending == 0 && state.writes > 0 && len(state.steps) > 0 else incomplete;
-        update { first: trace, writes: 0, workers: [], found: [], steps: [], signals: [] };
+        update { first: trace, writes: 0, workers: [], found: [], steps: [], signals: [], refusals: [] };
     }
 
     operation verify(service: ServiceKind) {
         let first = state.first;
         require first != null && state.pending == 0 && state.writes > 0 && len(state.steps) > 0 else incomplete;
         require first.steps[len(first.steps) - 1].step < state.steps[0].step else reset;
+        require service == ServiceKind.rehearsal || len(first.refusals) + len(state.refusals) == 0 else refused;
         require match service {
             ServiceKind.resident => resumedTeam(first, trace),
             ServiceKind.worker => resumedWorker(first, trace),
@@ -183,7 +191,7 @@ system RestartAudit {
         step rec_get("instances", "pending", true, "");
         step rec_commit(1, "", "", false);
         step rec_get("instances", "written", true, "");
-        step observed(1, "responder", "advance", MoveResult.moved, 0, null, null);
+        step observed(1, "responder", "advance", MoveResult.moved, 0, null, null, null);
         step restart();
         step expect { state.first.loaded == ["before"]; state.found == []; };
         step rec_get("instances", "resumed", true, "");
@@ -195,7 +203,7 @@ system RestartAudit {
 
     scenario workerCompletion {
         step signalled(1, "Assigned", "due", "job");
-        step observed(1, "resident.schedule.fleet.workers", "start", MoveResult.moved, 0, "job", null);
+        step observed(1, "resident.schedule.fleet.workers", "start", MoveResult.moved, 0, "job", null, null);
         step rec_stage("instances", "resident.schedule.fleet.workers.job", false);
         step rec_commit(1, "", "", false);
         step expect { workerLifecycle(trace); };
@@ -203,7 +211,7 @@ system RestartAudit {
         step rec_stage("instances", "resident.schedule.fleet.workers.job", true);
         step rec_commit(1, "", "", false);
         step expect { !workerLifecycle(trace); };
-        step observed(2, "resident.schedule.fleet.workers", "finish", MoveResult.moved, 1, null, null);
+        step observed(2, "resident.schedule.fleet.workers", "finish", MoveResult.moved, 1, null, null, null);
         expect { workerLifecycle(trace); }
     }
 
@@ -215,13 +223,29 @@ system RestartAudit {
         step restart() refused(incomplete);
         step rec_stage("instances", "responder", false);
         step rec_commit(1, "", "", false);
-        step observed(1, "responder", "advance", MoveResult.moved, 0, null, null);
+        step observed(1, "responder", "advance", MoveResult.moved, 0, null, null, null);
         step restart();
         step verify(ServiceKind.worker) refused(incomplete);
         step rec_stage("instances", "responder", false);
         step rec_commit(1, "", "", false);
-        step observed(1, "responder", "advance", MoveResult.moved, 1, null, null);
+        step observed(1, "responder", "advance", MoveResult.moved, 1, null, null, null);
         step verify(ServiceKind.worker) refused(reset);
+    }
+
+    /// Only the rehearsal expects a refused step. Every other program is refused with one.
+    scenario refusedStep {
+        step observed(1, "responder", "advance", MoveResult.refused, 0, null, null, null) refused(unexpected);
+        step observed(1, "responder", "advance", MoveResult.moved, 0, null, null, "over-duration") refused(unexpected);
+        step observed(1, "responder", "advance", MoveResult.moved, 0, null, null, null);
+        step rec_stage("instances", "responder", false);
+        step rec_commit(1, "", "", false);
+        step restart();
+        step observed(2, "responder", "advance", MoveResult.moved, 0, null, null, null);
+        step observed(3, "responder", "start", MoveResult.refused, 0, null, null, "over-duration") expect { len(state.steps) == 1; state.refusals == ["over-duration"]; };
+        step rec_stage("instances", "responder", false);
+        step rec_commit(1, "", "", false);
+        step verify(ServiceKind.worker) refused(refused);
+        step verify(ServiceKind.rehearsal) refused(wrong-resume);
     }
 }
 

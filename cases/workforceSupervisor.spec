@@ -2,78 +2,19 @@ systems 2
 
 package workforce;
 
-/// A supervisor that knows only the port `Supervision`. Its processes are invented.
-/// `book` and `processes` outlive the supervisor: the notes are on a disk, and the processes run on without it.
-/// `planned` is in its memory. A restart between the note and the start of the process loses it.
-system Supervisor {
-    port work: requires Supervision;
+use harness;
 
-    event Spent { key: Key; used: Cost; at: Tick; }
-    event Finished { key: Key; reply: Reply; used: Cost?; at: Tick; }
-    event Lost { key: Key; }
-
-    state {
-        book: List<Key> = [];
-        planned: List<Key> = [];
-        processes: List<Key> = [];
-        launches: List<Key> = [];
-        /// Every key that the list showed with a stop.
-        halted: List<Key> = [];
-    }
-
-    /// Compares one entry of the list with the notes and the processes. Without a note the worker is new and can start.
-    /// With a note and no process its end was missed, so it is reported and never started again.
-    operation compare(one: Open, at: Tick) {
-        let noted = contains(state.book, one.key);
-        let here = contains(state.processes, one.key) || contains(state.planned, one.key);
-        let fresh = !noted && one.stop == null && !one.lost;
-        let halt = one.stop != null && !one.lost && (here || !noted);
-        let missed = noted && !here && !one.lost;
-        emit Finished {key: one.key, reply: Reply.exited, used: one.used, at: at} when halt;
-        emit Lost {key: one.key} when missed;
-        update {
-            book: if noted { state.book } else { state.book + [one.key] },
-            planned: if fresh { state.planned + [one.key] } else if halt { filter(state.planned, |key| key != one.key) } else { state.planned },
-            processes: if halt { filter(state.processes, |key| key != one.key) } else { state.processes },
-            halted: if one.stop == null || contains(state.halted, one.key) { state.halted } else { state.halted + [one.key] },
-        };
-    }
-
-    operation launch() {
-        require len(state.planned) > 0 else nothing-planned;
-        update { processes: state.processes + state.planned, launches: state.launches + state.planned, planned: [] };
-    }
-
-    operation pay(key: Key, used: Cost, at: Tick) {
-        require contains(state.processes, key) else no-process;
-        emit Spent {key: key, used: used, at: at};
-        update {};
-    }
-
-    operation complete(key: Key, used: Cost, at: Tick) {
-        require contains(state.processes, key) else no-process;
-        emit Finished {key: key, reply: seen(Seen.fits), used: used, at: at};
-        update { processes: filter(state.processes, |one| one != key) };
-    }
-
-    /// The process is gone and nobody saw how.
-    operation vanish(key: Key) {
-        require contains(state.processes, key) else no-process;
-        update { processes: filter(state.processes, |one| one != key) };
-    }
-
-    operation restart() {
-        update { planned: [] };
-    }
-}
-
-/// The crew, a supervisor on its port, and a caller. Two workers may run at the same time.
+/// The crew, its supervisor, the units of one machine and a caller. Two workers may run at the same time.
+/// A look and the step after it are one, so this search finds what two workers do to each other. `Outage` puts a kill between them.
 system Shift {
-    part crew: Crew { capacity: 2, limits: [Limit {role: "implementer", ceiling: 2, duration: 2, writes: true}] };
+    part crew: Crew { total: 100, capacity: 2, limits: [Limit {role: "implementer", tools: ["read_file"], ceiling: 2, duration: 2, writes: true}] };
     part supervisor: Supervisor {};
+    part units: Units {};
 
     #[atomic(true)]
     link reports: supervisor.work -> crew.supervisor {
+        deliver supervisor.Confined => crew.confined;
+        deliver supervisor.Routed => crew.routed;
         deliver supervisor.Spent => crew.spent;
         deliver supervisor.Finished => crew.finished;
         deliver supervisor.Lost => crew.lost;
@@ -82,9 +23,12 @@ system Shift {
     event Asked { key: Key; task: Task; at: Tick; }
     event Stopped { key: Key; }
     event Passed { at: Tick; }
-    event Shown { one: Open; at: Tick; }
+    event Shown { one: Open; sight: Sight; model: RouteName?; used: Cost?; at: Tick; }
 
     deliver { Asked: [crew.start]; Stopped: [crew.stop]; Passed: [crew.tick]; Shown: [supervisor.compare]; }
+
+    /// Every key that a look showed with a stop.
+    state { halted: List<Key> = []; }
 
     let open: List<Open> = openOf(parts.crew.workers, [], []);
     let keys: List<Key> = map(let.open, |one| one.key);
@@ -104,105 +48,149 @@ system Shift {
         update {};
     }
 
-    operation look(key: Key, at: Tick) {
+    /// `used` is the cost that the unit has on record.
+    operation look(key: Key, used: Cost?, at: Tick) {
         let found = filter(let.open, |one| one.key == key);
         require len(found) == 1 else not-listed;
-        emit Shown {one: found[0], at: at};
-        update {};
+        emit Shown {one: found[0], sight: sightOf(parts.units.live, parts.units.used, key), model: if contains(parts.units.begun, key) { "code" } else { null }, used: used, at: at};
+        update { halted: if found[0].stop == null || contains(state.halted, key) { state.halted } else { state.halted + [key] } };
     }
 
     explore {
-        actions: ["start", "stop", "tick", "look", "supervisor.launch", "supervisor.pay", "supervisor.complete", "supervisor.vanish", "supervisor.restart"];
+        actions: ["start", "stop", "tick", "look", "units.arrive", "units.fall", "units.note"];
         inputs: {
             start: {key: ["k1", "k2"], at: [0]},
-            stop: {key: ["k1", "k2"]},
+            stop: {key: ["k1"]},
             tick: {at: [2]},
-            look: {key: ["k1", "k2"], at: [2]},
-            "supervisor.pay": {key: ["k1", "k2"], used: [3], at: [2]},
-            "supervisor.complete": {key: ["k1", "k2"], used: [1], at: [2]},
-            "supervisor.vanish": {key: ["k1", "k2"]},
+            look: {key: ["k1", "k2"], used: [3], at: [2]},
+            "units.fall": {key: ["k1", "k2"]},
+            "units.note": {key: ["k1", "k2"], what: ["fits"]},
         };
     }
 
     property shift-stays-valid { formula: "AG invariants"; }
 
     property no-worker-starts-twice {
-        formula: "AG {len(set(parts.supervisor.launches)) == len(parts.supervisor.launches)}";
+        formula: "AG {len(set(parts.units.begun)) == len(parts.units.begun)}";
     }
 
     property a-process-is-always-listed {
-        formula: "AG {all(parts.supervisor.processes, |key| contains(let.keys, key))}";
+        formula: "AG {all(parts.units.live, |key| contains(let.keys, key))}";
     }
 
     property every-listed-worker-can-leave {
-        formula: "AG ({len(let.open) > 0} -> EF {len(let.open) == 0 || all(let.open, |one| one.lost)})";
+        formula: "AG ({len(let.open) > 0} -> EF {len(let.open) == 0})";
     }
 
-    property a-seen-stop-ends-the-process {
-        formula: "AG {all(parts.supervisor.halted, |key| !contains(parts.supervisor.processes, key) && !contains(parts.supervisor.planned, key))}";
-    }
-
-    property a-stopped-worker-never-starts {
-        formula: "AG ({any(let.open, |one| one.key == \"k1\" && one.stop != null) && !contains(parts.supervisor.launches, \"k1\") && !contains(parts.supervisor.book, \"k1\")} -> AG {!contains(parts.supervisor.launches, \"k1\")})";
+    property a-seen-stop-lets-nothing-begin {
+        formula: "AG ({contains(state.halted, \"k1\") && !contains(parts.units.begun, \"k1\")} -> AG {!contains(parts.units.begun, \"k1\")})";
     }
 
     /// The supervisor learns the task from the list alone, starts it once and reports the answer.
     scenario startsFromTheList {
-        step start(key: "k1", at: 0) expect { let.open == [Open {key: "k1", task: small(false), writes: true, due: 2, used: 0, stop: null, lost: false, hazards: [], bounds: [], confined: false}]; };
-        step look(key: "k1", at: 0);
-        step supervisor.launch() expect { parts.supervisor.processes == ["k1"]; };
-        step look(key: "k1", at: 0) expect { parts.supervisor.launches == ["k1"]; parts.supervisor.planned == []; };
-        step supervisor.complete(key: "k1", used: 1, at: 1) expect { let.open == []; parts.supervisor.processes == []; };
-        step look(key: "k1", at: 1) refused(not-listed);
+        step start(key: "k1", at: 0) expect { let.open == [Open {key: "k1", task: small(false), writes: true, due: 2, used: 0, stop: null, lost: false, hazards: [], bounds: [], confined: false, model: null}]; };
+        step look(key: "k1", used: null, at: 0) expect { parts.units.sent == [Sent {key: "k1", task: taskDigest(small(false))}]; };
+        step units.arrive() expect { parts.units.live == ["k1"]; };
+        step look(key: "k1", used: 1, at: 0) expect { parts.units.sent == []; let.open[0].used == 1; let.open[0].stop == null; };
+        step units.fall(key: "k1");
+        step units.note(key: "k1", what: "fits");
+        step look(key: "k1", used: 2, at: 1) expect { let.open == []; };
+        step look(key: "k1", used: 2, at: 1) refused(not-listed);
+        expect { parts.crew.workers[0].model == "code"; parts.crew.workers[0].used == 2; parts.crew.workers[0].measured; parts.units.begun == ["k1"]; }
     }
 
     scenario stopsForTheCaller {
         step start(key: "k1", at: 0);
-        step look(key: "k1", at: 0);
-        step supervisor.launch();
-        step stop(key: "k1") expect { let.open == [Open {key: "k1", task: small(false), writes: true, due: 2, used: 0, stop: Cause.caller, lost: false, hazards: [], bounds: [], confined: false}]; };
-        step look(key: "k1", at: 1) expect { parts.supervisor.processes == []; let.open == []; };
+        step look(key: "k1", used: null, at: 0);
+        step units.arrive();
+        step stop(key: "k1") expect { let.open[0].stop == Cause.caller; };
+        step look(key: "k1", used: 1, at: 1) expect { map(filter(events, |e| e.event == "Told"), |e| e.data.word) == ["asked"]; len(let.open) == 1; };
+        step units.fall(key: "k1");
+        step units.note(key: "k1", what: "exited");
+        step look(key: "k1", used: null, at: 1) expect { let.open == []; };
         expect { parts.crew.workers[0].end == End.stopped; }
     }
 
     scenario stopsAtTheDeadline {
         step start(key: "k1", at: 0);
-        step look(key: "k1", at: 0);
-        step supervisor.launch();
+        step look(key: "k1", used: null, at: 0);
+        step units.arrive();
         step tick(at: 2) expect { let.open[0].stop == Cause.deadline; };
-        step look(key: "k1", at: 2) expect { parts.supervisor.processes == []; let.open == []; };
+        step look(key: "k1", used: null, at: 2) expect { map(filter(events, |e| e.event == "Told"), |e| e.data.word) == ["asked"]; };
+        step units.fall(key: "k1");
+        step units.note(key: "k1", what: "fits");
+        step look(key: "k1", used: 1, at: 2) expect { let.open == []; };
         expect { parts.crew.workers[0].end == End.failed(harness::Failure.timeout); }
     }
 
+    /// The cost on record passes the ceiling while the worker runs. The next look asks it to stop.
     scenario stopsAtTheCeiling {
         step start(key: "k1", at: 0);
-        step look(key: "k1", at: 0);
-        step supervisor.launch();
-        step supervisor.pay(key: "k1", used: 3, at: 1) expect { let.open[0].stop == Cause.ceiling; let.open[0].used == 3; };
-        step look(key: "k1", at: 1) expect { parts.supervisor.processes == []; let.open == []; };
-        expect { parts.crew.workers[0].end == End.failed(harness::Failure.overBudget); }
+        step look(key: "k1", used: null, at: 0);
+        step units.arrive();
+        step look(key: "k1", used: 3, at: 1) expect { let.open[0].stop == Cause.ceiling; let.open[0].used == 3; };
+        step look(key: "k1", used: 3, at: 1) expect { map(filter(events, |e| e.event == "Told"), |e| e.data.word) == ["asked"]; };
+        step units.fall(key: "k1");
+        step units.note(key: "k1", what: "exited");
+        step look(key: "k1", used: null, at: 1) expect { let.open == []; };
+        expect { parts.crew.workers[0].end == End.failed(harness::Failure.overBudget); parts.crew.workers[0].used == 3; }
     }
 
-    /// The restart comes between the note and the start of the first process, and after the start of the second one.
-    /// The first is reported as lost and stays listed. The second is found again. Neither starts a second time.
-    scenario findsTheOpenWorkersAfterItsRestart {
-        step start(key: "k2", at: 0);
-        step look(key: "k2", at: 0);
-        step supervisor.launch();
-        step start(key: "k1", at: 0);
-        step look(key: "k1", at: 0);
-        step supervisor.restart() expect { let.keys == ["k2", "k1"]; };
-        step look(key: "k1", at: 1) expect { let.open[1].lost == true; };
-        step look(key: "k2", at: 1);
-        step supervisor.launch() refused(nothing-planned);
-        expect { parts.supervisor.launches == ["k2"]; parts.supervisor.processes == ["k2"]; let.keys == ["k2", "k1"]; }
-    }
-
-    /// Stopped before the supervisor saw it. It never starts, and its end is reported.
+    /// Stopped before the supervisor saw it. The stop uses the key, so nothing begins, and the end is reported.
     scenario neverStartsAStoppedWorker {
         step start(key: "k1", at: 0);
         step stop(key: "k1");
-        step look(key: "k1", at: 1) expect { let.open == []; };
-        expect { parts.supervisor.launches == []; parts.crew.workers[0].end == End.stopped; }
+        step look(key: "k1", used: null, at: 1) expect { parts.units.sent == []; };
+        step look(key: "k1", used: null, at: 1) expect { let.open == []; };
+        expect { parts.units.begun == []; parts.crew.workers[0].end == End.stopped; }
     }
+
+    /// The end of one worker leaves the other one running.
+    scenario twoWorkers {
+        step start(key: "k1", at: 0);
+        step start(key: "k2", at: 0);
+        step look(key: "k1", used: null, at: 0);
+        step look(key: "k2", used: null, at: 0);
+        step units.arrive();
+        step units.arrive() expect { parts.units.live == ["k1", "k2"]; };
+        step units.fall(key: "k1");
+        step look(key: "k1", used: null, at: 1) expect { let.open[0].lost; !let.open[1].lost; };
+        step look(key: "k1", used: null, at: 1) expect { parts.units.sent == []; };
+        step look(key: "k2", used: null, at: 1) expect { let.keys == ["k1", "k2"]; parts.units.live == ["k2"]; };
+        expect { parts.units.begun == ["k1", "k2"]; }
+    }
+}
+
+/// The supervisor alone, with what a list and a unit can show it.
+extend system Supervisor {
+    /// The worker began and ended between two looks. The model is reported first, because nothing is reported after the end.
+    scenario modelBeforeTheEnd {
+        step compare(one: listedAs(true, false), sight: Sight.ended(Reply.exited), model: "code", used: 7, at: 1) expect { map(events, |e| e.event) == ["Routed", "Finished"]; events[0].data.model == "code"; };
+        step compare(one: listedAs(true, false), sight: Sight.runs, model: null, used: null, at: 1) expect { len(events) == 2; };
+    }
+
+    /// A worker that needs a sandbox starts only after the sandbox was reported.
+    #[cases([{name: "both", params: {stops: ["read-hidden", "write-outside-root"], sets: ["memory"]}}])]
+    scenario sandboxFirst {
+        step compare(one: listedAs(false, false), sight: Sight.absent, model: null, used: null, at: 1) expect { map(events, |e| e.event) == ["Confined"]; events[0].data.confinement == Confinement {stops: ["read-hidden", "write-outside-root"], sets: ["memory"]}; };
+        step compare(one: listedAs(true, false), sight: Sight.absent, model: null, used: null, at: 1) expect { map(events, |e| e.event) == ["Confined", "Send"]; };
+    }
+
+    /// The sandbox of the units cannot do what the list asks for. Nothing starts, no model is asked, and the caller reads `unavailable`.
+    #[cases([{name: "nothing", params: {stops: [], sets: []}}, {name: "noLimit", params: {stops: ["write-outside-root"], sets: []}}, {name: "otherHazard", params: {stops: ["read-hidden"], sets: ["memory"]}}])]
+    scenario sandboxThatIsNotEnough {
+        step compare(one: listedAs(false, false), sight: Sight.absent, model: null, used: null, at: 1) expect { map(events, |e| e.event) == ["Finished"]; events[0].data.reply == Reply.failed(harness::Failure.unavailable); events[0].data.used == 0; };
+    }
+
+    /// The end was missed and reported. Then somebody removed what the unit had left. That is no reason to start it again.
+    #[cases([{name: "both", params: {stops: ["write-outside-root"], sets: ["memory"]}}])]
+    scenario lostStaysLost {
+        step compare(one: listedAs(true, true), sight: Sight.absent, model: null, used: null, at: 1);
+        step compare(one: listedAs(true, true), sight: Sight.unknown, model: null, used: null, at: 1);
+        expect { events == []; }
+    }
+}
+
+fn listedAs(confined: Bool, lost: Bool) -> Open {
+    Open {key: "k1", task: small(false), writes: true, due: 2, used: 0, stop: null, lost: lost, hazards: ["write-outside-root"], bounds: ["memory"], confined: confined, model: null}
 }

@@ -8,7 +8,8 @@ enum Kind { native, codex, claudeCode, other(String) }
 enum Mode { recorded, supervised }
 enum Control { isolated, privateInputs, pinnedModel, scopedTools, boundedUsage, structuredOutput, interrupt, reconnect }
 enum Progress { started, preparing, reviewing }
-enum Failure { invalidOutput, timeout, rateLimited, unavailable, toolDenied, overBudget }
+/// `outputLimit` is an answer that was cut off because it used all the output tokens of the route. Any other unreadable answer is `invalidOutput`.
+enum Failure { invalidOutput, outputLimit, timeout, rateLimited, unavailable, toolDenied, overBudget }
 enum Outcome { completed, failed(Failure), canceled }
 enum Signal { progress(Progress), check(agents::CheckInvocation), completed(agents::CheckReceipt), failed(Failure), canceled }
 

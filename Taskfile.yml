@@ -17,8 +17,8 @@ vars:
     agents::AgentSession inbound::MentionInbox outboxSearch::OutboxSearch outboxSearch::OutboxPairSearch
     deskSearch::DeskSearch deskSearch::HandoverSearch native::NativeSearch native::BrokerSearch native::RouterSearch
     team::ReviewedSearch team::GrowingSearch team::SlowSearch fleet::WorkSearch fleet::ReleaseSearch
-    harness::SessionSearch workforce::CrewSearch workforce::ConfinedSearch workforce::Shift runtime::RecordedRun coding::Terminal
-    limits::Coder limits::Reviewer limits::LimitHost
+    harness::SessionSearch workforce::CrewSearch workforce::ConfinedSearch workforce::Outage workforce::Shift workforce::PlacedStart workforce::PlacedStop workforce::PlacedLate runtime::RecordedRun
+    coding::Terminal limits::Coder limits::Reviewer limits::LimitHost
   WORKER: '{{.PROVIDER}} sdk/inbox.spec sdk/responder.spec cases/mentions.spec cases/responses.spec cases/triage.spec cases/prior.spec'
 
 tasks:
@@ -586,7 +586,7 @@ tasks:
           ($calls[]|select(.primitive|IN("rec_commit","rec_get","rec_stage"))|{event:.primitive,
             args:((.input+.output)|{collection,id,found,writes,conflict,failure,unknown,delete}|with_entries(select(.value!=null)))}),
           ($trace[] as $s|$s|{event:"observed",args:{step,instance,event,outcome,at:{kind:"number",value:(.t|tonumber)},
-            run:(.set.run//"null"|fromjson//{kind:"null"}),version:(.set.deadlineVersion//"null"|fromjson//{kind:"null"})}},
+            run:(.set.run//"null"|fromjson//{kind:"null"}),version:(.set.deadlineVersion//"null"|fromjson//{kind:"null"}),refusal:(.refusal//{kind:"null"})}},
             (.emitted[]?|select(.data.run)|{event:"signalled",args:{event,step:$s.step,cause:$s.event,run:(.data.run|fromjson)}}))])
         | .[0] + [{event:"restart"}] + .[1] + [{event:"verify",args:{service:"{{.NAME}}"}}]
         | {name:"restart",steps:map(.instance="audit")}' > {{.D}}/restart.json

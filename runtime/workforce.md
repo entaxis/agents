@@ -20,8 +20,10 @@ listener may use its entry.
 
 ## Limits
 
-The defaults are those of `Crew`: one role `implementer`, one worker at a time.
-To set your own roles, limits and number of workers, replace
+`total` is the most that all runs of the caller may cost together, in
+millionths of a dollar. It has no default. Without it the entry `caller` does
+not open, and nothing starts. The other defaults are those of `Crew`: one role
+`implementer`, one worker at a time. To set your limits, replace
 [`program.spec`](workforce/program.spec) in your build with an instance of your own:
 
 ```
@@ -31,13 +33,33 @@ package workforce;
 
 instance service {
     system: Service;
-    params: {capacity: 2, limits: [{role: "implementer", ceiling: 500, duration: 60, writes: true}]};
+    params: {total: 2000, capacity: 2, limits: [{role: "implementer", tools: ["read_file", "edit_file"], ceiling: 500, duration: 60, writes: true}]};
 }
 ```
 
+`tools` are the tools that a role may have at most. By default it has none. A
+task names the tools that it needs, `[]` for none. One that its role does not
+have is refused as `tool-not-allowed`, and nothing starts. The tools belong to
+the content of the order: the same key with other tools is a `conflict`.
+
+`longestTask` is the longest `duration` of a task, 3000 seconds, whatever its role
+allows. A longer one is refused as `over-duration`, and nothing starts. The bound
+is there because the lease of a tree ends 3600 seconds after its last heartbeat
+and a unit may run 60 seconds past its deadline; it goes away together with that
+gap, once a worker holds its tree as long as it runs.
+
+A start reserves its whole ceiling. When a run ends with a known cost, that cost
+counts instead. Without one, as after a kill, the ceiling stays counted, or the
+last reported cost if that is higher. A release changes nothing. A start that
+would pass `total` is refused as `over-total`. Only the last turn of a run can
+cost more than was reserved. One program counts for one caller, so each caller
+needs a program and a store of its own.
+
 A store keeps the limits of its first start. A later build with other limits
 still uses the stored ones on that store. To change the
-limits, start with an empty store.
+limits, start with an empty store. It has forgotten the costs and the keys.
+A store that was written before tasks named their tools, or before `total`,
+`late` and `model` were there, does not fit this program: start with an empty one.
 
 ## Requests
 
@@ -56,7 +78,9 @@ connection at a time, and other connections wait.
 | `caller` | `{"running":{}}` | `{"running":["k1"]}` |
 | `caller` | `{"result":{"key":"k1"}}` | `{"status":{…}}` |
 | `caller` | `{"release":{"key":"k1"}}` | `"done"` |
+| `caller` | `{"record":{"key":"k1","from":0}}` | `{"refused":"unavailable"}` |
 | `supervisor` | `{"confined":{"key":"k1","confinement":{…}}}` | `"done"` |
+| `supervisor` | `{"routed":{"key":"k1","model":"code"}}` | `"done"` |
 | `supervisor` | `{"spent":{"key":"k1","used":200}}` | `"done"` |
 | `supervisor` | `{"finished":{"key":"k1","reply":{…},"used":300}}` | `"done"` |
 | `supervisor` | `{"lost":{"key":"k1"}}` | `"done"` |
@@ -67,6 +91,31 @@ the contract. A request of the other entry answers `supervisor-only` or
 `caller-only`. A line that is not one of these requests answers
 `{"refused":"unreadable"}` and changes nothing. That includes a request with an
 unknown member, a wrong type or a missing member.
+
+`result` answers how it stands with a worker:
+
+```json
+{"status":{"key":"k1","goal":"7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d","model":"code","used":300,"measured":true,"stopping":false,"end":{"failed":"outputLimit"},"late":null}}
+```
+
+- `goal` is the SHA-256 in hex of the goal's bytes in UTF-8, here of
+  `Fix the retry rule.`. It is there from the start on.
+- `model` is the route at the gateway that the worker ran with. It is `null` until
+  the supervisor has reported it. Both stay after a release.
+- `{"failed":"outputLimit"}` is an answer that was cut off because it used all the
+  output tokens of the route. Every other answer that nobody could read is
+  `{"failed":"invalidOutput"}`.
+
+There is no request for a review. A review is a task with the fields `passed`
+(`flag`) and `note` (`text`) and no tool that writes. Its verdict exists only
+with the end `completed`.
+
+`record` asks for what a worker did so far, in the lines of the [native
+worker](#the-native-worker). `from` is the number of lines that the caller has.
+A page has 100 lines at most, the count to send next and whether the run has
+ended. A line that is still being written is left out. After a release the
+answer is `released`. The program cannot read a file yet, so it answers
+`unavailable` for every other worker that it knows.
 
 ## Time
 
@@ -83,30 +132,145 @@ The program sends no notice to the supervisor. The supervisor asks with `open`.
 with `finished`.
 
 ```json
-{"open":[{"key":"k1","task":{…},"writes":true,"due":1797960000,"used":200,"stop":null,"lost":false,"hazards":[],"bounds":[],"confined":false}]}
+{"open":[{"key":"k1","task":{…},"writes":true,"due":1797960000,"used":200,"stop":null,"lost":false,"hazards":[],"bounds":[],"confined":false,"model":null}]}
 ```
 
-- `task` is the whole task as it was started.
+- `task` is the whole task as it was started. The supervisor gives the worker the
+  tools in it and no other.
 - `due` is the tick of the deadline, `used` the last reported cost.
 - `stop` is `null`, or why the worker has to stop: `caller`, `deadline` or `ceiling`.
+- `model` is the route that the supervisor has reported with `routed`, else `null`.
 - `lost` is true after the supervisor reported `lost`. The worker can still write,
   so it stays in the list until `finished`.
 - `hazards` and `bounds` are what its sandbox has to stop and to set. `confined` is
   true after the supervisor has reported such a sandbox. In the mode `recorded`
   the two lists are empty and `confined` is false.
 
-A supervisor compares the list with its own processes. A lost message or its own
-restart then costs nothing:
+[`Supervisor`](workforce/supervisor.spec) is the rule for each entry of the list. It
+compares the entry with what can be seen of the worker's unit and keeps nothing
+itself, so a lost message or a restart costs nothing. [Places](#places) says how a
+unit gets its orders.
 
-1. A new worker without `stop`: write its key down, then start it.
-2. A worker with `stop` whose process runs: stop the process, then send `finished`.
-3. A new worker with `stop`: do not start it, send `finished` with `{"exited":true}`.
-4. A key that is written down, without a process: send `finished` if the end is
-   known, else `lost`. Never start it a second time.
+| Seen | Without `stop` | With `stop` |
+|---|---|---|
+| nothing has used the key | report the sandbox if the entry asks for one, then start | stop the key, so that a start on its way begins nothing |
+| the unit runs | wait, and send `spent` when the cost has grown | stop the unit |
+| the end is on record | send `finished` | send `finished` |
+| no end, and nobody knows whether a process is left | send `lost` | send `lost`, then stop the key |
 
-The notes have to outlive the process of the supervisor. `Crew` does not know
+An entry with `lost` is never started again, also when nothing of its unit is
+left. A key begins at most once. An end goes on record only after every process of
+the unit is gone.
+
+When a worker ended without an answer, say how:
+
+- `{"failed":"outputLimit"}`: the record ends with the reason `output-limit`.
+- `{"exited":true}`: it ended by itself. The caller reads `{"failed":"invalidOutput"}`.
+- `{"stopped":true}`: somebody stopped its unit from outside. The caller reads
+  `stopped`, although it asked for no stop. A deadline or a ceiling that the
+  program recorded before still decides.
+- `lost`, as a request of its own: its processes are gone and nothing says how, as
+  after a kill of the whole unit. The caller reads `unknown`. The workspace stays
+  taken, and the worker cannot be released.
+- `{"lost":{"run":"k1","restarted":true}}` as the reply: it is proven that nothing of
+  the run can still act. The start of the process manager found the mark of this
+  run without an end. After a restart of the machine say
+  `{"lost":{"run":"k1","boots":{"before":"…","now":"…"}}}` with the two boot ids. A
+  missing process, an old time or a silent unit is no proof. A mark of another run
+  or the same boot id twice is refused as `no-proof`. The caller reads `lost`.
+
+`lost` is neither `stopped` nor a result. The caller can release such a worker, and
+its workspace is free. The key never starts again. Nobody knows the cost, so
+`measured` is false and the whole ceiling counts toward `total`. When the true end
+arrives later, `late` names it beside `lost`, also after the release. The first
+one decides: neither the end nor the cost changes.
+
+What a unit leaves has to outlive the program. `Crew` does not know
 whether a worker was started. When a stop and an answer cross, send what you saw:
 `Crew` decides by the stop, and the answer is no result.
+
+## Places
+
+A worker runs in a place that the owner installs beforehand. The program has no
+right on the process manager: it orders a worker with files alone.
+[`Places`](workforce/places.spec) is the rule. It keeps which run has which place,
+names the next file to write and compares each place with its run.
+
+**Not done:** the served program does not use this rule yet, so it still starts no
+worker. It can neither read nor write a file until the compiler is a newer one. No
+place is installed anywhere.
+
+`count` is the number of places. It has no default, and without it no worker
+starts. Set `capacity` to the same number: when all places are taken, a start is
+refused as `busy`. A place that is not installed gets no run. When none can be used,
+a run ends as `unavailable` with the cost 0.
+
+The files of the place 1:
+
+| File | Written by | Content |
+|---|---|---|
+| `may/start-1` | program | the permit: `KEY=` and `TREE=`, one line each |
+| `ask/start-1` | program, after the permit is saved | `KEY=` |
+| `ask/stop-1` | program | `KEY=` |
+| `done/ready-1` | unit | another text at each start of the process manager |
+| `done/start-1` | unit | the permit of the run that began |
+| `done/ended-1` | unit | `KEY=`, `RESULT=` and `CODE=`, the words of the process manager |
+| `done/stop-1` | unit | the stop that was carried out |
+| `done/gone-1` | unit | the permit of a run that had no end when the process manager started |
+
+A file holds the name of a run and of its workspace, never a path and never a
+credential. A run that needs the gateway gets the gateway's ticket for that run,
+never the key of the provider. Only the user of the program can read the folders.
+
+The units of a place:
+
+| Unit | Begins | Does |
+|---|---|---|
+| open | once, with the process manager | moves `done/start` to `done/gone`, writes `done/ready` |
+| worker | when `ask/start` appears | takes `ask/start` away, moves `may/start` to `done/start`, runs the worker |
+| ended | after every end of the worker's unit | writes `done/ended`, then removes `done/start` |
+| halt | when `ask/stop` appears | removes `ask/start` and `may/start`, stops the worker's unit, moves `ask/stop` to `done/stop` |
+
+- **The claim.** Without a permit the worker's unit begins nothing, and it takes the
+  permit away first. A program that was killed can write the request twice, and the
+  second one finds no permit. The worker itself refuses a key that was used.
+- **The lock.** The process manager runs the worker's unit once at a time. The unit
+  begins only after the unit `ended` is through, so an end never gets the name of
+  the next run.
+- **The mark.** A restart of the unit `open` has to stop the worker first. Otherwise
+  it would call a running worker gone.
+- **The end.** It comes from the unit `ended`. The last command of the worker's own
+  unit (`ExecStopPost=`) does not run after a kill of the whole unit.
+- **The limit of starts.** 20 in 60 seconds for each unit, never none. One worker
+  needs two starts at most, the second for a request that was written twice, so
+  ten workers can follow each other in a minute. The five quick starts of the trial
+  pass, which the default of 5 in 10 seconds refused. A place whose files cannot be
+  moved stops after 20 starts and answers no more.
+- **The longest run.** `longestTask` and 60 seconds.
+
+A place that gives no answer for `patience`, 30 seconds, is `silent`. Its run reads
+`unknown`, the request is not written again, and the workspace stays taken. A late
+answer settles both, and so does the answer to a `stop`. This is also the end when the
+process manager dies after it took the request and before it took the permit. A place where the program cannot write is `unwritable`. A
+place with a file that no run of the program has is `foreign`, until that file is gone.
+Both get no other run. A start of the units takes both faults away. `broken` lists
+each of these places by its name, also one that is not installed.
+
+A kill of the worker's unit from outside reads `stopped`, also with `KILL`: the unit
+`ended` saw the end. A worker that was killed together with the process manager reads
+`lost` after the next start.
+
+Tried with real units and a harmless program in place of the worker: ten requests at
+once began one worker, ten times out of ten. A unit after the end ran after each of
+twenty kills of a whole unit. Each of twelve stops was answered and left nothing
+running, also when a start came in the same moment. A process manager that was
+killed left the mark at its next start.
+
+Not tried with real units: a reboot of the machine, the limit of 20 starts, a folder
+that cannot be written, how `done/ended` is written, that the worker's unit waits for
+`ended`, that a restart of `open` stops the worker first, and the real worker in a
+place. The [scenarios and the search](../cases/workforcePlaces.spec) take these rules
+as given and put a kill of the program between any two steps.
 
 ## Supervised workers
 
@@ -140,7 +304,8 @@ Before the supervisor starts a worker, it reports the sandbox:
 
 - `"done"`: start the worker.
 - `open-hazard` or `unset-limit`: the sandbox does not do all that `open` asks for.
-  Do not start the worker. Send `finished` with `{"exited":true}`.
+  Do not start the worker. Send `finished` with `{"failed":"unavailable"}` and the
+  cost 0. No model was asked.
 - `stopping`: the worker was told to stop in between. Do not start it.
 
 The program takes no answer from a worker without this report and refuses it as
@@ -162,7 +327,7 @@ The program keeps the goal and the result of every worker until the caller
 releases it. Read the result, save it, then send `release`:
 
 ```json
-{"status":{"key":"k1","used":300,"measured":true,"stopping":false,"end":{"released":"completed"}}}
+{"status":{"key":"k1","goal":"7bfde6a063e90f46df62e723d0141324fd168e07760d22b3fecd5d345f2b1e5d","model":"code","used":300,"measured":true,"stopping":false,"end":{"released":"completed"},"late":null}}
 ```
 
 This is the answer to `result` after a release. The content cannot be read again.
@@ -186,8 +351,8 @@ still keeps a short entry for each key, without the goal and the result.
   `"value":{"text":"Two files changed."}`.
 - An absent value is `null` in an answer. In a request it can be `null` or left out.
 - The order of members has no meaning.
-- A request uses the same forms, with one exception. The reply `exited` is sent
-  as `{"exited":true}`.
+- A request uses the same forms, with one exception. The replies `exited` and
+  `stopped` are sent as `{"exited":true}` and `{"stopped":true}`.
 
 ## Restart
 
