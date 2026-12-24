@@ -370,6 +370,9 @@ impl Preferences {
             KeyCode::PageDown => open.selected = last.min(open.selected + PAGE),
             KeyCode::Home => open.selected = 0,
             KeyCode::End => open.selected = last,
+            KeyCode::Char('r') if ctrl => {
+                open.notice = "Recording works in the chat, not on this page".into();
+            }
             _ if resets && !asked => {
                 self.rules.ask_reset()?;
                 self.refresh()?;
@@ -509,11 +512,14 @@ mod tests {
         assert!(!folder.join("theme").exists());
     }
 
+    /// The key that records in the chat must not take the settings.
     #[test]
-    fn a_reset_asks_first() {
+    fn a_reset_asks_first_and_the_recording_key_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let (mut prefs, chats) = opened(dir.path());
         press(&mut prefs, &chats, &[KeyCode::Right]);
+        let said = control(&mut prefs, &chats, 'r');
+        assert!(said.starts_with("Recording works in the chat"), "{said}");
         for code in [KeyCode::Esc, KeyCode::F(5), KeyCode::Enter, KeyCode::Left] {
             assert!(control(&mut prefs, &chats, 'l').ends_with("Esc keeps them"));
             assert_eq!(press(&mut prefs, &chats, &[code]), "Nothing was reset");

@@ -338,11 +338,15 @@ system Person {
         step sees(Sign.focus(PageFocus.editor));
     }
 
-    /// All settings go only after a second word.
+    /// The key that records in the chat changes no setting here, and all
+    /// settings go only after a second word.
     scenario reset-asks-first {
         step presses("F5");
         step sees(Sign.page(LivePage.settings));
         step raises("Model calls per prompt");
+        step sees(Sign.text("Model calls per prompt  96"));
+        step presses("Ctrl+R");
+        step sees(Sign.text("Recording works in the chat"));
         step sees(Sign.text("Model calls per prompt  96"));
         step clicks("Reset all");
         step sees(Sign.text("Reset all settings to their defaults?"));

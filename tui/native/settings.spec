@@ -435,7 +435,7 @@ system Settings {
     }
 }
 
-/// The buttons, the footer and the question name the same key.
+/// `Ctrl+R` records in the chat, so it is not free here.
 fn resetKey() -> String {
     "Ctrl+L"
 }
