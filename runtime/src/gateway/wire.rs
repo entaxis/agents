@@ -41,7 +41,7 @@ fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
             "limit":{"type":"integer","minimum":1,"maximum":READ_LINES,"description":"Leave it out to read as much as fits."}}),
         ),
         Tool::Search => (
-            "Find literal text in a file or directory.",
+            "Find literal text in the lines of one file, or of all files below a directory. Upper and lower case differ, but i:TEXT finds both. glob:PATTERN TEXT searches only files whose names match a pattern such as *.rs. skip:N and a space in front of any query leave out the first N matches, to read on. The first lines of the result say which matches follow and what was not searched: files over 1 MiB, and folders of builds and caches such as target, build and node_modules, unless path names one.",
             json!({"path":path,"query":string}),
         ),
         Tool::EditFile => (

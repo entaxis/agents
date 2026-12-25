@@ -442,8 +442,19 @@ fit into 16 KiB, it says how to ask for the rest: `skip:87 text` leaves out the
 first 87.
 
 A search stops after 4096 files and folders or 32 MiB of text, and says where.
-It leaves out files over 1 MiB and a part of each folder with more than 4096
-entries, and names them.
+The result also names what was left out:
+
+- files over 1 MiB, files that are not UTF-8 and files with a second hard link
+- a part of each folder with more than 4096 entries
+- folders of builds and caches, such as `target`, `build` and `node_modules`. A
+  search of such a folder itself works.
+
+It does not name pictures and other binaries, nor `.git` and secrets, which no
+tool opens.
+
+The text is literal, and upper and lower case differ. `i:text` finds both, and
+`glob:*.rs text` searches only files with such a name. To find a text that starts
+like one of these, put `glob:* ` in front of it.
 
 ## Read several files at once
 

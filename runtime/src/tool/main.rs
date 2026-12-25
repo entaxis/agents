@@ -27,7 +27,12 @@ const MAX_READ: usize = 32 * 1024;
 /// How much of a line a search shows.
 const MAX_LINE: usize = 1024;
 const MAX_ENTRIES: usize = 4096;
+// Why a file is closed. An answer to a search also names files under these words.
 const LARGE: &str = "larger than 1 MiB";
+const LINKED: &str = "with a second name, as a hard link";
+const FOREIGN: &str = "not UTF-8 text";
+const BINARY: &str = "not text, because it holds zero bytes";
+const BUILT: &str = "builds and caches, but you can search each one by its path";
 const MANY: &str = "a part of each folder with more than 4096 entries";
 
 /// Open a path of the project. No link and no other file system is followed.
@@ -47,8 +52,11 @@ fn open(path: &Path, dir: bool) -> Result<File> {
     let file = reach(path, dir).map_err(|_| "not-accessible")?;
     if !dir {
         let meta = file.metadata().map_err(|_| "not-accessible")?;
-        if !meta.is_file() || meta.nlink() != 1 {
-            return Err("not-a-small-regular-file");
+        if !meta.is_file() {
+            return Err("not-a-regular-file");
+        }
+        if meta.nlink() != 1 {
+            return Err(LINKED);
         }
         if meta.len() > MAX_FILE as u64 {
             return Err(LARGE);
@@ -86,9 +94,12 @@ fn read(path: &Path) -> Result<(String, u32)> {
     let mut content = String::new();
     file.take(MAX_FILE as u64 + 1)
         .read_to_string(&mut content)
-        .map_err(|_| "not-text")?;
-    if content.len() > MAX_FILE || content.contains('\0') {
-        return Err("not-a-small-text-file");
+        .map_err(|_| FOREIGN)?;
+    if content.len() > MAX_FILE {
+        return Err(LARGE);
+    }
+    if content.contains('\0') {
+        return Err(BINARY);
     }
     Ok((content, mode))
 }
@@ -425,15 +436,15 @@ fn search_lines(
     found: &mut Matches,
 ) -> Result<()> {
     let mut reader = BufReader::new(file.take(MAX_FILE as u64 + 1));
-    let first = reader.fill_buf().map_err(|_| "not-text")?;
+    let first = reader.fill_buf().map_err(|_| "not-accessible")?;
     if first.contains(&0) {
-        return Err("not-a-small-text-file");
+        return Err(BINARY);
     }
     let mut line = String::new();
     let (mut number, mut read) = (0usize, 0);
     loop {
         line.clear();
-        let consumed = reader.read_line(&mut line).map_err(|_| "not-text")?;
+        let consumed = reader.read_line(&mut line).map_err(|_| FOREIGN)?;
         if consumed == 0 {
             break;
         }
@@ -504,6 +515,7 @@ fn search(root: &Path, query: &str) -> Result<String> {
                         .and_then(|n| n.to_str())
                         .is_some_and(skipped_directory)
                 {
+                    left.entry(BUILT).or_default().push(p);
                     continue;
                 }
                 pending.push(p);
@@ -511,10 +523,11 @@ fn search(root: &Path, query: &str) -> Result<String> {
             continue;
         }
         match search_file(&path, &query, &mut bytes, &mut found) {
-            Err(LARGE) if path == root => return Err(LARGE),
-            Err(_) if path == root => return Err("not-accessible"),
-            Err(LARGE) if starts_as_text(&path) => left.entry(LARGE).or_default().push(path),
-            _ => {}
+            Ok(()) => {}
+            Err(reason) if path == root => return Err(reason),
+            Err(BINARY) => {}
+            Err(LARGE) if !starts_as_text(&path) => {}
+            Err(reason) => left.entry(reason).or_default().push(path),
         }
     }
     let notes: Vec<_> = stop.into_iter().chain(notes(&left)).collect();
@@ -898,8 +911,49 @@ mod tests {
         for dir in skipped {
             assert!(!result.contains(&format!("{dir}/")), "{dir}: {result}");
         }
+        assert!(result.contains(" and 9 more]"), "{result}");
         assert!(!result.contains("binary.bin"), "{result}");
         assert!(!result.contains("plain.txt"), "{result}");
+    }
+
+    #[test]
+    fn a_search_names_what_it_leaves_out() {
+        let (root, _keep) = workspace(&[
+            ("src/a.txt", "needle\n"),
+            ("src/linked.txt", "needle\n"),
+            ("src/build/b.txt", "needle\n"),
+            ("target/c.txt", "needle\n"),
+            ("picture.png", "\0needle\n"),
+        ]);
+        fs::write(root.join("latin.txt"), b"needle\ncaf\xe9 needle\n").unwrap();
+        fs::hard_link(root.join("src/linked.txt"), root.join("src/other.txt")).unwrap();
+        let at = |name: &str| root.join(name).display().to_string();
+        let both = |one: &str, two: &str| format!("{}, {}", at(one), at(two));
+        let result = search(&root, "needle").unwrap();
+        for note in [
+            format!(
+                "[not searched, builds and caches, but you can search each one by its path: {}]",
+                both("target", "src/build")
+            ),
+            format!("[not searched, not UTF-8 text: {}]", at("latin.txt")),
+            format!(
+                "[not searched, with a second name, as a hard link: {}]",
+                both("src/linked.txt", "src/other.txt")
+            ),
+        ] {
+            assert!(result.contains(&note), "{note}\n{result}");
+        }
+        assert!(!result.contains("picture.png"), "{result}");
+        let built = search(&root.join("target"), "needle").unwrap();
+        assert!(built.contains(&format!("{}:1: needle", at("target/c.txt"))));
+        assert!(!built.contains("not searched"), "{built}");
+        // A pattern leaves files out by their names, and nobody has to hear that.
+        let some = search(&root, "glob:a.* needle").unwrap();
+        assert!(!some.contains("latin.txt"), "{some}");
+        assert_eq!(
+            search(&root.join("latin.txt"), "needle"),
+            Err("not UTF-8 text")
+        );
     }
 
     #[test]
