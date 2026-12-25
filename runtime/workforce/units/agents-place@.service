@@ -21,7 +21,7 @@ ExecStartPre=/usr/bin/mv -T %S/entaxis/agents/workforce/ask/start-%i %S/entaxis/
 ExecStartPre=/usr/bin/mv -T %S/entaxis/agents/workforce/may/start-%i %S/entaxis/agents/workforce/done/start-%i
 ExecStartPre=/usr/bin/mkdir ${WORKER_PLACES}/workers/${KEY}
 ExecStartPre=/usr/bin/env ${WORKER_BIN}/agents-worker held
-ExecStart=/usr/bin/bwrap --unshare-all --die-with-parent --new-session --clearenv \
+ExecStart=/usr/bin/env -i /usr/bin/bwrap --unshare-all --die-with-parent --new-session --clearenv \
   --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
   --proc /proc --dev /dev --tmpfs /tmp --tmpfs %h/.local/state \
   --ro-bind-try ${WORKER_BIN} ${WORKER_BIN} \

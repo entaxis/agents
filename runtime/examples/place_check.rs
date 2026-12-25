@@ -659,8 +659,15 @@ fn probe() {
         print!("{}", String::from_utf8_lossy(&inside.stdout));
         assert!(inside.status.success(), "{inside:?}");
     }
-    let foreign = env::vars().any(|(_, value)| value.contains(PLANTED));
-    println!("variable of the manager: {foreign}");
+    let mut processes = fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok());
+    let foreign = processes.any(|id| {
+        let variables = fs::read(format!("/proc/{id}/environ")).unwrap();
+        String::from_utf8_lossy(&variables).contains(PLANTED)
+    });
+    let count = if foreign { "a" } else { "no" };
+    println!("variables: {count} process in the place has one of the process manager");
     println!("terminal: {}", word(fs::File::open("/dev/tty")));
     let status = fs::read_to_string("/proc/self/status").unwrap();
     for line in status.lines() {
@@ -1301,7 +1308,7 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
             "read HOME/.local/state/entaxis/agents/trees/copy-1/sample.txt: done",
             "socket RUN/entaxis-model/gateway.sock: done",
             "seen RUN/entaxis-model/gateway.sock: done",
-            "variable of the manager: false",
+            "variables: no process in the place has one of the process manager",
             "terminal: No such device or address (os error 6)",
             "NoNewPrivs: 1",
             "Seccomp: 2",
