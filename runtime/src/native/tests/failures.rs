@@ -114,3 +114,95 @@ fn a_refused_call_costs_nothing_and_keeps_its_bare_reason() {
     assert_eq!(talk.end.unwrap_err(), "provider-http-404-no-host");
     assert_eq!((talk.charged, talk.held), (vec![0], None));
 }
+
+/// Hold one turn with a gateway that gives these replies in order. None closes
+/// the connection after the command. The gateway is gone before its last reply
+/// is, so whatever the client asks after that finds nobody.
+fn talk(run: Run, replies: Vec<Option<Response>>) -> (Talk, Vec<Request>) {
+    turn(
+        run,
+        |_| false,
+        move |socket, _| {
+            let mut socket = Some(socket);
+            let mut asked = Vec::new();
+            let last = replies.len() - 1;
+            for (i, reply) in replies.into_iter().enumerate() {
+                let Some((mut client, command)) = hear(socket.as_ref().unwrap()) else {
+                    break;
+                };
+                if let Command::Stream(body) = command {
+                    asked.push(body);
+                }
+                if i == last {
+                    socket = None;
+                }
+                if let Some(reply) = reply {
+                    write_frame(&mut client, &reply).unwrap();
+                }
+            }
+            asked
+        },
+    )
+}
+
+fn refused(reason: &str) -> Option<Response> {
+    Some(Response::Refused(reason.into()))
+}
+
+fn quoted(quote: Quote) -> Option<Response> {
+    Some(Response::Quote(quote))
+}
+
+/// The gateway stops between the quote and the call. Nothing left the app.
+#[test]
+fn a_call_that_finds_no_gateway_costs_nothing_and_says_so() {
+    let (talk, _) = talk(coder(), vec![quoted(quote())]);
+    assert_eq!(talk.end.unwrap_err(), "gateway-not-running");
+    assert_eq!((talk.charged, talk.held), (vec![0], None));
+}
+
+/// The gateway has read the call, so the provider may have worked.
+#[test]
+fn a_call_without_an_answer_keeps_its_reservation() {
+    let (talk, asked) = talk(coder(), vec![quoted(quote()), None]);
+    assert_eq!(talk.end.unwrap_err(), "charge-unknown");
+    assert_eq!((talk.charged, talk.held), (vec![], Some(5000)));
+    assert_eq!(asked.len(), 1);
+}
+
+/// A restarted gateway counts its quotes anew. The price is no higher, so the
+/// same call goes out again under the reservation that it has.
+#[test]
+fn a_restarted_gateway_gets_the_call_with_its_new_quote() {
+    for ceiling in [5000, 4000] {
+        let new = Quote {
+            revision: 8,
+            ceiling,
+            ..quote()
+        };
+        let stale = refused("stale-quote");
+        let replies = vec![quoted(quote()), stale, quoted(new.clone()), hello()];
+        let (talk, asked) = talk(coder(), replies);
+        assert_eq!(talk.end.as_deref(), Ok("Hello"));
+        assert_eq!((talk.charged, talk.held), (vec![30], None));
+        let quotes: Vec<_> = asked.iter().map(|body| &body.quote).collect();
+        assert_eq!(quotes, [&quote(), &new]);
+        assert_eq!(asked[0].prompt, asked[1].prompt);
+    }
+}
+
+/// The person agreed to the old price only.
+#[test]
+fn a_dearer_route_ends_the_turn_in_words() {
+    let new = Quote {
+        revision: 8,
+        ceiling: 6000,
+        ..quote()
+    };
+    let stale = refused("stale-quote");
+    let (talk, _) = talk(coder(), vec![quoted(quote()), stale, quoted(new)]);
+    let why = talk.end.unwrap_err();
+    assert!(why.contains("USD 0.006000"), "{why}");
+    assert!(why.contains("USD 0.005000"), "{why}");
+    assert_eq!((talk.charged, talk.held), (vec![0], None));
+}

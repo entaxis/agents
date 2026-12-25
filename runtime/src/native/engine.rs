@@ -1,8 +1,15 @@
 //! Drive the generated NativeSession and its ConversationSession part. Only
 //! settled, delivered workspace intents can reach the private tool runner.
 use super::{
-    Result, connect, context::Touched, delegate, failure::Patient, live::*, protocol::*,
-    read_frame, sandbox::Workspace, write_frame,
+    Result, connect,
+    context::Touched,
+    delegate,
+    failure::{Patient, pause, renewed},
+    live::*,
+    protocol::*,
+    read_frame,
+    sandbox::Workspace,
+    write_frame,
 };
 use crate::names::live::{Conversation, conversation_new, session_expr, session_let, session_new};
 use std::{
@@ -716,6 +723,15 @@ impl Run {
         !self.works() && self.budget - engine.paid() < quote.ceiling
     }
 
+    fn quote(&self) -> Result<Quote> {
+        let alias = self.model.clone();
+        match request(&self.gateway, Command::Quote { alias })? {
+            Response::Quote(q) if q.alias == self.model => Ok(q),
+            Response::Refused(reason) => Err(reason),
+            _ => Err("invalid-quote".into()),
+        }
+    }
+
     /// The tools that the gateway knows. Only a session that can offer
     /// delete_file or a later tool has to ask. A gateway from before them
     /// refuses the question, and the Spec then leaves them out. A task asks
@@ -773,16 +789,9 @@ impl Run {
         if !(1..=128).contains(&self.max_turns) || self.budget < 0 {
             return Err("invalid-limits".into());
         }
-        let quote = match request(
-            &self.gateway,
-            Command::Quote {
-                alias: self.model.clone(),
-            },
-        )? {
-            Response::Quote(q) if q.alias == self.model => q,
-            Response::Refused(reason) => return Err(reason),
-            _ => return Err("invalid-quote".into()),
-        };
+        let quote = self.quote()?;
+        // The gateway takes only its own quote, and a new one after a restart.
+        let mut current = quote.clone();
         let (served, counts, keeps) = self.served()?;
         let knows = served.as_ref().is_some_and(|t| t.contains(&Tool::Delegate));
         let wanted = self.delegates && self.workspace.is_some();
@@ -831,8 +840,9 @@ impl Run {
             let mut body = Request::project(asked, &quote, prior, fields, call, &refusal)?;
             body.thinking = counts;
             body.thoughts = thoughts.clone();
+            body.quote = current;
             let more = body.previous.len() < prior.len();
-            let body = body.framed(more, &engine.touched)?;
+            let mut body = body.framed(more, &engine.touched)?;
             refusal.clear();
             if !forgotten && body.previous.len() < prior.len() {
                 forgotten = true;
@@ -842,7 +852,8 @@ impl Run {
                 turn,
                 ceiling: quote.ceiling,
             })?;
-            let response = self.stream(&body, streaming, cancel, &mut emit);
+            let response = self.send(&mut body, &quote, streaming, cancel, &mut emit);
+            current = body.quote.clone();
             let (bill, content, said) = match response {
                 Ok(Response::Billed {
                     bill,
@@ -1011,6 +1022,34 @@ impl Run {
         }
     }
 
+    /// Send one model call. Only a refusal that surely cost nothing lets it go
+    /// out again, and then under the reservation that it has. An error means
+    /// that its charge is not known.
+    fn send(
+        &self,
+        request: &mut Request,
+        agreed: &Quote,
+        streaming: bool,
+        cancel: &AtomicBool,
+        emit: &mut impl FnMut(Progress) -> Result<()>,
+    ) -> Result<Response> {
+        let mut tries = 0;
+        loop {
+            let reason = match self.stream(request, streaming, cancel, emit) {
+                Ok(Response::Refused(reason)) => reason,
+                other => return other,
+            };
+            tries += 1;
+            let Ok(Some(_)) = pause(&reason, tries) else {
+                return Ok(Response::Refused(reason));
+            };
+            match self.quote().and_then(|offered| renewed(agreed, offered)) {
+                Ok(quote) => request.quote = quote,
+                Err(why) => return Ok(Response::Refused(why)),
+            }
+        }
+    }
+
     fn stream(
         &self,
         request: &Request,
@@ -1023,7 +1062,12 @@ impl Run {
         } else {
             Command::Infer
         };
-        let mut call = Patient::new(connect(&self.gateway)?, cancel)?;
+        // Without a connection no byte of the call left this process.
+        let connected = connect(&self.gateway).and_then(|socket| Patient::new(socket, cancel));
+        let mut call = match connected {
+            Ok(call) => call,
+            Err(reason) => return Ok(Response::Refused(reason)),
+        };
         if let Some(refusal) = send_command(&mut call.connection, &command(request.clone()))? {
             return Ok(refusal);
         }

@@ -1,6 +1,10 @@
 //! A call of the model that brings no answer. The rules and the words are in
 //! `runtime/native/failure.spec`. This file holds the clock.
-use super::{Result, live::*, protocol::client};
+use super::{
+    Result,
+    live::*,
+    protocol::{Quote, client},
+};
 use serde::de::DeserializeOwned;
 use std::{
     io::{self, Read},
@@ -43,6 +47,20 @@ pub fn failure(reason: &str) -> Result<String> {
 pub fn refusal(reason: &str, route: Option<&str>) -> Option<String> {
     let route = route.map_or_else(none, text);
     ask("refusal", &[("reason", text(reason)), ("route", route)]).ok()?
+}
+
+/// The seconds before a call goes out again after this refusal, if it does.
+pub(super) fn pause(reason: &str, tries: i64) -> Result<Option<u64>> {
+    ask(
+        "pause",
+        &[("reason", text(reason)), ("tries", V2_Int(tries))],
+    )
+}
+
+/// The new quote, or in words what is worse than in the one of this turn.
+pub(super) fn renewed(agreed: &Quote, offered: Quote) -> Result<Quote> {
+    let quotes = [("agreed", agreed.value()), ("offered", offered.value())];
+    ask::<Option<String>>("renewed", &quotes)?.map_or(Ok(offered), Err)
 }
 
 /// The connection of one model call. The gateway ends each call within its own

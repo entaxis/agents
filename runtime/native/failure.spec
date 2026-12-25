@@ -20,7 +20,19 @@ fn failures() -> List<Failure> {
         Failure {reason: "missing-usage", words: "the reply came without its bill"},
         Failure {reason: "provider-transport", words: "the connection to the provider failed, and nobody knows whether the call arrived"},
         Failure {reason: "charge-unknown", words: "the gateway went away before the reply was complete"},
+        Failure {reason: "gateway-not-running", words: "the gateway cannot be reached, so nothing was sent"},
+        Failure {reason: "private-directory-required", words: "the gateway cannot be reached, so nothing was sent"},
+        Failure {reason: "bad-gateway-directory", words: "the gateway cannot be reached, so nothing was sent"},
+        Failure {reason: "stale-quote", words: "the gateway changed its prices again and again"},
     ]
+}
+
+fn sized(quote: Quote) -> String {
+    str(quote.context) + " tokens with a reply of " + str(quote.output)
+}
+
+fn restarted(change: String) -> String {
+    "the gateway started again, and " + change + ". Send the prompt again to go on with that"
 }
 
 /// What a person can check when the provider refuses a request. The gateway
@@ -88,5 +100,42 @@ extend system ModelClient {
     scenario a-lost-reply-has-words {
         step failure("silent-stream") expect { result == "the provider sent nothing for too long, so the gateway gave the reply up"; };
         step failure("invalid-call") expect { result == "invalid-call"; };
+    }
+
+    /// How many seconds a call waits before it goes out again after this
+    /// refusal. Null ends the turn. `tries` counts the refusals of this call.
+    /// Whatever can have a charge has no place here.
+    query pause(reason: String, tries: Int) -> Int? {
+        require tries > 0 else invalid-count;
+        if reason == "stale-quote" && tries <= 8 { 0 } else { null }
+    }
+
+    scenario a-new-quote-needs-no-pause {
+        step pause("stale-quote", 8) expect { result == 0; };
+        step pause("stale-quote", 9) expect { result == null; };
+        step pause("charge-unknown", 1) expect { result == null; };
+        step pause("stale-quote", 0) refused(invalid-count);
+    }
+
+    /// A gateway that started again takes only its own quotes. Null lets the
+    /// call go out with the new one, because it costs no more than the turn
+    /// began with. Otherwise a person decides.
+    query renewed(agreed: Quote, offered: Quote) -> String? {
+        require validQuote(agreed), validQuote(offered), offered.alias == agreed.alias else bad-quote;
+        if offered.context != agreed.context || offered.output != agreed.output {
+            restarted("this model now takes " + sized(offered) + " instead of " + sized(agreed))
+        } else if offered.ceiling > agreed.ceiling {
+            restarted("a call of this model now costs up to " + dollars(offered.ceiling) + " instead of " + dollars(agreed.ceiling))
+        } else { null }
+    }
+
+    scenario a-new-quote-costs-no-more {
+        step renewed(Quote {alias: "code", context: 4096, output: 1024, ceiling: 5000, revision: 1}, Quote {alias: "code", context: 4096, output: 1024, ceiling: 5000, revision: 2}) expect { result == null; };
+        step renewed(Quote {alias: "code", context: 4096, output: 1024, ceiling: 5000, revision: 1}, Quote {alias: "code", context: 4096, output: 1024, ceiling: 4000, revision: 2}) expect { result == null; };
+        step renewed(Quote {alias: "code", context: 4096, output: 1024, ceiling: 5000, revision: 1}, Quote {alias: "code", context: 4096, output: 1024, ceiling: 6000, revision: 2})
+            expect { result == "the gateway started again, and a call of this model now costs up to USD 0.006000 instead of USD 0.005000. Send the prompt again to go on with that"; };
+        step renewed(Quote {alias: "code", context: 4096, output: 1024, ceiling: 5000, revision: 1}, Quote {alias: "code", context: 2048, output: 1024, ceiling: 4000, revision: 2})
+            expect { result == "the gateway started again, and this model now takes 2048 tokens with a reply of 1024 instead of 4096 tokens with a reply of 1024. Send the prompt again to go on with that"; };
+        step renewed(Quote {alias: "code", context: 4096, output: 1024, ceiling: 5000, revision: 1}, Quote {alias: "other", context: 4096, output: 1024, ceiling: 5000, revision: 2}) refused(bad-quote);
     }
 }

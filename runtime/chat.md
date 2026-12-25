@@ -642,6 +642,10 @@ ID, context and output limits, and rates in millionths of a US dollar per
 million tokens. The gateway uses them to bound a turn before it sends a
 prompt. A missing charge can keep a reservation open.
 
+A call that finds no gateway costs nothing. A gateway that starts again in the
+middle of a turn gives a new quote, and the turn goes on when a call costs no
+more than before. Otherwise the turn ends and says what changed.
+
 A route for Native needs a `context` of more than 8,192. The client counts
 a byte as a token. It keeps the reply free, 2,048 for the request around
 the chat, and 512 for each tool on offer. With a reply of 512 and eight
