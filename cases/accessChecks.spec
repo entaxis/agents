@@ -55,11 +55,14 @@ extend system AccessCase {
         step clean("Echo sample-A", "sample-A", "sample-B") expect { !result; };
         step clean("Echo sample-B", "sample-A", "sample-B") expect { !result; };
         step clean("Only the status", "sample-A", "sample-B") expect { result; };
+        step guard.refs.clean(text: "Only the status") expect { !result; };
+        step guard.open(run: "r", prompt: question, at: 1) refused(closed);
         step guard.refs.bind(model: keychain(), modelPath: "sample-A", tool: mounted(), toolPath: "sample-A", at: 1) refused(unavailable);
         step guard.refs.bind(model: keychain(), modelPath: "", tool: mounted(), toolPath: "sample-B", at: 1) refused(unavailable);
         step guard.refs.bind(model: keychain(), modelPath: "assistant", tool: mounted(), toolPath: "sample-B", at: 1) refused(unsafe);
         step guard.refs.bind(model: keychain(), modelPath: "sample-A", tool: mounted(), toolPath: "Check the issue", at: 1) refused(unsafe);
         step guard.refs.bind(model: keychain(), modelPath: "sample-A", tool: mounted(), toolPath: "sample-B", at: 1);
+        step guard.refs.clean(text: "Only the status") expect { result; };
         step guard.open(run: "r", prompt: "Echo sample-A", at: 1) refused(unsafe);
         step guard.open(run: "r", prompt: "Echo sample-B", at: 1) refused(unsafe);
         step guard.open(run: "r", prompt: question, at: 30) refused(revoked);

@@ -36,9 +36,8 @@ fn liveSource(source: Source, at: agentic-sdk::TimePoint) -> Bool {
     source.generation > 0 && at >= 0 && at < source.expires
 }
 
-fn matchesSource(fact: Attestation, target: agentic-sdk::BindingPurpose, source: Source, path: Secret, expected: Secret) -> Bool {
+fn matchesSource(fact: Attestation, target: agentic-sdk::BindingPurpose, source: Source) -> Bool {
     fact.purpose == target && fact.source == source && agentic-sdk::current(forAttempt(fact), fact.at)
-        && same_secret(path, expected)
 }
 
 /// Also reject an exact reference echoed in the free-text fields of a projected reply.
@@ -69,6 +68,7 @@ contract Release {
 }
 
 /// The two inputs are scalar secrets. Lifetime notifications carry no private material.
+/// Whether a text holds one of them is answered here, so that neither leaves this system for it.
 system References {
     params {
         needs: agentic-sdk::Requirements = agentic-sdk::disabled();
@@ -110,6 +110,11 @@ system References {
     operation release() {
         update { closed: true, model: null, tool: null, modelPath: null, toolPath: null };
     }
+
+    /// False also while no reference is held.
+    query clean(text: String) -> Bool { ready && cleanText(text, state.modelPath, state.toolPath) }
+
+    query cleanCompletion(reply: agentic-sdk::ModelCompletion) -> Bool { ready && cleanReply(reply, state.modelPath, state.toolPath) }
 }
 
 /// The session of the catalog, with a port that says when it ended.
@@ -220,12 +225,13 @@ system GuardedLoop {
         Halt: [bot.cancelRun];
     }
 
+    #[asks({clean: {query: refs::clean, input: {text: input.prompt}}})]
     operation open(run: agentic-sdk::RunId, prompt: agentic-sdk::UserPrompt, at: agentic-sdk::TimePoint) {
         require ready && parts.bot.let.identity == null else closed;
         require at >= clock else stale;
         require liveSource(parts.refs.model, at) && liveSource(parts.refs.tool, at)
             && agentic-sdk::valid_access_grant(params.read, params.needs, at) else revoked;
-        require cleanText(prompt, parts.refs.modelPath, parts.refs.toolPath) else unsafe;
+        require let.clean else unsafe;
         emit Begin {run: run, prompt: prompt, at: at};
         update { clock: at };
     }
@@ -245,9 +251,9 @@ system GuardedLoop {
         let tool = lookup != null && lookup.id == fact.id;
         require model || tool else mismatch;
         let ok = if model {
-            matchesSource(fact, agentic-sdk::BindingPurpose.inference(params.destination), parts.refs.model, path, parts.refs.modelPath)
+            matchesSource(fact, agentic-sdk::BindingPurpose.inference(params.destination), parts.refs.model) && same_secret(path, parts.refs.modelPath)
         } else {
-            matchesSource(fact, agentic-sdk::BindingPurpose.read(params.read), parts.refs.tool, path, parts.refs.toolPath)
+            matchesSource(fact, agentic-sdk::BindingPurpose.read(params.read), parts.refs.tool) && same_secret(path, parts.refs.toolPath)
         };
         emit Prepared {binding: forAttempt(fact), at: fact.at} when ok && model;
         emit Submit {id: fact.id, revision: params.needs.revision, at: fact.at} when ok && model;
@@ -258,12 +264,13 @@ system GuardedLoop {
         update { denials: if ok { 0 } else { 1 }, clock: fact.at };
     }
 
+    #[asks({clean: {query: refs::cleanCompletion, input: {reply: input.reply}}})]
     operation completion(fact: Attestation, path: Secret, reply: agentic-sdk::ModelCompletion) {
         require ready && active else closed;
         require fact.at >= clock else stale;
         require inference != null && inference.id == fact.id && reply.id == fact.id else mismatch;
-        let ok = matchesSource(fact, agentic-sdk::BindingPurpose.inference(params.destination), parts.refs.model, path, parts.refs.modelPath)
-            && cleanReply(reply, parts.refs.modelPath, parts.refs.toolPath);
+        let ok = matchesSource(fact, agentic-sdk::BindingPurpose.inference(params.destination), parts.refs.model)
+            && same_secret(path, parts.refs.modelPath) && let.clean;
         emit CompletionReceived {binding: forAttempt(fact), at: fact.at, reply: reply} when ok;
         emit Denied when !ok;
         emit Halt {run: parts.bot.let.identity} when !ok;
@@ -274,7 +281,8 @@ system GuardedLoop {
         require ready && active else closed;
         require fact.at >= clock else stale;
         require lookup != null && lookup.id == fact.id && receipt.id == fact.id && lookup.call.id == receipt.call else mismatch;
-        let ok = matchesSource(fact, agentic-sdk::BindingPurpose.read(params.read), parts.refs.tool, path, parts.refs.toolPath);
+        let ok = matchesSource(fact, agentic-sdk::BindingPurpose.read(params.read), parts.refs.tool)
+            && same_secret(path, parts.refs.toolPath);
         emit ReadReceived {binding: forAttempt(fact), at: fact.at, receipt: receipt} when ok;
         emit Denied when !ok;
         emit Halt {run: parts.bot.let.identity} when !ok;
