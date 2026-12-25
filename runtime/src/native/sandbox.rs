@@ -206,6 +206,23 @@ fn edit_snapshot(directory: &Path, path: &str) -> EditSnapshot {
     }
 }
 
+/// Start a tool behind the walls of these words.
+fn launch(words: &[String]) -> Result<Child> {
+    // `timeout` ends a tool that hangs, and a sandbox that hangs. `setpriv` lets
+    // the kernel end `timeout` with this thread, and `bwrap` then ends itself and
+    // the tool.
+    Command::new("/usr/bin/setpriv")
+        .args(["--pdeathsig", "KILL", "/usr/bin/timeout"])
+        .args(["--kill-after=3", "30", "/usr/bin/bwrap"])
+        .args(words)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "sandbox-unavailable".into())
+}
+
 impl Workspace {
     pub fn open(root: &Path, writes: bool) -> Result<Self> {
         let dir = root.canonicalize().map_err(|_| "not-a-worktree")?;
@@ -334,19 +351,7 @@ impl Workspace {
     ) -> Result<Child> {
         let rest: Vec<_> = rest.into_iter().collect();
         let changes = changes(action, rest.first().map(String::as_str));
-        // `timeout` ends a tool that hangs, and a sandbox that hangs. `setpriv` lets
-        // the kernel end `timeout` with this thread, and `bwrap` then ends itself and
-        // the tool.
-        Command::new("/usr/bin/setpriv")
-            .args(["--pdeathsig", "KILL", "/usr/bin/timeout"])
-            .args(["--kill-after=3", "30", "/usr/bin/bwrap"])
-            .args(self.words(&home()?, ways, changes, rest)?)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "sandbox-unavailable".into())
+        launch(&self.words(&home()?, ways, changes, rest)?)
     }
 
     pub fn execute(&self, action: &Action) -> Result<Observation> {
@@ -660,6 +665,24 @@ mod tests {
         pipes[0].revents()
     }
 
+    /// The words of a sandbox with one wall replaced, to show that a test sees the difference.
+    fn opened(words: &[String], wall: &[&str], instead: &[&str]) -> Vec<String> {
+        let mut parts = words.windows(wall.len());
+        let at = parts.position(|part| part == wall).expect("no such wall");
+        let instead = instead.iter().map(|word| word.to_string());
+        let mut words = words.to_vec();
+        words.splice(at..at + wall.len(), instead);
+        words
+    }
+
+    /// The words of the sandbox of a tool that may change the project or not.
+    fn words(folder: &Path, workspace: &Workspace, changes: bool) -> Vec<String> {
+        let ways = folder.join("ways");
+        fs::create_dir_all(ways.join("empty")).unwrap();
+        let words = workspace.words(&home().unwrap(), &ways, changes, None);
+        words.unwrap()
+    }
+
     #[test]
     #[ignore = "needs the sandbox of a machine that runs the clients, and 30 s"]
     fn a_tool_that_hangs_is_stopped_after_30_s() {
@@ -704,6 +727,35 @@ mod tests {
             heard(&alive, 5).contains(PollFlags::HUP),
             "the tool runs on"
         );
+    }
+
+    /// With a second name in the project a later change would reach the file outside.
+    #[test]
+    #[ignore = "needs the sandbox of a machine that runs the clients"]
+    fn a_tool_gives_no_second_name_to_a_file_outside() {
+        use std::os::unix::fs::MetadataExt;
+        let (folder, project, workspace) = scripted(
+            "exec 3< \"$0\"\nln \"$0\" shown\nln -L /proc/self/fd/3 held\n\
+             ln ../outside hidden\nln own second",
+        );
+        for file in ["outside", "project/own"] {
+            fs::write(folder.path().join(file), "text").unwrap();
+        }
+        // The names of the program of the tool, of a file that it cannot see and of its own.
+        let names = |words: &[String]| {
+            launch(words).unwrap().wait().unwrap();
+            ["tool", "outside", "project/own"]
+                .map(|file| fs::metadata(folder.path().join(file)).unwrap().nlink())
+        };
+        let words = words(folder.path(), &workspace, true);
+        assert_eq!(names(&words), [1, 1, 2]);
+
+        fs::remove_file(project.join("second")).unwrap();
+        let [all, own, tool] =
+            [folder.path(), &project, &workspace.program].map(|place| path(place).unwrap());
+        let wide = opened(&words, &["--ro-bind", tool, tool], &[]);
+        let wide = opened(&wide, &["--bind", own, own], &["--bind", all, all]);
+        assert_eq!(names(&wide), [3, 2, 2]);
     }
 
     /// The kernel counts the end of the thread that started the tool as the end
