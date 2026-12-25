@@ -308,14 +308,16 @@ fn one(
     })
 }
 
-/// Text beside a call is no thought. Without one nothing goes back.
+/// Text beside a call is no thought. Without one nothing goes back, also when
+/// the client asks for thoughts.
 #[test]
 fn a_reply_without_a_thought_changes_no_byte() {
-    for (wire, before) in BEFORE {
+    for ((wire, before), asks) in BEFORE.into_iter().flat_map(|b| [(b, false), (b, true)]) {
         let place = provider(wire);
-        let request = written(&place.1);
+        let mut request = written(&place.1);
         let frame = serde_json::to_string(&request).unwrap();
         assert!(frame.ends_with(r#""result":{"ok":true,"output":"written"}}]}"#));
+        request.thoughts = asks.then(Vec::new);
         let words = match wire {
             Wire::ChatCompletions => json!({"content":"I look."}),
             Wire::Responses => {
