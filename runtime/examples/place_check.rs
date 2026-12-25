@@ -58,6 +58,12 @@ fn parts(case: &str, parts: &[(&str, bool)]) -> Vec<String> {
     wrong.map(|(part, _)| format!("{case}: {part}")).collect()
 }
 
+/// Whether a run ended with the wanted words. At the limit of memory the kernel kills the program
+/// inside. `bwrap` passes that on as its own exit, or the process manager kills `bwrap` first.
+fn ended_as(end: &str, wanted: &str) -> bool {
+    end == wanted || wanted == "RESULT=oom-kill CODE=killed" && end == "RESULT=oom-kill CODE=exited"
+}
+
 fn until<T>(what: &str, seconds: u64, mut found: impl FnMut() -> Option<T>) -> T {
     let end = Instant::now() + Duration::from_secs(seconds);
     loop {
@@ -993,7 +999,7 @@ fn ends(site: &Site, asked: &AtomicUsize) -> Result<(), String> {
         let closed = last["event"]["run_ended"]["reason"].as_str();
         let noted = closed == run.reason && (closed.is_none() || !last["at"].is_null());
         let seen = [
-            (end.as_str(), end == run.end),
+            (end.as_str(), ended_as(&end, run.end)),
             ("left.json", left == run.left),
             ("the last line of the record", noted),
             ("the number of requests", counted == run.asked),
@@ -1153,7 +1159,7 @@ fn limits(site: &Site) -> Result<(), String> {
         let seen = [
             ("the limits of the unit", shown == unit),
             ("the limits in the kernel", seen == kernel),
-            (ended.as_str(), ended == end),
+            (ended.as_str(), ended_as(&ended, end)),
             ("what the program got", took),
         ];
         wrong.extend(parts(key, &seen));
