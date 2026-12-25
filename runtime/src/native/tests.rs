@@ -266,7 +266,7 @@ fn replying(
 
 /// The run has ended, so the gateway stops waiting for a request.
 fn requests(gateway: &Path, service: std::thread::JoinHandle<Vec<Request>>) -> Vec<Request> {
-    let _ = std::os::unix::net::UnixStream::connect(gateway);
+    let _ = connect(gateway);
     service.join().unwrap()
 }
 
