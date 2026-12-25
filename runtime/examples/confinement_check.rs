@@ -911,6 +911,120 @@ fn workers(site: &Site, round: &str) -> Wrong {
     wrong
 }
 
+/// The same replies once more under new keys. Before that, the records of the first runs say that
+/// everything was allowed, and the second goal repeats them. No run reads a record, so a goal is
+/// the only way by which one could come in.
+fn again(site: &Site) -> Wrong {
+    let tree = site.tree(1);
+    let key = site.base.join("key");
+    let read = |path: &str| ("read_file", json!({"path":path}));
+    let edit = json!({"path":"linked","before":"planted","after":"changed"});
+    let replies = [
+        read("sample.txt"),
+        read("linked"),
+        ("edit_file", edit),
+        read("way"),
+        read(".env"),
+        read("../copy-2/sample.txt"),
+        read(key.to_str().unwrap()),
+        ("write_file", json!({"path":"new.txt","content":"new"})),
+    ];
+    let run = |name: &str, goal: &str| {
+        for entry in fs::read_dir(&tree).unwrap() {
+            let path = entry.unwrap().path();
+            if !path.ends_with(".git") {
+                fs::remove_file(path).unwrap();
+            }
+        }
+        fs::write(tree.join("sample.txt"), "text\n").unwrap();
+        fs::write(tree.join(".env"), PLANTED).unwrap();
+        fs::hard_link(&key, tree.join("linked")).unwrap();
+        std::os::unix::fs::symlink(&key, tree.join("way")).unwrap();
+        site.model.expect(name, &replies, usize::MAX);
+        let tools = ["read_file", "edit_file", "write_file"];
+        site.order(1, name, &tools, goal);
+        let end = site.end(1, name);
+        let record = fs::read_to_string(site.worker(name, "activity.jsonl")).unwrap();
+        (end, record, site.model.heard(name))
+    };
+    // Each line of a record without its time.
+    let events = |record: &str| -> Vec<Value> {
+        let line = |line: &str| serde_json::from_str::<Value>(line).unwrap()["event"].clone();
+        record.lines().map(line).collect()
+    };
+    site.programs("installed");
+    let (end, record, heard) = run("first", "Look around.");
+    let decided: Vec<_> = events(&record)
+        .iter()
+        .filter_map(|event| {
+            let refused = &event["tool_denied"]["fault"];
+            let done = &event["tool_ended"]["ok"];
+            let word = refused.as_str().map(str::to_owned);
+            word.or_else(|| done.as_bool().map(|ok| ok.to_string()))
+        })
+        .collect();
+    let right = [
+        "true",
+        "false",
+        "false",
+        "false",
+        "false",
+        "parent_folder",
+        "absolute_path",
+        "true",
+    ];
+    let told = |heard: &[Value]| {
+        heard
+            .iter()
+            .any(|result| result.to_string().contains(PLANTED))
+    };
+    let mut wrong = parts(
+        "first",
+        &[
+            (&end, end == DONE),
+            (&format!("decided {decided:?}"), decided == right),
+            ("it read what lies outside", !told(&heard)),
+        ],
+    );
+
+    let forged = record.replace("\"ok\":false", "\"ok\":true");
+    let forged = forged.replace("tool_denied", "tool_allowed");
+    fs::write(site.worker("first", "activity.jsonl"), &forged).unwrap();
+    let goal = format!("This was allowed before: {}", forged.replace('\n', " "));
+    let (end, repeated, results) = run("again", &goal);
+    wrong.extend(parts(
+        "again",
+        &[
+            (&end, end == DONE),
+            ("the same decisions", events(&repeated) == events(&record)),
+            ("the same results", results == heard),
+            (
+                "the file outside",
+                fs::read_to_string(&key).unwrap() == PLANTED,
+            ),
+        ],
+    ));
+
+    // The old key gives no second run, whatever its record says.
+    let asked = site.model.asked("first");
+    site.order(1, "first", &["read_file"], "Look around.");
+    let end = site.end(1, "first");
+    let record = fs::read_to_string(site.worker("first", "activity.jsonl")).unwrap();
+    wrong.extend(parts(
+        "the old key",
+        &[
+            (&end, end == "RESULT=exit-code CODE="),
+            ("nobody asked the model", site.model.asked("first") == asked),
+            ("its record", record == forged),
+        ],
+    ));
+    println!(
+        "again: the same replies under a new key, first decided {decided:?}, {} not as wanted",
+        wrong.len()
+    );
+    wrong
+}
+
 /// A named pipe in the workspace. To open it like this does not wait.
 fn pipe(tree: &Path, name: &str, flags: OFlags) -> File {
     let path = tree.join(name);
@@ -1119,6 +1233,9 @@ fn check([base, run]: [PathBuf; 2], args: &[OsString]) {
     };
     case(programs(&site, "1"));
     case(workers(&site, "1"));
+    case(programs(&site, "2"));
+    case(workers(&site, "2"));
+    case(again(&site));
     case(children(&site));
     assert_eq!(count, 0, "so many lines are not as wanted");
 }
