@@ -19,6 +19,8 @@ use std::{
 const SAMPLE: &str = "blue-sand-947";
 /// Stands in the task and in a call. No line of a record may hold it.
 const PLANTED: &str = "planted-text-5521";
+/// The model of `record` thinks this before each call and gets it back.
+const THOUGHT: &str = "mulled-over-5521";
 const MODELS: &[&str] = &[
     "chat",
     "messages",
@@ -699,13 +701,16 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
         _ => panic!("unexpected model"),
     };
     let thinks = model == "record";
+    if thinks && result.is_some() {
+        assert_eq!(items[items.len() - 2]["reasoning"], THOUGHT);
+    }
     let effort = thinks.then(|| json!({"effort":"low"}));
     assert_eq!(body.get("reasoning"), effort.as_ref());
     let usage = json!({"input_tokens":91,"output_tokens":9});
     if chat {
         let details = thinks.then(|| json!({"reasoning_tokens":7}));
         let message = if let Some(call) = &call {
-            json!({"role":"assistant","content":remark,"tool_calls":[call]})
+            json!({"role":"assistant","content":remark,"reasoning":thinks.then_some(THOUGHT),"tool_calls":[call]})
         } else {
             json!({"role":"assistant","content":text})
         };
@@ -1118,6 +1123,12 @@ fn terminal(f: &Fixture, arrived: &mpsc::Receiver<()>, resume: &mpsc::Sender<()>
 /// A read, an edit that fails and a finish.
 fn records(f: &Fixture) {
     assert_eq!(f.outcome("record", true)["is"], "completed");
+    let found = Command::new("/usr/bin/grep")
+        .args(["-rlF", "--devices=skip", THOUGHT])
+        .arg(&f.base)
+        .output()
+        .unwrap();
+    assert_eq!(found.status.code(), Some(1), "{found:?}");
     let asked = |turn: i64| {
         [
             json!({"turn_begun":{"turn":turn}}),
@@ -1143,7 +1154,7 @@ fn records(f: &Fixture) {
         ]
         .concat()
     );
-    println!("activity of a read, a failed edit and a finish");
+    println!("activity of a read, a failed edit and a finish, without the thoughts of the model");
 }
 
 /// Runs in a place, started as the unit of a place starts them.
