@@ -109,3 +109,20 @@ fn an_answer_that_was_cut_off_says_so() {
         panic!("{:?}", chat.log)
     };
 }
+
+/// The time of the prompt is over, and with it that of an open question.
+#[test]
+fn a_prompt_without_time_names_its_limit() {
+    for error in ["expired", "approval-timeout"] {
+        let mut chat = waiting();
+        step(&mut chat, charged(3));
+        chat.update(Instant::now(), Update::Done(Err(error.into())));
+        let [.., Message::Note(end), Message::Summary(_)] = &chat.log[..] else {
+            panic!("{:?}", chat.log)
+        };
+        assert!(end.starts_with("Stopped at a limit · "), "{end}");
+        assert!(end.contains("used all its time, 1.0s"), "{end}");
+        // A script still finds the reason.
+        assert_eq!(reported(end, error), format!("{end} ({error})"));
+    }
+}

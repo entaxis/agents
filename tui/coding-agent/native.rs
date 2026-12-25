@@ -395,6 +395,11 @@ fn limit(error: &str, turn: &Turn, run: &Run) -> Option<String> {
             "The budget of this chat, {}, does not cover another model call. /new starts a chat with its own budget, or raise it with /settings or --budget-cents",
             dollars(run.budget)
         ),
+        // A question that nobody answered in time ends with its prompt.
+        "expired" | "approval-timeout" => format!(
+            "This prompt used all its time, {}. Send \"continue\" to go on",
+            activity::duration(run.timeout)
+        ),
         _ => return None,
     })
 }
@@ -1731,7 +1736,6 @@ fn problem(error: &str) -> String {
             "This holds until the app ends · could not save the settings".into()
         }
         "nothing-waits" => "No other chat needs you".into(),
-        "approval-timeout" => "Approval expired · action skipped".into(),
         "output-limit" => {
             "The model's replies were cut off at its output limit · ask for smaller steps".into()
         }
