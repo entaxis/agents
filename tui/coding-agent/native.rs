@@ -572,11 +572,17 @@ fn expand_mentions(prompt: &str, root: Option<&Path>) -> String {
 const COMPACT_PROMPT: &str = "[Earlier exchanges compacted into this summary]";
 
 /// A deterministic, bounded digest of the collapsed exchanges. Compaction
-/// never calls a model, so the digest stands in for a summariser here.
+/// never calls a model, so the digest stands in for a summariser here. When
+/// it is full, the oldest exchanges are the ones that it leaves out.
 fn summarize(rounds: &[Round]) -> String {
     const CAP: usize = 8 * 1024;
-    let mut text = String::new();
+    let mut lines: Vec<String> = Vec::new();
     for round in rounds {
+        // An earlier summary has a line for each of its exchanges.
+        if round.prompt == COMPACT_PROMPT {
+            lines.extend(round.answer.lines().map(String::from));
+            continue;
+        }
         let prompt = round.prompt.lines().next().unwrap_or("").trim();
         let answer = round.answer.lines().next().unwrap_or("").trim();
         if prompt.is_empty() && answer.is_empty() {
@@ -587,12 +593,14 @@ fn summarize(rounds: &[Round]) -> String {
             line.push_str(" → ");
             line.push_str(answer);
         }
-        let line: String = line.chars().take(200).collect();
-        text.push_str(&line);
-        text.push('\n');
-        if text.len() >= CAP {
+        lines.push(line.chars().take(200).collect());
+    }
+    let mut text = String::new();
+    for line in lines.iter().rev() {
+        if text.len() + line.len() >= CAP {
             break;
         }
+        text.insert_str(0, &format!("{line}\n"));
     }
     if text.is_empty() {
         "(no earlier content)".into()

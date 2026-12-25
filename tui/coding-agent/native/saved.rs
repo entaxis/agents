@@ -407,3 +407,38 @@ fn a_piped_turn_that_failed_is_saved_with_its_cost() {
     };
     assert_eq!(prompt, "Silence");
 }
+
+/// 31 exchanges are the most that a chat condenses at once.
+#[test]
+fn a_summary_that_is_full_leaves_out_the_oldest_exchanges() {
+    let rounds: Vec<Round> = (1..=31)
+        .map(|n| Round {
+            prompt: format!("{n}: {}", "я".repeat(190)),
+            answer: "Answer".into(),
+        })
+        .collect();
+    let text = summarize(&rounds);
+    let starts: Vec<_> = text.lines().filter_map(|l| l.split(':').next()).collect();
+    assert_eq!(starts.last(), Some(&"31"), "{starts:?}");
+    assert!(starts.is_sorted_by_key(|n| n.parse::<usize>().unwrap()));
+    assert!(text.len() <= 8 * 1024 && starts.len() < 31);
+}
+
+#[test]
+fn a_second_compact_keeps_the_first_summary() {
+    let mut repl = Repl::default();
+    for n in 1..=4 {
+        asked(&mut repl, &format!("Question {n}"), "Answer");
+    }
+    compact(&mut repl).unwrap();
+    asked(&mut repl, "Question 5", "Answer");
+    compact(&mut repl).unwrap();
+    let summary = &repl.screen().unwrap().previous[0].answer;
+    let lines: Vec<_> = summary.lines().collect();
+    let wanted = [
+        "Question 1 → Answer",
+        "Question 2 → Answer",
+        "Question 3 → Answer",
+    ];
+    assert_eq!(lines, wanted);
+}
