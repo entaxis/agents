@@ -2166,6 +2166,21 @@ fn an_uncertain_answer_keeps_its_tokens_and_asks_no_other_upstream() {
     assert_eq!(used, 15);
 }
 
+/// The probe of a worker sends such a request and must cost nothing.
+#[test]
+fn a_quote_that_nobody_gave_is_refused_before_a_route_is_taken() {
+    let cfg = routes();
+    let mut request = plain(cfg.quote("a").unwrap());
+    request.quote.revision = 1 << 33;
+    let gateway = Gateway::new(cfg);
+    let response = gateway.exchange(Inquiry::Native(request), None);
+    assert!(
+        matches!(&response, Err(s) if s == "stale-quote"),
+        "{response:?}"
+    );
+    assert!(gateway.tokens.lock().unwrap().is_empty());
+}
+
 #[test]
 fn a_route_has_one_kind_of_upstream_and_room_for_one_reservation() {
     let mut cfg = example();

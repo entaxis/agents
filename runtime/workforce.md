@@ -494,7 +494,7 @@ program above [in a place](#in-a-place).
 
 | Command | What it does |
 |---|---|
-| `probe` | checks the roles, the gateway and the model |
+| `probe` | checks the roles, the gateway and the model of each role |
 | `start <task.json>` | starts a task and returns |
 | `run <task.json>` | starts a task, waits and prints the outcome |
 | `running` | prints the keys of the running workers |
@@ -502,6 +502,14 @@ program above [in a place](#in-a-place).
 | `activity <key>` | prints what the worker did so far |
 | `stop <key>` | stops the worker |
 | `place` | runs the order of a place, only as the program of its unit |
+
+`probe` prints `ready`, or a reason and ends with 1. For each role it asks the
+gateway for the model and then sends it a request as a worker does, with a quote
+that no gateway gave. A gateway that can read the request refuses only the quote,
+before it asks a model, so the probe costs nothing. The reason `gateway-mismatch`
+means that the running gateway cannot read the requests of this worker, as an older
+one may not. Start the gateway of the worker's version then. When `AGENTS_MODEL` is
+set, it takes the place of the model of every role, in the probe and in a run.
 
 `activity` prints one line of JSON for each event, in order. [Its
 specification](native/activity.spec) sets the form and the limits. `at` is the

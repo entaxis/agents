@@ -306,6 +306,7 @@ impl Config {
         cfg.validate()?;
         let mut id = [0; 4];
         getrandom::getrandom(&mut id).map_err(|_| "no-revision")?;
+        // At most 2^32. The probe of a worker sends a higher one.
         cfg.revision = i64::from(u32::from_be_bytes(id)) + 1;
         Ok(cfg)
     }

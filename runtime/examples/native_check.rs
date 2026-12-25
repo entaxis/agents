@@ -1358,6 +1358,24 @@ fn main() {
         .unwrap();
     assert!(!missing.status.success());
     assert_eq!(missing.stdout, b"model-unknown\n");
+    // Without AGENTS_MODEL each role has its own model. The requests for `deny`
+    // are counted below, so a probe that asks the model fails there.
+    let own = f.base.join("own-roles.json");
+    for (model, says) in [("deny", "ready"), ("not-configured", "model-unknown")] {
+        let mut roles: Value = serde_json::from_slice(&fs::read(&f.roles).unwrap()).unwrap();
+        roles["agent"]["model"] = json!("chat");
+        roles["reviewer"]["model"] = json!(model);
+        fs::write(&own, roles.to_string()).unwrap();
+        let probe = f
+            .program("agents-worker", "chat")
+            .env_remove("AGENTS_MODEL")
+            .env("WORKER_ROLES", &own)
+            .arg("probe")
+            .output()
+            .unwrap();
+        assert_eq!(probe.status.success(), says == "ready");
+        assert_eq!(String::from_utf8(probe.stdout).unwrap().trim(), says);
+    }
     for model in ["chat", "messages", "responses", "fallback", "parallel"] {
         let result = ok(f
             .program("coding-agent", model)

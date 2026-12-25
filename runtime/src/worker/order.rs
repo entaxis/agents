@@ -137,7 +137,7 @@ fn prepare(places: &Path, key: &str, tree: &str) -> Result<Job> {
     if places.starts_with(&task.directory) || socket.starts_with(&task.directory) {
         return Err("private-path-inside-workspace".into());
     }
-    if quote(&socket, &role.model)? > budget {
+    if quote(&socket, &role.model)?.ceiling > budget {
         return Err("over-ceiling".into());
     }
     Ok(Job {

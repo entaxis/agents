@@ -6,10 +6,13 @@ mod order;
 use activity::Activity;
 use agents_runtime::native::{
     Progress, Result, Run, connect, default_socket, private_dir,
-    protocol::{Command as Request, Response},
+    protocol::{
+        Action, Call, Command as Request, Exchange, Observation, Quote, Request as Body, Response,
+        ToolRound,
+    },
     read_frame,
     sandbox::Workspace,
-    work::{self, Fields, Role, Task},
+    work::{self, Field, Fields, Kind, Role, Task},
     write_frame,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -28,6 +31,8 @@ use std::{
 
 /// The model calls one task may make.
 const TURNS: i64 = 64;
+/// A gateway draws its revision from 1 to 2^32, so none ever has this one.
+const NO_REVISION: i64 = 1 << 33;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -228,29 +233,65 @@ fn roles() -> Result<BTreeMap<String, Role>> {
     Ok(roles)
 }
 
-fn quote(socket: &Path, alias: &str) -> Result<i64> {
+fn ask(socket: &Path, request: &Request) -> Result<Response> {
     let mut connection = connect(socket).map_err(|_| "no-gateway")?;
-    write_frame(
-        &mut connection,
-        &Request::Quote {
-            alias: alias.into(),
-        },
-    )?;
-    match read_frame::<Response>(&mut connection)? {
-        Response::Quote(q) if q.alias == alias => Ok(q.ceiling),
+    write_frame(&mut connection, request)?;
+    read_frame(&mut connection)
+}
+
+fn quote(socket: &Path, alias: &str) -> Result<Quote> {
+    let request = Request::Quote {
+        alias: alias.into(),
+    };
+    match ask(socket, &request)? {
+        Response::Quote(q) if q.alias == alias => Ok(q),
         Response::Refused(r) => Err(r),
         _ => Err("no-gateway".into()),
     }
 }
 
-fn probe() -> Result<()> {
-    let profiles = roles()?;
-    work::profile(&profiles)?;
-    let socket = default_socket()?;
-    let alias = env::var("AGENTS_MODEL").map_err(|_| "no-model")?;
-    quote(&socket, &alias)?;
-    println!("ready");
-    Ok(())
+/// Whether the gateway has the model of this role and can read its requests.
+/// Every gateway since the first one reads the whole request, then compares
+/// the quote, and only then asks a model. So one with a quote that nobody gave
+/// costs nothing, and only a gateway that can read it calls the quote stale.
+fn serves(socket: &Path, role: &Role) -> Result<()> {
+    let body = Body {
+        version: 1,
+        quote: Quote {
+            revision: NO_REVISION,
+            ..quote(socket, &role.model)?
+        },
+        previous: vec![],
+        fields: vec![Field {
+            name: "done".into(),
+            kind: Kind::Flag,
+            required: true,
+        }],
+        instructions: work::instructions()?,
+        prompt: "Probe".into(),
+        tools: role.workspace_tools()?,
+        history: vec![ToolRound::Single(Exchange {
+            call: Call {
+                id: "c1".into(),
+                action: Action::ListFiles { path: ".".into() },
+            },
+            result: Observation {
+                ok: true,
+                output: "Nothing".into(),
+            },
+        })],
+        // A run asks for it only after the gateway named it.
+        thinking: false,
+    };
+    match ask(socket, &Request::Stream(body))? {
+        Response::Refused(reason) if reason == "stale-quote" => Ok(()),
+        _ => Err("gateway-mismatch".into()),
+    }
+}
+
+fn probe(socket: &Path, roles: &BTreeMap<String, Role>) -> Result<()> {
+    work::profile(roles)?;
+    roles.values().try_for_each(|role| serves(socket, role))
 }
 
 fn start(root: &Path, file: &Path, wait: bool) -> Result<()> {
@@ -268,7 +309,7 @@ fn start(root: &Path, file: &Path, wait: bool) -> Result<()> {
     if root.starts_with(&task.directory) || socket.starts_with(&task.directory) {
         return Err("private-path-inside-workspace".into());
     }
-    task.budget(quote(&socket, &role.model)?)?;
+    task.budget(quote(&socket, &role.model)?.ceiling)?;
     let then =
         shlex::split(&env::var("WORKER_THEN").unwrap_or_default()).ok_or("bad-continuation")?;
     let exe = env::current_exe()
@@ -473,7 +514,10 @@ fn finalize(place: &Place) -> Result<()> {
 
 fn execute(args: &[String]) -> Result<()> {
     if args == ["probe"] {
-        return probe();
+        let roles = roles()?;
+        probe(&default_socket()?, &roles)?;
+        println!("ready");
+        return Ok(());
     }
     if args == ["place"] {
         return order::run();
@@ -549,5 +593,81 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agents_runtime::native::listen;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// Probe a gateway that has only the model `code`, and return what it was
+    /// asked. An older one cannot read the request of a worker.
+    fn probed(agent: &str, reviewer: &str, older: bool) -> (Result<()>, Vec<&'static str>) {
+        let dir = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(env::current_dir().unwrap())
+            .unwrap();
+        let socket = dir.path().join("model.sock");
+        let listener = listen(&socket).unwrap();
+        let known = Quote {
+            alias: "code".into(),
+            context: 16384,
+            output: 512,
+            ceiling: 5000,
+            revision: 1 << 32,
+        };
+        let service = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            loop {
+                let (mut client, _) = listener.listener.accept().unwrap();
+                let Ok(command) = read_frame(&mut client) else {
+                    return asked;
+                };
+                let (name, reply) = match command {
+                    Request::Quote { alias } if alias == known.alias => {
+                        ("quote", Response::Quote(known.clone()))
+                    }
+                    Request::Quote { .. } => ("quote", Response::Refused("model-unknown".into())),
+                    Request::Stream(body) if !older => {
+                        let refusal = body.admit(&known).expect_err("a model would be asked");
+                        ("request", Response::Refused(refusal))
+                    }
+                    _ => ("request", Response::Refused("invalid-request".into())),
+                };
+                asked.push(name);
+                write_frame(&mut client, &reply).unwrap();
+            }
+        });
+        let role = |model: &str| {
+            serde_json::json!({"model":model,"tools":["read_file","finish"],"writes":false,
+                "ceiling":2000,"deadline":3600,"memory":"8G","cpu":"400%","processes":2048})
+        };
+        let roles = serde_json::json!({"agent":role(agent),"reviewer":role(reviewer)});
+        let ready = probe(&socket, &serde_json::from_value(roles).unwrap());
+        // An empty connection ends the gateway.
+        drop(connect(&socket).unwrap());
+        (ready, service.join().unwrap())
+    }
+
+    #[test]
+    fn a_gateway_that_reads_the_request_of_a_worker_is_ready() {
+        let (ready, asked) = probed("code", "code", false);
+        assert_eq!(ready, Ok(()));
+        assert_eq!(asked, ["quote", "request", "quote", "request"]);
+    }
+
+    #[test]
+    fn an_older_gateway_is_found_before_any_work_starts() {
+        let (ready, asked) = probed("code", "code", true);
+        assert_eq!(ready.unwrap_err(), "gateway-mismatch");
+        assert_eq!(asked, ["quote", "request"]);
+    }
+
+    #[test]
+    fn a_model_that_only_the_second_role_names_is_looked_up_too() {
+        let (ready, _) = probed("code", "other", false);
+        assert_eq!(ready.unwrap_err(), "model-unknown");
     }
 }
