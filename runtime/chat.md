@@ -55,7 +55,8 @@ nothing. Ctrl+F finds text in the window.
 
 The client saves each chat with content below
 `~/.local/state/entaxis/agents/sessions`, readable for you alone. `--resume`
-opens the chats of the project again, up to 16 of them.
+opens the chats of the project again, up to 16 of them. A chat that another
+window or terminal has open stays there, and the new one says so.
 
 Both show a reply as Markdown: headings, nested and numbered lists, task
 lists, tables, quotes, notes such as `> [!WARNING]`, links, rules and code

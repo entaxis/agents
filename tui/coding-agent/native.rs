@@ -635,12 +635,12 @@ fn restore(repl: &mut Repl, routes: &[RouteInfo], session: &history::Session) ->
     Ok(())
 }
 
-fn persist(repl: &Repl, run: &Run, id: &str, messages: Option<&[Message]>) {
+fn persist(repl: &Repl, run: &Run, record: &mut history::Record, messages: Option<&[Message]>) {
     let Ok(screen) = repl.screen() else {
         return;
     };
     let session = history::Session {
-        id: id.into(),
+        id: record.id.clone(),
         agent: screen.agent,
         model: screen.alias,
         workspace: run
@@ -652,7 +652,7 @@ fn persist(repl: &Repl, run: &Run, id: &str, messages: Option<&[Message]>) {
         messages: messages.map_or_else(Vec::new, <[Message]>::to_vec),
         timestamp: history::now_millis(),
     };
-    let _ = history::save(&session);
+    let _ = record.save(&session);
 }
 
 fn lines(
@@ -667,15 +667,16 @@ fn lines(
         .workspace
         .as_ref()
         .map(|workspace| workspace.root().to_string_lossy().into_owned());
-    let restored = resume
-        .then(|| {
-            history::list_for(workspace_key.as_deref())
-                .into_iter()
-                .next()
-        })
-        .flatten();
-    let mut session_id = history::new_id();
-    if let Some(session) = restored
+    let mut record = history::Record::new();
+    let mut saved = history::Reopened::default();
+    if resume {
+        saved = history::reopen(workspace_key.as_deref(), 1);
+    }
+    // A script must not go on with another chat than the newest.
+    if saved.held > 0 {
+        return Err(saved.told());
+    }
+    if let Some((held, session)) = saved.chats.pop()
         && restore(
             &mut repl,
             &routes(&run.gateway).unwrap_or_default(),
@@ -685,14 +686,14 @@ fn lines(
     {
         agent = session.agent.clone();
         run.model = session.model.clone();
-        session_id = session.id.clone();
+        record = held;
         selected = true;
     }
     for line in source {
         let line = line.map_err(|_| "stdin")?;
         if line.trim() == "/compact" {
             println!("{}", compact(&mut repl)?);
-            persist(&repl, &run, &session_id, None);
+            persist(&repl, &run, &mut record, None);
             continue;
         }
         if !selected && !line.trim().is_empty() && !line.trim_start().starts_with('/') {
@@ -702,14 +703,14 @@ fn lines(
             // Another agent or route starts another chat. The saved one stays.
             let changed = before.agent != agent || before.alias != run.model;
             if changed && !before.previous.is_empty() {
-                session_id = history::new_id();
+                record = history::Record::new();
             }
         }
         repl.insert(&line)?;
         let screen = repl.enter()?;
         match screen.intent {
             Intent::Quit => {
-                persist(&repl, &run, &session_id, None);
+                persist(&repl, &run, &mut record, None);
                 break;
             }
             Intent::Usage => println!("{}", usage(&screen, &run, fetch_quote(&run).as_ref())),
@@ -742,7 +743,7 @@ fn lines(
                 return Err("interactive-only".into());
             }
             Intent::Idle => {}
-            Intent::Clear => persist(&repl, &run, &session_id, None),
+            Intent::Clear => persist(&repl, &run, &mut record, None),
             Intent::Submit => {
                 let current = screen;
                 let mut next = run.clone();
@@ -767,7 +768,7 @@ fn lines(
                     },
                 );
                 println!("{}", turn.finish(&mut repl, &run, result)?);
-                persist(&repl, &run, &session_id, None);
+                persist(&repl, &run, &mut record, None);
             }
         }
     }
@@ -835,7 +836,7 @@ struct Chat {
     catalog: Vec<RouteInfo>,
     log: Vec<Message>,
     status: String,
-    session: String,
+    record: history::Record,
     quote: Option<Quote>,
     picker: Picker,
     selected: usize,
@@ -872,7 +873,7 @@ impl Chat {
             catalog: Vec::new(),
             log: Vec::new(),
             status: String::new(),
-            session: history::new_id(),
+            record: history::Record::new(),
             quote: None,
             picker: Picker::Commands,
             selected: 0,
@@ -908,7 +909,11 @@ impl Chat {
     }
 
     /// Reopen a saved conversation as a chat, keeping its context and spend.
-    fn restored(base: &Run, now: &Values, session: history::Session) -> Self {
+    fn restored(
+        base: &Run,
+        now: &Values,
+        (record, session): (history::Record, history::Session),
+    ) -> Self {
         let mut chat = Chat::start(base, now, &session.agent, &session.model);
         if let Err(error) = restore(&mut chat.ui, &chat.catalog, &session) {
             chat.status = format!("A saved chat did not open · {}", problem(&error));
@@ -922,7 +927,7 @@ impl Chat {
                     call.past = true;
                 }
             }
-            chat.session = session.id.clone();
+            chat.record = record;
             chat.status = "Restored session".into();
             chat.quote = fetch_quote(&chat.run);
         }
@@ -932,7 +937,7 @@ impl Chat {
     fn snapshot(&self) -> Option<history::Session> {
         let state = self.ui.screen().ok()?;
         Some(history::Session {
-            id: self.session.clone(),
+            id: self.record.id.clone(),
             agent: self.agent.clone(),
             model: self.run.model.clone(),
             workspace: self
@@ -947,9 +952,9 @@ impl Chat {
         })
     }
 
-    fn save(&self) {
+    fn save(&mut self) {
         if let Some(session) = self.snapshot() {
-            let _ = history::save(&session);
+            let _ = self.record.save(&session);
         }
     }
 
@@ -1589,30 +1594,33 @@ fn compact_leaves_a_summary_and_the_two_newest_exchanges() {
 
 #[test]
 fn saved_chats_open_again_with_the_newest_on_the_page() {
-    let saved = |name: &str| history::Session {
-        id: name.into(),
-        agent: "native".into(),
-        model: "code".into(),
-        workspace: None,
-        spent: 5,
-        rounds: Vec::new(),
-        messages: vec![Message::User(name.into())],
-        timestamp: 0,
+    let saved = |name: &str| {
+        let session = history::Session {
+            id: name.into(),
+            agent: "native".into(),
+            model: "code".into(),
+            workspace: None,
+            spent: 5,
+            rounds: Vec::new(),
+            messages: vec![Message::User(name.into())],
+            timestamp: 0,
+        };
+        (history::Record::new(), session)
     };
     let now = Preferences::at(None, None, &[], &[]).unwrap().now;
     let chats = initial_chats(&sample(), &now, ["new", "old", "older"].map(saved).into());
     let focus = seats(chats.len()).unwrap().focus().unwrap();
     assert_eq!((chats.len(), focus.count, focus.active), (3, 3, 2));
-    let most = (0..40).map(|n| saved(&n.to_string())).collect();
-    assert_eq!(initial_chats(&sample(), &now, most).len(), REOPENED);
     assert_eq!(initial_chats(&sample(), &now, Vec::new()).len(), 1);
 }
 
 /// The new chat in its place never writes over the saved file.
 #[test]
 fn a_saved_chat_that_does_not_open_says_why() {
+    let record = history::Record::new();
+    let lost = record.id.clone();
     let saved = history::Session {
-        id: "lost".into(),
+        id: lost.clone(),
         agent: "gone".into(),
         model: "code".into(),
         workspace: None,
@@ -1622,10 +1630,10 @@ fn a_saved_chat_that_does_not_open_says_why() {
         timestamp: 0,
     };
     let now = Preferences::at(None, None, &[], &[]).unwrap().now;
-    let chat = Chat::restored(&sample(), &now, saved);
+    let chat = Chat::restored(&sample(), &now, (record, saved));
     let reason = chat.status.strip_prefix("A saved chat did not open · ");
     assert!(reason.is_some_and(|why| !why.is_empty()), "{}", chat.status);
-    assert_ne!(chat.session, "lost");
+    assert_ne!(chat.record.id, lost);
     assert!(chat.log.is_empty());
 }
 
@@ -1978,14 +1986,17 @@ fn set_theme(prefs: &mut Preferences, choice: Theme) -> Result<String> {
 /// The most saved chats that open again.
 const REOPENED: usize = 16;
 
-/// The newest of the saved chats, or a new one. The newest is the last, where
-/// a new chat would be.
-fn initial_chats(base: &Run, now: &Values, mut saved: Vec<history::Session>) -> Vec<Chat> {
-    saved.truncate(REOPENED);
+/// The saved chats, or a new one. The newest is the last, where a new chat
+/// would be.
+fn initial_chats(
+    base: &Run,
+    now: &Values,
+    saved: Vec<(history::Record, history::Session)>,
+) -> Vec<Chat> {
     if saved.is_empty() {
         return vec![Chat::start(base, now, &now.agent, &now.model)];
     }
-    let reopen = |session| Chat::restored(base, now, session);
+    let reopen = |saved| Chat::restored(base, now, saved);
     saved.into_iter().rev().map(reopen).collect()
 }
 
@@ -2118,12 +2129,15 @@ impl Controller {
         let known = routes(&base.gateway).unwrap_or_default();
         let prefs = Preferences::load(base.workspace.as_ref(), given, &known)?;
         let root = base.workspace.as_ref().map(|w| w.root().to_string_lossy());
-        let saved = if resume {
-            history::list_for(root.as_deref())
-        } else {
-            Vec::new()
-        };
-        let chats = initial_chats(&base, &prefs.now, saved);
+        let mut saved = history::Reopened::default();
+        if resume {
+            saved = history::reopen(root.as_deref(), REOPENED);
+        }
+        let notice = saved.told();
+        let mut chats = initial_chats(&base, &prefs.now, saved.chats);
+        if let Some(chat) = chats.last_mut().filter(|_| !notice.is_empty()) {
+            chat.status = notice.clone();
+        }
         let mut sessions = seats(chats.len())?;
         if browse {
             sessions.navigate("browse")?;
@@ -2135,7 +2149,7 @@ impl Controller {
             voice: audio::Voice::default(),
             sessions,
             needs: 0,
-            notice: String::new(),
+            notice,
             themes: Theme::ALL.map(|t| t.name().to_owned()),
             theme_picker: None,
             wake: None,
@@ -2631,7 +2645,7 @@ impl Controller {
                 _ => {}
             }
         }
-        for chat in chats.iter() {
+        for chat in chats.iter_mut() {
             chat.save();
         }
         Ok(false)

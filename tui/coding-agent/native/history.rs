@@ -5,7 +5,7 @@ use agents_runtime::native::{Result, protocol::Round};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsStr,
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions, TryLockError},
     io::Write,
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
@@ -27,9 +27,45 @@ pub struct Session {
     pub timestamp: i64,
 }
 
+/// The place of one chat on the disk. The client that has the chat open locks
+/// a file beside it, so no other client opens the chat or writes over it. The
+/// system frees the lock when the client ends, also when it is killed.
+pub struct Record {
+    pub id: String,
+    lock: Option<File>,
+}
+
+impl Record {
+    /// A new chat. It has no file until it has content.
+    pub fn new() -> Self {
+        Self {
+            id: new_id(),
+            lock: None,
+        }
+    }
+
+    /// A chat without content leaves no file, so that only real chats open again.
+    pub fn save(&mut self, session: &Session) -> Result<()> {
+        let empty = session.rounds.is_empty() && session.messages.is_empty();
+        if empty && self.lock.is_none() {
+            return Ok(());
+        }
+        let dir = sessions_dir()?;
+        if empty {
+            let _ = remove_at(&dir, &self.id);
+            self.lock = None;
+            return Ok(());
+        }
+        if self.lock.is_none() {
+            self.lock = Some(lock_at(&dir, &self.id)?.ok_or("held-session")?);
+        }
+        save_at(&dir, session)
+    }
+}
+
 /// A fresh session identifier, independent of the gateway and stable across
 /// saves so a resumed chat keeps updating the same file.
-pub fn new_id() -> String {
+fn new_id() -> String {
     let mut bytes = [0u8; 8];
     if getrandom::getrandom(&mut bytes).is_ok() {
         format!("s{:016x}", u64::from_be_bytes(bytes))
@@ -90,6 +126,26 @@ fn temp_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!(".{id}.tmp"))
 }
 
+fn lock_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.open"))
+}
+
+/// Lock a chat. None when another client has it open. A save replaces the file
+/// of the chat, so the lock is on a file of its own.
+fn lock_at(dir: &Path, id: &str) -> Result<Option<File>> {
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(lock_path(dir, id))
+        .map_err(|_| "session-lock")?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(_)) => Err("session-lock".into()),
+    }
+}
+
 /// Atomic write: a same-directory temp file is synced and given `0o600`
 /// before `rename` swaps it over the destination in one step.
 pub fn save_at(dir: &Path, session: &Session) -> Result<()> {
@@ -119,17 +175,6 @@ pub fn save_at(dir: &Path, session: &Session) -> Result<()> {
     })
 }
 
-/// A chat without content leaves no file, so that only real chats open again.
-pub fn save(session: &Session) -> Result<()> {
-    let dir = sessions_dir()?;
-    if session.rounds.is_empty() && session.messages.is_empty() {
-        let _ = remove_at(&dir, &session.id);
-        return Ok(());
-    }
-    save_at(&dir, session)
-}
-
-#[cfg(test)]
 fn load_at(dir: &Path, id: &str) -> Result<Session> {
     let bytes = fs::read(session_path(dir, id)).map_err(|_| "missing-session")?;
     serde_json::from_slice(&bytes).map_err(|_| "corrupt-session".into())
@@ -137,6 +182,7 @@ fn load_at(dir: &Path, id: &str) -> Result<Session> {
 
 fn remove_at(dir: &Path, id: &str) -> Result<()> {
     fs::remove_file(session_path(dir, id)).map_err(|_| "missing-session")?;
+    let _ = fs::remove_file(lock_path(dir, id));
     Ok(())
 }
 
@@ -162,15 +208,48 @@ pub fn list_at(dir: &Path) -> Vec<Session> {
     sessions
 }
 
-/// Sessions belonging to one workspace (or chat-only sessions when `None`).
-pub fn list_for(workspace: Option<&str>) -> Vec<Session> {
+/// The saved chats that a client opens at its start.
+#[derive(Default)]
+pub struct Reopened {
+    /// The newest first.
+    pub chats: Vec<(Record, Session)>,
+    /// How many of them stay with another client.
+    pub held: usize,
+}
+
+impl Reopened {
+    /// What a person has to know about the others.
+    pub fn told(&self) -> String {
+        match self.held {
+            0 => String::new(),
+            1 => "A saved chat is open in another window and stays there".into(),
+            n => format!("{n} saved chats are open in another window and stay there"),
+        }
+    }
+}
+
+/// Open the newest chats of one workspace (or without one when `None`).
+pub fn reopen(workspace: Option<&str>, most: usize) -> Reopened {
+    let mut found = Reopened::default();
     let Ok(dir) = sessions_dir() else {
-        return Vec::new();
+        return found;
     };
-    list_at(&dir)
+    let ours = list_at(&dir)
         .into_iter()
-        .filter(|session| session.workspace.as_deref() == workspace)
-        .collect()
+        .filter(|session| session.workspace.as_deref() == workspace);
+    for Session { id, .. } in ours.take(most) {
+        match lock_at(&dir, &id) {
+            // The client before could write until now, so read it again.
+            Ok(Some(file)) => {
+                if let Ok(session) = load_at(&dir, &id) {
+                    let lock = Some(file);
+                    found.chats.push((Record { id, lock }, session));
+                }
+            }
+            _ => found.held += 1,
+        }
+    }
+    found
 }
 
 #[cfg(test)]
@@ -280,6 +359,30 @@ mod tests {
                 .into_iter()
                 .all(|s| s.workspace.as_deref() != Some("/work/a") || s.id == "older")
         );
+    }
+
+    #[test]
+    fn the_newest_chats_open_and_no_other_client_opens_them() {
+        let folder = tempfile::tempdir().unwrap();
+        STATE.set(Some(folder.path().into()));
+        for (at, id) in ["old", "new", "newest"].into_iter().enumerate() {
+            let mut session = sample(id);
+            session.timestamp = at as i64;
+            save_at(&sessions_dir().unwrap(), &session).unwrap();
+        }
+        let opened = |most| {
+            let found = reopen(Some("/work/agents"), most);
+            let ids: Vec<_> = found.chats.iter().map(|(r, _)| r.id.clone()).collect();
+            (ids.join(" "), found.held, found)
+        };
+        let (ids, held, first) = opened(2);
+        assert_eq!((ids.as_str(), held), ("newest new", 0));
+        let (ids, held, _) = opened(3);
+        assert_eq!((ids.as_str(), held), ("old", 2));
+        drop(first);
+        let (ids, held, _) = opened(3);
+        assert_eq!((ids.as_str(), held), ("newest new old", 0));
+        assert_eq!(reopen(None, 3).chats.len(), 0);
     }
 
     #[test]

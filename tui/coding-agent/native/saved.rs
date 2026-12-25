@@ -60,13 +60,11 @@ fn client() -> (tempfile::TempDir, Run) {
 }
 
 /// A client that starts with `--resume`.
-#[cfg(feature = "gpu")]
 fn open(run: &Run) -> Controller {
     Controller::new(run.clone(), &[], false, true).unwrap()
 }
 
 /// One turn with an answer, saved.
-#[cfg(feature = "gpu")]
 fn exchange(chat: &mut Chat, prompt: &str) {
     asked(&mut chat.ui, prompt, "Answer");
     chat.log.push(Message::User(prompt.into()));
@@ -167,4 +165,29 @@ fn another_route_in_piped_lines_leaves_the_saved_chat() {
         kept(&folder),
         ["native code: First", "native large: Second"]
     );
+}
+
+/// Closing the first client is the same as killing it: nothing of it runs.
+#[test]
+fn a_chat_that_another_client_has_open_stays_with_it() {
+    let (folder, run) = client();
+    let mut first = open(&run);
+    exchange(&mut first.chats[0], "First");
+    let mut second = open(&run);
+    exchange(&mut first.chats[0], "Newer");
+    // A client that ends saves all its chats.
+    for chat in &mut second.chats {
+        chat.save();
+    }
+    assert_eq!(kept(&folder), ["native code: First, Newer"]);
+    let said = &second.chats[0].status;
+    assert!(said.contains("open in another window"), "{said}");
+    let piped = || lines(run.clone(), "native".into(), true, std::iter::empty());
+    assert!(piped().is_err());
+
+    exchange(&mut second.chats[0], "Other");
+    drop(first);
+    let third = open(&run);
+    let prompts = third.chats[0].ui.screen().unwrap().previous;
+    assert_eq!((third.chats.len(), prompts.len()), (1, 2));
 }
