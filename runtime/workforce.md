@@ -558,6 +558,11 @@ time in milliseconds since 1970.
   such replies in a run, whatever the reasons are, and the next refused reply ends
   the run. Each refused reply is charged and is one of the model calls. A reason
   that is no name becomes `refused`.
+- Refused replies are paid out of the limit of the run, never on top of it. Before
+  each call, also one that replaces a reply, the worker sets aside the highest price
+  of a call on its route. When the rest of the limit does not cover that price, the
+  run sends nothing more and ends with the reason `no-route`. A bill above the
+  highest price ends the run with `invalid-charge`, and its cost is `null`.
 - The `fault` of `tool_denied` names what is wrong with the arguments of an
   `invalid-call`. The model reads the same reason in words:
 

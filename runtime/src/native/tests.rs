@@ -1190,6 +1190,60 @@ fn a_budget_below_the_ceiling_sends_no_request() {
     assert_eq!((charged, asked.len()), (vec![30], 1));
 }
 
+/// A refused reply is paid too. The task asks again only while the rest of its
+/// limit covers the highest price of a call.
+#[cfg(feature = "worker")]
+#[test]
+fn a_task_replaces_refused_replies_only_inside_its_limit() {
+    let paid = |cents, prices: &[i64]| {
+        let task = work::Task {
+            key: "k".into(),
+            role: "agent".into(),
+            goal: "Look".into(),
+            directory: "/nowhere".into(),
+            returns: vec![work::Field {
+                name: "passed".into(),
+                kind: work::Kind::Flag,
+                required: true,
+            }],
+            ceiling: cents,
+            deadline: 30,
+        };
+        // The admission checks the quote, and the run gets the whole limit.
+        let budget = task.budget(quote().ceiling).unwrap();
+        assert_eq!(task.budget(0).unwrap(), budget);
+        let run = Run {
+            task: Some(task),
+            budget,
+            ..deciding(Ok(false))
+        };
+        let refused = prices.iter().map(|units| Response::Billed {
+            bill: Bill {
+                thinking: None,
+                input: 20,
+                output: 4,
+                units: *units,
+            },
+            content: Content::Invalid,
+        });
+        let (end, charged, _) = converse(run, refused.collect());
+        assert!(charged.iter().all(|units| *units <= budget));
+        (end.unwrap_err(), charged)
+    };
+    // A cent is 10,000 units and a call costs 5,000 at most.
+    let (end, charged) = paid(1, &[5000, 5000]);
+    assert_eq!((end.as_str(), charged), ("no-route", vec![5000, 10000]));
+    let (end, charged) = paid(1, &[5000, 30]);
+    assert_eq!((end.as_str(), charged), ("no-route", vec![5000, 5030]));
+    // Two cents cover the reply and all three that replace it.
+    let (end, charged) = paid(2, &[5000; 4]);
+    assert_eq!(end, "invalid-provider-result");
+    assert_eq!(charged, [5000, 10000, 15000, 20000]);
+    // A bill above the highest price ends the run at once.
+    let (end, charged) = paid(2, &[5001]);
+    assert_eq!((end.as_str(), charged), ("invalid-charge", vec![]));
+}
+
 /// The provider may have worked and billed. Asking again could pay twice.
 #[test]
 fn an_uncertain_charge_ends_the_run_without_another_request() {
