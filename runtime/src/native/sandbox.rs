@@ -104,10 +104,15 @@ fn stopped(status: ExitStatus) -> Option<Observation> {
         (Some(137), _) | (_, Some(9)) => "was killed before it ended",
         _ => return None,
     };
-    Some(refused(format!(
+    Some(broken(end))
+}
+
+/// The answer for a tool that gave no result. Nobody knows how far it came.
+fn broken(end: &str) -> Observation {
+    refused(format!(
         "The tool {end}. If it was a change, a part of it may be done. Look at the path, \
          and in the folders above it for a name with `.agent-` or `.deleted-by-agent-`."
-    )))
+    ))
 }
 
 /// Nothing ran, or nothing came of it. The words go to the agent.
@@ -363,7 +368,7 @@ impl Workspace {
             };
             // Say what cannot work before a person has to decide about it.
             if let Some(approval) = &self.approval {
-                let look = match self.look(action)? {
+                let look = match self.look(action) {
                     Ok(look) => look,
                     Err(answer) => return Ok(answer),
                 };
@@ -383,22 +388,30 @@ impl Workspace {
                 });
             }
         }
-        self.run(action, version)
+        // The tool broke, not the turn. The agent decides what is next.
+        Ok(self
+            .run(action, version)
+            .unwrap_or_else(|code| broken(&format!("ended without a result ({code})"))))
     }
 
     /// What the change would meet, or the answer when a person has nothing to
     /// decide.
-    fn look(&self, action: &Action) -> Result<std::result::Result<Look, Observation>> {
+    fn look(&self, action: &Action) -> std::result::Result<Look, Observation> {
         // A test without a tool has nothing that could look.
         if cfg!(test) && !self.program.exists() {
-            return Ok(Ok(Look::default()));
+            return Ok(Look::default());
         }
-        let seen = self.run(action, Some(LOOK.into()))?;
+        let unseen = |code: String| {
+            refused(format!(
+                "Not done: the tool could not run, so nothing changed and nobody was asked ({code})."
+            ))
+        };
+        let seen = self.run(action, Some(LOOK.into())).map_err(unseen)?;
         if !seen.ok {
-            return Ok(Err(seen));
+            return Err(seen);
         }
         let mut look: Look =
-            serde_json::from_str(&seen.output).map_err(|_| "invalid-tool-output")?;
+            serde_json::from_str(&seen.output).map_err(|_| unseen("invalid-tool-output".into()))?;
         // Nothing is lost in a move.
         if let Some(found) = &mut look.found
             && !matches!(action, Action::MoveFile { .. })
@@ -406,12 +419,12 @@ impl Workspace {
             found.lost = git::lost(&self.directory, action.target(), &found.files);
         }
         if matches!(action, Action::CreateFolder { .. }) && look.folders.is_empty() {
-            return Ok(Err(Observation {
+            return Err(Observation {
                 ok: true,
                 output: "The folder exists already. Nothing changed".into(),
-            }));
+            });
         }
-        Ok(Ok(look))
+        Ok(look)
     }
 
     /// Run the tool once in its sandbox.

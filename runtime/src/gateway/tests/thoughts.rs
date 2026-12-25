@@ -138,7 +138,9 @@ fn provider(wire: Wire) -> (TcpListener, Config) {
     (http, cfg)
 }
 
-/// A person who denies each call, so that no tool runs. Keeps the questions.
+/// A person who would deny each call. The tool of these tests is an empty file,
+/// so its look fails first and the model reads that. No question comes, and what
+/// the app is told has to be free of thoughts.
 #[derive(Debug)]
 struct Person(Arc<Mutex<String>>);
 

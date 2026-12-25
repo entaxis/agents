@@ -290,3 +290,43 @@ fn a_gateway_that_comes_back_gets_the_call() {
     assert_eq!((talk.charged, talk.held), (vec![30], None));
     assert_eq!(asked.last().unwrap().quote, new);
 }
+
+/// All tools, and these names beside them.
+fn tools(more: &[&str]) -> Option<Response> {
+    let names = Tool::ALL.iter().map(|tool| tool.name());
+    let names = names.chain(more.iter().copied()).map(str::to_owned);
+    Some(Response::Tools(names.collect()))
+}
+
+/// The tool broke, not the turn. The model reads that and goes on, and nobody
+/// decides about a change that cannot happen.
+#[test]
+fn a_broken_tool_is_a_result_for_the_model() {
+    // It gives no result, with a sandbox and without one.
+    let program = std::path::Path::new("/usr/bin/false");
+    let workspace = sandbox::Workspace::with_tool(std::path::Path::new("/nowhere"), program);
+    let asked = Decision(Err("the person was asked".into()));
+    let run = Run {
+        workspace: Some(workspace.with_approval(asked).unwrap()),
+        ..coder()
+    };
+    let read = Action::ReadFile {
+        path: "file".into(),
+        offset: 1,
+        limit: 1,
+    };
+    let calls = [call("c1", write()), call("c2", read)].map(Some);
+    let replies = [quoted(quote()), tools(&[])].into_iter().chain(calls);
+    let (talk, asked) = talk(run, replies.chain([hello()]).collect());
+    assert_eq!(talk.end.as_deref(), Ok("Hello"));
+    for (round, told) in [
+        "could not run, so nothing changed",
+        "ended without a result",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let result = &asked[2].history[round].entries()[0].result;
+        assert!(!result.ok && result.output.contains(told), "{result:?}");
+    }
+}
