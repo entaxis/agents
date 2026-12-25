@@ -4,7 +4,7 @@ use super::{
     Result, connect, context::Touched, delegate, live::*, protocol::*, read_frame,
     sandbox::Workspace, write_frame,
 };
-use crate::names::live::{conversation_new, session_expr, session_let, session_new};
+use crate::names::live::{Conversation, conversation_new, session_expr, session_let, session_new};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
@@ -183,6 +183,8 @@ fn a_step_refuses_a_session_that_breaks_a_rule() {
 
 struct Engine {
     world: V2_W,
+    /// The conversation that last passed its check.
+    passed: Conversation,
     handle: V2_H,
     offer: Val,
     run: Val,
@@ -282,6 +284,7 @@ impl Engine {
         let mut bytes = [0u8; 16];
         getrandom::getrandom(&mut bytes).map_err(|_| "no-run-id")?;
         let engine = Self {
+            passed: world.i1.clone(),
             world: V2_Carry(world),
             handle,
             offer: profile.remove(b"offer".as_slice()).ok_or("no-offer")?,
@@ -370,7 +373,12 @@ impl Engine {
             &values,
             &ran.after,
         ))?;
-        self.verify(AGENT)
+        // The check of the conversation reads the conversation alone.
+        if self.world.i1 != self.passed {
+            self.verify(AGENT)?;
+            self.passed = self.world.i1.clone();
+        }
+        Ok(())
     }
 
     /// Reserve and send. Returns the attempt and the number of its model call.
