@@ -1001,7 +1001,7 @@ system Person {
     }
 
     /// Both want the same edit. The second one is compared with the file as it
-    /// is then, so the first edit stands alone.
+    /// is then, so nobody is asked about it and the first edit stands alone.
     scenario subagents-edit-one-file {
         step answers(Script.call(agentic-sdk::WorkspaceAction.delegate(agentic-sdk::Delegate {tasks: [
             agentic-sdk::DelegatedWork {title: "One", instruction: "Change the note."},
@@ -1019,13 +1019,37 @@ system Person {
         step sees(Sign.text("waits to ask you"));
         step clicks("Allow once");
         step sees(Sign.text("Approved once"));
-        step sees(Sign.review);
+        step sees(Sign.answered);
+        step sees(Sign.text("One  done  2 calls"));
+        step sees(Sign.text("Two  done  2 calls"));
         step finds("notes.txt", "second\n");
+    }
+
+    /// Each question comes on its own. Either one can be the first.
+    scenario subagents-ask-in-turn {
+        step answers(Script.call(agentic-sdk::WorkspaceAction.delegate(agentic-sdk::Delegate {tasks: [
+            agentic-sdk::DelegatedWork {title: "One", instruction: "Change the note."},
+            agentic-sdk::DelegatedWork {title: "Two", instruction: "Write guide.md."},
+        ]})));
+        step answers(Script.titled(Titled {title: "One", reply: PartReply.call(agentic-sdk::WorkspaceAction.edit_file(agentic-sdk::EditFile {path: "notes.txt", before: "first", after: "second"}))}));
+        step answers(Script.titled(Titled {title: "One", reply: PartReply.text("One is ready.")}));
+        step answers(Script.titled(Titled {title: "Two", reply: PartReply.call(agentic-sdk::WorkspaceAction.write_file(agentic-sdk::WriteFile {path: "guide.md", content: "# Guide\n"}))}));
+        step answers(Script.titled(Titled {title: "Two", reply: PartReply.text("Two is ready.")}));
+        step answers(Script.text("Both files are ready."));
+        step types("Change the note and write the guide");
+        step presses("Enter");
+        step sees(Sign.review);
+        step sees(Sign.text("asks you"));
+        step sees(Sign.text("waits to ask you"));
+        step clicks("Allow once");
+        step sees(Sign.text("Approved once"));
+        step sees(Sign.review);
         step clicks("Allow once");
         step sees(Sign.answered);
         step sees(Sign.text("One  done  2 calls"));
         step sees(Sign.text("Two  done  2 calls"));
         step finds("notes.txt", "second\n");
+        step finds("guide.md", "# Guide\n");
     }
 
     /// The service has no reply for one of them. The other one still answers.

@@ -49,6 +49,7 @@ const MODELS: &[&str] = &[
     "mixed",
     "garbled",
     "cut",
+    "broken",
 ];
 
 struct Service(Child);
@@ -598,6 +599,17 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
             },
         ),
         "missing" => None,
+        // The tool breaks each time, and the model does not stop.
+        "broken" => {
+            if let Some(result) = result {
+                assert!(
+                    result.contains("without a result (invalid-tool-output)"),
+                    "{result}"
+                );
+            }
+            let id = format!("read_{}", items.len());
+            Some(tool(&id, "read_file", json!({"path":"sample.txt"})))
+        }
         // The worker reads a file, then its next request stays open.
         "hold" => result.is_none().then(read),
         "again" => {
@@ -630,7 +642,7 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                     json!({"path":"two.txt","content":"second"}),
                 ),
                 (Some("two_2"), None) => tool("bad_3", "shell", json!({"command":"ls"})),
-                (Some("two_2"), Some(note)) if note.contains("only call in a reply") => {
+                (Some("two_2"), Some(note)) if note.contains("no tool has the name shell") => {
                     assert!(note.contains("or with finish."), "{note}");
                     tool("bad_4", "list_files", json!({"path":".."}))
                 }
@@ -1007,6 +1019,48 @@ fn limits(f: &Fixture) {
     println!("a tool call in the last reply, once and then always, and the prompt after it");
 }
 
+/// The tool of these programs sends its order back instead of a result. The
+/// model reads that and calls again, so the third reply has to be the last.
+fn broken(f: &mut Fixture, requests: &mpsc::Receiver<()>) {
+    let echo = f.base.join("echo");
+    fs::create_dir(&echo).unwrap();
+    for name in ["coding-agent", "entaxis-chat", "agents-worker"] {
+        fs::copy(f.bin.join(name), echo.join(name)).unwrap();
+    }
+    fs::copy("/usr/bin/cat", echo.join("agents-tool")).unwrap();
+    let bin = std::mem::replace(&mut f.bin, echo);
+    let asked = |who: &str| assert_eq!(requests.try_iter().count(), 3, "requests of {who}");
+    let ended = f
+        .program("coding-agent", "broken")
+        .args(["--native", "--max-turns", "9", "--workspace"])
+        .arg(&f.workspace)
+        .args(["-p", "read"])
+        .output()
+        .unwrap();
+    assert!(
+        !ended.status.success()
+            && String::from_utf8_lossy(&ended.stderr).contains("sandbox-failed"),
+        "{ended:?}"
+    );
+    asked("a prompt");
+    terminal::drive(
+        f.program("entaxis-chat", "broken")
+            .args(["--native", "--max-turns", "9", "--workspace"])
+            .arg(&f.workspace),
+        |writer, frame| {
+            frame("Enter sends");
+            writer.write_all(b"read\r").unwrap();
+            frame("the tools of the agent cannot run on this computer");
+            writer.write_all(b"\x04").unwrap();
+        },
+    );
+    asked("a chat");
+    assert_eq!(f.outcome("broken", false)["reason"], "sandbox-failed");
+    asked("a worker");
+    f.bin = bin;
+    println!("a tool that returns its order: a prompt, a chat and a worker end at the third reply");
+}
+
 fn controls(f: &Fixture) {
     let state = f.base.join("terminal-state");
     let client = || {
@@ -1279,7 +1333,7 @@ fn main() {
                 send(&mut stream, "429 Too Many Requests", json!({}));
                 continue;
             }
-            if model == "deny" {
+            if matches!(model, "deny" | "broken") {
                 denied.send(()).unwrap();
             }
             let called = || body["messages"].as_array().unwrap().last().unwrap()["role"] == "tool";
@@ -1398,26 +1452,7 @@ fn main() {
         assert_eq!(result, SAMPLE);
         println!("{model} read_file + answer");
     }
-    // This tool sends its order back instead of a result.
-    let echo = f.base.join("echo");
-    fs::create_dir(&echo).unwrap();
-    fs::copy(f.bin.join("coding-agent"), echo.join("coding-agent")).unwrap();
-    fs::copy("/usr/bin/cat", echo.join("agents-tool")).unwrap();
-    let bin = std::mem::replace(&mut f.bin, echo);
-    let refused = f
-        .program("coding-agent", "chat")
-        .args(["--native", "--max-turns", "2", "--workspace"])
-        .arg(&f.workspace)
-        .args(["-p", "read"])
-        .output()
-        .unwrap();
-    f.bin = bin;
-    assert!(
-        !refused.status.success()
-            && String::from_utf8_lossy(&refused.stderr).contains("invalid-tool-output"),
-        "{refused:?}"
-    );
-    println!("a tool that returns its order is refused");
+    broken(&mut f, &requests);
     for (model, says) in [
         ("reader", "40 reads of 16 KiB on a route of 65,536 + answer"),
         (
