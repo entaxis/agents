@@ -1,6 +1,6 @@
 //! What a directory holds, with the size and the lines of each file. The path
 //! ends a row, so a name with spaces stays whole.
-use super::{MAX_ENTRIES, MAX_FILE, MAX_OUTPUT, Result, entries, open, read, unfinished};
+use super::{MAX_FILE, MAX_OUTPUT, Result, entries, open, read, unfinished};
 use rustix::fs::{self, AtFlags, FileType};
 use std::path::Path;
 
@@ -23,7 +23,7 @@ pub(super) fn counted(count: usize, one: &str, many: &str) -> String {
 
 /// A file that no read opens, such as a binary or a large one, has no lines.
 pub(super) fn list(path: &Path, budget: usize) -> Result<String> {
-    let items = entries(path)?;
+    let (items, more) = entries(path)?;
     if items.is_empty() {
         return Ok("[0 entries]".into());
     }
@@ -41,8 +41,8 @@ pub(super) fn list(path: &Path, budget: usize) -> Result<String> {
                 let inside = spend(ENTRY)
                     .then(|| entries(entry).ok())
                     .flatten()
-                    .filter(|inside| spend(inside.len() * ENTRY))
-                    .map(|inside| counted(inside.len(), "entry", "entries"));
+                    .filter(|(inside, _)| spend(inside.len() * ENTRY))
+                    .map(|(inside, _)| counted(inside.len(), "entry", "entries"));
                 return [
                     String::new(),
                     inside.unwrap_or("-".into()),
@@ -83,7 +83,7 @@ pub(super) fn list(path: &Path, budget: usize) -> Result<String> {
             head.push_str(". Counting lines stopped at a limit, so the rest shows sizes only");
         }
     }
-    if items.len() + 2 > MAX_ENTRIES {
+    if more {
         head.push_str(". The directory holds more");
     }
     let mut names = items

@@ -28,6 +28,7 @@ const MAX_READ: usize = 32 * 1024;
 const MAX_LINE: usize = 1024;
 const MAX_ENTRIES: usize = 4096;
 const LARGE: &str = "larger than 1 MiB";
+const MANY: &str = "a part of each folder with more than 4096 entries";
 
 /// Open a path of the project. No link and no other file system is followed.
 fn reach(path: &Path, dir: bool) -> rustix::io::Result<File> {
@@ -244,17 +245,19 @@ fn save(path: &Path, content: &str, replace: Option<u32>) -> Result<String> {
     result
 }
 
-fn entries(path: &Path) -> Result<Vec<(PathBuf, bool)>> {
+/// What a folder holds, and whether it holds more than this reads.
+fn entries(path: &Path) -> Result<(Vec<(PathBuf, bool)>, bool)> {
     let dir = Dir::new(open(path, true)?).map_err(|_| "cannot-list")?;
+    let mut dir = dir.filter(|entry| {
+        let name = entry.as_ref().map(|entry| entry.file_name().to_bytes());
+        !matches!(name, Ok(b"." | b".."))
+    });
     let mut items = Vec::new();
-    for entry in dir.take(MAX_ENTRIES + 1) {
+    for entry in dir.by_ref().take(MAX_ENTRIES) {
         let entry = entry.map_err(|_| "cannot-list")?;
         let Ok(name) = entry.file_name().to_str() else {
             continue;
         };
-        if matches!(name, "." | "..") {
-            continue;
-        }
         let entry_path = path.join(name);
         if !allowed(&entry_path) {
             continue;
@@ -266,7 +269,7 @@ fn entries(path: &Path) -> Result<Vec<(PathBuf, bool)>> {
         }
     }
     items.sort();
-    Ok(items)
+    Ok((items, dir.next().is_some()))
 }
 
 /// `skip:N ` in front of a query asks for the matches after the first N.
@@ -491,7 +494,10 @@ fn search(root: &Path, query: &str) -> Result<String> {
             break;
         }
         examined += 1;
-        if let Ok(items) = entries(&path) {
+        if let Ok((items, more)) = entries(&path) {
+            if more {
+                left.entry(MANY).or_default().push(path);
+            }
             for (p, dir) in items.into_iter().rev() {
                 if dir
                     && p.file_name()
@@ -1000,6 +1006,27 @@ mod tests {
         );
         // Without a number it is a text like any other.
         assert_eq!(ask("skip:all needle"), "[no match]");
+    }
+
+    #[test]
+    fn a_search_says_that_a_huge_folder_was_not_searched_whole() {
+        let (root, _keep) = workspace(&[]);
+        for n in 0..4095 {
+            fs::write(root.join(format!("{n:04}")), "").unwrap();
+        }
+        let note = "[not searched, a part of each folder with more than 4096 entries: ";
+        let more = "The directory holds more";
+        let whole = search(&root, "needle").unwrap();
+        assert!(!whole.contains("searched"), "{whole}");
+        let listed = list::list(&root, 0).unwrap();
+        // A name that nobody sees counts too.
+        for name in [".env", "4095", "4096"] {
+            fs::write(root.join(name), "").unwrap();
+        }
+        let part = search(&root, "needle").unwrap();
+        assert!(part.contains(note), "{part}");
+        assert!(!listed.contains(more));
+        assert!(list::list(&root, 0).unwrap().contains(more));
     }
 
     #[test]

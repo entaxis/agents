@@ -441,7 +441,9 @@ match. The first line of the result counts the matches. When not all of them
 fit into 16 KiB, it says how to ask for the rest: `skip:87 text` leaves out the
 first 87.
 
-It leaves out files over 1 MiB and names them.
+A search stops after 4096 files and folders or 32 MiB of text, and says where.
+It leaves out files over 1 MiB and a part of each folder with more than 4096
+entries, and names them.
 
 ## Read several files at once
 
