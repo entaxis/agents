@@ -227,13 +227,25 @@ fn writable(path: &Path, content: &str) -> Result<()> {
     Ok(())
 }
 
-/// The text of a file after an edit, and the mode that it keeps.
+/// The text of a file after an edit, and the mode that it keeps. A read shows no
+/// `\r` at the end of a line. So in a file where each line has one, this edits
+/// what a read shows and puts them back.
 fn edited(path: &Path, before: &str, after: &str) -> Result<(String, u32)> {
-    let (original, mode) = read(path)?;
+    let (mut original, mode) = read(path)?;
+    let ends = original.matches("\r\n").count();
+    let hidden = ends > 0 && ends == original.matches('\n').count() && !before.contains('\r');
+    if hidden {
+        original = original.replace("\r\n", "\n");
+    }
     if before.is_empty() || before == after {
         return Err("Not done: before is empty, or it is the same as after.");
     }
     match original.matches(before).count() {
+        0 if ends > 0 && !hidden => {
+            return Err(
+                "Not done: the file does not hold the text of before. Some of its lines end in a carriage return, which a read does not show. Take a part of one line.",
+            );
+        }
         0 => return Err("Not done: the file does not hold the text of before. Read it again."),
         1 => {}
         _ => {
@@ -242,7 +254,12 @@ fn edited(path: &Path, before: &str, after: &str) -> Result<(String, u32)> {
             );
         }
     }
-    let text = original.replacen(before, after, 1);
+    let text = if hidden {
+        let after = after.replace("\r\n", "\n");
+        original.replacen(before, &after, 1).replace('\n', "\r\n")
+    } else {
+        original.replacen(before, after, 1)
+    };
     writable(path, &text)?;
     Ok((text, mode))
 }
@@ -862,6 +879,40 @@ mod tests {
         assert_eq!(files(&root), ["a.txt", "b"]);
         let same = fs::read_to_string(root.join("a.txt")).unwrap();
         assert_eq!(same, "one two two\n");
+    }
+
+    #[test]
+    fn an_edit_takes_the_lines_of_a_read_and_keeps_their_ends() {
+        let (root, _keep) = workspace(&[]);
+        let path = root.join("a.txt");
+        let edit = |text: &str, before: &str, after: &str| {
+            fs::write(&path, text).unwrap();
+            let action = Action::EditFile {
+                path: path.to_str().unwrap().into(),
+                before: before.into(),
+                after: after.into(),
+            };
+            execute(action, None).map(|_| fs::read_to_string(&path).unwrap())
+        };
+        let text = "one\r\ntwo\r\nthree\r\n";
+        for (before, after, result) in [
+            ("one\ntwo", "1\n2\n2.5", "1\r\n2\r\n2.5\r\nthree\r\n"),
+            ("two\n", "", "one\r\nthree\r\n"),
+            ("\ntwo", ", two", "one, two\r\nthree\r\n"),
+            ("two", "2\n2.5", "one\r\n2\r\n2.5\r\nthree\r\n"),
+            ("one\ntwo", "1\r\n2", "1\r\n2\r\nthree\r\n"),
+            ("one\r\ntwo", "1\r\n2", "1\r\n2\r\nthree\r\n"),
+        ] {
+            assert_eq!(edit(text, before, after).as_deref(), Ok(result), "{before}");
+        }
+        assert!(edit("a\r\nb\r\na\r\nb\r\n", "a\nb", "c").is_err());
+        // Every other file keeps each byte that the edit does not name.
+        let mixed = "one\r\ntwo\nthree\n";
+        let kept = edit(mixed, "two\nthree", "2\n3");
+        assert_eq!(kept.as_deref(), Ok("one\r\n2\n3\n"));
+        let reason = edit(mixed, "one\ntwo", "1\n2").unwrap_err();
+        assert!(reason.contains("carriage return"), "{reason}");
+        assert_eq!(edit("one\ntwo\n", "one\ntwo", "1").as_deref(), Ok("1\n"));
     }
 
     #[test]

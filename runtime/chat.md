@@ -128,7 +128,8 @@ replacing one exact match, and moving or deleting a file or a folder. Scroll to
 review the quoted lines.
 A new file can bring new folders. The question names each one. You get no
 question for an edit whose text is not in the file exactly once, nor for a new
-file whose path is taken. The model reads the reason instead.
+file whose path is taken. The model reads the reason instead. A file whose lines
+end in CRLF keeps these line ends in an edit.
 Ctrl+Y allows only that action. Ctrl+X denies it and tells the model, and its
 row reads `denied by you`. A call that a tool or the app refuses reads
 `refused`, and one that went wrong reads `failed`. Both show why. The
