@@ -1,6 +1,7 @@
 //! One credential-free, bounded request per authenticated Unix connection.
 use super::{Result, private_dir};
-use rustix::{net::sockopt::socket_peercred, process::geteuid};
+use crate::socket::peer_uid;
+use rustix::process::geteuid;
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     env,
@@ -28,7 +29,7 @@ pub fn default_socket() -> Result<PathBuf> {
 }
 
 pub fn peer(socket: &UnixStream) -> Result<()> {
-    if socket_peercred(socket).map_err(|_| "peer-unavailable")?.uid != geteuid() {
+    if peer_uid(socket).map_err(|_| "peer-unavailable")? != geteuid().as_raw() {
         return Err("wrong-peer".into());
     }
     socket

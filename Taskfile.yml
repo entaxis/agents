@@ -377,9 +377,9 @@ tasks:
   native:compile:
     desc: Compile the generated Linux clients, gateway, worker and host check
     cmds:
-      - cargo build --locked --manifest-path runtime/Cargo.toml --release --features gateway,worker --bins --example native_check --example vendor_check --example drive_check
+      - cargo build --locked --manifest-path runtime/Cargo.toml --release --features gateway,worker --bins --example native_check --example vendor_check --example drive_check --example place_check
       - mkdir -p build/bin
-      - cp runtime/target/release/agents-gateway runtime/target/release/agents-tool runtime/target/release/agents-worker runtime/target/release/agents-vendor-bridge runtime/target/release/coding-agent runtime/target/release/examples/native_check runtime/target/release/examples/vendor_check runtime/target/release/examples/drive_check build/bin/
+      - cp runtime/target/release/agents-gateway runtime/target/release/agents-tool runtime/target/release/agents-worker runtime/target/release/agents-vendor-bridge runtime/target/release/coding-agent runtime/target/release/examples/native_check runtime/target/release/examples/vendor_check runtime/target/release/examples/drive_check runtime/target/release/examples/place_check build/bin/
       - cp build/bin/coding-agent build/bin/entaxis-chat
 
   agents:
@@ -547,6 +547,11 @@ tasks:
     cmds:
       - 'timeout 125 {{.BIN_DIR | shellQuote}}/native_check {{.BIN_DIR | shellQuote}} cases/worker-roles.json'
 
+  place:check:
+    desc: Try the walls of a place from inside and run the worker behind them, with a process manager, a gateway and a synthetic model of its own (needs systemd and bubblewrap)
+    cmds:
+      - build/bin/place_check build/bin {{.UNITS | default "runtime/workforce/units"}} cases/worker-roles.json {{.CLI_ARGS}}
+
   drive:check:
     desc: Run the scenarios of a person against the final terminal and window programs
     deps: [catalog]
@@ -640,7 +645,7 @@ tasks:
     cmds:
       - task: certificates
         vars: {OUT: '{{.D}}'}
-      - cd {{.D}} && mkdir -m 700 ask done may store workers workers/k1 workers/k2
+      - cd {{.D}} && mkdir -m 700 ask done may store workers
       - >-
         jq --arg dir {{.D}} --arg digest {{.DIGEST | shellQuote}}
         '((..|objects|(.certificate,.key,.ca,.clientCa)|strings)|=$dir+"/tls/"+.) | .capabilities.files.settings.base=$dir
@@ -680,7 +685,7 @@ tasks:
     cmds:
       - >-
         if test ! -e done/start-1 && test -e ask/start-1 && mv ask/start-1 done/asked-1 && test -e may/start-1 && mv may/start-1 done/start-1; then
-        cat done/start-1 >> begun;
+        mkdir workers/"$(sed -n s/^KEY=//p done/start-1)" && cat done/start-1 >> begun || exit 1;
         if grep -qx KEY=k1 done/start-1; then
         jq -e {{.ORDERED}} may/order-k1 > /dev/null || exit 1;
         printf '{"model":"code","used":200}' > workers/k1/left.json;
@@ -722,7 +727,7 @@ tasks:
     cmds:
       - task: certificates
         vars: {OUT: '{{.D}}'}
-      - cd {{.D}} && mkdir -p -m 700 store entaxis/agents/workforce/ask entaxis/agents/workforce/done entaxis/agents/workforce/may entaxis/agents/workforce/workers/k1 entaxis/agents/workforce/workers/k2
+      - cd {{.D}} && mkdir -p -m 700 store entaxis/agents/workforce/ask entaxis/agents/workforce/done entaxis/agents/workforce/may entaxis/agents/workforce/workers
       - task: errand:folder
         vars: {D: '{{.D}}'}
       - >-
@@ -733,9 +738,9 @@ tasks:
         cases/rehearsal-bindings.json > {{.D}}/bindings.json
       - printf '{"model":"code","used":200}' > {{.AT}}/k1.json
       - printf '{"model":"code","used":300,"reply":{"answered":{"fields":[{"name":"summary","value":{"text":"Zwei Dateien geändert."}}]}}}' > {{.AT}}/k2.json
-      - head -n 2 cases/rehearsal-activity.jsonl > {{.AT}}/workers/k1/activity.jsonl
+      - head -n 2 cases/rehearsal-activity.jsonl > {{.AT}}/k1.jsonl
       - >-
-        printf '%s\n' '[Service]' 'WorkingDirectory={{.AT}}' 'ExecStart=/usr/bin/sh -c "grep -q goal may/order-$$KEY || exit 1; echo $$KEY $$TREE >> begun; cp $$KEY.json workers/$$KEY/left.json; test $$KEY = k2 || exec tail -f /dev/null"'
+        printf '%s\n' '[Service]' 'WorkingDirectory={{.AT}}' 'ExecStart=' 'ExecStart=/usr/bin/sh -c "grep -q goal may/order-$$KEY || exit 1; echo $$KEY $$TREE >> begun; test $$KEY = k2 || cp k1.jsonl workers/k1/activity.jsonl; cp $$KEY.json workers/$$KEY/left.json; test $$KEY = k2 || exec tail -f /dev/null"'
         > {{.D}}/units/agents-place@.service.d/program.conf
       - >-
         printf '%s\n' '[Unit]' 'Requires=basic.target agents-place-open@1.service' 'After=basic.target agents-place-open@1.service' 'SuccessAction=exit' 'FailureAction=exit' 'FailureActionExitStatus=1'
@@ -782,7 +787,7 @@ tasks:
       - mkdir -p -m 700 {{.AT}}/ask {{.AT}}/done {{.AT}}/may
       - task: errand:folder
         vars: {D: '{{.D}}'}
-      - printf '%s\n' '[Service]' 'ExecStart=/usr/bin/false' > {{.D}}/units/agents-place@.service.d/program.conf
+      - printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/usr/bin/false' > {{.D}}/units/agents-place@.service.d/program.conf
       - printf 'KEY=k1\nTREE=copy-1\n' | tee {{.AT}}/ask/start-1 {{.AT}}/may/start-1 > {{.AT}}/ask/stop-2
       - chmod 500 {{.AT}}/ask
       - mkdir -p {{.D}}/units/agents-place@1.path.d {{.D}}/units/agents-place-halt@2.path.d

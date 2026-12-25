@@ -33,7 +33,8 @@ fn current_uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
-fn local(stream: &UnixStream) -> Result<()> {
+/// The user of the other end. A peer in another process namespace has the process number 0.
+pub(crate) fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
     let mut peer = std::mem::MaybeUninit::<libc::ucred>::uninit();
     let mut size = size_of::<libc::ucred>() as libc::socklen_t;
     // SAFETY: the live descriptor and output buffer are valid for the duration of this call.
@@ -47,10 +48,14 @@ fn local(stream: &UnixStream) -> Result<()> {
         )
     };
     if result != 0 || size as usize != size_of::<libc::ucred>() {
-        return Err(Error::Unavailable);
+        return Err(io::ErrorKind::Unsupported.into());
     }
     // SAFETY: getsockopt returned a complete ucred.
-    if unsafe { peer.assume_init() }.uid != current_uid() {
+    Ok(unsafe { peer.assume_init() }.uid)
+}
+
+fn local(stream: &UnixStream) -> Result<()> {
+    if peer_uid(stream).map_err(|_| Error::Unavailable)? != current_uid() {
         return Err(Error::Invalid);
     }
     stream.set_nonblocking(false)?;

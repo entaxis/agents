@@ -32,7 +32,7 @@ system Site {
         halter: Halter = Halter.idle;
         how: String = "";
         begun: List<worker-orders::Key> = [];
-        /// The worker refused a key that was used. The permit has to be enough, so this stays false.
+        /// The unit refused a key that was used. The permit has to be enough, so this stays false.
         refused: Bool = false;
     }
 
@@ -121,6 +121,11 @@ system Site {
 fn work(second: Bool) -> worker-orders::Task {
     let base = small(second);
     worker-orders::Task {role: base.role, goal: base.goal, workspace: base.workspace, tools: base.tools, fields: base.fields, ceiling: base.ceiling, duration: 100}
+}
+
+fn workIn(workspace: agentic-sdk::Workspace) -> worker-orders::Task {
+    let base = work(false);
+    worker-orders::Task {role: base.role, goal: base.goal, workspace: workspace, tools: base.tools, fields: base.fields, ceiling: base.ceiling, duration: base.duration}
 }
 
 /// The service with one place, and a kill of the service between any two steps. `seen` and `tried` are only in its memory:
@@ -274,6 +279,20 @@ system Placed {
         step look();
         step act() expect { parts.places.orders == []; };
         expect { parts.site.begun == ["k1"]; !parts.site.refused; }
+    }
+
+    /// The unit puts the key and the workspace into paths. No other form comes as far as a permit.
+    scenario aNameIsNoPath {
+        step start(key: "") refused(invalid);
+        step start(key: "..") refused(invalid);
+        step start(key: "../k1") refused(invalid);
+        step start(key: "k1/k2") refused(invalid);
+        step start(key: "k1\nTREE=copy-2") refused(invalid);
+        step crew.start(key: "k1", task: workIn(""), at: 0) refused(invalid);
+        step crew.start(key: "k1", task: workIn(".."), at: 0) refused(invalid);
+        step crew.start(key: "k1", task: workIn("copy-1/.."), at: 0) refused(invalid);
+        step crew.start(key: "k1", task: workIn("copy-1\nKEY=k2"), at: 0) refused(invalid);
+        step crew.start(key: "k1", task: workIn("copy-1"), at: 0) expect { len(let.open) == 1; };
     }
 
     /// A second run waits for the place and gets it when the first one is saved. Its request does not reach the place before.
