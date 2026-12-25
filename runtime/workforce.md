@@ -290,13 +290,12 @@ name of the place stands after the `@`. The files are in
 | `agents-place-ended@`, `agents-place-failed@` | after every end of the worker's unit | writes `done/ended`, then removes the order and `done/start` |
 | `agents-place-halt@` | when `ask/stop` appears | removes `ask/start` and `may/start`, stops the worker's unit, removes the order, moves `ask/stop` to `done/stop` |
 
-- **The program.** `agents-place@.service` names none, so the process manager refuses
-  to load it. Whoever installs a place names the program in a drop-in with
-  `ExecStart=`. It finds `KEY`, `TREE` and `WORKER_PLACES`, the folder of the files,
-  in its environment. For the [native worker](#in-a-place) the drop-in is below.
+- **The program.** `agents-place@.service` runs `agents-worker place` from the folder
+  `WORKER_BIN`, behind walls that [In a place](#in-a-place) names. It finds `KEY`, `TREE`
+  and `WORKER_PLACES`, the folder of the files, in its environment.
 - **The claim.** Without a permit the worker's unit begins nothing, and it takes the
   permit away first. A program that was killed can write the request twice, and the
-  second one finds no permit. The worker itself refuses a key that was used.
+  second one finds no permit. The unit also refuses a key that was used.
 - **The lock.** The process manager runs the worker's unit once at a time. The unit
   begins only after the unit `ended` is through, so an end never gets the name of
   the next run.
@@ -612,19 +611,45 @@ its next run starts a new record.
 
 ### In a place
 
-The drop-in of `agents-place@.service` for this worker, with the paths of the machine:
+`agents-place@.service` starts the worker with bubblewrap. The worker sees the system's
+programs in `/usr` and the paths below, and nothing else of the machine:
+
+| Setting | Value in the unit | The worker may |
+|---|---|---|
+| `WORKER_BIN` | `~/.local/lib/entaxis/agents` | read: `agents-worker`, and `agents-tool` beside it |
+| `WORKER_ROLES` | `~/.config/entaxis/agents/worker-roles.json` | read |
+| `WORKER_GATEWAY` | `entaxis-model` in the folder of the user's sockets | connect to `gateway.sock` in it |
+| `WORKER_PLACES` | `~/.local/state/entaxis/agents/workforce` | read `may/order-<key>`, and write in `workers/<key>`, both of its run |
+| `WORKER_TREES` | `~/.local/state/entaxis/agents/trees` | write in the one workspace of its run |
+
+- Of the home folder it sees only these paths, so a key file elsewhere in it is not
+  there. The same holds for the key folders of other services.
+- It has no network. The socket of the gateway is its only way out.
+- It gets no new rights, sees no other process and none of the process manager's
+  variables.
+- `/tmp`, `/dev/shm`, `~/.local/state` and the folders above its own take files, which
+  are gone after the run.
+- Put no key into a folder that a setting names: the worker can read all of it.
+- `WORKER_PLACES` keeps its value: the other units name the same folder.
+- With a systemd before 254 these units look for the state in `~/.config`, not in
+  `~/.local/state`.
+- The tools of the worker need a system whose loader lies in `/usr/lib`. On another one
+  a run ends with `sandbox-failed`.
+
+The limits stand in a drop-in, and a machine with other paths adds a line for each:
 
 ```ini
 [Service]
-ExecStart=/opt/agents/bin/agents-worker place
-Environment=WORKER_ROLES=/etc/agents/worker-roles.json
 Environment=WORKER_TREES=/srv/agents/trees
-Environment=AGENTS_GATEWAY=/run/user/1000/agents/gateway.sock
 MemoryMax=8G
 MemorySwapMax=0
 CPUQuota=400%
 TasksMax=2048
 ```
+
+`task place:check` runs a program in the place that tries to get out, and then the worker
+with a gateway and a model of its own. `-- --with PROGRAM` runs another program there.
+It prints what that program wrote, how it ended and which files it left.
 
 - `WORKER_TREES` is the folder of the workspaces. `TREE` is the name of one of them.
 - `WORKER_ROLES` gives each role its model, its tools and its highest limits, as in
@@ -635,8 +660,8 @@ TasksMax=2048
   writes, its sandbox cannot write in the workspace.
 - `ceiling` is in millionths of a dollar and `duration` in seconds.
 
-The worker first creates `workers/<key>`. When that folder is there, the key was used:
-it ends without a change. An order that it cannot run ends as `unavailable` with the
+The unit first creates `workers/<key>`. When that folder is there, the key was used:
+it ends without a change. An order that the worker cannot run ends as `unavailable` with the
 cost 0, and no model was asked. The journal of the unit has the reason:
 
 | Reason | The order |

@@ -15,8 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    env, fs,
-    os::unix::fs::DirBuilderExt,
+    env,
     path::{Path, PathBuf},
 };
 
@@ -163,23 +162,18 @@ fn answer(fields: Fields) -> Value {
     json!({"answered": {"fields": fields, "change": null}})
 }
 
-/// The folder of the run is the mark that its key was used, so it comes before
-/// everything else. An order that cannot run costs nothing and asks no model.
+/// The unit makes the folder of the run, which is all that the run sees of the other runs. What
+/// the worker leaves there marks that the key was used, so it comes before the model is asked.
+/// An order that cannot run costs nothing.
 pub fn run() -> Result<()> {
     let (key, tree) = (permitted("KEY")?, permitted("TREE")?);
     let places = private_dir(&folder("WORKER_PLACES")?, false)?;
     let directory = places.join("workers").join(&key);
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&directory)
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AlreadyExists {
-                "already-started"
-            } else {
-                "state-create"
-            }
-        })?;
+    let directory = private_dir(&directory, true).map_err(|_| "state-create")?;
     let left = directory.join("left.json");
+    if left.exists() {
+        return Err("already-started".into());
+    }
     let Job {
         task,
         role,

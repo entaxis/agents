@@ -11,9 +11,33 @@ StartLimitBurst=20
 Type=exec
 Restart=no
 UMask=0077
+Environment=WORKER_BIN=%h/.local/lib/entaxis/agents
 Environment=WORKER_PLACES=%S/entaxis/agents/workforce
+Environment=WORKER_TREES=%S/entaxis/agents/trees
+Environment=WORKER_ROLES=%E/entaxis/agents/worker-roles.json
+Environment=WORKER_GATEWAY=%t/entaxis-model
 EnvironmentFile=-%S/entaxis/agents/workforce/done/start-%i
 ExecStartPre=/usr/bin/mv -T %S/entaxis/agents/workforce/ask/start-%i %S/entaxis/agents/workforce/done/asked-%i
 ExecStartPre=/usr/bin/mv -T %S/entaxis/agents/workforce/may/start-%i %S/entaxis/agents/workforce/done/start-%i
+ExecStartPre=/usr/bin/mkdir ${WORKER_PLACES}/workers/${KEY}
+ExecStart=/usr/bin/bwrap --unshare-all --die-with-parent --new-session --clearenv \
+  --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
+  --proc /proc --dev /dev --tmpfs /tmp --tmpfs %h/.local/state \
+  --ro-bind-try ${WORKER_BIN} ${WORKER_BIN} \
+  --ro-bind-try ${WORKER_ROLES} ${WORKER_ROLES} \
+  --ro-bind-try ${WORKER_GATEWAY} ${WORKER_GATEWAY} \
+  --perms 0700 --dir ${WORKER_PLACES} \
+  --ro-bind-try ${WORKER_PLACES}/may/order-${KEY} ${WORKER_PLACES}/may/order-${KEY} \
+  --bind ${WORKER_PLACES}/workers/${KEY} ${WORKER_PLACES}/workers/${KEY} \
+  --bind-try ${WORKER_TREES}/${TREE} ${WORKER_TREES}/${TREE} \
+  --remount-ro / --chdir / \
+  --setenv HOME %h --setenv PATH /usr/bin --setenv KEY ${KEY} --setenv TREE ${TREE} \
+  --setenv WORKER_PLACES ${WORKER_PLACES} --setenv WORKER_TREES ${WORKER_TREES} \
+  --setenv WORKER_ROLES ${WORKER_ROLES} --setenv AGENTS_GATEWAY ${WORKER_GATEWAY}/gateway.sock \
+  ${WORKER_BIN}/agents-worker place
+NoNewPrivileges=yes
+SystemCallFilter=~@keyring @module @reboot @swap @clock @raw-io @obsolete @cpu-emulation bpf io_uring_setup io_uring_enter io_uring_register
+SystemCallErrorNumber=ENOSYS
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
 RuntimeMaxSec=3060
 TimeoutStopSec=10

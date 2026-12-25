@@ -48,6 +48,10 @@ required-features = ["native"]
 name = "native_check"
 required-features = ["gateway", "worker"]
 
+[[example]]
+name = "place_check"
+required-features = ["native"]
+
 [features]
 gpu = ["native", "dep:eframe", "dep:image", "dep:ttf-parser", "dep:url"]
 native = ["dep:live-model", "dep:work-model", "dep:rustix", "dep:tempfile", "dep:unicode-width", "dep:pulldown-cmark"]
