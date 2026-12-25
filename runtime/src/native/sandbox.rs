@@ -387,15 +387,11 @@ impl Workspace {
     }
 
     /// What the change would meet, or the answer when a person has nothing to
-    /// decide. A new file without a folder in its path meets nothing.
+    /// decide.
     fn look(&self, action: &Action) -> Result<std::result::Result<Look, Observation>> {
-        match action {
-            Action::WriteFile { path, .. } if path.contains('/') => {}
-            Action::CreateFolder { .. }
-            | Action::DeleteFile { .. }
-            | Action::DeleteFolder { .. }
-            | Action::MoveFile { .. } => {}
-            _ => return Ok(Ok(Look::default())),
+        // A test without a tool has nothing that could look.
+        if cfg!(test) && !self.program.exists() {
+            return Ok(Ok(Look::default()));
         }
         let seen = self.run(action, Some(LOOK.into()))?;
         if !seen.ok {
@@ -669,6 +665,28 @@ mod tests {
         };
         let mut left = thread::scope(|scope| scope.spawn(start).join()).unwrap();
         assert_eq!(left.wait().unwrap().signal(), Some(9));
+    }
+
+    #[test]
+    #[ignore = "needs the sandbox of a machine that runs the clients"]
+    fn a_tool_refuses_a_change_before_a_person_is_asked() {
+        let (_folder, _, workspace) =
+            scripted(": \"$(cat)\"\necho '{\"ok\":false,\"output\":\"Not done: '$1'\"}'");
+        let workspace = workspace.with_approval(Unasked).unwrap();
+        for action in [
+            Action::EditFile {
+                path: "file".into(),
+                before: "old".into(),
+                after: "new".into(),
+            },
+            Action::WriteFile {
+                path: "file".into(),
+                content: "new".into(),
+            },
+        ] {
+            let answer = workspace.execute(&action).unwrap();
+            assert_eq!(answer.output, "Not done: look");
+        }
     }
 
     /// The page takes its facts from the words that start a tool, so a wider

@@ -232,8 +232,14 @@ pub(super) fn movable(place: &Path, to: &Path) -> Result<Found> {
     let kind = reach(place, false).and_then(|file| Ok(fs::fstat(&file)?.st_mode));
     let kind = FileType::from_raw_mode(kind.map_err(|_| "not-accessible")?);
     missing(above(to))?;
-    match reach(to, false) {
-        Err(Errno::NOENT) => found(place, kind == FileType::Directory),
+    free(to)?;
+    found(place, kind == FileType::Directory)
+}
+
+/// Whether nothing has this path yet.
+pub(super) fn free(path: &Path) -> Result<()> {
+    match reach(path, false) {
+        Err(Errno::NOENT) => Ok(()),
         _ => Err(TAKEN),
     }
 }

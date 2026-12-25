@@ -216,10 +216,39 @@ fn names(paths: &[PathBuf]) -> Vec<String> {
     paths.iter().map(|p| p.display().to_string()).collect()
 }
 
-fn save(path: &Path, content: &str, replace: Option<u32>) -> Result<String> {
-    if !allowed(path) || content.len() > MAX_FILE || content.contains('\0') {
-        return Err("invalid-write");
+/// Whether a file of the project can hold this text.
+fn writable(path: &Path, content: &str) -> Result<()> {
+    if !allowed(path) {
+        return Err("path-denied");
     }
+    if content.len() > MAX_FILE || content.contains('\0') {
+        return Err("Not done: a file takes up to 1 MiB of text, without zero bytes.");
+    }
+    Ok(())
+}
+
+/// The text of a file after an edit, and the mode that it keeps.
+fn edited(path: &Path, before: &str, after: &str) -> Result<(String, u32)> {
+    let (original, mode) = read(path)?;
+    if before.is_empty() || before == after {
+        return Err("Not done: before is empty, or it is the same as after.");
+    }
+    match original.matches(before).count() {
+        0 => return Err("Not done: the file does not hold the text of before. Read it again."),
+        1 => {}
+        _ => {
+            return Err(
+                "Not done: the file holds the text of before more than once. Take more lines around it.",
+            );
+        }
+    }
+    let text = original.replacen(before, after, 1);
+    writable(path, &text)?;
+    Ok((text, mode))
+}
+
+fn save(path: &Path, content: &str, replace: Option<u32>) -> Result<String> {
+    writable(path, content)?;
     let name = path.file_name().ok_or("missing-file-name")?;
     let dir = open(above(path), true)?;
     let stage = hidden()?;
@@ -581,11 +610,8 @@ fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
             after,
         } => {
             let path = Path::new(&path);
-            let (original, mode) = read(path)?;
-            if before.is_empty() || original.matches(&before).count() != 1 || before == after {
-                return Err("need-one-exact-match");
-            }
-            save(path, &original.replacen(&before, &after, 1), Some(mode))?
+            let (text, mode) = edited(path, &before, &after)?;
+            save(path, &text, Some(mode))?
         }
         Action::WriteFile { path, content } => create(Path::new(&path), &content)?,
         Action::CreateFolder { path } => {
@@ -611,11 +637,26 @@ fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
     Ok(Observation { ok: true, output })
 }
 
-/// What a change would meet. A person reads it before the change starts.
+/// What a change would meet. A person reads it before the change starts, and
+/// nobody asks for one that cannot work.
 fn look(action: Action) -> Result<Observation> {
     let (mut folders, mut found) = (Vec::new(), None);
     match action {
-        Action::WriteFile { path, .. } => folders = missing(above(Path::new(&path)))?,
+        Action::EditFile {
+            path,
+            before,
+            after,
+        } => drop(edited(Path::new(&path), &before, &after)?),
+        Action::WriteFile { path, content } => {
+            let path = Path::new(&path);
+            writable(path, &content)?;
+            folders = missing(above(path))?;
+            if remove::free(path).is_err() {
+                return Err(
+                    "Not done: this path exists already, and write_file replaces nothing. Use edit_file, or another path.",
+                );
+            }
+        }
         Action::CreateFolder { path } => folders = missing(Path::new(&path))?,
         Action::DeleteFile { path } => found = Some(remove::found(Path::new(&path), false)?),
         Action::DeleteFolder { path } => found = Some(remove::found(Path::new(&path), true)?),
@@ -786,6 +827,41 @@ mod tests {
         assert!(files(&root.join("e")).is_empty());
         fs::remove_dir(root.join("e")).unwrap();
         assert_eq!(files(root), before);
+    }
+
+    #[test]
+    fn a_look_refuses_a_change_that_cannot_work() {
+        let (root, _keep) = workspace(&[("a.txt", "one two two\n"), ("b/c.txt", "")]);
+        let path = |name: &str| root.join(name).to_str().unwrap().to_owned();
+        let edit = |before: &str, after: &str| Action::EditFile {
+            path: path("a.txt"),
+            before: before.into(),
+            after: after.into(),
+        };
+        let write = |name: &str, content: &str| Action::WriteFile {
+            path: path(name),
+            content: content.into(),
+        };
+        let large = "x".repeat(MAX_FILE);
+        for (action, reason) in [
+            (edit("three", "3"), "does not hold the text"),
+            (edit("two", "2"), "more than once"),
+            (edit("one", "one"), "the same as after"),
+            (edit("one", &large), "up to 1 MiB"),
+            (write("a.txt", "new"), "exists already"),
+            (write("b", "new"), "exists already"),
+            (write("new", "\0"), "without zero bytes"),
+        ] {
+            let answer = look(action).unwrap_err();
+            assert!(answer.starts_with("Not done: "), "{answer}");
+            assert!(answer.contains(reason), "{reason}: {answer}");
+        }
+        for action in [edit("one", "1"), write("new", "text"), write("d/new", "")] {
+            assert!(look(action).unwrap().ok);
+        }
+        assert_eq!(files(&root), ["a.txt", "b"]);
+        let same = fs::read_to_string(root.join("a.txt")).unwrap();
+        assert_eq!(same, "one two two\n");
     }
 
     #[test]
