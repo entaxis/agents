@@ -377,9 +377,9 @@ tasks:
   native:compile:
     desc: Compile the generated Linux clients, gateway, worker and host check
     cmds:
-      - cargo build --locked --manifest-path runtime/Cargo.toml --release --features gateway,worker --bins --example native_check --example vendor_check --example drive_check --example place_check
+      - cargo build --locked --manifest-path runtime/Cargo.toml --release --features gateway,worker --bins --example native_check --example vendor_check --example drive_check --example place_check --example confinement_check
       - mkdir -p build/bin
-      - cp runtime/target/release/agents-gateway runtime/target/release/agents-tool runtime/target/release/agents-worker runtime/target/release/agents-vendor-bridge runtime/target/release/coding-agent runtime/target/release/examples/native_check runtime/target/release/examples/vendor_check runtime/target/release/examples/drive_check runtime/target/release/examples/place_check build/bin/
+      - cp runtime/target/release/agents-gateway runtime/target/release/agents-tool runtime/target/release/agents-worker runtime/target/release/agents-vendor-bridge runtime/target/release/coding-agent runtime/target/release/examples/native_check runtime/target/release/examples/vendor_check runtime/target/release/examples/drive_check runtime/target/release/examples/place_check runtime/target/release/examples/confinement_check build/bin/
       - cp build/bin/coding-agent build/bin/entaxis-chat
 
   agents:
@@ -551,6 +551,11 @@ tasks:
     desc: Try the walls of a place from inside and run the worker behind them, with a process manager, a gateway and a synthetic model of its own (needs systemd and bubblewrap)
     cmds:
       - build/bin/place_check build/bin {{.UNITS | default "runtime/workforce/units"}} cases/worker-roles.json {{.CLI_ARGS}}
+
+  confinement:check:
+    desc: Let two workers at once try what the other one has and what lies outside, with a process manager, a gateway and a synthetic model of its own (needs systemd and bubblewrap)
+    cmds:
+      - build/bin/confinement_check build/bin {{.UNITS | default "runtime/workforce/units"}} cases/worker-roles.json
 
   drive:check:
     desc: Run the scenarios of a person against the final terminal and window programs
