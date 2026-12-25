@@ -106,7 +106,7 @@ fn stopped(status: ExitStatus) -> Option<Observation> {
     };
     Some(refused(format!(
         "The tool {end}. If it was a change, a part of it may be done. Look at the path, \
-         and beside it for a name with `.deleted-by-agent-`."
+         and in the folders above it for a name with `.agent-` or `.deleted-by-agent-`."
     )))
 }
 

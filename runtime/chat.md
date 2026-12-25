@@ -140,6 +140,13 @@ before the delete, all of it stays. When the name is in use again by then, the
 content stays beside it as `.deleted-by-agent-…`, and the answer names it. It
 also stays there when the app stops in the middle of a delete.
 
+A new file and the new folders of its path get their names in one step. When
+the app stops before that, the unfinished part stays beside them as
+`.agent-…`. An edit can leave such a file too. The app removes neither name
+later, because something of yours can be in it. A listing tells the agent what
+they are, so that it tells you. A move makes its new folders first. When the
+app stops right after that, they stay empty.
+
 Native gets a refusal, and you get no question, for the project folder, for
 `.git` and secrets and a folder that holds one, for a path through a symbolic
 link, for a file with a second hard link, and for a folder with more than 1000

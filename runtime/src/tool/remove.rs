@@ -241,7 +241,9 @@ pub(super) fn movable(place: &Path, to: &Path) -> Result<Found> {
 /// Give a file or a folder its new path. A failure leaves everything in place.
 pub(super) fn relocate(place: &Path, to: &Path) -> Result<String> {
     movable(place, to)?;
-    let made = make(above(to))?;
+    // A kill after this leaves the new folders empty. To move into them before they
+    // have their names could leave what the person has under a hidden one.
+    let (made, ()) = make(above(to), |_| Ok(()))?;
     let step = || {
         let (old, new) = (open(above(place), true)?, open(above(to), true)?);
         let name = place.file_name().ok_or("missing-file-name")?;
@@ -317,6 +319,13 @@ fn settle(
                 aside.display()
             ),
         }),
+    }
+}
+
+/// Take back a folder that this run of the tool made under a name of its own.
+pub(super) fn discard(place: &Path) {
+    if let Ok(survey) = Survey::of(place, true) {
+        take(place, &survey.entries);
     }
 }
 

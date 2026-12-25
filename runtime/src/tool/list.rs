@@ -1,6 +1,6 @@
 //! What a directory holds, with the size and the lines of each file. The path
 //! ends a row, so a name with spaces stays whole.
-use super::{MAX_ENTRIES, MAX_FILE, MAX_OUTPUT, Result, entries, open, read};
+use super::{MAX_ENTRIES, MAX_FILE, MAX_OUTPUT, Result, entries, open, read, unfinished};
 use rustix::fs::{self, AtFlags, FileType};
 use std::path::Path;
 
@@ -86,6 +86,12 @@ pub(super) fn list(path: &Path, budget: usize) -> Result<String> {
     if items.len() + 2 > MAX_ENTRIES {
         head.push_str(". The directory holds more");
     }
+    let mut names = items
+        .iter()
+        .filter_map(|(path, _)| path.file_name()?.to_str());
+    if names.any(unfinished) {
+        head.push_str(". A name .agent-… or .deleted-by-agent-… is from a change that has not finished. Tell the user about it");
+    }
     let mut output = format!("[{head}]");
     let count = body.len();
     for (n, row) in body.into_iter().enumerate() {
@@ -151,6 +157,35 @@ mod tests {
         assert_eq!(shown(10), cut.join("\n"));
         assert!(list(&root.join("outside"), BUDGET).is_err());
         assert!(list(Path::new("/etc"), BUDGET).is_err());
+    }
+
+    #[test]
+    fn a_listing_explains_what_an_unfinished_change_left() {
+        let base = std::env::current_dir().unwrap();
+        for (name, explained) in [
+            (".agent-0123456789abcdef0123456789abcdef", true),
+            (".deleted-by-agent-89abcdef-notes.txt", true),
+            // Names that a person can have chosen.
+            (".agent-notes", false),
+            (".agent-0123456789ABCDEF0123456789ABCDEF", false),
+            (".deleted-by-agent-notes-89abcdef", false),
+            ("agent", false),
+        ] {
+            for folder in [false, true] {
+                let workspace = tempfile::tempdir_in(&base).unwrap();
+                let root = workspace.path().strip_prefix(&base).unwrap();
+                if folder {
+                    fs::create_dir(root.join(name)).unwrap();
+                } else {
+                    fs::write(root.join(name), "text").unwrap();
+                }
+                let text = list(root, BUDGET).unwrap();
+                let head = text.lines().next().unwrap();
+                assert_eq!(head.contains("has not finished"), explained, "{head}");
+                assert!(text.lines().last().unwrap().contains(name), "{text}");
+                assert!(root.join(name).exists());
+            }
+        }
     }
 
     #[test]

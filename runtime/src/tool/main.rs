@@ -117,27 +117,67 @@ fn missing(folder: &Path) -> Result<Vec<PathBuf>> {
     Ok(folders)
 }
 
-/// Make the missing folders of a path. A failure leaves none of them.
-fn make(folder: &Path) -> Result<Vec<PathBuf>> {
-    let mut made = Vec::new();
-    for new in missing(folder)? {
-        let step = (|| {
-            let dir = open(above(&new), true)?;
-            let name = new.file_name().ok_or("missing-folder-name")?;
-            match fs::mkdirat(&dir, name, Mode::from_raw_mode(0o755)) {
-                Ok(()) => made.push(new.clone()),
-                // Someone else made it since.
-                Err(Errno::EXIST) => {}
-                Err(_) => return Err("cannot-make-folder"),
-            }
-            dir.sync_all().map_err(|_| "directory-sync-failed")
-        })();
-        if let Err(reason) = step {
-            unmake(&made);
-            return Err(reason);
-        }
+/// A name of its own for what has not finished.
+fn hidden() -> Result<String> {
+    let mut id = [0; 16];
+    getrandom::getrandom(&mut id).map_err(|_| "no-stage")?;
+    Ok(format!(".agent-{:032x}", u128::from_be_bytes(id)))
+}
+
+/// Whether a change gives such a name to what has not finished. This explains
+/// a name and allows nothing: a person can have put something of theirs there.
+fn unfinished(name: &str) -> bool {
+    let id = |text: &str, length| {
+        text.len() == length && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    match name.strip_prefix(".deleted-by-agent-") {
+        Some(rest) => rest.split_once('-').is_some_and(|(first, _)| id(first, 8)),
+        None => name
+            .strip_prefix(".agent-")
+            .is_some_and(|rest| id(rest, 32)),
     }
-    Ok(made)
+}
+
+/// Make the missing folders of a path and fill the last one. They get their
+/// names in one step. Until then all of it is below one hidden name, so a kill
+/// leaves no folder that looks finished. A failure leaves nothing.
+fn make<T>(folder: &Path, fill: impl FnOnce(&Path) -> Result<T>) -> Result<(Vec<PathBuf>, T)> {
+    let folders = missing(folder)?;
+    let Some((top, inner)) = folders.split_first() else {
+        return Ok((folders, fill(folder)?));
+    };
+    let stage = top.with_file_name(hidden()?);
+    let step = || -> Result<T> {
+        let mut last = stage.clone();
+        make_one(&last)?;
+        for folder in inner {
+            last.push(folder.file_name().ok_or("missing-folder-name")?);
+            make_one(&last)?;
+        }
+        let filled = fill(&last)?;
+        let dir = open(above(top), true)?;
+        let name = top.file_name().ok_or("missing-folder-name")?;
+        let stage = stage.file_name().ok_or("missing-folder-name")?;
+        fs::renameat_with(&dir, stage, &dir, name, RenameFlags::NOREPLACE).map_err(|reason| {
+            match reason {
+                Errno::EXIST => {
+                    "Not done: something else made the new folder meanwhile. Try again."
+                }
+                _ => "cannot-make-folder",
+            }
+        })?;
+        dir.sync_all().map_err(|_| "directory-sync-failed")?;
+        Ok(filled)
+    };
+    let filled = step().inspect_err(|_| remove::discard(&stage))?;
+    Ok((folders, filled))
+}
+
+fn make_one(folder: &Path) -> Result<()> {
+    let dir = open(above(folder), true)?;
+    let name = folder.file_name().ok_or("missing-folder-name")?;
+    fs::mkdirat(&dir, name, Mode::from_raw_mode(0o755)).map_err(|_| "cannot-make-folder")?;
+    dir.sync_all().map_err(|_| "directory-sync-failed")
 }
 
 /// Take back the folders that `make` made. One that is in use by now stays.
@@ -151,8 +191,10 @@ fn unmake(made: &[PathBuf]) {
 
 /// Save a new file and make the missing folders of its path.
 fn create(path: &Path, content: &str) -> Result<String> {
-    let made = make(above(path))?;
-    let mut output = save(path, content, None).inspect_err(|_| unmake(&made))?;
+    let name = path.file_name().ok_or("missing-file-name")?;
+    let (made, mut output) = make(above(path), |folder| {
+        save(&folder.join(name), content, None)
+    })?;
     if !made.is_empty() {
         output.push_str(&format!(". New folders: {}", names(&made).join(", ")));
     }
@@ -169,9 +211,7 @@ fn save(path: &Path, content: &str, replace: Option<u32>) -> Result<String> {
     }
     let name = path.file_name().ok_or("missing-file-name")?;
     let dir = open(above(path), true)?;
-    let mut id = [0; 16];
-    getrandom::getrandom(&mut id).map_err(|_| "no-stage")?;
-    let stage = format!(".agent-{:032x}", u128::from_be_bytes(id));
+    let stage = hidden()?;
     let fd = fs::openat(
         &dir,
         &stage,
@@ -418,7 +458,7 @@ fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
         }
         Action::WriteFile { path, content } => create(Path::new(&path), &content)?,
         Action::CreateFolder { path } => {
-            let made = make(Path::new(&path))?;
+            let (made, ()) = make(Path::new(&path), |_| Ok(()))?;
             if made.is_empty() {
                 "The folder exists already. Nothing changed".into()
             } else {
@@ -597,12 +637,24 @@ mod tests {
             path: under("c/d/new"),
             content: "\0".into(),
         };
+        let before = files(root);
         assert!(execute(bad, None).is_err());
-        assert!(!root.join("c").exists());
-        let made = make(&root.join("c/d")).unwrap();
+        assert_eq!(files(root), before);
+        let (made, ()) = make(&root.join("c/d"), |_| Ok(())).unwrap();
         fs::write(root.join("c/kept"), "").unwrap();
         unmake(&made);
         assert_eq!(files(&root.join("c")), ["kept"]);
+
+        // Someone makes the folder meanwhile. Theirs stays, and nothing of ours.
+        let before = files(root);
+        let late = make(&root.join("e/f"), |folder| {
+            fs::create_dir(root.join("e")).unwrap();
+            save(&folder.join("new"), "text", None)
+        });
+        assert!(late.unwrap_err().ends_with("Try again."));
+        assert!(files(&root.join("e")).is_empty());
+        fs::remove_dir(root.join("e")).unwrap();
+        assert_eq!(files(root), before);
     }
 
     #[test]
@@ -633,6 +685,46 @@ mod tests {
             assert!(execute(create(path), None).is_err(), "{path}");
         }
         assert_eq!(files(root), ["a", "file", "link"]);
+    }
+
+    /// Whatever a change makes under its own name can stay there after a kill,
+    /// and nobody knows then why it is there.
+    #[test]
+    fn a_change_gives_no_name_before_all_is_in_it() {
+        use rustix::fs::inotify::{CreateFlags, ReadFlags, Reader, WatchFlags, add_watch, init};
+        let (root, _keep) = workspace(&[]);
+        let under = |path: &str| root.join(path).to_str().unwrap().to_owned();
+        let watch = init(CreateFlags::NONBLOCK).unwrap();
+        add_watch(&watch, &root, WatchFlags::CREATE | WatchFlags::MOVED_TO).unwrap();
+        let write = |path: &str| Action::WriteFile {
+            path: under(path),
+            content: "text".into(),
+        };
+        for action in [
+            write("file"),
+            write("a/b/file"),
+            Action::CreateFolder { path: under("c/d") },
+            Action::MoveFile {
+                path: under("a/b/file"),
+                to: under("e/f/file"),
+            },
+        ] {
+            assert!(execute(action, None).unwrap().ok);
+        }
+        let mut buffer = [std::mem::MaybeUninit::uninit(); 4096];
+        let mut events = Reader::new(&watch, &mut buffer);
+        let mut finished = Vec::new();
+        while let Ok(event) = events.next() {
+            let name = event.file_name().unwrap().to_str().unwrap();
+            if event.events().contains(ReadFlags::CREATE) {
+                assert!(name.starts_with(".agent-"), "{name}");
+            } else {
+                finished.push(name.to_owned());
+            }
+        }
+        assert_eq!(finished, ["file", "a", "c", "e"]);
+        assert_eq!(files(&root), ["a", "c", "e", "file"]);
+        assert_eq!(files(&root.join("e/f")), ["file"]);
     }
 
     fn files(root: &Path) -> Vec<String> {
