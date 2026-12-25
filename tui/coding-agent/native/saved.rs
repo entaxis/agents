@@ -192,3 +192,18 @@ fn a_chat_that_another_client_has_open_stays_with_it() {
     let prompts = third.chats[0].ui.screen().unwrap().previous;
     assert_eq!((third.chats.len(), prompts.len()), (1, 2));
 }
+
+#[test]
+fn a_piped_prompt_keeps_the_page_of_a_saved_chat() {
+    let (folder, run) = client();
+    exchange(&mut open(&run).chats[0], "First");
+    let typed = std::iter::once(Ok("Second".to_owned()));
+    lines(run, "native".into(), true, typed).unwrap();
+    let page = [
+        Message::User("First".into()),
+        Message::Agent("Answer".into()),
+        Message::User("Second".into()),
+        Message::Agent("Answer".into()),
+    ];
+    assert_eq!(files(&folder)[0].messages, page);
+}

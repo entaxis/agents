@@ -635,7 +635,7 @@ fn restore(repl: &mut Repl, routes: &[RouteInfo], session: &history::Session) ->
     Ok(())
 }
 
-fn persist(repl: &Repl, run: &Run, record: &mut history::Record, messages: Option<&[Message]>) {
+fn persist(repl: &Repl, run: &Run, record: &mut history::Record, log: &[Message]) {
     let Ok(screen) = repl.screen() else {
         return;
     };
@@ -649,7 +649,7 @@ fn persist(repl: &Repl, run: &Run, record: &mut history::Record, messages: Optio
             .map(|workspace| workspace.root().to_string_lossy().into_owned()),
         spent: screen.spent,
         rounds: screen.previous.clone(),
-        messages: messages.map_or_else(Vec::new, <[Message]>::to_vec),
+        messages: log.to_vec(),
         timestamp: history::now_millis(),
     };
     let _ = record.save(&session);
@@ -668,6 +668,7 @@ fn lines(
         .as_ref()
         .map(|workspace| workspace.root().to_string_lossy().into_owned());
     let mut record = history::Record::new();
+    let mut log = Vec::new();
     let mut saved = history::Reopened::default();
     if resume {
         saved = history::reopen(workspace_key.as_deref(), 1);
@@ -687,13 +688,19 @@ fn lines(
         agent = session.agent.clone();
         run.model = session.model.clone();
         record = held;
+        log = session.messages;
         selected = true;
     }
     for line in source {
         let line = line.map_err(|_| "stdin")?;
         if line.trim() == "/compact" {
-            println!("{}", compact(&mut repl)?);
-            persist(&repl, &run, &mut record, None);
+            let long = repl.screen()?.previous.len() > 2;
+            let note = compact(&mut repl)?;
+            println!("{note}");
+            if long {
+                log = condensed_log(log, note);
+            }
+            persist(&repl, &run, &mut record, &log);
             continue;
         }
         if !selected && !line.trim().is_empty() && !line.trim_start().starts_with('/') {
@@ -704,13 +711,14 @@ fn lines(
             let changed = before.agent != agent || before.alias != run.model;
             if changed && !before.previous.is_empty() {
                 record = history::Record::new();
+                log.clear();
             }
         }
         repl.insert(&line)?;
         let screen = repl.enter()?;
         match screen.intent {
             Intent::Quit => {
-                persist(&repl, &run, &mut record, None);
+                persist(&repl, &run, &mut record, &log);
                 break;
             }
             Intent::Usage => println!("{}", usage(&screen, &run, fetch_quote(&run).as_ref())),
@@ -743,16 +751,18 @@ fn lines(
                 return Err("interactive-only".into());
             }
             Intent::Idle => {}
-            Intent::Clear => persist(&repl, &run, &mut record, None),
+            Intent::Clear => {
+                log.clear();
+                persist(&repl, &run, &mut record, &log);
+            }
             Intent::Submit => {
                 let current = screen;
                 let mut next = run.clone();
                 next.budget -= current.spent;
                 let mut turn = Turn::default();
-                let prompt = expand_mentions(
-                    current.pending.as_deref().ok_or("no-prompt")?,
-                    run.workspace.as_ref().map(Workspace::root),
-                );
+                let typed = current.pending.as_deref().ok_or("no-prompt")?;
+                let prompt = expand_mentions(typed, run.workspace.as_ref().map(Workspace::root));
+                log.push(Message::User(typed.into()));
                 let result = perform(
                     &next,
                     &agent,
@@ -767,8 +777,13 @@ fn lines(
                         Ok(())
                     },
                 );
-                println!("{}", turn.finish(&mut repl, &run, result)?);
-                persist(&repl, &run, &mut record, None);
+                let settled = turn.finish(&mut repl, &run, result);
+                log.push(match &settled {
+                    Ok(text) => Message::Agent(text.clone()),
+                    Err(error) => ending(error),
+                });
+                persist(&repl, &run, &mut record, &log);
+                println!("{}", settled?);
             }
         }
     }
