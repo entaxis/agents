@@ -794,7 +794,11 @@ To put it in:
 
 5. Put your parameters into [`program.spec`](workforce/program.spec).
    [`workforceInstall.spec`](../cases/workforceInstall.spec) is an example with one
-   worker at a time, 20 cents for a run and 300 cents for all. Then build the program:
+   worker at a time, 20 cents for a run and 300 cents for all. Copy its four lists as they
+   are: `task check` does not find a mistyped name in them. The program compares `hazards`
+   with `stops` and `bounds` with `sets`. With a mistyped name in one list, no worker
+   starts, and the caller reads `unavailable`. Nothing notices the same mistake in both.
+   Then build the program:
 
    ```sh
    task workforce:build
