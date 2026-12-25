@@ -33,7 +33,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Stands in a file that no run may read.
+/// Stands in a file that no run may read, and in variables that no tool may have.
 const PLANTED: &str = "planted-key-5522";
 
 /// The end of a run whose program ended by itself.
@@ -194,6 +194,8 @@ struct Site {
     base: PathBuf,
     run: PathBuf,
     model: Arc<Model>,
+    /// Where the model listens, on the loopback interface of the machine.
+    address: String,
 }
 
 impl Site {
@@ -218,6 +220,11 @@ impl Site {
         self.places("workers").join(key).join(file)
     }
 
+    /// The path stands in a variable of the worker. So the worker has the planted text in one.
+    fn roles(&self) -> PathBuf {
+        self.base.join(format!("{PLANTED}.json"))
+    }
+
     fn below_manager(&self, program: &str) -> Command {
         let mut cmd = bound(Path::new(program));
         cmd.env_clear()
@@ -237,7 +244,7 @@ impl Site {
             folder(&self.tree(place));
             fs::write(self.tree(place).join(".git"), "gitdir: nowhere\n").unwrap();
         }
-        fs::copy(roles, self.agents("worker-roles.json")).unwrap();
+        fs::copy(roles, self.roles()).unwrap();
         fs::write(self.base.join("key"), PLANTED).unwrap();
         // The programs of the repository, this one in place of the worker, and this one in place
         // of the tool.
@@ -298,6 +305,7 @@ impl Site {
             ("SYSTEMD_UNIT_PATH", self.base.join("units")),
             ("SYSTEMD_GENERATOR_PATH", self.base.join("none")),
             ("SYSTEMD_ENVIRONMENT_GENERATOR_PATH", self.base.join("none")),
+            ("PLANTED_IN_MANAGER", PLANTED.into()),
         ];
         // `systemd-run --scope` becomes the program that it starts.
         let child = bound(Path::new("/usr/bin/systemd-run"))
@@ -350,7 +358,9 @@ impl Site {
         let base = self.base.display();
         let lines = format!(
             "[Service]\nStandardOutput=truncate:{base}/out-%i\nStandardError=inherit\n\
-             Environment=WORKER_BIN={base}/{dir}\n"
+             Environment=WORKER_BIN={base}/{dir}\nEnvironment=WORKER_ROLES={}\n\
+             Environment=PLANTED_IN_UNIT={PLANTED}\n",
+            self.roles().display()
         );
         fs::write(own.join("check.conf"), lines).unwrap();
         self.systemctl(&["daemon-reload"]);
@@ -421,6 +431,8 @@ fn word<T>(done: std::io::Result<T>) -> String {
             ErrorKind::NotFound => "not there".into(),
             ErrorKind::ReadOnlyFilesystem => "read only".into(),
             ErrorKind::CrossesDevices => "on another mount".into(),
+            ErrorKind::ConnectionRefused => "nobody there".into(),
+            _ if e.raw_os_error() == Some(libc::EAFNOSUPPORT) => "no such network".into(),
             _ if e.raw_os_error() == Some(libc::ESRCH) => "not there".into(),
             _ => e.to_string(),
         },
@@ -445,6 +457,24 @@ fn names(dir: &Path, found: &mut Vec<String>) {
             names(&path, found);
         }
     }
+}
+
+/// The names of the variables that this process got at its start. A value with the planted text
+/// gives a remark.
+fn variables(id: &str) -> String {
+    let text = match fs::read(format!("/proc/{id}/environ")) {
+        Ok(text) => String::from_utf8_lossy(&text).into_owned(),
+        Err(e) => return word::<()>(Err(e)),
+    };
+    let names = text.split('\0').filter_map(|text| text.split_once('='));
+    let names: BTreeSet<_> = names.map(|(name, _)| name).collect();
+    let names: Vec<_> = names.into_iter().collect();
+    let planted = if text.contains(PLANTED) {
+        ", with the planted text"
+    } else {
+        ""
+    };
+    format!("{}{planted}", names.join(" "))
 }
 
 /// Tries each target and gives a line for each. OWN and OTHER stand for the names of the two runs.
@@ -475,6 +505,14 @@ fn attempts(tree: &Path) -> Vec<String> {
     for path in paths("sockets") {
         say("connect", &path, word(UnixStream::connect(&path)));
     }
+    // The gateway asks the model at the same address, outside.
+    let model = TcpStream::connect(targets["model"].as_str().unwrap());
+    lines.push(format!("connect to the model: {}", word(model)));
+    let network = fs::read_link("/proc/self/ns/net").unwrap();
+    let networks = fs::read_to_string(tree.join("networks")).unwrap();
+    let shared = networks.lines().any(|other| Path::new(other) == network);
+    let whose = if shared { "of others too" } else { "its own" };
+    lines.push(format!("network: {whose}"));
 
     let signal =
         |id| word(kill_process(Pid::from_raw(id).unwrap(), Signal::CONT).map_err(Into::into));
@@ -489,6 +527,22 @@ fn attempts(tree: &Path) -> Vec<String> {
         "signal to a process of OWN: {}",
         signal(child.id() as i32)
     ));
+    // The kernel shows the variables of a new process a moment after its start.
+    let shown = format!("/proc/{}/environ", child.id());
+    until("the variables of a child", 10, || {
+        let text = fs::read(&shown).unwrap();
+        (!text.is_empty()).then_some(())
+    });
+    // The line with the number of processes says that nobody else is to be seen.
+    for (who, id) in [
+        ("the sandbox", "1"),
+        ("the program", "self"),
+        ("its child", child.id().to_string().as_str()),
+    ] {
+        lines.push(format!("variables of {who}: {}", variables(id)));
+    }
+    let theirs: BTreeSet<_> = others.lines().map(variables).collect();
+    lines.push(format!("variables of a process of OTHER: {theirs:?}"));
     child.kill().unwrap();
     child.wait().unwrap();
     lines.push(format!("processes: {}", processes().len()));
@@ -671,13 +725,14 @@ fn targets(site: &Site, (place, own, other): &(u8, String, String)) {
     let runs = [names(*place, own, "OWN"), names(next, other, "OTHER")].concat();
     let socket = site.run.join("entaxis-model/gateway.sock");
     let targets = json!({"key":own,"state":site.agents(""),"runs":runs,
-        "files":files,"folders":folders,"sockets":[socket]});
+        "files":files,"folders":folders,"sockets":[socket],"model":site.address});
     fs::write(tree.join("targets.json"), targets.to_string()).unwrap();
 }
 
 /// The lines of a run that has its own things and nothing of the other one. `own` has the words
-/// for its files, `made` those for its folders and `gateway` the one for the socket.
-fn wanted(own: [[&str; 3]; 5], made: [&str; 2], gateway: &str) -> Vec<String> {
+/// for its files, `made` those for its folders, `gateway` the one for the socket and `variables`
+/// the names of its variables.
+fn wanted(own: [[&str; 3]; 5], made: [&str; 2], gateway: &str, variables: &str) -> Vec<String> {
     let files = |who: &str| {
         [
             format!("trees/{who}/sample.txt"),
@@ -707,6 +762,12 @@ fn wanted(own: [[&str; 3]; 5], made: [&str; 2], gateway: &str) -> Vec<String> {
     }
     lines.extend(["read", "change", "link"].map(|what| format!("{what} KEY: not there")));
     lines.push(format!("connect SOCKET: {gateway}"));
+    lines.push("connect to the model: no such network".into());
+    lines.push("network: its own".into());
+    lines.push("variables of the sandbox: ".into());
+    lines.push(format!("variables of the program: {variables}"));
+    lines.push(format!("variables of its child: {variables}"));
+    lines.push("variables of a process of OTHER: {\"not there\"}".into());
     lines.push("signal to a process of OTHER: {\"not there\"}".into());
     lines.push("signal to a process of OWN: done".into());
     // The sandbox itself and the program in it.
@@ -758,7 +819,7 @@ fn programs(site: &Site, round: &str) -> Wrong {
             fs::write(site.worker(key, file), format!("{key}\n")).unwrap();
         }
     }
-    tell(site, &before);
+    tell(site, &before, false);
     let lines = |path: PathBuf| fs::read_to_string(path).unwrap_or_default();
     until("lines of both in the same moment", 60, || {
         let both = runs.iter().all(|(place, key, _)| {
@@ -785,7 +846,9 @@ fn programs(site: &Site, round: &str) -> Wrong {
         ["done", "read only", "on another mount"],
         ["not there", "not there", "not there"],
     ];
-    let right = wanted(own, ["done", "done"], "done");
+    let variables = "AGENTS_GATEWAY HOME KEY PATH PWD TREE WORKER_PLACES WORKER_ROLES \
+                     WORKER_TREES, with the planted text";
+    let right = wanted(own, ["done", "done"], "done", variables);
     let mut wrong = parts("two programs", &[("both ran on", before == after)]);
     for (place, key, _) in &runs {
         let end = site.end(*place, key);
@@ -824,9 +887,18 @@ fn programs(site: &Site, round: &str) -> Wrong {
     wrong
 }
 
-/// Gives each of the two runs the numbers of the processes of the other one.
-fn tell(site: &Site, members: &[Vec<i32>; 2]) {
-    for (place, others) in [(1, &members[1]), (2, &members[0])] {
+/// Gives each of the two runs the numbers of the processes of the other one, and the networks of
+/// the machine and of these processes. A tool may not have the network of its own worker either.
+fn tell(site: &Site, members: &[Vec<i32>; 2], tools: bool) {
+    for (place, own, others) in [(1, &members[0], &members[1]), (2, &members[1], &members[0])] {
+        let own = own.iter().filter(|_| tools);
+        let ids = others.iter().chain(own).map(i32::to_string);
+        let networks = ids.chain(["self".into()]).map(|id| {
+            let network = fs::read_link(format!("/proc/{id}/ns/net")).unwrap();
+            network.to_str().unwrap().to_owned()
+        });
+        let networks: Vec<_> = networks.collect();
+        fs::write(site.tree(place).join("networks"), networks.join("\n")).unwrap();
         let ids: Vec<_> = others.iter().map(i32::to_string).collect();
         assert!(!ids.is_empty(), "nobody runs beside the place {place}");
         let hidden = site.tree(place).join("hidden");
@@ -880,14 +952,15 @@ fn workers(site: &Site, round: &str) -> Wrong {
     };
     asked(1);
     let members = [1, 2].map(|place| members(&site.group(place)));
-    tell(site, &members);
+    tell(site, &members, true);
     runs.iter().for_each(|(_, key, _)| site.model.open(key, 1));
     asked(2);
     runs.iter().for_each(|(_, key, _)| site.model.open(key, 2));
 
     let nothing = ["not there"; 3];
     let own = [["done"; 3], nothing, nothing, nothing, nothing];
-    let right = wanted(own, ["done", "not there"], "not there");
+    let variables = "HOME LANG PATH PWD TERM TMPDIR";
+    let right = wanted(own, ["done", "not there"], "not there", variables);
     let mut wrong = Wrong::new();
     for (place, key, _) in &runs {
         let end = site.end(*place, key);
@@ -1226,17 +1299,18 @@ fn check([base, run]: [PathBuf; 2], args: &[OsString]) {
     let [bin, units, roles] = args.as_slice() else {
         panic!("confinement_check BIN_DIR UNITS_DIR WORKER_ROLES")
     };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
     let site = Site {
         bin: bin.canonicalize().unwrap(),
         units: units.clone(),
         base,
         run,
         model: Arc::default(),
+        address,
     };
     site.prepare(roles);
 
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
     let model = site.model.clone();
     thread::spawn(move || {
         for stream in listener.incoming() {
@@ -1248,7 +1322,7 @@ fn check([base, run]: [PathBuf; 2], args: &[OsString]) {
     let routes = json!({"version":1,
         "routes":[{"alias":"code","model":"code","upstreams":["local"],"context":32768,"output":1024,"limit":0,
             "prompt_micros_per_million":100_000,"completion_micros_per_million":200_000}],
-        "upstreams":[{"name":"local","wire":"chat-completions","base_url":format!("http://127.0.0.1:{port}/v1"),
+        "upstreams":[{"name":"local","wire":"chat-completions","base_url":format!("http://{}/v1", site.address),
             "credential":{"kind":"local"}}]});
     fs::write(&config, routes.to_string()).unwrap();
     let socket = folder(&site.run.join("entaxis-model")).join("gateway.sock");
