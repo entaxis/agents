@@ -915,6 +915,37 @@ mod tests {
         assert_eq!(edit("one\ntwo\n", "one\ntwo", "1").as_deref(), Ok("1\n"));
     }
 
+    /// The other name can lie outside the project. There the walls do not help: the file is
+    /// in the project too.
+    #[test]
+    fn a_file_with_a_second_name_is_neither_read_nor_changed() {
+        let (root, _keep) = workspace(&[("project/own", "text\n"), ("outside", "text\n")]);
+        let outside = root.join("outside");
+        fs::hard_link(&outside, root.join("project/linked")).unwrap();
+        let tried = |name: &str| {
+            let path = root.join("project").join(name).display().to_string();
+            let edit = Action::EditFile {
+                path: path.clone(),
+                before: "text".into(),
+                after: "changed".into(),
+            };
+            let read = Action::ReadFile {
+                path,
+                offset: 0,
+                limit: 1,
+            };
+            [
+                execute(read, None).map(|_| ()),
+                look(edit.clone()).map(|_| ()),
+                execute(edit, None).map(|_| ()),
+            ]
+        };
+        assert_eq!(tried("own"), [Ok(()); 3]);
+        assert_eq!(tried("linked"), [Err(LINKED); 3]);
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "text\n");
+        assert_eq!(fs::metadata(&outside).unwrap().nlink(), 2);
+    }
+
     #[test]
     fn a_new_folder_brings_those_above_it() {
         let base = std::env::current_dir().unwrap();
