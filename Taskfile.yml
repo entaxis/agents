@@ -750,7 +750,7 @@ tasks:
         fi
 
   errand:placed:
-    desc: The same after `task errand`, with the units of `runtime/workforce/units` below a process manager of its own and a harmless program in place of the worker, once more with a kill of the program while the worker runs, and with requests that nobody can take away (needs systemd). One of `rehearsal`, `errand`, `errand:killed` and `errand:placed` runs on a computer at a time, because their addresses are fixed
+    desc: The same after `task errand`, with the units of `runtime/workforce/units` below a process manager of its own and a harmless program in place of the worker, once more with a kill of the program while the worker runs, and with requests that nobody can take away (needs systemd 254 or newer). One of `rehearsal`, `errand`, `errand:killed` and `errand:placed` runs on a computer at a time, because their addresses are fixed
     cmds:
       - for: [whole, killed]
         task: errand:manager

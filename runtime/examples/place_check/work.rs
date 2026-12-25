@@ -6,7 +6,7 @@ use super::{
 };
 
 const WORKER: &str = "agents-place@1.service";
-/// `ceiling` and `total` in `cases/workforceInstall.spec`.
+/// `ceiling` of the role `agent` and `total` in `cases/workforceInstall.spec`.
 const CEILING: i64 = 200_000;
 const TOTAL: i64 = 3_000_000;
 
@@ -15,6 +15,22 @@ fn closed(caller: &mut Caller, key: &str) -> Value {
     let end = caller.end(key);
     caller.release(key);
     end
+}
+
+/// Each path in a folder with the time of its last change and, of a file, what it holds.
+fn state(dir: &Path) -> Vec<(PathBuf, std::time::SystemTime, Vec<u8>)> {
+    let changed = |path: &Path| fs::metadata(path).unwrap().modified().unwrap();
+    let mut found = vec![(dir.to_owned(), changed(dir), Vec::new())];
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(state(&path));
+        } else {
+            found.push((path.clone(), changed(&path), fs::read(&path).unwrap()));
+        }
+    }
+    found.sort();
+    found
 }
 
 pub fn run(site: &Site, program: [&Path; 3], gateway: Ends, asked: &AtomicUsize) {
@@ -43,6 +59,22 @@ pub fn run(site: &Site, program: [&Path; 3], gateway: Ends, asked: &AtomicUsize)
     assert_eq!(caller.start("paid", CEILING), "done");
     assert_eq!(closed(&mut caller, "paid"), completed);
     fs::remove_file(&made).unwrap();
+
+    // The second role of the example, with its highest values and without a tool.
+    let tree = site.trees().join("copy-1");
+    let untouched = state(&tree);
+    let review = json!({"start":{"key":"review","task":{"role":"reviewer","goal":"Is the change right?",
+        "workspace":"copy-1","tools":[],"ceiling":100_000,"duration":1_800,
+        "fields":[{"name":"passed","kind":"flag","required":true},{"name":"note","kind":"text","required":true}]}}});
+    assert_eq!(caller.ask(&review), "done");
+    let fields = json!([{"name":"note","value":{"text":"Nothing to change."}},{"name":"passed","value":{"flag":true}}]);
+    let end = closed(&mut caller, "review");
+    assert_eq!(
+        end,
+        json!([11, true, {"completed":{"fields":fields,"change":null}}])
+    );
+    assert_eq!(state(&tree), untouched);
+    println!("reviewer: answered without a tool, and the workspace is as before");
 
     begin(&mut caller, "wait-worker", 60);
     kill_worker();
@@ -90,10 +122,11 @@ pub fn run(site: &Site, program: [&Path; 3], gateway: Ends, asked: &AtomicUsize)
     ] {
         assert_eq!(caller.order(key, ceiling, duration), "done", "{key}");
     }
+    assert_eq!(caller.ask(&review), "done");
     println!("process manager: killed with all that it started, and the run is lost");
 
     // Of a run whose cost nobody knows the whole ceiling counts.
-    let spent = 22 + 22 + 2_004 + 4 * CEILING;
+    let spent = 22 + 11 + 22 + 2_004 + 4 * CEILING;
     let more = (TOTAL - spent) / CEILING - 1;
     for number in 0..more {
         let key = format!("wait-{number}");
@@ -121,7 +154,7 @@ pub fn run(site: &Site, program: [&Path; 3], gateway: Ends, asked: &AtomicUsize)
     assert_eq!(end, json!([0, true, {"failed":"unavailable"}]));
     assert_eq!(caller.ask(&json!({"running":{}})), json!({"running":[]}));
     assert_eq!(count(), before + usize::try_from(more).unwrap() + 1);
-    assert_eq!(before, 10);
+    assert_eq!(before, 11);
     println!("gateway: killed, then no model was asked and nothing was paid");
     println!("work: {} requests, and no key was paid twice", count());
 }

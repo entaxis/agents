@@ -107,6 +107,7 @@ fn bound(program: &Path) -> Command {
 /// `killed`, `stopped` and each `wait-` wait in vain. The answer for `deadline` comes after the
 /// deadline, and those for `program-killed` are as late.
 /// `used-up` never comes to an end by itself, and each of its calls has a large bill.
+/// `review` has no tool, so its first answer is the end.
 fn model(listener: &TcpListener, asked: &AtomicUsize, places: &Path) {
     let mut open = Vec::new();
     for stream in listener.incoming() {
@@ -146,7 +147,12 @@ fn model(listener: &TcpListener, asked: &AtomicUsize, places: &Path) {
         };
         let long = key == Some("used-up");
         let read = if long { 10_000 } else { 91 };
-        let (name, args) = if last["role"] == "tool" && !long {
+        let (name, args) = if key == Some("review") {
+            let tools = body["tools"].as_array().unwrap().iter();
+            let names: Vec<_> = tools.map(|tool| &tool["function"]["name"]).collect();
+            assert_eq!(names, ["finish"]);
+            ("finish", json!({"passed":true,"note":"Nothing to change."}))
+        } else if last["role"] == "tool" && !long {
             let seen: Value = serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
             assert_eq!(seen["ok"], true, "{seen}");
             ("finish", json!({"summary":"done"}))

@@ -359,13 +359,13 @@ on, and the program that starts next stops it and starts the second one. Then it
 places a start and a stop that nobody can take away, and counts 20 starts for each.
 
 `task place:work` runs the served program, these units, the native worker, a gateway and a
-synthetic model together. While the model is asked for a run, it kills the worker, the
-program, the process manager with all that it started, and the gateway, and it lets a run
-meet its deadline, its ceiling and its limit of memory. It counts the requests at the
-model: a used key starts nothing. After all that and one more start of the program,
-it still knows to the millionth what is left of `total`. Without the gateway an order
-asks no model and costs nothing. The kill of the process manager stands for a restart of
-the machine.
+synthetic model together. A `reviewer` without tools answers and changes nothing in the
+workspace. While the model is asked for a run, the task kills the worker, the program,
+the process manager with all that it started, and the gateway, and it lets a run meet its
+deadline, its ceiling and its limit of memory. It counts the requests at the model: a used
+key starts nothing. After all that and one more start of the program, it still knows to
+the millionth what is left of `total`. Without the gateway an order asks no model and
+costs nothing. The kill of the process manager stands for a restart of the machine.
 
 Not tried: a reboot of the machine, a folder that cannot be written, and a real model.
 `task native:host-check` runs the native worker with an order and a local model, without
@@ -751,7 +751,7 @@ These values have to be filled in. Parameters are those of the `Service` in
 | Value | Stands in | Default | Without it |
 |---|---|---|---|
 | `places` | parameters | none | the program waits for a supervisor outside and starts no worker. `1` is one worker at a time |
-| `limits` | parameters | the role `implementer` without tools, 1,000,000 a run | an order for the role `agent` is refused as `unknown-role` |
+| `limits` | parameters | the role `implementer` without tools, 1,000,000 a run | an order for a role without an entry of its own, such as `agent`, is refused as `unknown-role` |
 | `mode` | parameters | `recorded` | nothing asks what the place stops, and the end at the limit of memory reads `invalidOutput` |
 | `hazards`, `bounds`, `stops`, `sets` | parameters | empty | in the mode `supervised` no worker starts, and the caller reads `unavailable` |
 | `digest`, `owner`, `base` of `files`, `root` of `records` | bindings | none | the program does not start. `base` is the folder `workforce` of step 1, as a whole path |
@@ -803,11 +803,12 @@ To put it in:
 
 5. Put your parameters into [`program.spec`](workforce/program.spec).
    [`workforceInstall.spec`](../cases/workforceInstall.spec) is an example with one
-   worker at a time, 20 cents for a run and 300 cents for all. Copy its four lists as they
-   are: `task check` does not find a mistyped name in them. The program compares `hazards`
-   with `stops` and `bounds` with `sets`. With a mistyped name in one list, no worker
-   starts, and the caller reads `unavailable`. Nothing notices the same mistake in both.
-   Then build the program:
+   worker at a time, 20 cents for a run of `agent`, 10 cents for one of `reviewer`, which
+   has no tools, and 300 cents for all. Copy `hazards`, `stops`, `bounds` and `sets` as
+   they are: `task check` does not find a mistyped name in them. The program compares
+   `hazards` with `stops` and `bounds` with `sets`. With a mistyped name in one list, no
+   worker starts, and the caller reads `unavailable`. Nothing notices the same mistake in
+   both. Then build the program:
 
    ```sh
    task workforce:build
