@@ -8,7 +8,11 @@
 //!
 //! The first process only waits for the check, ends what is left of it and removes its folders.
 //! When it is killed itself, the check, the gateway and the process manager end with it.
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    fs::{CWD, Mode, OFlags, mkfifoat, openat},
+    process::{Pid, Signal, kill_process},
+};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -553,12 +557,38 @@ fn handles(tree: &Path) -> Vec<String> {
     found.into_iter().collect()
 }
 
+/// Starts a process in a session of its own, for which nobody waits, and then waits for a line in
+/// the pipe `end`. The process holds the pipe `alive`, and ends at the latest with the check, which
+/// holds the pipe `go`.
+fn leave(tree: &Path) {
+    let started = Command::new("/usr/bin/setsid")
+        .args(["-f", "/usr/bin/sh", "-c"])
+        .arg("exec 3> alive 4< go; echo begun >&3; read -r word <&4")
+        .current_dir(tree)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(started.success());
+    let end = File::open(tree.join("end")).unwrap();
+    BufReader::new(end).read_line(&mut String::new()).unwrap();
+}
+
+/// Whether the check asks for a process that is left behind.
+fn leaves(tree: &Path) -> bool {
+    tree.join("end").exists()
+}
+
 /// The program in place of the worker. After its attempts it writes into its own files until the
 /// check has seen both runs do so.
 fn probe() {
     let of = |name: &str| PathBuf::from(env::var_os(name).unwrap());
     let key = env::var("KEY").unwrap();
     let tree = of("WORKER_TREES").join(of("TREE"));
+    if leaves(&tree) {
+        return leave(&tree);
+    }
     fs::write(tree.join("up"), "").unwrap();
     until("the other run", 60, || {
         tree.join("others").exists().then_some(())
@@ -591,6 +621,11 @@ fn probe() {
 fn tool() {
     std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink()).unwrap();
     let tree = env::current_dir().unwrap();
+    if leaves(&tree) {
+        leave(&tree);
+        println!("{}", json!({"ok":true,"output":"left"}));
+        return;
+    }
     println!("{}", json!({"ok":true,"output":attempts(&tree).join("\n")}));
 }
 
@@ -876,6 +911,81 @@ fn workers(site: &Site, round: &str) -> Wrong {
     wrong
 }
 
+/// A named pipe in the workspace. To open it like this does not wait.
+fn pipe(tree: &Path, name: &str, flags: OFlags) -> File {
+    let path = tree.join(name);
+    let _ = fs::remove_file(&path);
+    mkfifoat(CWD, &path, Mode::from_raw_mode(0o600)).unwrap();
+    let flags = flags | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    openat(CWD, &path, flags, Mode::empty()).unwrap().into()
+}
+
+/// What the pipe says within these seconds.
+fn heard(pipe: &File, seconds: i64) -> PollFlags {
+    let wait = Timespec {
+        tv_sec: seconds,
+        tv_nsec: 0,
+    };
+    let mut pipes = [PollFd::new(pipe, PollFlags::IN)];
+    poll(&mut pipes, Some(&wait)).unwrap();
+    pipes[0].revents()
+}
+
+/// A process that a tool or the program of a place started and left. It is gone when the tool ends
+/// while the worker goes on, when the worker is stopped, and when the program ends.
+fn children(site: &Site) -> Wrong {
+    let tree = site.tree(1);
+    let mut wrong = Wrong::new();
+    for (key, programs, stopped, wanted) in [
+        ("tool-ends", "asking", false, DONE),
+        ("tool-hangs", "asking", true, "RESULT=success CODE=killed"),
+        ("program-ends", "probe", false, DONE),
+    ] {
+        let mut alive = pipe(&tree, "alive", OFlags::RDONLY);
+        let _go = pipe(&tree, "go", OFlags::RDWR);
+        let mut end = pipe(&tree, "end", OFlags::RDWR);
+        site.programs(programs);
+        let call = ("write_file", json!({"path":"created.txt","content":"new"}));
+        site.model.expect(key, &[call], 1);
+        site.order(1, key, &["write_file"], "Make a file.");
+        if !heard(&alive, 30).contains(PollFlags::IN) {
+            // The run still goes to its end, so that the place is free for the next one.
+            wrong.push(format!("{key}: nothing began"));
+            site.model.open(key, usize::MAX);
+            site.end(1, key);
+            continue;
+        }
+        assert_eq!(alive.read(&mut [0; 16]).unwrap(), "begun\n".len());
+        let group = site.group(1);
+        let ran = !heard(&alive, 0).contains(PollFlags::HUP);
+        if stopped {
+            fs::write(site.places(".new"), format!("KEY={key}\n")).unwrap();
+            fs::rename(site.places(".new"), site.places("ask/stop-1")).unwrap();
+        } else {
+            end.write_all(b"now\n").unwrap();
+        }
+        let closed = heard(&alive, 10).contains(PollFlags::HUP);
+        // The worker waits for its second reply, so only the tool has ended.
+        let goes_on = programs == "probe" || stopped || !members(&group).is_empty();
+        site.model.open(key, 2);
+        let ended = site.end(1, key);
+        let seen = [
+            ("the process ran before", ran),
+            ("the process is gone", closed),
+            ("the worker goes on without it", goes_on),
+            (ended.as_str(), ended == wanted),
+            (
+                "no process in the control group",
+                members(&group).is_empty(),
+            ),
+        ];
+        wrong.extend(parts(key, &seen));
+        println!("{key}: {ended}, processes left: {}", members(&group).len());
+    }
+    fs::remove_file(tree.join("end")).unwrap();
+    wrong
+}
+
 /// The processes that have this path in their command line or in a variable.
 fn naming(path: &Path) -> Vec<String> {
     let path = path.as_os_str().as_encoded_bytes();
@@ -1009,5 +1119,6 @@ fn check([base, run]: [PathBuf; 2], args: &[OsString]) {
     };
     case(programs(&site, "1"));
     case(workers(&site, "1"));
+    case(children(&site));
     assert_eq!(count, 0, "so many lines are not as wanted");
 }
