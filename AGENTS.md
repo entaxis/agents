@@ -126,8 +126,16 @@ bind every session and every sub-agent here, and a brief to a sub-agent starts w
   writes the files of a place also `task errand:killed`. A change to what a unit
   in `runtime/workforce/units` does also changes `Site` in
   `cases/workforcePlaces.spec` and `errand:units` in `Taskfile.yml`; then run
-  `task states` and `task errand:placed`. Keep
+  `task states` and `task errand:placed`, which needs systemd 254 or newer. Keep
   file-backed demonstrations bounded and synthetic.
+- After a change to a unit, the native worker or its sandbox run
+  `task native:compile`, then `task place:check place:own place:installed
+  place:work confinement:check`. `UNITS` names another folder of units. A machine
+  with its libraries in `/usr/lib64` needs a copy with one more line after
+  `--ro-bind /usr /usr`:
+  `--overlay-src /usr/lib --overlay-src /usr/lib64 --ro-overlay /usr/lib`.
+  `runtime/examples/place_check/work.rs` repeats figures of
+  `cases/workforceInstall.spec`, so change both together.
 - `task test` compiles the Rust crate without the features `gateway`,
   `worker` and `gpu`. For a change to the gateway, native sessions, the
   worker, the tool program or the live terminal also run
