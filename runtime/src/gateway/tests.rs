@@ -9,6 +9,7 @@ use std::{
     path::Path,
 };
 
+mod cut;
 mod thoughts;
 
 fn example() -> Config {
@@ -134,6 +135,7 @@ fn context_fits_the_encoded_packet_without_changing_the_request() {
         thoughts: None,
         thinking: false,
         reasons: false,
+        cut: false,
         version: 2,
         quote: cfg.quote("code").unwrap(),
         previous: vec![
@@ -262,6 +264,7 @@ fn begun(cfg: &mut Config) -> Request {
         thinking: false,
         thoughts: None,
         reasons: false,
+        cut: false,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -487,6 +490,7 @@ fn an_oversized_prompt_never_reaches_the_provider_or_holds_tokens() {
         thinking: false,
         thoughts: None,
         reasons: false,
+        cut: false,
         version: 1,
         quote: cfg.quote("a").unwrap(),
         previous: vec![],
@@ -509,6 +513,7 @@ fn named_programs_match_the_grant_and_reject_arbitrary_arguments() {
         thinking: false,
         thoughts: None,
         reasons: false,
+        cut: false,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -570,6 +575,7 @@ fn a_chat_reads_the_limits_of_its_tools_before_the_first_call() {
         thinking: false,
         thoughts: None,
         reasons: false,
+        cut: false,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -642,6 +648,7 @@ fn a_note_stands_behind_the_tool_results() {
         thoughts: None,
         thinking: false,
         reasons: false,
+        cut: false,
         version: 2,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -697,6 +704,7 @@ fn a_read_without_a_range_takes_the_whole_file_on_every_wire() {
         thinking: false,
         thoughts: None,
         reasons: false,
+        cut: false,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -763,6 +771,7 @@ fn final_worker_turn_only_offers_finish() {
         thinking: false,
         thoughts: None,
         reasons: false,
+        cut: false,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -1509,6 +1518,7 @@ fn gateway_delivers_preview_before_terminal_receipt() {
         thinking: false,
         thoughts: None,
         reasons: false,
+        cut: false,
         version: 1,
         quote: cfg.quote("a").unwrap(),
         previous: vec![],
@@ -1707,6 +1717,7 @@ fn plain(quote: Quote) -> Request {
         thinking: false,
         thoughts: None,
         reasons: false,
+        cut: false,
         version: 1,
         quote,
         previous: vec![],
@@ -2604,6 +2615,7 @@ fn every_wire_returns_a_result_under_the_id_of_its_call() {
     let request = Request {
         thinking: false,
         reasons: false,
+        cut: false,
         version: 2,
         tools: vec![Tool::ListFiles],
         history: vec![

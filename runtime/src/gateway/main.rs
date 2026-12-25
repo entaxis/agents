@@ -372,12 +372,16 @@ impl Gateway {
                 Attempt::Done(Response::Refused(reason))
                     if unwelcome(&reason) && forget(&mut request, upstream) => {}
                 Attempt::Done(mut response) => {
-                    let reasons = matches!(&request, Inquiry::Native(n) if n.reasons);
-                    if let Response::Billed { content, .. } = &mut response
-                        && matches!(content, Content::Unfit(_))
-                        && !reasons
-                    {
-                        *content = Content::Invalid;
+                    if let Response::Billed { content, .. } = &mut response {
+                        let asked = |of: fn(&Request) -> bool| matches!(&request, Inquiry::Native(n) if of(n));
+                        let known = match content {
+                            Content::Unfit(_) => asked(|n| n.reasons),
+                            Content::Cut(_) => asked(|n| n.cut),
+                            _ => true,
+                        };
+                        if !known {
+                            *content = Content::Invalid;
+                        }
                     }
                     let asked = matches!(&request, Inquiry::Native(n) if n.thinking);
                     if let Response::Billed { bill, .. } | Response::Relayed { bill, .. } =
@@ -411,7 +415,7 @@ impl Gateway {
             Ok(Command::Routes {}) => Ok(Response::Routes(relay::routes(&self.config))),
             Ok(Command::Tools {}) => {
                 let tools = Tool::ALL.iter().map(|tool| tool.name());
-                let names = [THINKING, THOUGHTS, REASONS];
+                let names = [THINKING, THOUGHTS, REASONS, CUT];
                 let names = tools.chain(names).map(str::to_owned);
                 Ok(Response::Tools(names.collect()))
             }

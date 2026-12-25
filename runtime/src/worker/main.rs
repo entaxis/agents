@@ -284,6 +284,7 @@ fn serves(socket: &Path, role: &Role) -> Result<()> {
         thinking: false,
         thoughts: None,
         reasons: false,
+        cut: false,
     };
     match ask(socket, &Request::Stream(body))? {
         Response::Refused(reason) if reason == "stale-quote" => Ok(()),

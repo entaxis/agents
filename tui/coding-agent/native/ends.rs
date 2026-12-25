@@ -75,3 +75,37 @@ fn a_refusal_names_its_route_and_what_to_check() {
         assert!(!told.contains("Check"), "{told}");
     }
 }
+
+/// The text is the answer of its prompt, and the line below it tells how to get
+/// the rest. The model reads the text alone.
+#[test]
+fn an_answer_that_was_cut_off_says_so() {
+    let half = "The first half";
+    let mut chat = waiting();
+    step(&mut chat, Progress::Delta(half.into()));
+    step(&mut chat, charged(1));
+    step(&mut chat, Progress::Cut(8192));
+    chat.update(Instant::now(), Update::Done(Ok(half.into())));
+    let [
+        ..,
+        Message::Agent(text),
+        Message::Note(line),
+        Message::Summary(_),
+    ] = &chat.log[..]
+    else {
+        panic!("{:?}", chat.log)
+    };
+    assert_eq!(text, half);
+    assert!(
+        line.contains("cut off at the limit of 8192 tokens"),
+        "{line}"
+    );
+    assert!(line.contains("Send \"continue\""), "{line}");
+    assert_eq!(chat.ui.screen().unwrap().previous[0].answer, half);
+    chat.ui.insert("continue").unwrap();
+    chat.ui.enter().unwrap();
+    chat.update(Instant::now(), Update::Done(Ok("The rest".into())));
+    let [.., Message::Agent(_), Message::Summary(_)] = &chat.log[..] else {
+        panic!("{:?}", chat.log)
+    };
+}

@@ -247,6 +247,8 @@ struct Desk<'a> {
     rows: Rows,
     /// The bill of each sub-agent so far.
     billed: Vec<i64>,
+    /// After how many tokens the report of each one was cut off.
+    cut: Vec<Option<i64>>,
     held: Vec<Held>,
     emit: &'a mut dyn FnMut(Progress) -> Result<()>,
 }
@@ -281,7 +283,12 @@ impl Desk<'_> {
             Said::Step(step) => step,
             Said::Ended(result) => {
                 match result {
-                    Ok(answer) if !answer.trim().is_empty() => {
+                    Ok(mut answer) if !answer.trim().is_empty() => {
+                        // The rules shorten a long report at its end.
+                        if let Some(tokens) = self.cut[who] {
+                            let note = "This report was cut off at the limit of";
+                            answer = format!("[{note} {tokens} tokens.]\n{answer}");
+                        }
                         self.pass(who, Progress::Answer(answer.clone()))?;
                         self.note("finish", who, &[("text", text(&answer))])?;
                     }
@@ -322,6 +329,7 @@ impl Desk<'_> {
                 self.note("settle", who, &[("units", V2_Int(units))])?;
             }
             Progress::Observed { ok, .. } => self.note("acted", who, &[("ok", ValBool(*ok))])?,
+            Progress::Cut(tokens) => self.cut[who] = Some(*tokens),
             _ => {}
         }
         let news = matches!(step, Progress::Charged(_) | Progress::Observed { .. });
@@ -403,6 +411,7 @@ pub(super) fn run(
         rules,
         rows: Rows::default(),
         billed: vec![0; tasks.len()],
+        cut: vec![None; tasks.len()],
         held: Vec::new(),
         emit,
     };

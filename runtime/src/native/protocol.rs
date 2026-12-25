@@ -464,6 +464,8 @@ impl Serialize for ToolRound {
 pub const THINKING: &str = "thinking";
 /// The same for `Content::Unfit`.
 pub const REASONS: &str = "reasons";
+/// The same for `Content::Cut`.
+pub const CUT: &str = "cut";
 
 /// Stands there too when the gateway gives `Thoughts` and takes them back.
 pub const THOUGHTS: &str = "thoughts";
@@ -523,6 +525,9 @@ pub struct Request {
     /// Asks for the rule that a refused reply breaks, in the same way.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reasons: bool,
+    /// Asks for the text of a reply that was cut off, in the same way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -620,6 +625,8 @@ pub enum Content {
     Invalid,
     /// Calls that break a rule, and the rule in words for the model.
     Unfit(String),
+    /// All text of a reply without a call that ended at the output limit.
+    Cut(String),
 }
 
 impl Content {
@@ -817,6 +824,12 @@ pub fn held(output: &str) -> Option<(&str, &str)> {
 pub(crate) fn unreadable(output: i64, quote: &Quote) -> Result<String> {
     let values = [("output", V2_Int(output)), ("limit", V2_Int(quote.output))];
     decode(&ingress("unreadable", &values)?)
+}
+
+/// Whether this text of a reply that was cut off is the answer.
+pub(crate) fn answers(cut: &str, task: bool) -> Result<bool> {
+    let values = [("text", text(cut)), ("task", ValBool(task))];
+    decode(&ingress("answers", &values)?)
 }
 
 /// Whether the model may replace a reply that was refused for this reason.

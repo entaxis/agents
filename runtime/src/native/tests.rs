@@ -35,6 +35,11 @@ fn local_native_round() {
         );
         write_frame(&mut client, &Response::Quote(quote())).unwrap();
         let (mut client, _) = listener.listener.accept().unwrap();
+        let asked = read_frame::<Command>(&mut client).unwrap();
+        assert!(matches!(asked, Command::Tools {}));
+        let older = Response::Refused("invalid-request".into());
+        write_frame(&mut client, &older).unwrap();
+        let (mut client, _) = listener.listener.accept().unwrap();
         let Command::Infer(body) = read_frame(&mut client).unwrap() else {
             panic!("no request")
         };
@@ -238,7 +243,7 @@ fn a_refused_reply_is_asked_again_with_the_reason() {
 
 /// A reply that nobody can read, because it used all the output it may have.
 /// The gateway sends both in the same way, so the bill has to tell them apart.
-const CUT: &str = "cut";
+const FULL: &str = "full";
 
 /// A gateway that gives these answers, then one reply for each request. It
 /// returns the requests, also when a run sent fewer than it has replies.
@@ -261,7 +266,7 @@ fn replying(
             };
             body.admit(&quote()).unwrap();
             requests.push(body);
-            let cut = matches!(&content, Content::Answer(text) if text == CUT);
+            let cut = matches!(&content, Content::Answer(text) if text == FULL);
             let bill = Bill {
                 thinking: None,
                 input: 20,
@@ -377,7 +382,7 @@ fn a_prompt_reads_that_its_calls_run_out() {
     assert_eq!((refused.len(), sent.len()), (4, 11));
 
     // A cut reply is named, and the prompt goes on with a smaller one.
-    let cut = || Content::Answer(CUT.into());
+    let cut = || Content::Answer(FULL.into());
     let smaller = calls(1).chain([Content::Answer("Done".into())]);
     let (answer, refused, sent) = ask([cut()].into_iter().chain(smaller).collect(), 50000);
     assert_eq!(answer.unwrap(), "Done");
@@ -429,6 +434,7 @@ fn a_long_chat_goes_on_and_says_that_its_oldest_prompts_are_gone() {
                         thoughts: None,
                     }
                 }
+                Command::Tools {} => Response::Tools(Vec::new()),
                 _ => Response::Quote(quote()),
             };
             write_frame(&mut client, &reply).unwrap();
@@ -600,7 +606,7 @@ fn a_task_can_finish_in_its_last_call() {
     assert_eq!(answer.unwrap_err(), "invalid-provider-result");
     assert_eq!(spent, 150);
 
-    let cut = || Content::Answer(CUT.into());
+    let cut = || Content::Answer(FULL.into());
     let replies = [cut(), invalid(), cut()].into_iter().chain(calls(1));
     let (answer, _, sent) = ask(replies.chain([cut()]).collect());
     assert_eq!(answer.unwrap_err(), "output-limit");
@@ -794,6 +800,7 @@ fn a_chat_larger_than_its_route_gives_up_its_oldest_results() {
         thinking: false,
         thoughts: None,
         reasons: false,
+        cut: false,
         version: 1,
         quote: quote(),
         previous: vec![Round {
@@ -1166,12 +1173,8 @@ fn converse(run: Run, replies: Vec<Response>) -> (Result<String>, Vec<i64>, Vec<
     let limit = Some(std::time::Duration::from_secs(30));
     use rustix::net::sockopt::{Timeout, set_socket_timeout};
     set_socket_timeout(&listener.listener, Timeout::Recv, limit).unwrap();
-    // A run that can ask a person first asks for the tools of the gateway.
-    let mut first = vec![Response::Quote(quote())];
-    if run.workspace.as_ref().is_some_and(|w| w.asks()) {
-        let names = Tool::ALL.map(|tool| tool.name().to_owned());
-        first.push(Response::Tools(names.into()));
-    }
+    let names = Tool::ALL.map(|tool| tool.name().to_owned());
+    let first = [Response::Quote(quote()), Response::Tools(names.into())];
     let service = std::thread::spawn(move || {
         for reply in first {
             let (mut client, _) = listener.listener.accept().unwrap();
@@ -1257,16 +1260,23 @@ fn a_task_replaces_refused_replies_only_inside_its_limit() {
             budget,
             ..deciding(Ok(false))
         };
-        let refused = prices.iter().map(|units| Response::Billed {
-            bill: Bill {
-                thinking: None,
-                input: 20,
-                output: 4,
-                units: *units,
-            },
-            content: Content::Invalid,
-            thoughts: None,
-        });
+        let refused = prices
+            .iter()
+            .enumerate()
+            .map(|(i, units)| Response::Billed {
+                bill: Bill {
+                    thinking: None,
+                    input: 20,
+                    output: 4,
+                    units: *units,
+                },
+                // A text that was cut off does not end a task.
+                content: match i % 2 {
+                    0 => Content::Invalid,
+                    _ => Content::Cut("The first half".into()),
+                },
+                thoughts: None,
+            });
         let (end, charged, _) = converse(run, refused.collect());
         assert!(charged.iter().all(|units| *units <= budget));
         (end.unwrap_err(), charged)

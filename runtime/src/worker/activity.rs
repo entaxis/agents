@@ -108,8 +108,9 @@ impl Activity {
                 )
             }
             Progress::Delta(text) if !text.trim().is_empty() => self.fire("remark", &[]),
-            // A task has no sub-agents.
+            // A task has no sub-agents, and its text is no answer.
             Progress::Delta(_)
+            | Progress::Cut(_)
             | Progress::Waiting { .. }
             | Progress::Completed(_)
             | Progress::Forgotten

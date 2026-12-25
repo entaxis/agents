@@ -269,6 +269,17 @@ system ModelIngress {
         step unreadable(8191, 8192) expect { result == "invalid-provider-result"; };
     }
 
+    /// Whether the text of a reply that was cut off is the answer of its prompt.
+    /// It is paid, and a person can ask for the rest. A task has to end with its
+    /// call, so it asks again.
+    query answers(text: String, task: Bool) -> Bool { !task && trim(text) != "" }
+
+    scenario a-text-that-was-cut-off-is-an-answer {
+        step answers("The first half", false) expect { result; };
+        step answers(" \n", false) expect { !result; };
+        step answers("The first half", true) expect { !result; };
+    }
+
     /// The prompt and its note, or the prompt alone.
     query spoken(prompt: String) -> List<String> {
         let parts = split(prompt, noteMark());

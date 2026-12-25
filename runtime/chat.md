@@ -142,9 +142,13 @@ The model can write text beside a change. The page shows it as a quote under
 approve. The text is no part of the change and does not go back to the model.
 Several changes in one reply are refused.
 
-A reply that uses all the output tokens of the route is cut off, and nothing of
-it runs. The page names that limit, and the model tries again with a smaller
-edit, up to three times.
+A reply that uses all the output tokens of the route is cut off. A text without
+a call stays: it is the answer, it is paid once, and the line below it names the
+limit. Send `continue` to get the rest. The report of a sub-agent stays in the
+same way, and the agent reads that it was cut off. A call that was cut off does
+not run. The page names the limit, and the model tries again with a smaller edit,
+up to three times. A gateway from before this refuses the text too, until you
+restart it.
 
 Each delete asks you, and the question says what goes: the lines and the size
 of a file, or how many files a folder holds, their size and the first names.

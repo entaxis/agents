@@ -128,7 +128,7 @@ fn beside(wire: Wire, body: &Value, id: &str) -> Value {
 }
 
 /// A route of 65,536 tokens to one provider of this wire.
-fn provider(wire: Wire) -> (TcpListener, Config) {
+pub(super) fn provider(wire: Wire) -> (TcpListener, Config) {
     let http = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut cfg = routes();
     let route = &mut cfg.routes[0];
@@ -136,6 +136,20 @@ fn provider(wire: Wire) -> (TcpListener, Config) {
     cfg.upstreams[1].wire = wire;
     cfg.upstreams[1].base_url = format!("http://{}/v1", http.local_addr().unwrap());
     (http, cfg)
+}
+
+/// A new project in this folder. It wants the program of its tools, which
+/// nothing starts here.
+pub(super) fn project(dir: &Path) -> Workspace {
+    let tool = std::env::current_exe().unwrap();
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(tool.with_file_name("agents-tool"))
+        .unwrap();
+    let project = dir.join("project");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    Workspace::open(&project, true).unwrap()
 }
 
 /// A person who would deny each call. The tool of these tests is an empty file,
@@ -165,17 +179,8 @@ fn converse(
         .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in(std::env::current_dir().unwrap())
         .unwrap();
-    // The workspace wants the program of its tools, which nothing starts here.
-    let tool = std::env::current_exe().unwrap();
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(tool.with_file_name("agents-tool"))
-        .unwrap();
-    let project = dir.path().join("project");
-    std::fs::create_dir_all(project.join(".git")).unwrap();
     let asked = Arc::new(Mutex::new(String::new()));
-    let workspace = Workspace::open(&project, true).unwrap();
+    let workspace = project(dir.path());
     let path = dir.path().join("model.sock");
     let socket = listen(&path).unwrap();
     use rustix::net::sockopt::{Timeout, set_socket_timeout};

@@ -90,6 +90,8 @@ pub enum Progress {
     Prompt(String),
     /// The settled answer of a sub-agent. It replaces the preview.
     Answer(String),
+    /// The answer that ends this prompt was cut off after so many tokens.
+    Cut(i64),
 }
 
 #[derive(Clone)]
@@ -476,7 +478,7 @@ impl Engine {
                     ],
                 ),
             ),
-            Content::Invalid | Content::Unfit(_) | Content::Finish { .. } => {
+            Content::Invalid | Content::Unfit(_) | Content::Cut(_) | Content::Finish { .. } => {
                 return Err("invalid-provider-result".into());
             }
         };
@@ -755,29 +757,23 @@ impl Run {
         }
     }
 
-    /// The tools that the gateway knows. Only a session that can offer
-    /// delete_file or a later tool has to ask. A gateway from before them
-    /// refuses the question, and the Spec then leaves them out. A task asks
-    /// whether the gateway can count the thinking tokens too. The last answers
-    /// are whether it keeps the thoughts of a model, and whether it names the
-    /// rule which a refused reply breaks.
-    fn served(&self) -> Result<(Option<Vec<Tool>>, bool, bool, bool)> {
+    /// The tools that the gateway knows, and the names of all that it can do.
+    /// The tools matter only to a session that can offer delete_file or a later
+    /// one. A gateway from before them refuses the question, and the Spec then
+    /// leaves them out.
+    fn served(&self) -> Result<(Option<Vec<Tool>>, Vec<String>)> {
         let later = |tool: &Tool| tool.needs_person() || *tool == Tool::Outline;
         let named = self.allowed.as_ref();
         let settled =
             self.workspace.is_none() || named.is_some_and(|tools| !tools.iter().any(later));
-        if settled && !self.works() {
-            return Ok((None, false, false, false));
-        }
         match request(&self.gateway, Command::Tools {})? {
             Response::Tools(names) => {
-                let knows = |name: &str| names.iter().any(|known| known == name);
-                let tools = Tool::ALL.into_iter().filter(|tool| knows(tool.name()));
-                let counts = self.works() && knows(THINKING);
+                let knows = |tool: &Tool| names.iter().any(|known| known == tool.name());
+                let tools = Tool::ALL.into_iter().filter(knows);
                 let served = (!settled).then(|| tools.collect());
-                Ok((served, counts, knows(THOUGHTS), knows(REASONS)))
+                Ok((served, names))
             }
-            Response::Refused(_) => Ok((None, false, false, false)),
+            Response::Refused(_) => Ok((None, Vec::new())),
             _ => Err("invalid-tools".into()),
         }
     }
@@ -816,7 +812,8 @@ impl Run {
         let quote = self.quote()?;
         // The gateway takes only its own quote, and a new one after a restart.
         let mut current = quote.clone();
-        let (served, counts, keeps, reasons) = self.served()?;
+        let (served, names) = self.served()?;
+        let able = |name: &str| names.iter().any(|known| known == name);
         let knows = served.as_ref().is_some_and(|t| t.contains(&Tool::Delegate));
         let wanted = self.delegates && self.workspace.is_some();
         let older = wanted && !knows;
@@ -842,7 +839,7 @@ impl Run {
         // reply, so only the attempt that replaces it carries the reason.
         let mut refusal = String::new();
         // Only this prompt has them. The session does not know them.
-        let mut thoughts = keeps.then(Vec::new);
+        let mut thoughts = able(THOUGHTS).then(Vec::new);
         loop {
             if cancel.load(Ordering::Acquire) {
                 engine.cancel()?;
@@ -862,9 +859,10 @@ impl Run {
             let limit = self.max_turns;
             let call = (turn, limit);
             let mut body = Request::project(asked, &quote, prior, fields, call, &refusal)?;
-            body.thinking = counts;
+            body.thinking = self.works() && able(THINKING);
             body.thoughts = thoughts.clone();
-            body.reasons = reasons;
+            body.reasons = able(REASONS);
+            body.cut = able(CUT);
             body.quote = current;
             let more = body.previous.len() < prior.len();
             let mut body = body.framed(more, &engine.touched)?;
@@ -919,6 +917,7 @@ impl Run {
             };
             let grouped = matches!(content, Content::Reads(_));
             let mut rule = None;
+            let mut cut = None;
             let received = match content {
                 #[cfg(not(feature = "worker"))]
                 Content::Finish { .. } => return Err("tool-denied".into()),
@@ -941,7 +940,11 @@ impl Run {
                     Err("tool-denied".into())
                 }
                 Content::Reads(_) if !body.parallel() => Err("tool-denied".into()),
-                Content::Invalid => Err(unreadable(bill.output, &quote)?),
+                Content::Cut(text) if answers(&text, self.works())? => {
+                    cut = Some(Progress::Cut(bill.output.min(quote.output)));
+                    engine.receive(&id, Content::Answer(text))
+                }
+                Content::Invalid | Content::Cut(_) => Err(unreadable(bill.output, &quote)?),
                 Content::Unfit(why) => {
                     rule = Some(why);
                     Err(unreadable(bill.output, &quote)?)
@@ -949,7 +952,10 @@ impl Run {
                 other => engine.receive(&id, other),
             };
             match received {
-                Ok(Some(answer)) => return Ok(answer),
+                Ok(Some(answer)) => {
+                    cut.map_or(Ok(()), &mut emit)?;
+                    return Ok(answer);
+                }
                 Ok(None) => {
                     if let Some(thoughts) = &mut thoughts {
                         thoughts.extend(said.map(|said| *said));

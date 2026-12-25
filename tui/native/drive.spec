@@ -196,6 +196,7 @@ struct Titled {
 /// `always` repeats its call for each request until there is a next script.
 enum Script {
     text(String),
+    cut(String),
     lines(Int),
     held(Held),
     call(agentic-sdk::WorkspaceAction),
@@ -693,6 +694,22 @@ system Person {
 
     /// The agent wants more replies than one prompt may take. The page says
     /// which limit ended the prompt, and the chat goes on.
+    /// The answer reached the output limit of its route. Its text stays, and the
+    /// next prompt gets the rest.
+    scenario answer-that-was-cut-off {
+        step answers(Script.cut("The first half."));
+        step answers(Script.text("The second half."));
+        step types("Explain it");
+        step presses("Enter");
+        step sees(Sign.text("cut off at the limit of 9 tokens"));
+        step sees(Sign.idle);
+        step sees(Sign.text("The first half."));
+        step types("continue");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("The second half."));
+    }
+
     scenario named-limit {
         given { params: {turns: 2} }
         step answers(Script.always(agentic-sdk::WorkspaceAction.read_file(agentic-sdk::ReadFile {path: "notes.txt", offset: 0, limit: 10})));

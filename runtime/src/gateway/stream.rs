@@ -99,6 +99,17 @@ struct FunctionDelta {
     arguments: Option<String>,
 }
 
+/// The length of the text without an end that could be the start of the private
+/// key.
+pub(super) fn clear(text: &str, upstream: &Upstream) -> usize {
+    let held = upstream.spellings().filter_map(|key| {
+        (1..=key.len().min(text.len()))
+            .rev()
+            .find(|&n| text.ends_with(&key[..n]))
+    });
+    text.len() - held.max().unwrap_or(0)
+}
+
 /// Never display a suffix that could be the start of the private key,
 /// including when the next event completes the key.
 #[derive(Default)]
@@ -118,13 +129,7 @@ impl Preview {
             self.pending.zeroize();
             return Err("private-provider-reply".into());
         }
-        let size = self.pending.len();
-        let held = upstream.spellings().filter_map(|key| {
-            (1..=key.len().min(size))
-                .rev()
-                .find(|&n| self.pending.ends_with(&key[..n]))
-        });
-        let end = size - held.max().unwrap_or(0);
+        let end = clear(&self.pending, upstream);
         if end > 0 {
             send(self.pending.drain(..end).collect())?;
         }
@@ -321,6 +326,9 @@ pub(super) fn chat(
         (true, Some("stop")) if answer.calls.is_empty() && !answer.text.trim().is_empty() => {
             let _ = answer.preview.finish(send);
             Content::Answer(std::mem::take(&mut *answer.text))
+        }
+        (true, Some("length")) if answer.calls.is_empty() => {
+            wire::cut(std::mem::take(&mut *answer.text), upstream)
         }
         (true, Some("tool_calls"))
             if answer.calls.keys().copied().eq(0..answer.calls.len())

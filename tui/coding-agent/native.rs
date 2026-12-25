@@ -211,6 +211,8 @@ struct Turn {
     refused: Option<String>,
     /// The sub-agents of the open call. The bill at its end holds their cost.
     crew: Rows,
+    /// The line below an answer that was cut off.
+    cut: Option<String>,
 }
 
 impl Turn {
@@ -309,6 +311,12 @@ impl Turn {
             Progress::Completed(_) => "Completed".into(),
             Progress::Forgotten => FORGOTTEN.into(),
             Progress::OlderGateway => OLDER.into(),
+            Progress::Cut(tokens) => {
+                let line = format!(
+                    "This answer was cut off at the limit of {tokens} tokens. Send \"continue\" to get the rest"
+                );
+                self.cut.insert(line).clone()
+            }
             // These are for the page of a sub-agent.
             Progress::Sub { .. } | Progress::Prompt(_) | Progress::Answer(_) => String::new(),
         }
@@ -868,11 +876,13 @@ fn lines(
                         Ok(())
                     },
                 );
+                let cut = turn.cut.take();
                 let settled = turn.finish(&mut repl, &run, result);
                 log.push(match &settled {
                     Ok(text) => Message::Agent(text.clone()),
                     Err(error) => ending(error),
                 });
+                log.extend(cut.map(Message::Note));
                 persist(&repl, &run, &mut record, &log, None);
                 println!("{}", settled?);
             }
@@ -1488,12 +1498,14 @@ impl Chat {
                 } else if let Some(i) = self.preview.take() {
                     self.log.remove(i);
                 }
+                let cut = self.turn.cut.take();
                 let settled = self.turn.finish(&mut self.ui, &self.run, result);
                 self.activity.end(&settled);
                 match settled {
                     Ok(text) => self.log.push(Message::Agent(text)),
                     Err(error) => self.log.push(ending(&error)),
                 }
+                self.log.extend(cut.map(Message::Note));
                 self.log.push(Message::Summary(self.activity.summary()));
                 self.status.clear();
                 self.save();

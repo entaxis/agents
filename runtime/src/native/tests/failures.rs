@@ -58,10 +58,21 @@ fn turn<T: Send + 'static>(
 }
 
 /// The next command, if one comes.
-fn hear(socket: &Socket) -> Option<(UnixStream, Command)> {
+fn next(socket: &Socket) -> Option<(UnixStream, Command)> {
     let (mut client, _) = socket.listener.accept().unwrap();
     let command = read_frame(&mut client).ok()?;
     Some((client, command))
+}
+
+/// The next command after the question what this gateway can do.
+fn hear(socket: &Socket) -> Option<(UnixStream, Command)> {
+    match next(socket)? {
+        (mut client, Command::Tools {}) => {
+            write_frame(&mut client, &tools(&[])?).unwrap();
+            next(socket)
+        }
+        heard => Some(heard),
+    }
 }
 
 fn hello() -> Option<Response> {
@@ -127,6 +138,10 @@ fn talk(run: Run, replies: Vec<Option<Response>>) -> (Talk, Vec<Request>) {
             let mut asked = Vec::new();
             let last = replies.len() - 1;
             for (i, reply) in replies.into_iter().enumerate() {
+                let hear = match reply {
+                    Some(Response::Tools(_)) => next,
+                    _ => hear,
+                };
                 let Some((mut client, command)) = hear(socket.as_ref().unwrap()) else {
                     break;
                 };
@@ -153,10 +168,10 @@ fn quoted(quote: Quote) -> Option<Response> {
     Some(Response::Quote(quote))
 }
 
-/// The gateway stops between the quote and the call. Nothing left the app.
+/// The gateway stops before the call. Nothing left the app.
 #[test]
 fn a_call_that_finds_no_gateway_costs_nothing_and_says_so() {
-    let (talk, _) = talk(coder(), vec![quoted(quote())]);
+    let (talk, _) = talk(coder(), vec![quoted(quote()), tools(&[])]);
     assert_eq!(talk.end.unwrap_err(), "gateway-not-running");
     assert_eq!((talk.charged, talk.held), (vec![0], None));
 }
@@ -258,7 +273,7 @@ fn a_cancel_ends_the_pause_before_a_new_try() {
     assert_eq!((talk.charged, talk.held, asked), (vec![0], None, 1));
 }
 
-/// The gateway stops after its quote and starts again in the pause.
+/// The gateway stops before the call and starts again in the pause.
 #[test]
 fn a_gateway_that_comes_back_gets_the_call() {
     let new = Quote {
@@ -270,9 +285,11 @@ fn a_gateway_that_comes_back_gets_the_call() {
         coder(),
         |_| false,
         move |socket, path| {
-            let (mut client, _) = hear(&socket).unwrap();
-            drop(socket);
+            let (mut client, _) = next(&socket).unwrap();
             write_frame(&mut client, &quoted(quote()).unwrap()).unwrap();
+            let (mut client, _) = next(&socket).unwrap();
+            drop(socket);
+            write_frame(&mut client, &tools(&[]).unwrap()).unwrap();
             drop(client);
             let socket = listen(&path).unwrap();
             let mut asked = Vec::new();
@@ -434,4 +451,26 @@ fn an_older_gateway_is_not_asked_for_the_rule() {
     assert!(asked.iter().all(|body| !body.reasons));
     let told = "the reply is neither an answer nor a call that a tool can take";
     assert!(asked[1].prompt.contains(told), "{}", asked[1].prompt);
+}
+
+/// The text is paid, so it stays, and the person can ask for the rest.
+#[test]
+fn a_text_that_was_cut_off_ends_the_turn() {
+    let half = Some(billed(Content::Cut("The first half".into())));
+    let replies = vec![quoted(quote()), tools(&[CUT]), half, hello()];
+    let (talk, asked) = talk(coder(), replies);
+    assert_eq!(talk.end.as_deref(), Ok("The first half"));
+    assert_eq!((talk.charged, talk.held), (vec![30], None));
+    assert!(asked.len() == 1 && asked[0].cut);
+}
+
+/// A gateway from before this cannot read a request that asks for the text.
+#[test]
+fn an_older_gateway_is_not_asked_for_a_text_that_was_cut_off() {
+    let invalid = Some(billed(Content::Invalid));
+    let replies = vec![quoted(quote()), tools(&[REASONS]), invalid, hello()];
+    let (talk, asked) = talk(coder(), replies);
+    assert_eq!(talk.end.as_deref(), Ok("Hello"));
+    assert_eq!(talk.charged, [30, 60]);
+    assert!(asked.len() == 2 && asked.iter().all(|body| !body.cut));
 }

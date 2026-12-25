@@ -85,6 +85,7 @@ enum Deed {
 #[serde(rename_all = "lowercase", deny_unknown_fields)]
 enum Script {
     Text(String),
+    Cut(String),
     Lines(usize),
     Held { start: String, rest: String },
     Call(Map<String, Value>),
@@ -218,7 +219,9 @@ fn events(script: &Script, turn: usize) -> (String, String) {
     };
     let text = |text: &str| part(json!({"content":text}));
     let (first, mut rest) = match script {
-        Script::Text(answer) | Script::Costly(answer) => (text(answer), String::new()),
+        Script::Text(answer) | Script::Cut(answer) | Script::Costly(answer) => {
+            (text(answer), String::new())
+        }
         Script::Titled(titled) => return events(&titled.reply, turn),
         Script::Lines(count) => {
             let lines: Vec<_> = (1..=*count).map(|n| format!("Line {n}")).collect();
@@ -239,6 +242,7 @@ fn events(script: &Script, turn: usize) -> (String, String) {
     };
     let reason = match script {
         Script::Call(_) | Script::Always(_) => "tool_calls",
+        Script::Cut(_) => "length",
         _ => "stop",
     };
     let end = event(json!([{"index":0,"delta":{},"finish_reason":reason}]));

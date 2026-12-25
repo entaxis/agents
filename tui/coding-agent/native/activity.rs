@@ -364,7 +364,8 @@ impl Activity {
             | Progress::OlderGateway
             | Progress::Sub { .. }
             | Progress::Prompt(_)
-            | Progress::Answer(_) => {}
+            | Progress::Answer(_)
+            | Progress::Cut(_) => {}
         }
     }
     pub fn end(&mut self, result: &Result<String>) {

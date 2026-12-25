@@ -610,6 +610,13 @@ pub(super) fn functions(calls: Vec<(String, String, String)>, parallel: bool) ->
     Content::reads(reads.collect::<Option<_>>()?)
 }
 
+/// The text of a reply that ended at the output limit. That can be in the
+/// middle of the private key.
+pub(super) fn cut(mut text: String, u: &Upstream) -> Content {
+    text.truncate(super::stream::clear(&text, u));
+    Content::Cut(text)
+}
+
 fn chat(bytes: &[u8], parallel: bool, remark: &mut String) -> Option<Content> {
     let response: Chat = serde_json::from_slice(bytes).ok()?;
     let [choice]: [Choice; 1] = response.choices.try_into().ok()?;
@@ -620,6 +627,7 @@ fn chat(bytes: &[u8], parallel: bool, remark: &mut String) -> Option<Content> {
     let calls = m.tool_calls.unwrap_or_default();
     match choice.finish_reason.as_str() {
         "stop" if calls.is_empty() => Some(Content::Answer(m.content?)),
+        "length" if calls.is_empty() => Some(Content::Cut(m.content.unwrap_or_default())),
         "tool_calls" => {
             if calls.len() > MAX_CALLS {
                 return None;
@@ -641,7 +649,12 @@ fn chat(bytes: &[u8], parallel: bool, remark: &mut String) -> Option<Content> {
 #[derive(Deserialize)]
 struct Responses {
     status: String,
+    incomplete_details: Option<Incomplete>,
     output: Vec<Output>,
+}
+#[derive(Deserialize)]
+struct Incomplete {
+    reason: String,
 }
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -666,9 +679,12 @@ struct Text {
 
 fn responses(bytes: &[u8], remark: &mut String) -> Option<Content> {
     let response: Responses = serde_json::from_slice(bytes).ok()?;
-    if response.status != "completed" {
-        return None;
-    }
+    let end = response.incomplete_details.map(|why| why.reason);
+    let cut = match (response.status.as_str(), end.as_deref()) {
+        ("completed", _) => false,
+        ("incomplete", Some("max_output_tokens")) => true,
+        _ => return None,
+    };
     let mut texts = Vec::new();
     let mut calls = Vec::new();
     for item in response.output {
@@ -686,6 +702,9 @@ fn responses(bytes: &[u8], remark: &mut String) -> Option<Content> {
                 arguments,
             } => calls.push((call_id, name, arguments)),
         }
+    }
+    if cut {
+        return calls.is_empty().then(|| Content::Cut(texts.concat()));
     }
     if calls.is_empty() {
         let [text] = <[String; 1]>::try_from(texts).ok()?;
@@ -717,13 +736,14 @@ fn messages(bytes: &[u8], remark: &mut String) -> Option<Content> {
     }
     response.content.retain(|b| !thinks(&b.kind));
     match response.stop_reason.as_str() {
-        "end_turn" if response.content.iter().all(|b| b.kind == "text") => Some(Content::Answer(
-            response
-                .content
-                .into_iter()
-                .map(|b| b.text)
-                .collect::<Option<String>>()?,
-        )),
+        end @ ("end_turn" | "max_tokens") if response.content.iter().all(|b| b.kind == "text") => {
+            let texts = response.content.into_iter().map(|b| b.text);
+            let text = texts.collect::<Option<String>>()?;
+            Some(match end {
+                "end_turn" => Content::Answer(text),
+                _ => Content::Cut(text),
+            })
+        }
         "tool_use" => {
             let mut calls = Vec::new();
             for b in response.content {
@@ -887,6 +907,7 @@ fn settled(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool, remark: &mut S
         Some(Content::Reads(calls)) => Content::Reads(calls),
         Some(Content::Finish { id, fields }) => Content::Finish { id, fields },
         Some(Content::Unfit(why)) => Content::Unfit(why),
+        Some(Content::Cut(text)) => cut(text, u),
         _ => Content::Invalid,
     };
     let thoughts = thoughts(r, u, &content, || said(u.wire, bytes));
