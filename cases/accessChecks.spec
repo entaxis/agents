@@ -157,7 +157,9 @@ extend system AccessCase {
         expect { closed; parts.guard.denials == 0; }
     }
 
-    #[cases([{name: "rotated", params: {fault: Fault.rotated}}, {name: "stale", params: {fault: Fault.stale}}])]
+    #[cases([
+        {name: "rotated", params: {fault: Fault.rotated}}, {name: "stale", params: {fault: Fault.stale}}, {name: "wrongReference"},
+    ])]
     scenario deniedOnCompletion {
         step guard.refs.bind(model: keychain(), modelPath: "sample-A", tool: mounted(), toolPath: "sample-B", at: 1);
         step guard.open(run: "r", prompt: question, at: 1);
@@ -168,6 +170,7 @@ extend system AccessCase {
             path: "sample-A", reply: reply) when params.fault == Fault.rotated;
         step guard.completion(fact: attested(native::primary(11), native::Store.osKeychain, native::Connection.stale, 4),
             path: "sample-A", reply: reply) when params.fault == Fault.stale;
+        step guard.completion(fact: inferenceAt(1, 4), path: "sample-B", reply: reply) when params.fault == Fault.swapped;
         step guard.send(fact: readAt(read, 23, 5), path: "sample-B") refused(closed);
         step guard.bot.transmitted() expect { result == projected(1, 0, 0); };
         step guard.bot.usage() expect { settled(result, 4); };
@@ -210,7 +213,9 @@ extend system AccessCase {
         expect { closed; parts.guard.denials == 1; }
     }
 
-    #[cases([{name: "rotated"}, {name: "operatorStop", params: {direct: true}}])]
+    #[cases([
+        {name: "rotated", params: {fault: Fault.rotated}}, {name: "operatorStop", params: {direct: true}}, {name: "wrongReference"},
+    ])]
     scenario stoppedRead {
         step guard.refs.bind(model: keychain(), modelPath: "sample-A", tool: mounted(), toolPath: "sample-B", at: 1);
         step guard.open(run: "r", prompt: question, at: 1);
@@ -220,7 +225,8 @@ extend system AccessCase {
         step guard.completion(fact: inferenceAt(1, 4), path: "sample-A", reply: reply);
         step guard.send(fact: readAt(read, 23, 5), path: "sample-B");
         step guard.bot.cancelRun(run: "r") when params.direct;
-        step guard.result(fact: readAt(read, 24, 6), path: "sample-B", receipt: receipt) when !params.direct;
+        step guard.result(fact: readAt(read, 24, 6), path: "sample-B", receipt: receipt) when params.fault == Fault.rotated;
+        step guard.result(fact: readAt(read, 23, 6), path: "sample-A", receipt: receipt) when !params.direct && params.fault == Fault.swapped;
         step guard.result(fact: readAt(read, 23, 6), path: "sample-B", receipt: receipt) refused(closed);
         step guard.reserve(forTurn: 2, at: 7) refused(closed);
         step guard.bot.transmitted() expect { result == projected(1, 1, 0); };
