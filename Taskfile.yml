@@ -55,7 +55,7 @@ tasks:
     deps: [catalog]
     cmds:
       - '{{.SPEC}} check'
-      - for: [authority, demo, local, interactive, resident, dispatch, worker, workforce, rehearsal, errand]
+      - for: [authority, demo, local, interactive, resident, dispatch, worker, workforce, installed, rehearsal, errand]
         cmd: '{{.SPEC}} check --phase build --profile {{.ITEM}} .spec'
       - '{{.SPEC}} fmt --check {{.PROFILE}}'
       - mkdir -p build
@@ -551,6 +551,24 @@ tasks:
     desc: Try the walls of a place from inside and run the worker behind them, with a process manager, a gateway and a synthetic model of its own (needs systemd and bubblewrap)
     cmds:
       - build/bin/place_check build/bin {{.UNITS | default "runtime/workforce/units"}} cases/worker-roles.json {{.CLI_ARGS}}
+
+  place:installed:
+    desc: Follow the steps of "Install a place" in runtime/workforce.md, in and out, in a home folder of its own and with a synthetic model (needs entaxis-host-run, openssl, git, systemd and bubblewrap)
+    deps: [catalog]
+    vars:
+      HOST: {sh: 'command -v entaxis-host-run'}
+    cmds:
+      - '{{.SPEC}} build --profile installed --entry service --target Cir/WasiWasm32'
+      - task: certificates
+        vars: {OUT: build/installed}
+      - >-
+        jq --arg dir "$PWD/build/installed" --arg digest "$(sha256sum build/installed/cir/agents.wasm)"
+        '((..|objects|(.certificate,.key,.ca,.clientCa)|strings)|=$dir+"/tls/"+.) | .digest=("sha256:"+($digest|split(" ")[0]))
+        | .owner.dir="OWNER" | .capabilities.records.settings.root="OWNER/store" | .capabilities.files.settings.base="PLACES"
+        | .capabilities.streamIn.settings.listeners|=(.caller.address="CALLER" | .supervisor.address="SUPERVISOR")
+        | .capabilities.streamOut|=(.scope.peers=[] | .settings={"secret":false}) | del(.args)'
+        cases/rehearsal-bindings.json > build/installed/bindings.json
+      - build/bin/place_check build/bin {{.UNITS | default "runtime/workforce/units"}} cases/worker-roles.json --installed {{.HOST | shellQuote}} build/installed/bindings.json build/installed/cir/agents.wasm
 
   drive:check:
     desc: Run the scenarios of a person against the final terminal and window programs

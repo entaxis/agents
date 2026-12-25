@@ -85,6 +85,13 @@ amend agents {
     out: "build/errand";
 }
 
+#[context(build, installed)]
+amend agents {
+    sources: ["runtime/workforce/service.spec", "runtime/workforce/supervisor.spec", "runtime/workforce/places.spec", "runtime/workforce/folders.spec", "cases/workforceInstall.spec"];
+    languages: [Language.Cir];
+    out: "build/installed";
+}
+
 #[context(build, workforce)]
 amend agents {
     sources: ["runtime/workforce"];

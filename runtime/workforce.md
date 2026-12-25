@@ -836,5 +836,5 @@ To take it away again:
 5. Remove the two programs and the roles. The gateway can have other clients.
 6. Keep the store of the program and the folder `workers`. Both know which keys were used.
 
-**Not tried:** these steps as a whole. `task place:check` and `task errand:placed` try the
-units with folders of their own.
+`task place:installed` follows these steps, in and out, in a home folder of its own and with
+a synthetic model. **Not tried:** a run with a real model.

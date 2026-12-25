@@ -7,6 +7,9 @@
 //!
 //! `--with PROGRAM` runs another program in place of the worker, behind the same
 //! walls. It finds `targets.json` beside itself.
+//!
+//! `--installed HOST BINDINGS PROGRAM` follows "Install a place" of `runtime/workforce.md` with the
+//! served program, in and out.
 use serde_json::{Value, json};
 use std::{
     cell::OnceCell,
@@ -32,6 +35,9 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+#[path = "place_check/installed.rs"]
+mod installed;
 
 /// Stands in each file and in the variable that no worker may see.
 const PLANTED: &str = "planted-key-5521";
@@ -91,9 +97,9 @@ fn bound(program: &Path) -> Command {
     cmd
 }
 
-/// Answers each request of a run: first a change of a file, then the end. `longest-run` and
-/// `killed` wait in vain. The answer for `deadline` comes after the deadline. `used-up` never
-/// comes to an end by itself, and each of its calls has a large bill.
+/// Answers each request of a run: first a change of a file, then the end. `longest-run`,
+/// `killed` and `stopped` wait in vain. The answer for `deadline` comes after the deadline.
+/// `used-up` never comes to an end by itself, and each of its calls has a large bill.
 fn model(listener: &TcpListener, asked: &AtomicUsize, places: &Path) {
     let mut open = Vec::new();
     for stream in listener.incoming() {
@@ -115,7 +121,7 @@ fn model(listener: &TcpListener, asked: &AtomicUsize, places: &Path) {
         let last = body["messages"].as_array().unwrap().last().unwrap();
         let permit = fs::read_to_string(places.join("done/start-1")).unwrap_or_default();
         let key = permit.lines().next().and_then(|l| l.strip_prefix("KEY="));
-        if matches!(key, Some("longest-run" | "killed")) {
+        if matches!(key, Some("longest-run" | "killed" | "stopped")) {
             open.push(stream);
             continue;
         }
@@ -193,12 +199,13 @@ struct Site {
     base: PathBuf,
     run: PathBuf,
     outside: PathBuf,
+    /// The folder of the settings.
+    config: PathBuf,
     /// The control group of the worker's unit, since it was first seen.
     group: OnceCell<PathBuf>,
 }
 
 impl Site {
-    /// The folder of the settings too: before version 254 the process manager looks there for the state.
     fn state(&self) -> PathBuf {
         self.base.join(".local/state")
     }
@@ -216,7 +223,7 @@ impl Site {
     }
 
     fn roles(&self) -> PathBuf {
-        self.state().join("entaxis/agents/worker-roles.json")
+        self.config.join("entaxis/agents/worker-roles.json")
     }
 
     fn below_manager(&self, program: &str) -> Command {
@@ -225,7 +232,7 @@ impl Site {
             .env("PATH", "/usr/bin")
             .env("HOME", &self.base)
             .env("XDG_STATE_HOME", self.state())
-            .env("XDG_CONFIG_HOME", self.state())
+            .env("XDG_CONFIG_HOME", &self.config)
             .env("XDG_RUNTIME_DIR", &self.run);
         cmd
     }
@@ -240,7 +247,8 @@ impl Site {
             fs::write(tree.join("sample.txt"), format!("{PLANTED}\n")).unwrap();
         }
         folder(self.roles().parent().unwrap());
-        for part in [".ssh", ".config/entaxis", "units", "none", "probe"] {
+        self.targets("agents-place-open@1.service");
+        for part in [".ssh", ".config/entaxis", "probe"] {
             folder(&self.base.join(part));
         }
         for part in ["may/order-other", "workers/other/left.json"] {
@@ -258,6 +266,12 @@ impl Site {
             let unit = unit.unwrap();
             fs::copy(unit.path(), below.join(unit.file_name())).unwrap();
         }
+    }
+
+    /// The units of a login: those of the system, and `first`.
+    fn targets(&self, first: &str) {
+        folder(&self.base.join("none"));
+        let below = folder(&self.base.join("units"));
         for unit in [
             "basic.target",
             "paths.target",
@@ -274,8 +288,8 @@ impl Site {
             .unwrap();
         }
         fs::write(
-            below.join("check.target"),
-            "[Unit]\nRequires=basic.target agents-place-open@1.service\nAfter=basic.target agents-place-open@1.service\n",
+            below.join("default.target"),
+            format!("[Unit]\nRequires=basic.target {first}\nAfter=basic.target {first}\n"),
         )
         .unwrap();
     }
@@ -283,19 +297,28 @@ impl Site {
     fn manager(&self) -> Manager {
         let ready = self.places().join("done/ready-1");
         let _ = fs::remove_file(&ready);
+        let manager = self.process_manager();
+        until("the place", 20, || ready.exists().then_some(()));
+        manager
+    }
+
+    fn process_manager(&self) -> Manager {
         let path = self.base.join("manager");
         let log = fs::File::options()
             .create(true)
             .append(true)
             .open(&path)
             .unwrap();
+        // Without a path of its own it would start what is installed for each user.
+        let units = [&self.config.join("systemd/user"), &self.base.join("units")];
+        let units = units.map(|dir| dir.display().to_string()).join(":");
         let vars = [
             ("PATH", PathBuf::from("/usr/bin")),
             ("HOME", self.base.clone()),
             ("XDG_STATE_HOME", self.state()),
-            ("XDG_CONFIG_HOME", self.state()),
+            ("XDG_CONFIG_HOME", self.config.clone()),
             ("XDG_RUNTIME_DIR", self.run.clone()),
-            ("SYSTEMD_UNIT_PATH", self.base.join("units")),
+            ("SYSTEMD_UNIT_PATH", units.into()),
             ("SYSTEMD_GENERATOR_PATH", self.base.join("none")),
             ("SYSTEMD_ENVIRONMENT_GENERATOR_PATH", self.base.join("none")),
             ("PLANTED", PLANTED.into()),
@@ -307,7 +330,7 @@ impl Site {
             .args(["-p", "RuntimeMaxSec=600", "env", "-i"])
             .args(vars.map(|(name, value)| format!("{name}={}", value.display())))
             .args(["/usr/lib/systemd/systemd", "--user"])
-            .args(["--unit=check.target", "--log-target=console"])
+            .args(["--unit=default.target", "--log-target=console"])
             .stdout(log.try_clone().unwrap())
             .stderr(log)
             .spawn()
@@ -327,7 +350,11 @@ impl Site {
             log: path,
             closed: self.closed(),
         };
-        until("the place", 20, || ready.exists().then_some(()));
+        until("the login", 20, || {
+            let mut asked = self.below_manager("/usr/bin/systemctl");
+            let asked = asked.args(["--user", "is-active", "default.target"]);
+            asked.output().unwrap().status.success().then_some(())
+        });
         manager
     }
 
@@ -503,6 +530,18 @@ impl Site {
 /// The name of the scope of a check with this folder.
 fn scope(base: &Path) -> String {
     format!("{}.scope", base.file_name().unwrap().to_str().unwrap())
+}
+
+/// Waits until the scope of a killed process manager is away, so that the next one can have its name.
+fn gone(base: &Path) {
+    until("the end of the scope", 20, || {
+        let shown = Command::new("/usr/bin/systemctl")
+            .args(["--user", "show", "--property=LoadState", "--value"])
+            .arg(scope(base))
+            .output()
+            .unwrap();
+        (shown.stdout == b"not-found\n").then_some(())
+    });
 }
 
 /// The name of a file that the probe tries to leave in each folder.
@@ -1199,21 +1238,33 @@ fn main() -> ExitCode {
 
 fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
     let args: Vec<_> = args.iter().map(PathBuf::from).collect();
-    let (paths, other) = match args.as_slice() {
-        [paths @ .., word, program] if word == "--with" => (paths, Some(program)),
-        paths => (paths, None),
+    let (paths, other, program) = match args.as_slice() {
+        [paths @ .., word, program] if word == "--with" => (paths, Some(program), None),
+        [paths @ .., word, host, bindings, program] if word == "--installed" => {
+            (paths, None, Some([host, bindings, program]))
+        }
+        paths => (paths, None, None),
     };
     let [bin, units, roles] = paths else {
-        panic!("place_check BIN_DIR UNITS_DIR WORKER_ROLES [--with PROGRAM]")
+        panic!(
+            "place_check BIN_DIR UNITS_DIR WORKER_ROLES [--with PROGRAM | --installed HOST BINDINGS PROGRAM]"
+        )
     };
     let site = Site {
+        // The files of the walls all stand in the folder of the state.
+        config: match program {
+            Some(_) => installed::config(&base),
+            None => base.join(".local/state"),
+        },
         bin: bin.canonicalize().unwrap(),
         base,
         run,
         outside,
         group: OnceCell::new(),
     };
-    site.prepare(units, roles);
+    if program.is_none() {
+        site.prepare(units, roles);
+    }
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -1230,7 +1281,6 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
     let socket = folder(&site.run.join("entaxis-model")).join("gateway.sock");
     let mut gateway = Ends(
         site.below_manager(site.bin.join("agents-gateway").to_str().unwrap())
-            .env("AGENTS_GATEWAY", &socket)
             .arg("--config")
             .arg(&config)
             .stdout(Stdio::piped())
@@ -1241,7 +1291,10 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
     BufReader::new(gateway.0.stdout.take().unwrap())
         .read_line(&mut ready)
         .unwrap();
-    assert!(ready.starts_with("ready "), "{ready}");
+    assert_eq!(ready, format!("ready {}\n", socket.display()));
+    if let Some(program) = program {
+        return installed::run(&site, [units, roles], program.map(PathBuf::as_path), &asked);
+    }
 
     let hidden = format!("agents-place-{}", std::process::id());
     let address = SocketAddr::from_abstract_name(&hidden).unwrap();
