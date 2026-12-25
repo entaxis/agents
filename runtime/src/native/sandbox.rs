@@ -716,15 +716,29 @@ mod tests {
         assert!(closed(&alive, 5), "a process of the tool runs on");
     }
 
-    /// An app that waits for the tool of the test below.
+    /// An app that runs a tool for the tests below and prints its answer.
     #[test]
-    #[ignore = "the test below starts it"]
+    #[ignore = "the tests below start it"]
     fn app() {
         let mut paths = env::args().skip(1).filter(|word| word.starts_with('/'));
         if let (Some(project), Some(program)) = (paths.next(), paths.next()) {
             let workspace = Workspace::with_tool(Path::new(&project), Path::new(&program));
-            let _ = workspace.execute(&reading("a"));
+            let answer = workspace.execute(&reading("a")).unwrap();
+            println!("\nanswer: {}", answer.output);
         }
+    }
+
+    /// The command line of that app. Other programs can stand before it.
+    fn with_app(before: &[&str], workspace: &Workspace) -> Command {
+        let name = concat!(module_path!(), "::app").split_once("::").unwrap().1;
+        let program = env::current_exe().unwrap();
+        let mut words: Vec<_> = before.iter().map(PathBuf::from).collect();
+        words.push(program);
+        let mut app = Command::new(&words[0]);
+        app.args(&words[1..])
+            .args(["--ignored", "--exact", "--nocapture", name])
+            .args([&workspace.directory, &workspace.program]);
+        app
     }
 
     #[test]
@@ -735,10 +749,7 @@ mod tests {
         // The tool and its process hold the pipe, so it closes when both are gone.
         let mut alive = pipe(&project, "alive", OFlags::RDONLY);
         let _go = pipe(&project, "go", OFlags::RDWR);
-        let name = concat!(module_path!(), "::app").split_once("::").unwrap().1;
-        let mut app = Command::new(env::current_exe().unwrap())
-            .args(["--ignored", "--exact", name])
-            .args([&project, &workspace.program])
+        let mut app = with_app(&[], &workspace)
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
@@ -814,6 +825,41 @@ mod tests {
         let wide = opened(&words, &["--ro-bind", tool, tool], &[]);
         let wide = opened(&wide, &["--bind", own, own], &["--bind", all, all]);
         assert_eq!(names(&wide), [3, 2, 2]);
+    }
+
+    /// The programs that make the walls, and the right to make them. The outer sandbox takes
+    /// one away.
+    #[test]
+    #[ignore = "needs the sandbox of a machine that runs the clients"]
+    fn a_tool_without_one_of_its_walls_never_begins() {
+        let (_folder, project, workspace) = scripted(
+            "cat > /dev/null\necho begun > alive\necho '{\"ok\":true,\"output\":\"done\"}'",
+        );
+        let mut alive = pipe(&project, "alive", OFlags::RDWR);
+        let mut told = |without: &[&str]| {
+            let mut before = vec!["/usr/bin/bwrap", "--die-with-parent"];
+            before.extend(["--dev-bind", "/", "/", "--unshare-user"]);
+            before.extend(without);
+            let app = with_app(&before, &workspace).output().unwrap();
+            let began = heard(&alive, 0).contains(PollFlags::IN);
+            if began {
+                begun(&mut alive);
+            }
+            (began, String::from_utf8(app.stdout).unwrap())
+        };
+        let (began, answer) = told(&[]);
+        assert!(began && answer.contains("\nanswer: done\n"), "{answer}");
+        for without in [
+            &["--ro-bind", "/dev/null", "/usr/bin/setpriv"][..],
+            &["--ro-bind", "/dev/null", "/usr/bin/timeout"],
+            &["--ro-bind", "/dev/null", "/usr/bin/bwrap"],
+            &["--disable-userns"],
+        ] {
+            let (began, answer) = told(without);
+            assert!(!began, "{without:?}");
+            let refused = "\nanswer: The tool ended without a result (sandbox-";
+            assert!(answer.contains(refused), "{without:?}: {answer}");
+        }
     }
 
     /// The kernel counts the end of the thread that started the tool as the end
