@@ -552,6 +552,11 @@ tasks:
     cmds:
       - build/bin/place_check build/bin {{.UNITS | default "runtime/workforce/units"}} cases/worker-roles.json {{.CLI_ARGS}}
 
+  place:own:
+    desc: Give the checks of a place the home folder and the process manager of the user, which they refuse before they write anything. Empty file systems stand in their place (needs bubblewrap)
+    cmds:
+      - build/bin/place_check --own
+
   place:installed:
     desc: Follow the steps of "Install a place" in runtime/workforce.md, in and out, in a home folder of its own and with a synthetic model (needs entaxis-host-run, openssl, git, systemd and bubblewrap)
     deps: [catalog]

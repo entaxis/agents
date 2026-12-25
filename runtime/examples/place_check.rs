@@ -4,6 +4,7 @@
 //!
 //! The first process only waits for the check, ends what is left of it and removes its folders.
 //! When it is killed itself, the check, the gateway and the process manager end with it.
+//! `--own` shows that a check refuses the folders of the user himself.
 //!
 //! `--with PROGRAM` runs another program in place of the worker, behind the same
 //! walls. It finds `targets.json` beside itself.
@@ -38,6 +39,8 @@ use std::{
 
 #[path = "place_check/installed.rs"]
 mod installed;
+#[path = "place_check/own.rs"]
+mod own;
 
 /// Stands in each file and in the variable that no worker may see.
 const PLANTED: &str = "planted-key-5521";
@@ -226,14 +229,20 @@ impl Site {
         self.config.join("entaxis/agents/worker-roles.json")
     }
 
+    /// All variables that the process manager and the programs of the check get.
+    fn variables(&self) -> [(&'static str, PathBuf); 5] {
+        [
+            ("PATH", PathBuf::from("/usr/bin")),
+            ("HOME", self.base.clone()),
+            ("XDG_STATE_HOME", self.state()),
+            ("XDG_CONFIG_HOME", self.config.clone()),
+            ("XDG_RUNTIME_DIR", self.run.clone()),
+        ]
+    }
+
     fn below_manager(&self, program: &str) -> Command {
         let mut cmd = bound(Path::new(program));
-        cmd.env_clear()
-            .env("PATH", "/usr/bin")
-            .env("HOME", &self.base)
-            .env("XDG_STATE_HOME", self.state())
-            .env("XDG_CONFIG_HOME", &self.config)
-            .env("XDG_RUNTIME_DIR", &self.run);
+        cmd.env_clear().envs(self.variables());
         cmd
     }
 
@@ -313,11 +322,6 @@ impl Site {
         let units = [&self.config.join("systemd/user"), &self.base.join("units")];
         let units = units.map(|dir| dir.display().to_string()).join(":");
         let vars = [
-            ("PATH", PathBuf::from("/usr/bin")),
-            ("HOME", self.base.clone()),
-            ("XDG_STATE_HOME", self.state()),
-            ("XDG_CONFIG_HOME", self.config.clone()),
-            ("XDG_RUNTIME_DIR", self.run.clone()),
             ("SYSTEMD_UNIT_PATH", units.into()),
             ("SYSTEMD_GENERATOR_PATH", self.base.join("none")),
             ("SYSTEMD_ENVIRONMENT_GENERATOR_PATH", self.base.join("none")),
@@ -328,7 +332,12 @@ impl Site {
             .args(["--user", "--scope", "-q", "-p", "Delegate=yes"])
             .arg(format!("--unit={}", scope(&self.base)))
             .args(["-p", "RuntimeMaxSec=600", "env", "-i"])
-            .args(vars.map(|(name, value)| format!("{name}={}", value.display())))
+            .args(
+                self.variables()
+                    .iter()
+                    .chain(&vars)
+                    .map(|(name, value)| format!("{name}={}", value.display())),
+            )
             .args(["/usr/lib/systemd/systemd", "--user"])
             .args(["--unit=default.target", "--log-target=console"])
             .stdout(log.try_clone().unwrap())
@@ -1230,6 +1239,8 @@ fn main() -> ExitCode {
         [_, word, base, run, outside, args @ ..] if word == "--inside" => {
             check([base, run, outside].map(PathBuf::from), args);
         }
+        [_, word] if word == "--own" => return own::cases(),
+        [_, word] if word == "--own-inside" => own::inside(),
         [_, args @ ..] => return guard(args),
         [] => {}
     }
@@ -1262,6 +1273,7 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
         outside,
         group: OnceCell::new(),
     };
+    own::refuse(&site);
     if program.is_none() {
         site.prepare(units, roles);
     }

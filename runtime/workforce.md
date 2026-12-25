@@ -837,4 +837,6 @@ To take it away again:
 6. Keep the store of the program and the folder `workers`. Both know which keys were used.
 
 `task place:installed` follows these steps, in and out, in a home folder of its own and with
-a synthetic model. **Not tried:** a run with a real model.
+a synthetic model. Before it writes anything it refuses the user's own home folder and
+process manager, also behind a link; `task place:own` shows that. **Not tried:** a run with
+a real model.
