@@ -442,7 +442,11 @@ impl Usage {
         [&self.completion_tokens_details, &self.output_tokens_details]
             .into_iter()
             .flatten()
-            .find_map(|details| details.get("reasoning_tokens")?.as_i64())
+            .find_map(|details| {
+                // The second name is the one of Messages.
+                let count = details.get("reasoning_tokens");
+                count.or_else(|| details.get("thinking_tokens"))?.as_i64()
+            })
     }
 }
 

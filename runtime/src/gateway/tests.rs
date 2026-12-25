@@ -2652,6 +2652,48 @@ fn an_odd_thinking_count_spoils_no_bill() {
     }
 }
 
+/// Messages has a name of its own for the count. The output holds it already,
+/// so the price stays the same.
+#[test]
+fn the_thinking_count_of_messages_changes_no_price() {
+    let mut cfg = routes();
+    cfg.routes[0].completion_micros_per_million = 1_000_000;
+    let (route, upstream) = (&cfg.routes[0], &cfg.upstreams[0]);
+    for (details, read) in [
+        (Some(json!({"thinking_tokens":2})), Some(2)),
+        (Some(json!({"thinking_tokens":0})), Some(0)),
+        // More than the output is no count.
+        (Some(json!({"thinking_tokens":4})), None),
+        (Some(json!({"thinking_tokens":"2"})), None),
+        (Some(json!({})), None),
+        (Some(json!([2])), None),
+        (Some(Value::Null), None),
+        (None, None),
+    ] {
+        let mut reply: Value = serde_json::from_str(&said(Wire::Messages, "Hello")).unwrap();
+        let mut end = json!({"output_tokens":3});
+        if let Some(details) = &details {
+            reply["usage"]["output_tokens_details"] = details.clone();
+            end["output_tokens_details"] = details.clone();
+        }
+        let stream = events(&[
+            json!({"type":"message_start","message":{"model":"thing","usage":{"input_tokens":12,"output_tokens":0}}}),
+            json!({"type":"message_delta","usage":end}),
+            json!({"type":"message_stop"}),
+        ]);
+        for response in [
+            wire::decode(route, upstream, reply.to_string().as_bytes(), false).0,
+            relay::decode(route, upstream, stream.as_bytes(), true, |_| Ok(())).unwrap(),
+        ] {
+            let (Response::Billed { bill, .. } | Response::Relayed { bill, .. }) = response else {
+                panic!("{response:?}")
+            };
+            assert_eq!((bill.input, bill.output, bill.units), (12, 3, 3));
+            assert_eq!(bill.thinking, read, "{details:?}");
+        }
+    }
+}
+
 /// A client from before the count refuses a bill that has it.
 #[test]
 fn only_a_client_that_asks_gets_the_thinking_count() {
