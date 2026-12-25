@@ -583,8 +583,14 @@ tasks:
       - task: host:pair
         vars: {MODULE: 'build/{{.NAME}}/cir/agents.wasm', NAME: '{{.NAME}}', TRACE: '{{index .REFERENCES .NAME}}'}
 
+  workforce:build:
+    desc: Build the workforce program with the instance in runtime/workforce/program.spec
+    deps: [catalog]
+    cmds:
+      - '{{.SPEC}} build --profile workforce --entry service --target Cir/WasiWasm32'
+
   rehearsal:
-    desc: Run the workforce program twice on one store, check every answer and turn away callers without its certificate
+    desc: Run the workforce program twice on one store, check every answer and turn away callers without its certificate. One of `rehearsal`, `errand`, `errand:killed` and `errand:placed` runs on a computer at a time, because their addresses are fixed
     deps: [catalog]
     cmds:
       - '{{.SPEC}} build --profile rehearsal --entry service --target Cir/WasiWasm32'
@@ -617,7 +623,7 @@ tasks:
           && chmod 600 {{.ITEM}}*.pem
 
   errand:
-    desc: Order two workers through the files of one place, over real connections and with real files
+    desc: Order two workers through the files of one place, over real connections and with real files. One of `rehearsal`, `errand`, `errand:killed` and `errand:placed` runs on a computer at a time, because their addresses are fixed
     deps: [catalog]
     cmds:
       - '{{.SPEC}} build --profile errand --entry service --target Cir/WasiWasm32'
@@ -625,7 +631,7 @@ tasks:
         vars: {KILL: "0"}
 
   errand:killed:
-    desc: The same after `task errand`, with a kill of the program before one rename after the other, in the store and in the folders (needs strace)
+    desc: The same after `task errand`, with a kill of the program before one rename after the other, in the store and in the folders (needs strace). One of `rehearsal`, `errand`, `errand:killed` and `errand:placed` runs on a computer at a time, because their addresses are fixed
     vars:
       KILLS: {sh: 'echo {{.ONLY | default "$(seq -f renameat2:%g 3) $(seq -f rename:%g 44)"}}'}
     cmds:
@@ -708,7 +714,7 @@ tasks:
         fi
 
   errand:placed:
-    desc: The same after `task errand`, with the units of `runtime/workforce/units` below a process manager of its own and a harmless program in place of the worker, once more with a kill of the program while the worker runs, and with requests that nobody can take away (needs systemd)
+    desc: The same after `task errand`, with the units of `runtime/workforce/units` below a process manager of its own and a harmless program in place of the worker, once more with a kill of the program while the worker runs, and with requests that nobody can take away (needs systemd). One of `rehearsal`, `errand`, `errand:killed` and `errand:placed` runs on a computer at a time, because their addresses are fixed
     cmds:
       - for: [whole, killed]
         task: errand:manager

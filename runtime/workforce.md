@@ -720,3 +720,117 @@ first call. The cost is 0 then. A unit that ended by itself reads `unavailable`:
 no worker, or could not make the folder of the run.
 
 An answer never has a `change`: the caller takes it from the workspace.
+
+### Install a place
+
+Take all files and the gateway from one commit. `task native:build` makes the programs in
+`build/bin`:
+
+| File | Goes to |
+|---|---|
+| `agents-worker`, `agents-tool` | `~/.local/lib/entaxis/agents/` |
+| from [`units`](workforce/units): `agents-place-open@.service`, `agents-place@.path`, `agents-place@.service`, `agents-place-ended@.service`, `agents-place-failed@.service`, `agents-place-halt@.path`, `agents-place-halt@.service` | `~/.config/systemd/user/` |
+| the roles, in the form of [`worker-roles.json`](../cases/worker-roles.json) | `~/.config/entaxis/agents/worker-roles.json` |
+
+The units need no value of yours. In `/usr/bin` they need `bwrap` from bubblewrap, `awk`,
+`setpriv` and `timeout`.
+
+These values have to be filled in. Parameters are those of the `Service` in
+[`program.spec`](workforce/program.spec), and bindings are the file for
+`entaxis-host-run`:
+
+| Value | Stands in | Default | Without it |
+|---|---|---|---|
+| `places` | parameters | none | the program waits for a supervisor outside and starts no worker. `1` is one worker at a time |
+| `limits` | parameters | the role `implementer` without tools, 1,000,000 a run | an order for the role `agent` is refused as `unknown-role` |
+| `mode` | parameters | `recorded` | nothing asks what the place stops, and the end at the limit of memory reads `invalidOutput` |
+| `hazards`, `bounds`, `stops`, `sets` | parameters | empty | in the mode `supervised` no worker starts, and the caller reads `unavailable` |
+| `digest`, `owner`, `base` of `files`, `root` of `records` | bindings | none | the program does not start. `base` is the folder `workforce` of step 1, as a whole path |
+| `address`, `certificate`, `key` and `clientCa` of `caller` | bindings | none | without `address` the program does not start, without one of the others nobody gets an answer |
+| `args` | bindings | empty | the program runs until somebody stops it. The example ends after three seconds |
+| `model` of each role | roles | `code` in the example | it is the name of a route. One that the gateway does not have ends each run as `model-unknown`, cost 0 |
+
+The owner of the money and the key decides these:
+
+| Value | Stands in | Default | Without it |
+|---|---|---|---|
+| `total`, for all runs together | parameters | none | the entry `caller` does not open, and nothing starts |
+| `ceiling` of one run | `limits`, and each order | 1,000,000 in the role above, none in an order | an order without it is `unreadable`, one above `limits` is refused as `over-ceiling`. The roles have a `ceiling` too, in cents: 2,000 in the example |
+| the model, its `context`, `output` and prices | route of the gateway | none | the gateway does not start |
+| `effort`: `none`, `low`, `high` or `max` | route of the gateway | none | the provider decides how much the model thinks. That is paid as output |
+| the key | `credential` of the gateway: an entry of the keychain or a file | none | the gateway does not start |
+
+- `total` and `ceiling` are in millionths of a dollar: 200000 is 20 cents.
+- A store keeps its first `total`. Another one needs an empty store, which has forgotten
+  the costs and the keys, so take off what was spent before.
+- The highest price of one call, `context` and `output` at their prices, has to fit into
+  `ceiling`. Otherwise each run ends as `over-ceiling` with the cost 0.
+
+To put it in:
+
+1. Make the folders, all with the mode 700. In `trees` each workspace is a Git worktree
+   under the name that the order has as `workspace`.
+
+   ```sh
+   umask 077
+   mkdir -p ~/.local/state/entaxis/agents/workforce/{ask,done,may,workers} ~/.local/state/entaxis/agents/trees
+   ```
+
+2. Start the gateway. The units look for its default socket, `entaxis-model/gateway.sock`
+   in the folder of the user's sockets.
+3. Copy the files and ask the gateway for each role. `ready` is the right answer, and no
+   model is asked:
+
+   ```sh
+   WORKER_ROLES=~/.config/entaxis/agents/worker-roles.json ~/.local/lib/entaxis/agents/agents-worker probe
+   ```
+
+4. Start the place. `done/ready-1` is there then, and no worker runs yet:
+
+   ```sh
+   systemctl --user daemon-reload
+   systemctl --user enable --now agents-place-open@1.service
+   ```
+
+5. Put your parameters into [`program.spec`](workforce/program.spec).
+   [`workforceInstall.spec`](../cases/workforceInstall.spec) is an example with one
+   worker at a time, 20 cents for a run and 300 cents for all. Then build the program:
+
+   ```sh
+   task workforce:build
+   sha256sum build/workforce/cir/agents.wasm
+   ```
+
+6. Write `bindings.json` after [`rehearsal-bindings.json`](../cases/rehearsal-bindings.json)
+   with the values of the first table. `digest` is `sha256:` and the sum from step 5. `dir`
+   of `owner` and `root` of `records` are folders of yours with the mode 700, made before
+   the start and outside `workforce`. [Who may ask](#who-may-ask) says what the
+   certificates decide. The task `certificates` in `Taskfile.yml` shows how to make them,
+   but its own end after one day. The host opens the address of `supervisor` too, but with
+   `places` nobody gets an answer there.
+7. Start the program:
+
+   ```sh
+   entaxis-host-run --bindings bindings.json build/workforce/cir/agents.wasm
+   ```
+
+   `{"broken":{}}` answers `{"broken":[]}` when it has found the place. The first `start`
+   is the first request that can cost something.
+
+The place ends when the user logs out, unless `loginctl enable-linger` is set. There is
+no unit for the gateway or the program here.
+
+To take it away again:
+
+1. Send no `start` any more. Send `stop` for each key that `running` names, until it
+   answers `{"running":[]}`.
+2. Stop the program.
+3. Run `systemctl --user disable --now agents-place-open@1.service`. It also stops a worker
+   that still runs. Wait until `done/start-1` is gone.
+4. Remove the seven units and `agents-place@.service.d`, if you made one. Then run
+   `systemctl --user daemon-reload` and `systemctl --user reset-failed 'agents-place*'`.
+5. Remove the two programs and the roles. The gateway can have other clients.
+6. Keep the store of the program and the folder `workers`. Both know which keys were used.
+
+**Not tried:** these steps as a whole. `task place:check` and `task errand:placed` try the
+units with folders of their own.

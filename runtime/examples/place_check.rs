@@ -661,6 +661,7 @@ fn probe() {
     }
     let foreign = env::vars().any(|(_, value)| value.contains(PLANTED));
     println!("variable of the manager: {foreign}");
+    println!("terminal: {}", word(fs::File::open("/dev/tty")));
     let status = fs::read_to_string("/proc/self/status").unwrap();
     for line in status.lines() {
         if ["NoNewPrivs:", "CapEff:", "Seccomp:"]
@@ -1301,6 +1302,7 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
             "socket RUN/entaxis-model/gateway.sock: done",
             "seen RUN/entaxis-model/gateway.sock: done",
             "variable of the manager: false",
+            "terminal: No such device or address (os error 6)",
             "NoNewPrivs: 1",
             "Seccomp: 2",
             "CapEff: 0000000000000000",
@@ -1326,7 +1328,7 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
     .map(lines)
     .iter()
     .sum();
-    if out.lines().count() != all + 17 {
+    if out.lines().count() != all + 18 {
         wrong.push(format!("{} lines", out.lines().count()));
     }
     let kept = fs::read_to_string(site.trees().join("copy-1/.git"));
