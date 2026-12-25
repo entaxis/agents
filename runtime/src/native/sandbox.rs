@@ -206,21 +206,29 @@ fn edit_snapshot(directory: &Path, path: &str) -> EditSnapshot {
     }
 }
 
+/// Start a program that gets its own three handles and no variable. What this app holds open
+/// stays with the app.
+pub(super) fn alone(command: &mut Command) -> Result<Child> {
+    command
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    close_fds::set_fds_cloexec_threadsafe(3, &[]);
+    command.spawn().map_err(|_| "sandbox-unavailable".into())
+}
+
 /// Start a tool behind the walls of these words.
 fn launch(words: &[String]) -> Result<Child> {
     // `timeout` ends a tool that hangs, and a sandbox that hangs. `setpriv` lets
     // the kernel end `timeout` with this thread, and `bwrap` then ends itself and
     // the tool.
-    Command::new("/usr/bin/setpriv")
-        .args(["--pdeathsig", "KILL", "/usr/bin/timeout"])
-        .args(["--kill-after=3", "30", "/usr/bin/bwrap"])
-        .args(words)
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "sandbox-unavailable".into())
+    alone(
+        Command::new("/usr/bin/setpriv")
+            .args(["--pdeathsig", "KILL", "/usr/bin/timeout"])
+            .args(["--kill-after=3", "30", "/usr/bin/bwrap"])
+            .args(words),
+    )
 }
 
 impl Workspace {
@@ -825,6 +833,30 @@ mod tests {
         let wide = opened(&words, &["--ro-bind", tool, tool], &[]);
         let wide = opened(&wide, &["--bind", own, own], &["--bind", all, all]);
         assert_eq!(names(&wide), [3, 2, 2]);
+    }
+
+    /// The handles of a tool and of a vendor client, while this program holds one more, for
+    /// itself or for all that it starts.
+    #[test]
+    #[ignore = "needs the sandbox of a machine that runs the clients"]
+    fn a_tool_gets_only_its_own_three_handles() {
+        // The fourth one is the folder that `ls` reads.
+        let (folder, project, workspace) = scripted("exec ls /proc/self/fd");
+        let ways = folder.path().join("ways");
+        fs::create_dir_all(ways.join("empty")).unwrap();
+        let program = [path(&workspace.program).unwrap().to_owned()];
+        let seen = ["tool", "vendor client"].map(|start| {
+            [OFlags::CLOEXEC, OFlags::empty()].map(|flags| {
+                let _held = openat(CWD, folder.path(), flags, Mode::empty()).unwrap();
+                let child = match start {
+                    "tool" => workspace.start(&reading("a"), &ways, None),
+                    _ => crate::native::vendor::start(&project, &ways, &program, &program),
+                };
+                let done = child.unwrap().wait_with_output().unwrap();
+                String::from_utf8(done.stdout).unwrap()
+            })
+        });
+        assert_eq!(seen, [["0\n1\n2\n3\n"; 2]; 2]);
     }
 
     /// The programs that make the walls, and the right to make them. The outer sandbox takes

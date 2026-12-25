@@ -489,6 +489,15 @@ sandbox. The next model request includes all the results in the order requested,
 with the original call IDs.
 Activity counts each tool separately. The group uses one model turn.
 
+A tool gets three open handles from the app: its call, a place for its answer
+and an error output that nobody reads. The program of Claude Code or Codex gets
+the same three. Right before the start the app marks every other file and
+connection that it holds open, and a marked one stays with the app.
+
+**Limit:** the app does several things at once. A handle that another thread
+opens without the mark, after the app has marked the others and before the tool
+has started, still reaches the tool.
+
 If the next request has no room on the route, the gateway sends less of
 the chat. Your scrollback and the session stay complete. Every result is
 sent whole, or as one line that names the tool, the path and the lines

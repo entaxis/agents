@@ -5,7 +5,7 @@ use super::{
     live::*,
     protocol::{Round, client, forgotten, recent},
     relay, routes,
-    sandbox::Workspace,
+    sandbox::{Workspace, alone},
     work::{self, Walls},
 };
 use serde::Deserialize;
@@ -17,7 +17,7 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Child, ChildStdin, Command},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -147,14 +147,7 @@ pub(super) fn start(
     command: &[String],
 ) -> Result<Child> {
     let home = env::home_dir().ok_or("no-home")?;
-    Command::new("/usr/bin/bwrap")
-        .args(words(&home, root, ways, files, command)?)
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "sandbox-unavailable".into())
+    alone(Command::new("/usr/bin/bwrap").args(words(&home, root, ways, files, command)?))
 }
 
 struct Process {
