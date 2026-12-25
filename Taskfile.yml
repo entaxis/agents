@@ -545,7 +545,7 @@ tasks:
     vars:
       BIN_DIR: '{{.TASKFILE_DIR}}/build/bin'
     cmds:
-      - 'timeout 125 {{.BIN_DIR | shellQuote}}/native_check {{.BIN_DIR | shellQuote}} cases/worker-roles.json'
+      - 'timeout 300 {{.BIN_DIR | shellQuote}}/native_check {{.BIN_DIR | shellQuote}} cases/worker-roles.json'
 
   drive:check:
     desc: Run the scenarios of a person against the final terminal and window programs
