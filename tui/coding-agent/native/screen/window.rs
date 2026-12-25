@@ -10,7 +10,7 @@ mod remote;
 #[cfg(test)]
 mod tests;
 
-use super::super::{Controller, Surface, drive::DriveOptions, settings::Values};
+use super::super::{Controller, Surface, drive::DriveOptions, settings::Values, settle};
 use super::{Opens, ScreenAction, Theme, View, scroll};
 use agents_runtime::native::{Result, settings::Setting};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -215,11 +215,29 @@ impl eframe::App for Window {
     }
 
     fn on_exit(&mut self) {
-        self.controller.voice.close();
-        for chat in &mut self.controller.chats {
+        let controller = &mut self.controller;
+        controller.voice.close();
+        for chat in &mut controller.chats {
             chat.cancel();
         }
+        if let Err(error) = settle(&mut controller.chats, &controller.sessions) {
+            eprintln!("{error}");
+        }
     }
+}
+
+/// Close the window with its button, without a display.
+#[cfg(test)]
+pub(in crate::native) fn close(controller: Controller) {
+    let mut window = Window {
+        controller,
+        canvas: Canvas::default(),
+        closing: true,
+        needs: 0,
+        size: 0.,
+        zoom: 1.,
+    };
+    eframe::App::on_exit(&mut window);
 }
 
 #[derive(Default)]

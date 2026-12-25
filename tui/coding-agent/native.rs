@@ -961,6 +961,9 @@ struct Chat {
     log: Vec<Message>,
     status: String,
     record: history::Record,
+    /// When the person used the chat last: it came to the front, got a prompt
+    /// or was in front at the end. Its file has this time.
+    used: i64,
     /// Why the last save failed.
     unsaved: Option<String>,
     quote: Option<Quote>,
@@ -1007,6 +1010,7 @@ impl Chat {
             log: Vec::new(),
             status: String::new(),
             record: history::Record::new(),
+            used: 0,
             unsaved: None,
             quote: None,
             picker: Picker::Commands,
@@ -1055,10 +1059,13 @@ impl Chat {
         let mut chat = Chat::with(run, session.agent.clone(), known);
         let mut log = session.messages.clone();
         let mut opened = restore(&mut chat.ui, &session);
+        chat.used = session.timestamp;
         if opened.is_ok()
             && let Some(left) = record.turn.take()
         {
             opened = recover(&mut chat.ui, &chat.run, &mut log, left);
+            // The next save has the turn, so it does not belong to it.
+            chat.used += 1;
         }
         if let Err(error) = opened {
             chat.status = format!("A saved chat did not open · {}", problem(&error));
@@ -1096,7 +1103,7 @@ impl Chat {
             spent: state.spent,
             rounds: state.previous.clone(),
             messages: self.log.clone(),
-            timestamp: history::now_millis(),
+            timestamp: self.used,
         })
     }
 
@@ -1104,8 +1111,21 @@ impl Chat {
         self.keep(None);
     }
 
-    /// Save the chat. With a prompt its turn begins.
+    /// Save the chat, which is in use now. With a prompt its turn begins.
     fn keep(&mut self, prompt: Option<&str>) {
+        self.used = history::now_millis();
+        self.store(prompt);
+    }
+
+    /// Save the chat between two turns. A turn that runs has its steps in a
+    /// file of its own, and its end saves the chat.
+    fn rest(&mut self) {
+        if !self.activity.running() {
+            self.store(None);
+        }
+    }
+
+    fn store(&mut self, prompt: Option<&str>) {
         if let Some(session) = self.snapshot() {
             self.unsaved = self.record.save(&session, prompt).err();
         }
@@ -1516,7 +1536,10 @@ impl Chat {
                 self.log.extend(cut.map(Message::Note));
                 self.log.push(Message::Summary(self.activity.summary()));
                 self.status.clear();
-                self.save();
+                // Another chat can be in front by now, so an answer is no use
+                // of this one. The save after a turn still has its own time.
+                self.used += 1;
+                self.store(None);
             }
         }
     }
@@ -2329,6 +2352,8 @@ struct Controller {
     voice: audio::Voice,
     chats: Vec<Chat>,
     sessions: Sessions,
+    /// The chat that was in front when the page was drawn last.
+    front: usize,
     /// How many chats need the user, without the one on the page.
     needs: usize,
     notice: String,
@@ -2360,6 +2385,7 @@ impl Controller {
             sessions.navigate("browse")?;
         }
         Ok(Self {
+            front: chats.len() - 1,
             chats,
             base,
             prefs,
@@ -2390,6 +2416,7 @@ impl Controller {
             voice,
             chats,
             sessions,
+            front,
             needs,
             notice,
             themes,
@@ -2403,6 +2430,11 @@ impl Controller {
             let focus = sessions.focus()?;
             if focus.count != chats.len() {
                 return Err("invalid-session-count".into());
+            }
+            if *front != focus.active {
+                *front = focus.active;
+                chats[*front].used = history::now_millis();
+                chats[*front].rest();
             }
             // The terminal has no more of the look than the theme.
             #[cfg(feature = "gpu")]
@@ -2862,18 +2894,26 @@ impl Controller {
                 _ => {}
             }
         }
-        for chat in chats.iter_mut() {
-            chat.save();
-        }
-        let lost: Vec<&String> = chats.iter().filter_map(|c| c.unsaved.as_ref()).collect();
-        match lost.first() {
-            None => Ok(false),
-            Some(why) => Err(format!(
-                "{} of {} chats are not saved · {why}",
-                lost.len(),
-                chats.len()
-            )),
-        }
+        settle(chats, sessions)?;
+        Ok(false)
+    }
+}
+
+/// Save the chats at the end of a client. The one in front is in use until
+/// then, so it is the newest and `--resume` opens it in front.
+fn settle(chats: &mut [Chat], sessions: &Sessions) -> Result<()> {
+    chats[sessions.focus()?.active].used = history::now_millis();
+    for chat in chats.iter_mut() {
+        chat.rest();
+    }
+    let lost: Vec<&String> = chats.iter().filter_map(|c| c.unsaved.as_ref()).collect();
+    match lost.first() {
+        None => Ok(()),
+        Some(why) => Err(format!(
+            "{} of {} chats are not saved · {why}",
+            lost.len(),
+            chats.len()
+        )),
     }
 }
 

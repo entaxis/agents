@@ -109,8 +109,9 @@ fn kept(folder: &tempfile::TempDir) -> Vec<String> {
     chats
 }
 
-/// Type into the window, without a display. `\r` is Enter and `\u{4}` is
-/// Ctrl+D. Returns false when the client has ended.
+/// Type into the window, without a display. `\r` is Enter, and `\u{4}`,
+/// `\u{e}` and `\u{f}` are Ctrl with D, N and O. Returns false when the client
+/// has ended.
 #[cfg(feature = "gpu")]
 fn write(controller: &mut Controller, text: &str) -> Result<bool> {
     use eframe::egui::{Context, Pos2, RawInput, Rect, Vec2};
@@ -119,6 +120,8 @@ fn write(controller: &mut Controller, text: &str) -> Result<bool> {
         let (code, modifiers) = match c {
             '\r' => (KeyCode::Enter, KeyModifiers::NONE),
             '\u{4}' => (KeyCode::Char('d'), KeyModifiers::CONTROL),
+            '\u{e}' => (KeyCode::Char('n'), KeyModifiers::CONTROL),
+            '\u{f}' => (KeyCode::Char('o'), KeyModifiers::CONTROL),
             c => (KeyCode::Char(c), KeyModifiers::NONE),
         };
         let key = Event::Key(KeyEvent::new(code, modifiers));
@@ -158,6 +161,109 @@ fn another_route_or_agent_leaves_the_saved_chat() {
             assert_eq!(write(&mut controller, "\u{4}"), Ok(false));
             assert_eq!(kept(&folder), wanted, "{command}");
         }
+    }
+}
+
+/// The first prompt of the chat that is in front after a start.
+#[cfg(feature = "gpu")]
+fn ahead(run: &Run, agents: bool) -> String {
+    let mut controller = Controller::new(run.clone(), &[], agents, true).unwrap();
+    if agents {
+        assert_eq!(write(&mut controller, "\r"), Ok(true));
+    }
+    let focus = controller.sessions.focus().unwrap();
+    assert!(!focus.browsing);
+    let rounds = controller.chats[focus.active].ui.screen().unwrap().previous;
+    rounds.first().map_or(String::new(), |r| r.prompt.clone())
+}
+
+/// Open a chat from the overview, `up` rows above the one in front.
+#[cfg(feature = "gpu")]
+fn turn_to(controller: &mut Controller, up: usize) {
+    let keys = format!("\u{f}{}\r", "k".repeat(up));
+    assert_eq!(write(controller, &keys), Ok(true));
+}
+
+/// Another client has the newest chat open all the time.
+#[cfg(feature = "gpu")]
+#[test]
+fn the_chat_in_front_at_the_end_is_in_front_again() {
+    let prompts = ["First", "Second", "Third"];
+    let mut wrong = Vec::new();
+    for (front, wanted) in prompts.into_iter().enumerate() {
+        for (n, end) in ["key", "button", "kill"]
+            .into_iter()
+            .cycle()
+            .take(6)
+            .enumerate()
+        {
+            let agents = n > 2;
+            let (_folder, run) = client();
+            let mut other = open(&run);
+            exchange(&mut other.chats[0], "Other");
+            let mut controller = open(&run);
+            for (n, prompt) in prompts.into_iter().enumerate() {
+                if n > 0 {
+                    assert_eq!(write(&mut controller, "\u{e}"), Ok(true));
+                }
+                exchange(&mut controller.chats[n], prompt);
+            }
+            turn_to(&mut controller, 2 - front);
+            assert_eq!(controller.sessions.focus().unwrap().active, front);
+            exchange(&mut other.chats[0], "Newer");
+            match end {
+                "key" => {
+                    assert_eq!(write(&mut controller, "\u{4}"), Ok(false));
+                    drop(controller);
+                }
+                "button" => screen::window::close(controller),
+                _ => drop(controller),
+            }
+            let found = ahead(&run, agents);
+            if found != wanted {
+                wrong.push(format!("{end}, agents {agents}: {found} for {wanted}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn an_answer_in_another_chat_does_not_bring_it_to_the_front() {
+    let (_folder, run) = client();
+    let mut controller = open(&run);
+    exchange(&mut controller.chats[0], "First");
+    assert_eq!(write(&mut controller, "\u{e}"), Ok(true));
+    exchange(&mut controller.chats[1], "Second");
+    turn_to(&mut controller, 1);
+    assert_eq!(write(&mut controller, "Again\r"), Ok(true));
+    turn_to(&mut controller, 1);
+    while controller.chats[0].activity.running() {
+        assert_eq!(write(&mut controller, ""), Ok(true));
+    }
+    assert!(controller.chats[0].log.len() > 2);
+    drop(controller);
+    assert_eq!(ahead(&run, false), "Second");
+}
+
+/// An empty chat is not saved.
+#[cfg(feature = "gpu")]
+#[test]
+fn the_chat_used_last_is_in_front_after_an_empty_one() {
+    for killed in [true, false] {
+        let (_folder, run) = client();
+        let mut controller = open(&run);
+        exchange(&mut controller.chats[0], "First");
+        assert_eq!(write(&mut controller, "\u{e}"), Ok(true));
+        exchange(&mut controller.chats[1], "Second");
+        assert_eq!(write(&mut controller, "\u{e}"), Ok(true));
+        exchange(&mut controller.chats[0], "Last");
+        if !killed {
+            assert_eq!(write(&mut controller, "\u{4}"), Ok(false));
+        }
+        drop(controller);
+        assert_eq!(ahead(&run, false), "First", "killed: {killed}");
     }
 }
 

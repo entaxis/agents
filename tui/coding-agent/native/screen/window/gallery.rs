@@ -528,6 +528,29 @@ fn pages_as_pictures() {
             ..chat
         },
     );
+    // The first part of an answer beside its `Copy`.
+    let starts = [
+        "I can't run it myself: I have no shell and no task runner, only file reads and writes.",
+        "## A heading that is longer than one row of a small window",
+        "- `task check --all` is the first item of this list, and it goes on below\n- Next",
+        "```sh\ntask check\n```",
+        "| Task | What it does |\n|--|--|\n| check | Reads every specification of the project |",
+        "> [!NOTE]\n> A note has a name above its text.",
+        "Done.",
+    ];
+    let mut starts: Vec<Message> = starts.map(|text| Message::Agent(text.into())).into();
+    let error = "The gateway did not answer in time, so this turn ended without a reply.";
+    starts.push(Message::Error(error.into()));
+    studio.take(
+        Shot {
+            size: Vec2::new(563., 1100.),
+            ..shot("answer-copy")
+        },
+        &View {
+            messages: &starts,
+            ..sample()
+        },
+    );
     studio.take(
         Shot {
             scale: 2.,
