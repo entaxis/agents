@@ -9,6 +9,7 @@
 //! walls. It finds `targets.json` beside itself.
 use serde_json::{Value, json};
 use std::{
+    cell::OnceCell,
     env,
     ffi::OsString,
     fs,
@@ -49,6 +50,12 @@ fn verdict(right: String, part: &str, wrong: &[impl std::fmt::Debug]) -> Result<
         return Ok(());
     }
     Err(format!("{part}: {wrong:#?}"))
+}
+
+/// The parts of a case that are wrong, each with the name of the case.
+fn parts(case: &str, parts: &[(&str, bool)]) -> Vec<String> {
+    let wrong = parts.iter().filter(|(_, right)| !right);
+    wrong.map(|(part, _)| format!("{case}: {part}")).collect()
 }
 
 fn until<T>(what: &str, seconds: u64, mut found: impl FnMut() -> Option<T>) -> T {
@@ -176,6 +183,8 @@ struct Site {
     base: PathBuf,
     run: PathBuf,
     outside: PathBuf,
+    /// The control group of the worker's unit, since it was first seen.
+    group: OnceCell<PathBuf>,
 }
 
 impl Site {
@@ -361,13 +370,28 @@ impl Site {
         write("ask/start-1", format!("KEY={key}\n"));
     }
 
-    /// The words of the process manager for the end of this run.
+    /// The words of the process manager for the end of this run, and what is still there of it.
+    /// With the words no process may be left. The order goes after them, and `start` last.
     fn end(&self, key: &str) -> String {
-        until(&format!("the end of {key}"), 90, || {
-            let text = fs::read_to_string(self.places().join("done/ended-1")).ok()?;
+        let places = self.places();
+        let mut end = until(&format!("the end of {key}"), 90, || {
+            let text = fs::read_to_string(places.join("done/ended-1")).ok()?;
             let rest = text.strip_prefix(&format!("KEY={key}\n"))?;
-            Some(rest.trim().replace('\n', " "))
-        })
+            let group = self.group.get().is_some_and(|group| group.exists());
+            let group = if group {
+                ", its control group is there"
+            } else {
+                ""
+            };
+            Some(rest.trim().replace('\n', " ") + group)
+        });
+        until(&format!("the last step after {key}"), 20, || {
+            (!places.join("done/start-1").exists()).then_some(())
+        });
+        if places.join(format!("may/order-{key}")).exists() {
+            end += ", its order is there";
+        }
+        end
     }
 
     /// Puts a program in place of the worker and gives the line that a drop-in needs for it.
@@ -396,8 +420,8 @@ impl Site {
     }
 
     /// The control group of the worker's unit once it runs.
-    fn group(&self) -> PathBuf {
-        until("the unit", 20, || {
+    fn group(&self) -> &Path {
+        let own = until("the unit", 20, || {
             let args = [
                 "show",
                 "agents-place@1.service",
@@ -407,7 +431,8 @@ impl Site {
             let own = self.systemctl(&args);
             let own = Path::new("/sys/fs/cgroup").join(own.trim().strip_prefix('/')?);
             own.join("cgroup.procs").exists().then_some(own)
-        })
+        });
+        self.group.get_or_init(|| own)
     }
 
     /// Runs an order and gives the output of the unit and its end. The installed unit writes to
@@ -669,12 +694,15 @@ fn raised(site: &Site, asked: &AtomicUsize) -> Result<(), String> {
         let refused = json!({"model":null,"used":0,"reason":"limits-not-held","reply":{"failed":"unavailable"}});
         let noted =
             record.ends_with("\"event\":{\"run_ended\":{\"reason\":\"limits-not-held\"}}}\n");
-        if end != BEFORE || left != refused || !noted {
-            wrong.push(line);
-        }
+        let seen = [
+            (end.as_str(), end == BEFORE),
+            ("left.json", left == refused),
+            ("the last line of the record", noted),
+        ];
+        wrong.extend(parts(line, &seen));
     }
     if asked.load(Ordering::SeqCst) != before {
-        wrong.push(&"the model was asked");
+        wrong.push("the model was asked".into());
     }
     let right = format!(
         "raised: {} drop-ins started no worker, and no model was asked",
@@ -702,12 +730,14 @@ fn without_tree(site: &Site, asked: &AtomicUsize) -> Result<(), String> {
         let left: Value = serde_json::from_str(&left).unwrap_or_default();
         let refused =
             json!({"model":null,"used":0,"reason":reason,"reply":{"failed":"unavailable"}});
-        if end != BEFORE || left != refused {
-            wrong.push(key);
-        }
+        let seen = [
+            (end.as_str(), end == BEFORE),
+            ("left.json", left == refused),
+        ];
+        wrong.extend(parts(key, &seen));
     }
     if asked.load(Ordering::SeqCst) != before {
-        wrong.push("the model was asked");
+        wrong.push("the model was asked".into());
     }
     let right = "workspace: without it and its .git no worker starts, and no model was asked";
     verdict(right.into(), "a missing workspace", &wrong)
@@ -746,12 +776,10 @@ fn ends(site: &Site) -> Result<(), String> {
             Some(11),
         ),
     ];
-    let mut group = None;
     let mut wrong = Vec::new();
     for (key, seconds, lines, end, reason, used) in cases {
         site.drop_in(&lines);
         site.order(key, seconds);
-        let group = group.get_or_insert_with(|| site.group());
         let ended = site.end(key);
         let own = site.places().join("workers").join(key);
         let left = fs::read_to_string(own.join("left.json")).unwrap_or_default();
@@ -760,15 +788,14 @@ fn ends(site: &Site) -> Result<(), String> {
         println!("{key}: {ended}\n  left.json: {left}\n  last line of the record: {last}");
         let left: Value = serde_json::from_str(&left).unwrap_or_default();
         let last: Value = serde_json::from_str(last).unwrap_or_default();
-        let gone = !group.exists() && !site.places().join(format!("may/order-{key}")).exists();
-        if ended != end
-            || left != json!({"model":"code","used":used,"reply":null,"reason":reason})
-            || last["event"]["run_ended"]["reason"].as_str() != reason
-            || last["at"].is_null()
-            || !gone
-        {
-            wrong.push(key);
-        }
+        let left = left == json!({"model":"code","used":used,"reply":null,"reason":reason});
+        let last = last["event"]["run_ended"]["reason"].as_str() == reason && !last["at"].is_null();
+        let seen = [
+            (ended.as_str(), ended == end),
+            ("left.json", left),
+            ("the last line of the record", last),
+        ];
+        wrong.extend(parts(key, &seen));
     }
     let right = "ends: nothing of the three runs is left, and the unit says how each ended";
     verdict(right.into(), "the ends", &wrong)
@@ -911,9 +938,13 @@ fn limits(site: &Site) -> Result<(), String> {
         } else {
             out == "threads: 10 of 10\nmemory: 1048576 bytes\n"
         };
-        if shown != unit || seen != kernel || ended != end || !took {
-            wrong.push(key);
-        }
+        let seen = [
+            ("the limits of the unit", shown == unit),
+            ("the limits in the kernel", seen == kernel),
+            (ended.as_str(), ended == end),
+            ("what the program got", took),
+        ];
+        wrong.extend(parts(key, &seen));
     }
     let right =
         "limits: in force, a drop-in lowers them, and they end a program that goes past them";
@@ -961,6 +992,7 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
         base,
         run,
         outside,
+        group: OnceCell::new(),
     };
     site.prepare(units, roles);
 
