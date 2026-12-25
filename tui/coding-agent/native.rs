@@ -654,9 +654,15 @@ fn condensed_log(log: Vec<Message>, note: String) -> Vec<Message> {
 
 /// Rebuild a Repl's model context and spend from a saved session. The text
 /// is replayed verbatim. What the chat has spent comes first, as a turn that
-/// left nothing, since a cancelled turn costs money and has no exchange.
-fn restore(repl: &mut Repl, routes: &[RouteInfo], session: &history::Session) -> Result<()> {
-    repl.select(&session.agent, &session.model, routes)?;
+/// left nothing, since a cancelled turn costs money and has no exchange. A
+/// chat opens without its route too: only the next prompt needs one.
+fn restore(repl: &mut Repl, session: &history::Session) -> Result<()> {
+    let route = RouteInfo {
+        alias: session.model.clone(),
+        codex: true,
+        claude: true,
+    };
+    repl.select(&session.agent, &session.model, &[route])?;
     repl.insert("/reset")?;
     repl.enter()?;
     repl.insert("restored")?;
@@ -749,8 +755,7 @@ fn lines(
         eprintln!("{told}");
     }
     if let Some((held, session)) = saved.chats.pop() {
-        let known = routes(&run.gateway).unwrap_or_default();
-        restore(&mut repl, &known, &session)?;
+        restore(&mut repl, &session)?;
         agent = session.agent;
         run.model = session.model;
         record = held;
@@ -1018,7 +1023,7 @@ impl Chat {
         let run = Chat::run(base, now, &session.model);
         let mut chat = Chat::with(run, session.agent.clone(), known);
         let mut log = session.messages.clone();
-        let mut opened = restore(&mut chat.ui, &chat.catalog, &session);
+        let mut opened = restore(&mut chat.ui, &session);
         if opened.is_ok()
             && let Some(left) = record.turn.take()
         {
@@ -1037,7 +1042,11 @@ impl Chat {
                 }
             }
             chat.record = record;
+            let problem = std::mem::take(&mut chat.status);
             chat.status = "Restored session".into();
+            if !problem.is_empty() {
+                chat.status.push_str(&format!(" · {problem}"));
+            }
         }
         chat
     }
@@ -1178,7 +1187,8 @@ impl Chat {
     }
 
     /// Take an agent and a route. A chat with a prompt keeps its own and stays
-    /// as it is: another pair opens another chat.
+    /// as it is: another pair opens another chat. Only a chat whose own route
+    /// is gone goes on with the new pair.
     fn select(&mut self, agent: String, alias: String) -> Result<Intent> {
         let changed = self.agent != agent || self.run.model != alias;
         let prompted = self.log.iter().any(|m| matches!(m, Message::User(_)))
@@ -1189,8 +1199,17 @@ impl Chat {
             }
             self.reset_picker();
             self.status.clear();
-            self.wanted = Some((agent, alias));
-            return Ok(Intent::Create);
+            if self.serves(&self.agent, &self.run.model)? {
+                self.wanted = Some((agent, alias));
+                return Ok(Intent::Create);
+            }
+            (self.agent, self.run.model) = (agent, alias);
+            let mut ui = Repl::default();
+            restore(&mut ui, &self.snapshot().ok_or("invalid-session")?)?;
+            self.ui = ui;
+            self.quote = fetch_quote(&self.run);
+            self.status = format!("This chat goes on with {}", self.run.model);
+            return Ok(Intent::Idle);
         }
         self.ui.select(&agent, &alias, &self.catalog)?;
         self.agent = agent;
@@ -1795,11 +1814,6 @@ fn a_saved_chat_that_does_not_open_says_why() {
 /// A chat whose only turn was cancelled has a cost and no exchange.
 #[test]
 fn a_saved_chat_keeps_what_it_spent() {
-    let routes = [RouteInfo {
-        alias: "code".into(),
-        codex: false,
-        claude: false,
-    }];
     for rounds in 0..3 {
         let round = |n| Round {
             prompt: format!("Question {n}"),
@@ -1816,7 +1830,7 @@ fn a_saved_chat_keeps_what_it_spent() {
             timestamp: 0,
         };
         let mut repl = Repl::default();
-        restore(&mut repl, &routes, &session).unwrap();
+        restore(&mut repl, &session).unwrap();
         let screen = repl.screen().unwrap();
         assert_eq!((screen.spent, screen.previous), (5, session.rounds));
         assert_eq!((screen.draft.as_str(), screen.pending), ("", None));

@@ -63,6 +63,9 @@ If the app stops in a turn, the chat opens again with the prompt, the tools
 that ran and the cost, and says that the turn did not end. An open model
 call counts with its whole reservation.
 
+A chat whose route is gone from the gateway opens too. `/model` goes on with
+it on another route.
+
 When a chat cannot be saved, its status says why, and so does the app when
 it ends. `--resume` says why a chat does not open, and it names a file that it
 cannot read. Both stay where they are.

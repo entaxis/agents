@@ -354,6 +354,33 @@ fn a_gateway_that_does_not_answer_lets_the_client_open() {
 }
 
 #[test]
+fn a_saved_chat_without_its_route_opens_and_goes_on_with_another() {
+    let (_folder, run) = client();
+    let mut gone = open(&run);
+    gone.chats[0].run.model = "gone".into();
+    exchange(&mut gone.chats[0], "First");
+    let same = |chat: &Chat, before: &history::Session| {
+        let now = chat.snapshot().unwrap();
+        assert_eq!((&now.id, &now.messages), (&before.id, &before.messages));
+    };
+    let before = gone.chats[0].snapshot().unwrap();
+    drop(gone);
+    let mut again = open(&run);
+    let chat = &mut again.chats[0];
+    same(chat, &before);
+    chat.ui.insert("Second").unwrap();
+    let why = problem(&chat.enter(false, &[], &[]).unwrap_err());
+    assert!(why.contains("/model"), "{why}");
+    chat.ui.key("clear").unwrap();
+    chat.ui.insert("/model large").unwrap();
+    assert_eq!(chat.enter(false, &[], &[]), Ok(Intent::Idle));
+    let screen = chat.ui.screen().unwrap();
+    assert_eq!((chat.run.model.as_str(), screen.spent), ("large", 5));
+    assert_eq!(screen.previous[0].prompt, "First");
+    same(chat, &before);
+}
+
+#[test]
 fn a_piped_prompt_keeps_the_page_of_a_saved_chat() {
     let (folder, run) = client();
     exchange(&mut open(&run).chats[0], "First");
