@@ -53,7 +53,9 @@ fn hold(
     prompts: &[&str],
     reply: impl Fn(&Value) -> String + Sync,
 ) -> (Vec<Result<String>>, Vec<Value>, String) {
+    // The path of the socket is longer than a plain connect takes.
     let dir = tempfile::Builder::new()
+        .prefix(&"long-".repeat(20))
         .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in(std::env::current_dir().unwrap())
         .unwrap();
@@ -68,11 +70,9 @@ fn hold(
     let over = || ended.load(Ordering::SeqCst);
     let mut told = String::new();
     std::thread::scope(|scope| {
+        let _closing = Closing(&socket);
         scope.spawn(|| {
             while let Ok((client, _)) = socket.listener.accept() {
-                if over() {
-                    break;
-                }
                 scope.spawn(|| gateway.serve(client));
             }
         });
@@ -107,9 +107,8 @@ fn hold(
             });
             ends.push(end);
         }
-        // One more request ends the provider, one more connection the gateway.
+        // One more request ends the provider.
         ended.store(true, Ordering::SeqCst);
-        drop(std::os::unix::net::UnixStream::connect(&path));
         let mut last = std::net::TcpStream::connect(http.local_addr().unwrap()).unwrap();
         last.write_all(b"POST / HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
             .unwrap();

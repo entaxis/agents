@@ -1,6 +1,6 @@
 use super::*;
-use agents_runtime::native::context::Touched;
 use agents_runtime::native::work::{Field, Kind};
+use agents_runtime::native::{Socket, context::Touched};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read},
@@ -11,6 +11,16 @@ use std::{
 
 mod cut;
 mod thoughts;
+
+/// Ends the threads that wait for a connection, also when the test fails.
+struct Closing<'a>(&'a Socket);
+
+impl Drop for Closing<'_> {
+    fn drop(&mut self) {
+        use rustix::net::{Shutdown, shutdown};
+        let _ = shutdown(&self.0.listener, Shutdown::Both);
+    }
+}
 
 fn example() -> Config {
     serde_json::from_str(include_str!("../../gateway.openrouter.json")).unwrap()
