@@ -50,7 +50,7 @@ pub fn write_frame<T: Serialize>(s: &mut UnixStream, value: &T) -> Result<()> {
         .map_err(|_| "gateway-write".into())
 }
 
-pub fn read_frame<T: DeserializeOwned>(s: &mut UnixStream) -> Result<T> {
+pub fn read_frame<T: DeserializeOwned>(s: &mut impl Read) -> Result<T> {
     let mut prefix = [0; 4];
     s.read_exact(&mut prefix).map_err(|_| "gateway-read")?;
     let n = u32::from_be_bytes(prefix) as usize;

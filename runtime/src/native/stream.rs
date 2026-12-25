@@ -1,6 +1,6 @@
 //! Gateway operations available only to the trusted terminal and supervisor.
-use super::{Result, connect, protocol::*, read_frame, write_frame};
-use std::path::Path;
+use super::{Result, connect, failure::Patient, protocol::*, read_frame, write_frame};
+use std::{path::Path, sync::atomic::AtomicBool};
 
 fn lookup(socket: &Path, command: &Command) -> Result<Response> {
     let mut connection = connect(socket)?;
@@ -70,6 +70,7 @@ pub fn relay(
     path: &str,
     body: &[u8],
     budget: i64,
+    cancel: &AtomicBool,
     mut preview: impl FnMut(String) -> Result<()>,
 ) -> Result<RelayReply> {
     if body.len() > 1024 * 1024 || !matches!(path, "/v1/responses" | "/v1/messages") {
@@ -81,10 +82,10 @@ pub fn relay(
         body: serde_json::from_slice(body).map_err(|_| "invalid-json")?,
         budget,
     };
-    let mut connection = connect(socket)?;
-    write_frame(&mut connection, &Command::Relay(request))?;
+    let mut call = Patient::new(connect(socket)?, cancel)?;
+    write_frame(&mut call.connection, &Command::Relay(request))?;
     let response = loop {
-        match read_frame::<Response>(&mut connection)? {
+        match read_frame::<Response>(&mut call)? {
             Response::Delta(text) => preview(text)?,
             other => break other,
         }

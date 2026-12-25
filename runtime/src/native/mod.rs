@@ -4,6 +4,7 @@ pub mod context;
 pub mod delegate;
 pub mod drive;
 mod engine;
+mod failure;
 mod local;
 pub mod paths;
 pub mod protocol;
@@ -19,6 +20,7 @@ mod walls;
 pub mod work;
 
 pub use engine::{Progress, Run, Usage};
+pub use failure::{REPLY, SILENCE, failure};
 pub use local::{Socket, connect, default_socket, listen, peer, read_frame, write_frame};
 pub use protocol::RouteInfo;
 pub use stream::{RelayReply, Report, relay, report, routes};

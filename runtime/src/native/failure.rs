@@ -1,0 +1,76 @@
+//! A call of the model that brings no answer. The rules and the words are in
+//! `runtime/native/failure.spec`. This file holds the clock.
+use super::{Result, live::*, protocol::client};
+use std::{
+    io::{self, Read},
+    os::unix::net::UnixStream,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+
+/// How long a provider may send nothing, for example while its model thinks.
+pub const SILENCE: Duration = Duration::from_secs(120);
+/// The most that one reply takes in all.
+pub const REPLY: Duration = Duration::from_secs(30 * 60);
+/// How much longer than the gateway a client waits. After a cancel only the
+/// bill matters, and this is all the time that it has.
+const BILL: Duration = Duration::from_secs(140);
+/// How soon a cancel reaches a call that waits.
+const TICK: Duration = Duration::from_secs(1);
+
+/// The tests of this library run a hundred times as fast.
+fn span(time: Duration) -> Duration {
+    if cfg!(test) { time / 100 } else { time }
+}
+
+/// Why a turn ended, in words.
+pub fn failure(reason: &str) -> Result<String> {
+    let mut answer = client("failure", &[("reason", text(reason))])?;
+    decode(
+        &answer
+            .remove(b"returns".as_slice())
+            .ok_or("missing-words")?,
+    )
+}
+
+/// The connection of one model call. The gateway ends each call within its own
+/// limits, so only a gateway that broke lets this time run out.
+pub(super) struct Patient<'a> {
+    pub connection: UnixStream,
+    cancel: &'a AtomicBool,
+    cancelled: bool,
+    until: Instant,
+}
+
+impl<'a> Patient<'a> {
+    pub fn new(connection: UnixStream, cancel: &'a AtomicBool) -> Result<Self> {
+        connection
+            .set_read_timeout(Some(span(TICK)))
+            .map_err(|_| "gateway-timeout")?;
+        Ok(Self {
+            connection,
+            cancel,
+            cancelled: false,
+            until: Instant::now() + span(REPLY + BILL),
+        })
+    }
+}
+
+impl Read for Patient<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let now = Instant::now();
+            if !self.cancelled && self.cancel.load(Ordering::Acquire) {
+                self.cancelled = true;
+                self.until = self.until.min(now + span(BILL));
+            }
+            if now >= self.until {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            match self.connection.read(bytes) {
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock) => {}
+                read => return read,
+            }
+        }
+    }
+}

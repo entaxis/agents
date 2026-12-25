@@ -1,8 +1,8 @@
 //! Drive the generated NativeSession and its ConversationSession part. Only
 //! settled, delivered workspace intents can reach the private tool runner.
 use super::{
-    Result, connect, context::Touched, delegate, live::*, protocol::*, read_frame,
-    sandbox::Workspace, write_frame,
+    Result, connect, context::Touched, delegate, failure::Patient, live::*, protocol::*,
+    read_frame, sandbox::Workspace, write_frame,
 };
 use crate::names::live::{Conversation, conversation_new, session_expr, session_let, session_new};
 use std::{
@@ -842,11 +842,7 @@ impl Run {
                 turn,
                 ceiling: quote.ceiling,
             })?;
-            let response = if streaming {
-                self.stream(&body, cancel, &mut emit)
-            } else {
-                request(&self.gateway, Command::Infer(body.clone()))
-            };
+            let response = self.stream(&body, streaming, cancel, &mut emit);
             let (bill, content, said) = match response {
                 Ok(Response::Billed {
                     bill,
@@ -863,6 +859,7 @@ impl Run {
                     engine.step("missingCharge", &[("id", id)])?;
                     return Err(match failed {
                         Ok(Response::Uncertain(reason)) => reason,
+                        _ if cancel.load(Ordering::Acquire) => "cancelled".into(),
                         _ => "charge-unknown".into(),
                     });
                 }
@@ -1017,23 +1014,29 @@ impl Run {
     fn stream(
         &self,
         request: &Request,
+        streaming: bool,
         cancel: &AtomicBool,
         emit: &mut impl FnMut(Progress) -> Result<()>,
     ) -> Result<Response> {
-        let mut connection = connect(&self.gateway)?;
-        if let Some(refusal) = send_command(&mut connection, &Command::Stream(request.clone()))? {
+        let command = if streaming {
+            Command::Stream
+        } else {
+            Command::Infer
+        };
+        let mut call = Patient::new(connect(&self.gateway)?, cancel)?;
+        if let Some(refusal) = send_command(&mut call.connection, &command(request.clone()))? {
             return Ok(refusal);
         }
         let mut remaining = 2 * 1024 * 1024;
         loop {
-            match read_frame::<Response>(&mut connection)? {
+            match read_frame::<Response>(&mut call)? {
                 Response::Delta(text) => {
                     if text.is_empty() || text.len() > remaining {
                         return Err("invalid-stream".into());
                     }
                     remaining -= text.len();
-                    // Cancellation stops display, but keep the connection until
-                    // the terminal usage report settles this reservation.
+                    // Cancellation stops display, but keep the connection for a
+                    // while: the terminal usage report settles this reservation.
                     if !cancel.load(Ordering::Acquire) {
                         emit(Progress::Delta(text))?;
                     }

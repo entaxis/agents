@@ -4,7 +4,7 @@
 use super::{
     Instant, LIMIT, Message, Progress,
     activity::{Activity, tool_label},
-    ending, introduced, price, problem,
+    broke_off, ending, introduced, price, problem,
     screen::Call,
     stream, visible,
 };
@@ -91,9 +91,7 @@ impl Member {
     }
 
     fn end(&mut self) {
-        if let Some(i) = self.preview.take() {
-            self.log.remove(i);
-        }
+        broke_off(&mut self.preview, &mut self.log);
         let end = match self.row.state.as_str() {
             "done" => Ok(String::new()),
             "cancelled" => Err("cancelled".to_owned()),

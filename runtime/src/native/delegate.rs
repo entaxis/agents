@@ -18,9 +18,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The time that stays for the chat after the sub-agents. A call of the model
-/// ends after 140 s at the latest. One can still run in a sub-agent, and the
-/// chat needs one for its answer.
+/// The time that stays for the chat after the sub-agents. One of them can still
+/// wait for the bill of its last call, 140 s at the most, and the chat needs a
+/// call for its answer.
 const LAST: Duration = Duration::from_secs(300);
 
 /// The prompt of a sub-agent starts with this and the title of its part.

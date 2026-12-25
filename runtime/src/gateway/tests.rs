@@ -1456,6 +1456,145 @@ fn gateway_delivers_preview_before_terminal_receipt() {
     assert_eq!(gateway.tokens.lock().unwrap()["a"], 15);
 }
 
+/// Make the time limits of a gateway a hundred times as short.
+fn hurry(gateway: &mut Gateway) {
+    let limits = gateway.http.config();
+    let brief = |limit: Option<Duration>| limit.map(|limit| limit / 100);
+    let hurried = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .proxy(None)
+        .http_status_as_error(false)
+        .timeout_global(brief(limits.timeouts().global))
+        .timeout_per_read(brief(limits.timeout_per_read()))
+        .build();
+    gateway.http = hurried.into();
+}
+
+/// Stream these parts of a reply, with a pause after each, through such a
+/// gateway. Return the text that the client got, the end of the call and the
+/// tokens that stay in use.
+fn streamed(parts: &[&str], pause: Duration) -> (String, Response, i64) {
+    let http = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut cfg = routes();
+    cfg.upstreams[1].wire = Wire::ChatCompletions;
+    cfg.upstreams[1].base_url = format!("http://{}/v1", http.local_addr().unwrap());
+    let request = plain(cfg.quote("a").unwrap());
+    let mut gateway = Gateway::new(cfg);
+    hurry(&mut gateway);
+    let (mut client, server) = UnixStream::pair().unwrap();
+    let (text, end) = std::thread::scope(|scope| {
+        scope.spawn(|| gateway.serve(server));
+        scope.spawn(|| {
+            let (mut upstream, _, _) = receive(&http);
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+            let mut write = |part: &str| upstream.write_all(part.as_bytes());
+            write(head).unwrap();
+            for part in parts {
+                // The gateway hangs up when a limit is over.
+                if write(part).is_err() {
+                    return;
+                }
+                std::thread::sleep(pause);
+            }
+        });
+        write_frame(&mut client, &Command::Stream(request)).unwrap();
+        let mut text = String::new();
+        loop {
+            match read_frame(&mut client).unwrap() {
+                Response::Delta(delta) => text.push_str(&delta),
+                end => return (text, end),
+            }
+        }
+    });
+    let used = gateway.tokens.lock().unwrap()["a"];
+    (text, end, used)
+}
+
+/// The whole reply takes more than two minutes, and no pause in it does.
+#[test]
+fn a_reply_that_streams_for_longer_than_two_minutes_arrives() {
+    let reply = chat_chunks(&vec![json!({"content":"word "}); 20], "stop");
+    let lines: Vec<_> = reply.split_inclusive('\n').collect();
+    let (text, end, used) = streamed(&lines, Duration::from_millis(50));
+    assert_eq!(text, "word ".repeat(20));
+    assert!(
+        matches!(&end, Response::Billed { content: Content::Answer(all), .. } if *all == text),
+        "{end:?}"
+    );
+    assert_eq!(used, 15);
+}
+
+/// Each event repeats the ID and the model, so a stream is much larger than
+/// its text.
+#[test]
+fn a_reply_of_very_many_events_arrives() {
+    let reply = chat_chunks(&vec![json!({"content":"word "}); 30_000], "stop");
+    assert!(reply.len() > 2 * 1024 * 1024);
+    let (text, end, used) = streamed(&[&reply], Duration::ZERO);
+    assert_eq!(text.len(), 5 * 30_000);
+    assert!(
+        matches!(&end, Response::Billed { content: Content::Answer(all), .. } if *all == text),
+        "{end:?}"
+    );
+    assert_eq!(used, 15);
+}
+
+/// A model can think without an end, and the client gets those thoughts too.
+#[test]
+fn a_reply_of_endless_thoughts_is_given_up() {
+    let thought = "x".repeat(64 * 1024);
+    for delta in [
+        json!({"reasoning":thought}),
+        json!({"reasoning_details":[{"type":"reasoning.text","text":thought}]}),
+    ] {
+        let reply = chat_chunks(&vec![delta; 17], "stop");
+        let (_, end, used) = streamed(&[&reply], Duration::ZERO);
+        assert!(
+            matches!(&end, Response::Uncertain(why) if why == "oversized-stream"),
+            "{end:?}"
+        );
+        assert_eq!(used, 4096);
+    }
+}
+
+/// The text that came stays, and so does the reservation of the tokens.
+#[test]
+fn a_silent_stream_ends_and_its_charge_stays_held() {
+    let reply = chat_chunks(&[json!({"content":"word "})], "stop");
+    let (word, _) = reply.split_at(reply.find("\r\n\r\n").unwrap() + 4);
+    let (text, end, used) = streamed(&[word, word], Duration::from_millis(1500));
+    assert_eq!(text, "word ");
+    assert!(
+        matches!(&end, Response::Uncertain(why) if why == "silent-stream"),
+        "{end:?}"
+    );
+    assert_eq!(used, 4096);
+}
+
+/// Nothing arrives before all of it is written.
+#[test]
+fn a_reply_in_one_piece_may_be_silent_for_longer() {
+    let http = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut cfg = routes();
+    cfg.upstreams[1].wire = Wire::Responses;
+    cfg.upstreams[1].base_url = format!("http://{}/v1", http.local_addr().unwrap());
+    let request = plain(cfg.quote("a").unwrap());
+    let mut gateway = Gateway::new(cfg);
+    hurry(&mut gateway);
+    let reply = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let (upstream, _, _) = receive(&http);
+            std::thread::sleep(Duration::from_secs(2));
+            answer(upstream, "200 OK", &said(Wire::Responses, "Hello"));
+        });
+        gateway.exchange(Inquiry::Native(request), None).unwrap()
+    });
+    assert!(
+        matches!(&reply, Response::Billed { content: Content::Answer(text), .. } if text == "Hello"),
+        "{reply:?}"
+    );
+}
+
 /// A synthetic credential. JSON writes its quote and its backslash differently.
 fn credential() -> String {
     let mut id = [0; 8];

@@ -327,10 +327,15 @@ pub fn perform(
     let mut usage = Usage::default();
     let mut pending = false;
     let mut previewed = false;
+    // The thread of a call cannot hold the flag of the caller.
+    let halt = Arc::new(AtomicBool::new(false));
     loop {
-        if !pending && cancel.load(Ordering::Acquire) {
-            session.interrupt();
-            return Err("cancelled".into());
+        if cancel.load(Ordering::Acquire) {
+            halt.store(true, Ordering::Release);
+            if !pending {
+                session.interrupt();
+                return Err("cancelled".into());
+            }
         }
         if start.elapsed() >= options.timeout {
             return Err("vendor-timeout".into());
@@ -364,10 +369,11 @@ pub fn perform(
                 })?;
                 let (socket, alias, tx) =
                     (options.gateway.clone(), options.model.clone(), send.clone());
+                let halt = halt.clone();
                 pending = true;
                 previewed = false;
                 thread::spawn(move || {
-                    let result = relay(&socket, &alias, &path, &body, allowance, |delta| {
+                    let result = relay(&socket, &alias, &path, &body, allowance, &halt, |delta| {
                         tx.send(Input::Preview(delta)).map_err(|_| "closed".into())
                     });
                     let _ = tx.send(Input::Reply(result, stream));
@@ -380,7 +386,13 @@ pub fn perform(
                 }
             }
             Ok(Input::Reply(result, mut stream)) => {
-                let reply = result?;
+                let reply = result.map_err(|reason| {
+                    if cancel.load(Ordering::Acquire) {
+                        "cancelled".into()
+                    } else {
+                        reason
+                    }
+                })?;
                 pending = false;
                 usage.units += reply.bill.units;
                 usage.input += reply.bill.input;

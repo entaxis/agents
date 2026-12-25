@@ -636,6 +636,12 @@ usage is known. Cancellation suppresses the rest of the preview and
 waits for that charge. Tool activity appears inline. The transcript
 never runs terminal commands from an answer.
 
+A reply can take 30 minutes. The gateway gives it up after two minutes
+without a new piece, or after ten when the provider sends the answer in one
+step. The text that came stays on the page and ends with `The reply broke off
+here.`, and the turn names the reason. Its charge is not known then, so the
+reservation stays.
+
 A route can bound how much its model thinks. `"effort"` is `none`, `low`,
 `high` or `max`, and the gateway sends it with each request. Thinking is
 paid as output and counts against the route's `output`. Without the setting

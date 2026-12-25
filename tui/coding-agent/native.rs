@@ -343,7 +343,7 @@ impl Turn {
         }
         answer.map(|a| visible(&a)).map_err(|e| {
             if turn.held().is_some() {
-                format!("{e} · charge unknown, reservation retained")
+                format!("{e}{HELD}")
             } else {
                 e
             }
@@ -360,6 +360,9 @@ const UNENDED: &str = "The app stopped, so this turn did not end";
 
 /// A chat whose last save failed says so until a save works.
 const UNSAVED: &str = "This chat is not saved";
+
+/// Stands after the reason of a turn whose last call has no bill.
+const HELD: &str = " · charge unknown, reservation retained";
 
 /// A turn that ends at a limit has not failed. Its text starts like this.
 const LIMIT: &str = "Stopped at a limit · ";
@@ -403,6 +406,19 @@ fn stream(preview: &mut Option<usize>, log: &mut Vec<Message>, text: &str) {
     }
 }
 
+/// The person has read this text, so it stays when its reply does not end.
+fn broke_off(preview: &mut Option<usize>, log: &mut Vec<Message>) {
+    let Some(i) = preview.take() else { return };
+    match log.get_mut(i) {
+        Some(Message::Agent(text)) if !text.trim().is_empty() => {
+            text.push_str("\n\n> **The reply broke off here.**");
+        }
+        _ => {
+            log.remove(i);
+        }
+    }
+}
+
 /// A validated call can follow a streamed introduction. Its answer must start a
 /// fresh message after the tools.
 fn introduced(preview: &mut Option<usize>, log: &mut [Message], step: &Progress) {
@@ -431,6 +447,8 @@ mod activity;
 mod audio;
 mod crew;
 mod drive;
+#[cfg(test)]
+mod ends;
 mod history;
 mod permission;
 #[cfg(test)]
@@ -442,7 +460,7 @@ use crew::Crew;
 pub(super) use drive::hand;
 
 use agents_runtime::native::{
-    RouteInfo, connect,
+    RouteInfo, connect, failure,
     protocol::{Command, Quote, Response, Round, recent},
     read_frame, routes, vendor, write_frame,
 };
@@ -1433,7 +1451,9 @@ impl Chat {
             Update::Done(result) => {
                 (self.approval, self.asker) = (None, None);
                 self.crew.close();
-                if let Some(i) = self.preview.take() {
+                if result.is_err() {
+                    broke_off(&mut self.preview, &mut self.log);
+                } else if let Some(i) = self.preview.take() {
                     self.log.remove(i);
                 }
                 let settled = self.turn.finish(&mut self.ui, &self.run, result);
@@ -1632,6 +1652,9 @@ impl Chat {
 }
 
 fn problem(error: &str) -> String {
+    if let Some(reason) = error.strip_suffix(HELD) {
+        return problem(reason) + HELD;
+    }
     match error {
         "no-routes" => "No model routes · check gateway settings".into(),
         "private-directory-required" | "gateway-not-running" | "bad-gateway-directory" => {
@@ -1658,7 +1681,7 @@ fn problem(error: &str) -> String {
         "invalid-provider-result" => {
             "Invalid model reply · request one change or task per step".into()
         }
-        _ => visible(error),
+        _ => visible(&failure(error).unwrap_or_else(|_| error.into())),
     }
 }
 

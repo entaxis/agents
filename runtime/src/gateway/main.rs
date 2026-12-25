@@ -8,7 +8,7 @@ mod tests;
 mod wire;
 
 use agents_runtime::native::{
-    Result, default_socket, listen, peer, protocol::*, read_frame, write_frame,
+    REPLY, Result, SILENCE, default_socket, listen, peer, protocol::*, read_frame, write_frame,
 };
 use clap::Parser;
 use config::{Config, Route, Upstream, Wire};
@@ -83,6 +83,15 @@ enum Attempt {
     Done(Response),
 }
 
+/// The raw bytes of one reply. Each event of a stream repeats the ID and the
+/// model, so a stream takes much more than its text.
+const BODY: u64 = 2 * 1024 * 1024;
+const STREAM: u64 = 64 * 1024 * 1024;
+
+/// A reply in one piece is silent until all of it is there, so it has this many
+/// times as long as the next piece of a stream.
+const PIECE: u32 = 5;
+
 /// Only a connect that was refused surely sent nothing. A name that is not found,
 /// a time limit and every error of an open connection can hide a charge.
 fn unsent(error: &ureq::Error) -> bool {
@@ -122,12 +131,17 @@ fn forget(request: &mut Inquiry, upstream: &Upstream) -> bool {
 
 impl Gateway {
     fn new(config: Config) -> Self {
+        // A working stream may take long. Only silence ends it early.
+        let moment = Some(Duration::from_secs(10));
         let http = ureq::Agent::config_builder()
             .max_redirects(0)
             .proxy(None)
             .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(120)))
-            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_global(Some(REPLY))
+            .timeout_per_read(Some(SILENCE))
+            .timeout_per_write(Some(SILENCE))
+            .timeout_resolve(moment)
+            .timeout_connect(moment)
             .build()
             .into();
         Self {
@@ -185,10 +199,20 @@ impl Gateway {
             value.set_sensitive(true);
             req = req.header(header, value);
         }
+        let pieces =
+            supervised || client.is_some() && !works && upstream.wire == Wire::ChatCompletions;
+        if !pieces {
+            let silence = self.http.config().timeout_per_read();
+            let limit = silence.map(|limit| limit * PIECE);
+            req = req.config().timeout_per_read(limit).build();
+        }
         let mut reply = match req.send(body) {
             Ok(reply) => reply,
             Err(e) if unsent(&e) => return Attempt::Unavailable("provider-offline"),
-            Err(_) => return Attempt::Done(Response::Uncertain("provider-transport".into())),
+            Err(e) => {
+                let why = stream::late(&e).unwrap_or("provider-transport");
+                return Attempt::Done(Response::Uncertain(why.into()));
+            }
         };
         let status = reply.status().as_u16();
         match status {
@@ -217,11 +241,7 @@ impl Gateway {
                     .is_some_and(|s| s.trim().eq_ignore_ascii_case("text/event-stream"))
             });
         if supervised {
-            let reader = reply
-                .body_mut()
-                .with_config()
-                .limit(2 * 1024 * 1024)
-                .reader();
+            let reader = reply.body_mut().with_config().limit(BODY).reader();
             let mut client = client;
             // Text is provisional. The CLI only receives the validated
             // event stream once usage is settled and can then invoke tools.
@@ -237,22 +257,17 @@ impl Gateway {
             && upstream.wire == Wire::ChatCompletions
             && let Some(client) = client
         {
-            let reader = reply
-                .body_mut()
-                .with_config()
-                .limit(2 * 1024 * 1024)
-                .reader();
+            let reader = reply.body_mut().with_config().limit(STREAM).reader();
             return Attempt::Done(stream::chat(route, upstream, reader, parallel, |delta| {
                 write_frame(client, &Response::Delta(delta))
             }));
         }
-        let Ok(bytes) = reply
-            .body_mut()
-            .with_config()
-            .limit(2 * 1024 * 1024)
-            .read_to_vec()
-        else {
-            return Attempt::Done(Response::Uncertain("invalid-provider-body".into()));
+        let bytes = match reply.body_mut().with_config().limit(BODY).read_to_vec() {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                let why = stream::late(&e).unwrap_or("invalid-provider-body");
+                return Attempt::Done(Response::Uncertain(why.into()));
+            }
         };
         let bytes = Zeroizing::new(bytes);
         if upstream.private_in(&String::from_utf8_lossy(&bytes)) {

@@ -6,6 +6,8 @@ use super::{
 };
 use std::{path::Path, sync::atomic::AtomicBool};
 
+mod failures;
+
 fn quote() -> Quote {
     Quote {
         alias: "code".into(),

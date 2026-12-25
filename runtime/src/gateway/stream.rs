@@ -10,10 +10,24 @@ use std::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
+/// The text, the thoughts and the arguments of one reply. Much more than a
+/// route can bill.
+const MOST: usize = 1024 * 1024;
+
+/// Which limit of the gateway ended the reply.
+pub(super) fn late(error: &ureq::Error) -> Option<&'static str> {
+    match error {
+        ureq::Error::Timeout(ureq::Timeout::PerRead) => Some("silent-stream"),
+        ureq::Error::Timeout(ureq::Timeout::Global) => Some("long-stream"),
+        ureq::Error::BodyExceedsLimit(_) => Some("oversized-stream"),
+        _ => None,
+    }
+}
+
 pub(super) fn events(reader: impl Read, mut receive: impl FnMut(&str) -> Result<()>) -> Result<()> {
     let mut data = String::new();
     for line in BufReader::new(reader).lines() {
-        let line = line.map_err(|_| "interrupted-stream")?;
+        let line = line.map_err(|e| late(&e.into()).unwrap_or("interrupted-stream"))?;
         if line.is_empty() {
             if !data.is_empty() {
                 receive(data.trim_end_matches('\n'))?;
@@ -135,6 +149,7 @@ struct Answer {
     /// `reasoning` and `reasoning_content`.
     thoughts: [String; 2],
     details: Vec<Value>,
+    size: usize,
 }
 
 /// A provider cuts one thought into pieces of the same type and index. The
@@ -202,10 +217,20 @@ impl Answer {
         }
         let text = delta.content.unwrap_or_default();
         let calls = delta.tool_calls.unwrap_or_default();
+        let args = |call: &ToolDelta| call.function.arguments.as_ref().map_or(0, String::len);
+        let parts = [delta.reasoning, delta.reasoning_content];
+        let thoughts = |part: &Value| part.as_str().map_or(0, str::len);
+        self.size += text.len() + calls.iter().map(args).sum::<usize>();
+        self.size += parts.iter().map(thoughts).sum::<usize>();
+        if delta.reasoning_details.is_array() {
+            self.size += delta.reasoning_details.to_string().len();
+        }
+        if self.size > MOST {
+            return Err("oversized-stream".into());
+        }
         if self.invalid_tools {
             return Ok(());
         }
-        let parts = [delta.reasoning, delta.reasoning_content];
         for (whole, part) in self.thoughts.iter_mut().zip(&parts) {
             whole.push_str(part.as_str().unwrap_or_default());
         }
