@@ -351,7 +351,7 @@ fn open_string(text: &str) -> Option<String> {
     })
 }
 
-fn collect_strings(item: &Value, out: &mut String) {
+pub(super) fn collect_strings(item: &Value, out: &mut String) {
     match item {
         Value::Array(values) => values.iter().for_each(|v| collect_strings(v, out)),
         Value::Object(object) => object.iter().for_each(|(key, v)| {

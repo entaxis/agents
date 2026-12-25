@@ -9,6 +9,8 @@ use std::{
     path::Path,
 };
 
+mod thoughts;
+
 fn example() -> Config {
     serde_json::from_str(include_str!("../../gateway.openrouter.json")).unwrap()
 }
@@ -129,6 +131,7 @@ fn context_fits_the_encoded_packet_without_changing_the_request() {
     cfg.routes[0].output = 8192;
     let route = &cfg.routes[0];
     let request = Request {
+        thoughts: None,
         thinking: false,
         version: 2,
         quote: cfg.quote("code").unwrap(),
@@ -256,6 +259,7 @@ fn begun(cfg: &mut Config) -> Request {
     cfg.routes[0].output = 8192;
     Request {
         thinking: false,
+        thoughts: None,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -479,6 +483,7 @@ fn an_oversized_prompt_never_reaches_the_provider_or_holds_tokens() {
     let cfg = routes();
     let request = Request {
         thinking: false,
+        thoughts: None,
         version: 1,
         quote: cfg.quote("a").unwrap(),
         previous: vec![],
@@ -499,6 +504,7 @@ fn named_programs_match_the_grant_and_reject_arbitrary_arguments() {
     let cfg = example();
     let mut request = Request {
         thinking: false,
+        thoughts: None,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -558,6 +564,7 @@ fn a_chat_reads_the_limits_of_its_tools_before_the_first_call() {
     let cfg = example();
     let request = Request {
         thinking: false,
+        thoughts: None,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -627,6 +634,7 @@ fn a_note_stands_behind_the_tool_results() {
     cfg.routes[0].context = 16384;
     cfg.routes[0].output = 4096;
     let mut request = Request {
+        thoughts: None,
         thinking: false,
         version: 2,
         quote: cfg.quote("code").unwrap(),
@@ -681,6 +689,7 @@ fn a_read_without_a_range_takes_the_whole_file_on_every_wire() {
     let mut cfg = example();
     let mut request = Request {
         thinking: false,
+        thoughts: None,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -745,6 +754,7 @@ fn final_worker_turn_only_offers_finish() {
     let route = &cfg.routes[0];
     let request = Request {
         thinking: false,
+        thoughts: None,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -1302,6 +1312,7 @@ fn openrouter_usage_echo_settles_one_answer() {
         Response::Billed {
             bill,
             content: Content::Answer(text),
+            ..
         } => {
             assert_eq!(text, "Hello");
             assert_eq!((bill.input, bill.output, bill.units), (12, 3, 9));
@@ -1328,7 +1339,7 @@ fn openrouter_usage_echo_settles_one_answer() {
     let data = events(&[answer, end, usage.clone(), usage]) + "data: [DONE]\n\n";
     assert!(
         matches!(stream::chat(route,upstream,data.as_bytes(),false,|_| Ok(())),
-        Response::Billed{bill,content:Content::Invalid} if bill.units == 9)
+        Response::Billed{bill,content:Content::Invalid,..} if bill.units == 9)
     );
 }
 
@@ -1397,6 +1408,7 @@ fn gateway_delivers_preview_before_terminal_receipt() {
     cfg.upstreams[1].base_url = format!("http://{}/v1", http.local_addr().unwrap());
     let request = Request {
         thinking: false,
+        thoughts: None,
         version: 1,
         quote: cfg.quote("a").unwrap(),
         previous: vec![],
@@ -1454,6 +1466,7 @@ fn credential() -> String {
 fn plain(quote: Quote) -> Request {
     Request {
         thinking: false,
+        thoughts: None,
         version: 1,
         quote,
         previous: vec![],
@@ -1500,8 +1513,13 @@ fn provide(http: &TcpListener, status: &str, reply: &str) -> (String, String) {
 
 /// In one write: a client that cannot read the first line closes at once.
 fn answer(mut upstream: std::net::TcpStream, status: &str, reply: &str) {
+    let kind = if reply.starts_with("data:") {
+        "text/event-stream"
+    } else {
+        "application/json"
+    };
     let reply = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}",
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n{reply}",
         reply.len()
     );
     upstream.write_all(reply.as_bytes()).unwrap();
@@ -2380,7 +2398,9 @@ fn a_partial_reply_or_a_change_beside_another_call_is_billed_and_refused() {
         let mut reply = serde_json::from_str(&called(upstream.wire, "c", "file")).unwrap();
         change(&mut reply);
         match wire::decode(route, upstream, reply.to_string().as_bytes(), true).0 {
-            Response::Billed { bill, content } if bill.input == 12 && bill.output == 3 => content,
+            Response::Billed { bill, content, .. } if bill.input == 12 && bill.output == 3 => {
+                content
+            }
             other => panic!("not billed: {other:?}"),
         }
     };

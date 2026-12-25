@@ -46,6 +46,7 @@ fn client() -> (tempfile::TempDir, Run) {
                         thinking: None,
                     },
                     content: Content::Answer("Answer".into()),
+                    thoughts: None,
                 },
                 _ => Response::Refused("unknown-command".into()),
             };

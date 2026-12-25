@@ -719,23 +719,25 @@ impl Run {
     /// The tools that the gateway knows. Only a session that can offer
     /// delete_file or a later tool has to ask. A gateway from before them
     /// refuses the question, and the Spec then leaves them out. A task asks
-    /// whether the gateway can count the thinking tokens too.
-    fn served(&self) -> Result<(Option<Vec<Tool>>, bool)> {
+    /// whether the gateway can count the thinking tokens too. The last answer
+    /// is whether it keeps the thoughts of a model.
+    fn served(&self) -> Result<(Option<Vec<Tool>>, bool, bool)> {
         let later = |tool: &Tool| tool.needs_person() || *tool == Tool::Outline;
         let named = self.allowed.as_ref();
         let settled =
             self.workspace.is_none() || named.is_some_and(|tools| !tools.iter().any(later));
         if settled && !self.works() {
-            return Ok((None, false));
+            return Ok((None, false, false));
         }
         match request(&self.gateway, Command::Tools {})? {
             Response::Tools(names) => {
                 let knows = |name: &str| names.iter().any(|known| known == name);
                 let tools = Tool::ALL.into_iter().filter(|tool| knows(tool.name()));
                 let counts = self.works() && knows(THINKING);
-                Ok(((!settled).then(|| tools.collect()), counts))
+                let served = (!settled).then(|| tools.collect());
+                Ok((served, counts, knows(THOUGHTS)))
             }
-            Response::Refused(_) => Ok((None, false)),
+            Response::Refused(_) => Ok((None, false, false)),
             _ => Err("invalid-tools".into()),
         }
     }
@@ -781,7 +783,7 @@ impl Run {
             Response::Refused(reason) => return Err(reason),
             _ => return Err("invalid-quote".into()),
         };
-        let (served, counts) = self.served()?;
+        let (served, counts, keeps) = self.served()?;
         let knows = served.as_ref().is_some_and(|t| t.contains(&Tool::Delegate));
         let wanted = self.delegates && self.workspace.is_some();
         let older = wanted && !knows;
@@ -806,6 +808,8 @@ impl Run {
         // Why the last reply was refused. The history does not hold that
         // reply, so only the attempt that replaces it carries the reason.
         let mut refusal = String::new();
+        // Only this prompt has them. The session does not know them.
+        let mut thoughts = keeps.then(Vec::new);
         loop {
             if cancel.load(Ordering::Acquire) {
                 engine.cancel()?;
@@ -823,10 +827,12 @@ impl Run {
             let fields = &[];
             let asked = engine.field("modelRequest");
             let limit = self.max_turns;
-            let touched = &engine.touched;
             let call = (turn, limit);
-            let mut body = Request::project(asked, &quote, prior, fields, call, &refusal, touched)?;
+            let mut body = Request::project(asked, &quote, prior, fields, call, &refusal)?;
             body.thinking = counts;
+            body.thoughts = thoughts.clone();
+            let more = body.previous.len() < prior.len();
+            let body = body.framed(more, &engine.touched)?;
             refusal.clear();
             if !forgotten && body.previous.len() < prior.len() {
                 forgotten = true;
@@ -841,8 +847,12 @@ impl Run {
             } else {
                 request(&self.gateway, Command::Infer(body.clone()))
             };
-            let (bill, content) = match response {
-                Ok(Response::Billed { bill, content }) => (bill, content),
+            let (bill, content, said) = match response {
+                Ok(Response::Billed {
+                    bill,
+                    content,
+                    thoughts,
+                }) => (bill, content, thoughts),
                 Ok(Response::Refused(reason)) => {
                     // Only a positively unsent or explicitly unbilled rejection can release this reservation.
                     engine.settle(&id, &Bill::default())?;
@@ -901,7 +911,11 @@ impl Run {
             };
             match received {
                 Ok(Some(answer)) => return Ok(answer),
-                Ok(None) => {}
+                Ok(None) => {
+                    if let Some(thoughts) = &mut thoughts {
+                        thoughts.extend(said.map(|said| *said));
+                    }
+                }
                 Err(reason) => {
                     let tools = !body.tools.is_empty();
                     let works = self.works();

@@ -1,6 +1,7 @@
 //! Encode one normalized dialogue on the wire selected by agentic-dev.
 //! Provider bodies end here. Never forward a raw message or provider error.
 use super::config::{Route, Upstream, Wire};
+use super::relay::collect_strings;
 use agents_runtime::native::context::{Fit, Room, Shown, Touched, cost};
 use agents_runtime::native::work::{Field, Fields, Given, Kind};
 use agents_runtime::native::{Result, delegate, protocol::*};
@@ -10,6 +11,10 @@ use serde::{
 };
 use serde_json::{Value, json};
 use std::io::Write;
+use zeroize::Zeroizing;
+
+/// The beta header that a request with `block_binding` needs.
+pub(super) const BINDING: &str = "thinking-binding-controls-2026-08-01";
 
 /// The arguments of `delegate`. How many tasks it takes is a rule of the Spec.
 fn tasks() -> Value {
@@ -141,9 +146,9 @@ fn weight(result: &Observation) -> Result<usize> {
 }
 
 /// The bytes of a round without its results.
-fn calls(wire: Wire, round: &ToolRound) -> Result<usize> {
+fn calls(wire: Wire, round: &ToolRound, own: &[&Thoughts]) -> Result<usize> {
     let mut items = Vec::new();
-    history(&mut items, wire, round, &mut std::iter::empty())?;
+    history(&mut items, wire, round, own, &mut std::iter::empty())?;
     let mut size = 0;
     for item in &items {
         size += cost(item)?;
@@ -158,8 +163,11 @@ fn history(
     items: &mut Vec<Value>,
     wire: Wire,
     round: &ToolRound,
+    own: &[&Thoughts],
     shown: &mut impl Iterator<Item = Shown>,
 ) -> Result<()> {
+    let said = own.iter().find(|t| t.lead(round)).map(|t| &t.said);
+    let list = said.and_then(Value::as_array).cloned().unwrap_or_default();
     let mut calls = Vec::new();
     let mut outputs = Vec::new();
     for entry in round.entries() {
@@ -185,15 +193,23 @@ fn history(
     }
     match wire {
         Wire::ChatCompletions => {
-            items.push(json!({"role":"assistant","content":null,"tool_calls":calls}));
+            let mut message = json!({"role":"assistant","content":null,"tool_calls":calls});
+            for name in WORDS {
+                if let Some(words) = said.and_then(|said| said.get(name)) {
+                    message[name] = words.clone();
+                }
+            }
+            items.push(message);
             items.extend(outputs);
         }
         Wire::Responses => {
+            items.extend(list);
             items.extend(calls);
             items.extend(outputs);
         }
         Wire::Messages => {
-            items.push(json!({"role":"assistant","content":calls}));
+            let content = [list, calls].concat();
+            items.push(json!({"role":"assistant","content":content}));
             items.push(json!({"role":"user","content":outputs}));
         }
     }
@@ -211,11 +227,34 @@ fn conversation(round: &Round) -> [Value; 2] {
     ]
 }
 
+/// The thoughts of this model at this upstream. No other gets them.
+pub(super) fn own<'a>(r: &Route, u: &Upstream, request: &'a Request) -> Vec<&'a Thoughts> {
+    let all = request.thoughts.iter().flatten();
+    all.filter(|t| t.upstream == u.name && t.model == r.model)
+        .collect()
+}
+
 pub fn encode(r: &Route, u: &Upstream, request: &Request, streaming: bool) -> Result<Vec<u8>> {
+    let own = own(r, u, request);
+    match fitted(r, u, request, streaming, &own) {
+        // They are a help. Without room for them beside the newest call, the
+        // request goes on without them.
+        Err(_) if !own.is_empty() => fitted(r, u, request, streaming, &[]),
+        packet => packet,
+    }
+}
+
+fn fitted(
+    r: &Route,
+    u: &Upstream,
+    request: &Request,
+    streaming: bool,
+    own: &[&Thoughts],
+) -> Result<Vec<u8>> {
     // Keep the existing conservative wire bound, including the output reserve.
     // A turn's cumulative billed tokens cannot predict the next packet size.
     let budget = usize::try_from(r.context - r.output - 1024).map_err(|_| "context-full")?;
-    let render = |fit: &Fit| render(r, u, request, streaming, fit);
+    let render = |fit: &Fit| render(r, u, request, streaming, own, fit);
     let full = render(&Fit::default())?;
     if full.len() <= budget {
         return Ok(full);
@@ -249,7 +288,10 @@ pub fn encode(r: &Route, u: &Upstream, request: &Request, streaming: bool) -> Re
         // The client knows them and has made room before.
         touched: &Touched::new(),
     };
-    let fit = room.fit(&request.history, |round| calls(u.wire, round), weight)?;
+    let fit = room.fit(&request.history, |round| calls(u.wire, round, own), weight)?;
+    if !own.is_empty() && fit.rounds == rounds {
+        return Err("context-full".into());
+    }
     let packet = render(&fit)?;
     // The sizes above are exact. The provider's bound rests on this check.
     if packet.len() > budget {
@@ -263,6 +305,7 @@ fn render(
     u: &Upstream,
     request: &Request,
     streaming: bool,
+    own: &[&Thoughts],
     fit: &Fit,
 ) -> Result<Vec<u8>> {
     let mut items = Vec::new();
@@ -281,7 +324,7 @@ fn render(
     }
     let mut shown = fit.shown.iter().copied();
     for round in &request.history[fit.rounds..] {
-        history(&mut items, u.wire, round, &mut shown)?;
+        history(&mut items, u.wire, round, own, &mut shown)?;
     }
     items.extend(said.map(user));
     let work = !request.fields.is_empty();
@@ -335,6 +378,12 @@ fn render(
             body["parallel_tool_calls"] =
                 json!(u.wire == Wire::ChatCompletions && request.parallel());
         }
+    }
+    if u.wire == Wire::Messages && !own.is_empty() {
+        // Some models refuse a thought when anything before it has changed, for
+        // example an older result. The provider leaves such a thought out.
+        body["thinking"] = json!({"type":"adaptive",
+            "block_binding":{"prefix_mismatch_behavior":"drop_block"}});
     }
     if streaming && !work && u.wire == Wire::ChatCompletions {
         body["stream"] = json!(true);
@@ -520,7 +569,8 @@ pub(super) fn function(id: String, name: String, args: &str) -> Option<Content> 
 pub(super) const MAX_CALLS: usize = 8;
 
 /// One call, or a group of reads. Text beside them is a remark of the model.
-/// It never becomes a part of the action, the approval or the history.
+/// It never becomes a part of the action or the approval. The model gets it
+/// back with its thoughts.
 pub(super) fn functions(
     mut calls: Vec<(String, String, String)>,
     parallel: bool,
@@ -643,10 +693,11 @@ struct Block {
     text: Option<String>,
 }
 fn messages(bytes: &[u8], remark: &mut String) -> Option<Content> {
-    let response: Messages = serde_json::from_slice(bytes).ok()?;
+    let mut response: Messages = serde_json::from_slice(bytes).ok()?;
     if response.role != "assistant" {
         return None;
     }
+    response.content.retain(|b| !thinks(&b.kind));
     match response.stop_reason.as_str() {
         "end_turn" if response.content.iter().all(|b| b.kind == "text") => Some(Content::Answer(
             response
@@ -668,6 +719,92 @@ fn messages(bytes: &[u8], remark: &mut String) -> Option<Content> {
         }
         _ => None,
     }
+}
+
+/// The block or item of a thought on the wires that have one.
+fn thinks(kind: &str) -> bool {
+    matches!(kind, "thinking" | "redacted_thinking" | "reasoning")
+}
+
+/// The fields of a chat message that go back beside its calls.
+const WORDS: [&str; 4] = [
+    "content",
+    "reasoning",
+    "reasoning_content",
+    "reasoning_details",
+];
+
+/// What a chat message says beside its calls. None without a thought.
+pub(super) fn words(mut message: Value) -> Option<Value> {
+    let fields = message.as_object_mut()?;
+    fields.retain(|name, value| match value {
+        Value::String(text) => WORDS.contains(&name.as_str()) && !text.trim().is_empty(),
+        Value::Array(list) => name == "reasoning_details" && !list.is_empty(),
+        _ => false,
+    });
+    // Both plain fields only repeat the details. A provider wants one form.
+    if fields.contains_key("reasoning_details") {
+        fields.retain(|name, _| matches!(name.as_str(), "content" | "reasoning_details"));
+    }
+    fields
+        .keys()
+        .any(|name| name != "content")
+        .then_some(message)
+}
+
+/// All that a reply holds beside its calls, in its order and as its provider
+/// sent it. None without a thought that the provider can read again.
+fn said(wire: Wire, bytes: &[u8]) -> Option<Value> {
+    let mut reply: Value = serde_json::from_slice(bytes).ok()?;
+    let (list, call) = match wire {
+        Wire::ChatCompletions => return words(reply.pointer_mut("/choices/0/message")?.take()),
+        Wire::Responses => ("output", "function_call"),
+        Wire::Messages => ("content", "tool_use"),
+    };
+    let mut items = reply.get_mut(list)?.as_array_mut().map(std::mem::take)?;
+    // A provider sends an empty text and does not take it back.
+    let blank = |item: &Value| item["text"].as_str().is_some_and(|s| s.trim().is_empty());
+    items.retain(|item| item["type"] != call && !blank(item));
+    let mut thoughts = items
+        .iter()
+        .filter(|item| item["type"].as_str().is_some_and(thinks))
+        .peekable();
+    thoughts.peek()?;
+    // The provider stores no reply, so an item of the Responses wire has to
+    // bring its own text.
+    let whole = |item: &Value| {
+        wire == Wire::Messages
+            || item["encrypted_content"].is_string()
+            || item["content"].as_array().is_some_and(|c| !c.is_empty())
+    };
+    thoughts.all(whole).then_some(Value::Array(items))
+}
+
+/// Whether the credential stands in a thought, also behind escaped letters.
+pub(super) fn leaks(u: &Upstream, said: &Value) -> bool {
+    let mut words = Zeroizing::new(String::new());
+    collect_strings(said, &mut words);
+    u.private_in(&words)
+}
+
+/// The thoughts that go to the client beside this content.
+pub(super) fn thoughts(
+    r: &Route,
+    u: &Upstream,
+    content: &Content,
+    said: impl FnOnce() -> Option<Value>,
+) -> Option<Box<Thoughts>> {
+    let call = match content {
+        Content::Call(call) => call,
+        Content::Reads(calls) => calls.first()?,
+        _ => return None,
+    };
+    Some(Box::new(Thoughts {
+        call: call.id.clone(),
+        upstream: u.name.clone(),
+        model: r.model.clone(),
+        said: said()?,
+    }))
 }
 
 pub(super) fn matches_route(
@@ -733,5 +870,10 @@ fn settled(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool, remark: &mut S
         Some(Content::Finish { id, fields }) => Content::Finish { id, fields },
         _ => Content::Invalid,
     };
-    Response::Billed { bill, content }
+    let thoughts = thoughts(r, u, &content, || said(u.wire, bytes));
+    Response::Billed {
+        bill,
+        content,
+        thoughts,
+    }
 }

@@ -3,6 +3,7 @@
 use super::{Route, Upstream, wire};
 use agents_runtime::native::{Result, protocol::*};
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Read},
@@ -51,6 +52,13 @@ struct Delta {
     refusal: Option<String>,
     content: Option<String>,
     tool_calls: Option<Vec<ToolDelta>>,
+    // Any value may stand in these three. They cannot make the stream invalid.
+    #[serde(default)]
+    reasoning: Value,
+    #[serde(default)]
+    reasoning_content: Value,
+    #[serde(default)]
+    reasoning_details: Value,
 }
 
 impl Delta {
@@ -124,6 +132,34 @@ struct Answer {
     preview: Preview,
     calls: BTreeMap<usize, (String, String, String)>,
     invalid_tools: bool,
+    /// `reasoning` and `reasoning_content`.
+    thoughts: [String; 2],
+    details: Vec<Value>,
+}
+
+/// A provider cuts one thought into pieces of the same type and index. The
+/// signature can come last, and an encrypted thought comes whole.
+fn join(details: &mut Vec<Value>, item: Value) {
+    let cut = matches!(
+        item["type"].as_str(),
+        Some("reasoning.text" | "reasoning.summary")
+    );
+    let whole = details
+        .last_mut()
+        .filter(|last| cut && last["type"] == item["type"] && last["index"] == item["index"]);
+    let (Some(Value::Object(whole)), Value::Object(piece)) = (whole, &item) else {
+        details.push(item);
+        return;
+    };
+    for (name, value) in piece {
+        match (whole.entry(name).or_insert(Value::Null), value) {
+            (Value::String(text), Value::String(more)) if name == "text" || name == "summary" => {
+                text.push_str(more)
+            }
+            (field, value) if field.is_null() => *field = value.clone(),
+            _ => {}
+        }
+    }
 }
 
 impl Answer {
@@ -168,6 +204,15 @@ impl Answer {
         let calls = delta.tool_calls.unwrap_or_default();
         if self.invalid_tools {
             return Ok(());
+        }
+        let parts = [delta.reasoning, delta.reasoning_content];
+        for (whole, part) in self.thoughts.iter_mut().zip(&parts) {
+            whole.push_str(part.as_str().unwrap_or_default());
+        }
+        if let Value::Array(items) = delta.reasoning_details {
+            items
+                .into_iter()
+                .for_each(|item| join(&mut self.details, item));
         }
         if !text.is_empty() {
             self.text.push_str(&text);
@@ -244,6 +289,9 @@ pub(super) fn chat(
         return Response::Uncertain(outcome.err().unwrap_or_else(|| "missing-usage".into()));
     };
     let complete = done && outcome.is_ok() && !answer.invalid_tools;
+    let [reasoning, alias] = &answer.thoughts;
+    let said = wire::words(json!({"content":*answer.text,"reasoning":reasoning,
+        "reasoning_content":alias,"reasoning_details":answer.details}));
     let content = match (complete, finish.as_deref()) {
         (true, Some("stop")) if answer.calls.is_empty() && !answer.text.trim().is_empty() => {
             let _ = answer.preview.finish(send);
@@ -253,7 +301,10 @@ pub(super) fn chat(
             if answer.calls.keys().copied().eq(0..answer.calls.len())
                 && !answer.calls.values().any(|(id, name, args)| {
                     [id, name, args].iter().any(|s| upstream.private_in(s))
-                }) =>
+                })
+                && !said
+                    .as_ref()
+                    .is_some_and(|said| wire::leaks(upstream, said)) =>
         {
             let content = wire::functions(answer.calls.into_values().collect(), parallel)
                 .filter(|content| {
@@ -267,5 +318,10 @@ pub(super) fn chat(
         }
         _ => Content::Invalid,
     };
-    Response::Billed { bill, content }
+    let thoughts = wire::thoughts(route, upstream, &content, || said);
+    Response::Billed {
+        bill,
+        content,
+        thoughts,
+    }
 }

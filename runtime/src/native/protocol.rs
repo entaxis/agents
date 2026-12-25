@@ -463,6 +463,41 @@ impl Serialize for ToolRound {
 /// thinking tokens to a bill. No tool has this name.
 pub const THINKING: &str = "thinking";
 
+/// Stands there too when the gateway gives `Thoughts` and takes them back.
+pub const THOUGHTS: &str = "thoughts";
+
+/// What a model wrote before and beside its call, as its provider sent it. A
+/// model without them loses its plan at each call. They are private to the
+/// model that wrote them: the client holds them for one prompt and hands them
+/// to no view, record or log, and Debug does not show them.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Thoughts {
+    /// The ID of the first call in the reply.
+    pub call: String,
+    /// Only this model at this upstream gets them back.
+    pub upstream: String,
+    pub model: String,
+    /// In the form of the wire of the upstream.
+    pub said: serde_json::Value,
+}
+
+impl std::fmt::Debug for Thoughts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Thoughts")
+    }
+}
+
+impl Thoughts {
+    /// Whether they stand before the calls of this round.
+    pub fn lead(&self, round: &ToolRound) -> bool {
+        round
+            .entries()
+            .first()
+            .is_some_and(|e| e.call.id == self.call)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
@@ -478,6 +513,11 @@ pub struct Request {
     /// cannot read such a bill, and an older gateway cannot read this field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub thinking: bool,
+    /// What the model thought before the calls in `history`, the oldest
+    /// first. An empty list asks for the thoughts of the reply. Nothing at all
+    /// stands here for a gateway from before them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thoughts: Option<Vec<Thoughts>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -598,6 +638,9 @@ pub enum Response {
     Billed {
         bill: Bill,
         content: Content,
+        /// Only for a request that asks for them, and only beside a call.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thoughts: Option<Box<Thoughts>>,
     },
     Refused(String),
     Uncertain(String),
@@ -817,15 +860,13 @@ impl Request {
         fields: &[Field],
         (call, limit): (i64, i64),
         refusal: &str,
-        touched: &Touched,
     ) -> Result<Self> {
-        let sent = recent(prior);
         let mut fields = client(
             "project",
             &[
                 ("request", request),
                 ("quote", quote.value()),
-                ("previous", previous(sent)),
+                ("previous", previous(recent(prior))),
                 ("fields", schema(fields)),
                 ("call", V2_Int(call)),
                 ("limit", V2_Int(limit)),
@@ -848,8 +889,7 @@ impl Request {
             .map(|k| fields.remove(k).ok_or("missing-projection".into()))
             .collect::<Result<_>>()?;
         let names = names.into_iter().collect();
-        decode::<Self>(&V2_RecOf(&key("live::Request"), &names, &values))?
-            .framed(sent.len() < prior.len(), touched)
+        decode(&V2_RecOf(&key("live::Request"), &names, &values))
     }
 
     /// The bytes that this request can fill on its route. The gateway defines
@@ -878,14 +918,18 @@ impl Request {
     /// the rule that the gateway applies. A gateway from before that rule cuts
     /// every result to one short length, so it must get a request that fits.
     /// `older` says that the chat has exchanges before those of this request.
-    /// Only the client knows what sub-agents have `touched`.
+    /// Only the client knows what sub-agents have `touched`. The thoughts before
+    /// a call go with its round. A task keeps every round, so it gives up its
+    /// oldest thoughts alone.
     pub fn framed(mut self, older: bool, touched: &Touched) -> Result<Self> {
-        if !self.fields.is_empty() {
-            return Ok(self);
-        }
         let budget = self.room()?;
         let mut previous = take(&mut self.previous);
         let mut history = take(&mut self.history);
+        let mut thoughts = self.thoughts.take();
+        let calls = |round: &ToolRound| -> Result<usize> {
+            let mut own = thoughts.iter().flatten().filter(|t| t.lead(round));
+            own.try_fold(calls(round)?, |size, own| Ok(size + cost(own)?))
+        };
         let line = forgotten()?;
         let room = Room {
             budget,
@@ -908,12 +952,28 @@ impl Request {
                 size += packed(&entry.result)?;
             }
         }
+        if !self.fields.is_empty() {
+            if let Some(thoughts) = &mut thoughts {
+                while size > budget && !thoughts.is_empty() {
+                    size = size.saturating_sub(cost(&thoughts.remove(0))?);
+                }
+            }
+            (self.previous, self.history, self.thoughts) = (previous, history, thoughts);
+            return Ok(self);
+        }
         // Without room even for the prompt, the gateway refuses the request.
-        let fit = if size > room.budget {
+        let fit = if size > budget {
             room.fit(&history, calls, packed).ok()
         } else {
             None
         };
+        // No thought takes the place of the newest call.
+        let gone = fit.as_ref().is_none_or(|fit| fit.rounds == history.len());
+        if size > budget && gone && thoughts.iter().flatten().next().is_some() {
+            (self.previous, self.history) = (previous, history);
+            self.thoughts = Some(vec![]);
+            return self.framed(older, touched);
+        }
         let mut lines = String::new();
         if older || fit.as_ref().is_some_and(|fit| fit.earlier > 0) {
             lines.push_str(&format!("\n\n{line}"));
@@ -928,10 +988,13 @@ impl Request {
             for (entry, shown) in entries.zip(fit.shown) {
                 entry.result = shown.result(entry);
             }
+            if let Some(thoughts) = &mut thoughts {
+                thoughts.retain(|t| history.iter().any(|round| t.lead(round)));
+            }
         }
         let said = spoken(&self.prompt)?[0].len();
         self.prompt.insert_str(said, &lines);
-        (self.previous, self.history) = (previous, history);
+        (self.previous, self.history, self.thoughts) = (previous, history, thoughts);
         Ok(self)
     }
 

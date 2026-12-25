@@ -35,7 +35,7 @@ pub fn report(socket: &Path, alias: &str) -> Result<Report> {
         match lookup(socket, &command)? {
             Response::Quote(quote) => report.quote = Some(quote),
             Response::Tools(mut names) => {
-                names.retain(|name| name != THINKING);
+                names.retain(|name| name != THINKING && name != THOUGHTS);
                 report.tools = Some(names);
             }
             Response::Detail(detail) => report.detail = Some(detail),

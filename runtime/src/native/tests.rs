@@ -53,6 +53,7 @@ fn local_native_round() {
                     units: 30,
                 },
                 content: Content::Answer("World".into()),
+                thoughts: None,
             },
         )
         .unwrap();
@@ -162,7 +163,15 @@ fn a_refused_reply_is_asked_again_with_the_reason() {
                     output: 4,
                     units: 30,
                 };
-                write_frame(&mut client, &Response::Billed { bill, content }).unwrap();
+                write_frame(
+                    &mut client,
+                    &Response::Billed {
+                        bill,
+                        content,
+                        thoughts: None,
+                    },
+                )
+                .unwrap();
             }
             prompts
         });
@@ -258,7 +267,15 @@ fn replying(
                 units: 30,
             };
             let content = if cut { Content::Invalid } else { content };
-            write_frame(&mut client, &Response::Billed { bill, content }).unwrap();
+            write_frame(
+                &mut client,
+                &Response::Billed {
+                    bill,
+                    content,
+                    thoughts: None,
+                },
+            )
+            .unwrap();
         }
         requests
     })
@@ -404,7 +421,11 @@ fn a_long_chat_goes_on_and_says_that_its_oldest_prompts_are_gone() {
                         36 => Content::Invalid,
                         n => Content::Answer(format!("Answer {n}")),
                     };
-                    Response::Billed { bill, content }
+                    Response::Billed {
+                        bill,
+                        content,
+                        thoughts: None,
+                    }
                 }
                 _ => Response::Quote(quote()),
             };
@@ -521,7 +542,10 @@ fn a_task_can_finish_in_its_last_call() {
     let (answer, _, sent) = ask(calls(7).chain([finish]).collect());
     assert_eq!(answer.unwrap(), "Task completed");
     assert!(sent.iter().all(|body| body.tools.len() == 3));
-    assert!(sent.iter().all(|body| body.thinking));
+    assert!(
+        sent.iter()
+            .all(|body| body.thinking && body.thoughts.is_none())
+    );
     assert!(sent[..6].iter().all(|body| body.prompt == "Look"));
     assert!(
         sent[6]
@@ -669,7 +693,15 @@ fn a_later_tool_is_offered_only_through_a_gateway_that_knows_it() {
                 units: 30,
             };
             let content = Content::Answer("Done".into());
-            write_frame(&mut client, &Response::Billed { bill, content }).unwrap();
+            write_frame(
+                &mut client,
+                &Response::Billed {
+                    bill,
+                    content,
+                    thoughts: None,
+                },
+            )
+            .unwrap();
             body.tools
         });
         let mut workspace = sandbox::Workspace::without_tools(dir.path());
@@ -758,6 +790,7 @@ fn a_chat_larger_than_its_route_gives_up_its_oldest_results() {
     };
     let request = Request {
         thinking: false,
+        thoughts: None,
         version: 1,
         quote: quote(),
         previous: vec![Round {
@@ -1175,7 +1208,11 @@ fn billed(content: Content) -> Response {
         output: 4,
         units: 30,
     };
-    Response::Billed { bill, content }
+    Response::Billed {
+        bill,
+        content,
+        thoughts: None,
+    }
 }
 
 #[test]
@@ -1225,6 +1262,7 @@ fn a_task_replaces_refused_replies_only_inside_its_limit() {
                 units: *units,
             },
             content: Content::Invalid,
+            thoughts: None,
         });
         let (end, charged, _) = converse(run, refused.collect());
         assert!(charged.iter().all(|units| *units <= budget));

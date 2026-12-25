@@ -280,8 +280,9 @@ fn serves(socket: &Path, role: &Role) -> Result<()> {
                 output: "Nothing".into(),
             },
         })],
-        // A run asks for it only after the gateway named it.
+        // A run asks for these only after the gateway named them.
         thinking: false,
+        thoughts: None,
     };
     match ask(socket, &Request::Stream(body))? {
         Response::Refused(reason) if reason == "stale-quote" => Ok(()),

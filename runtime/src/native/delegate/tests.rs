@@ -29,7 +29,11 @@ fn billed(units: i64, content: Content) -> Response {
         output: 4,
         units,
     };
-    Response::Billed { bill, content }
+    Response::Billed {
+        bill,
+        content,
+        thoughts: None,
+    }
 }
 
 fn says(answer: &str) -> Response {

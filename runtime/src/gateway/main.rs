@@ -98,6 +98,28 @@ enum Inquiry {
     Supervised(RelayRequest),
 }
 
+/// A provider can refuse thoughts, for example when an older result before them
+/// has changed. It billed nothing, and the call can go on without them.
+fn unwelcome(reason: &str) -> bool {
+    ["provider-http-400", "provider-http-422"]
+        .iter()
+        .any(|status| reason.starts_with(status))
+}
+
+/// Take the thoughts for this upstream out of a request. False without any.
+fn forget(request: &mut Inquiry, upstream: &Upstream) -> bool {
+    let Inquiry::Native(Request {
+        thoughts: Some(thoughts),
+        ..
+    }) = request
+    else {
+        return false;
+    };
+    let before = thoughts.len();
+    thoughts.retain(|t| t.upstream != upstream.name);
+    thoughts.len() < before
+}
+
 impl Gateway {
     fn new(config: Config) -> Self {
         let http = ureq::Agent::config_builder()
@@ -143,6 +165,11 @@ impl Gateway {
             .header("accept-encoding", "identity");
         if upstream.wire == Wire::Messages {
             req = req.header("anthropic-version", "2023-06-01");
+            if let Inquiry::Native(n) = request
+                && !wire::own(route, upstream, n).is_empty()
+            {
+                req = req.header("anthropic-beta", wire::BINDING);
+            }
         }
         if let Some(secret) = &upstream.secret {
             let bearer = upstream.wire != Wire::Messages || upstream.openrouter();
@@ -232,9 +259,16 @@ impl Gateway {
             return Attempt::Done(Response::Uncertain("private-provider-reply".into()));
         }
         let (response, remark) = wire::decode(route, upstream, &bytes, parallel);
-        if let Response::Billed { content, .. } = &response {
+        if let Response::Billed {
+            content, thoughts, ..
+        } = &response
+        {
             let encoded = Zeroizing::new(serde_json::to_string(content).unwrap_or_default());
-            if upstream.private_in(&encoded) || upstream.private_in(&remark) {
+            let mut said = thoughts.iter().map(|t| &t.said);
+            if upstream.private_in(&encoded)
+                || upstream.private_in(&remark)
+                || said.any(|said| wire::leaks(upstream, said))
+            {
                 return Attempt::Done(Response::Uncertain("private-provider-reply".into()));
             }
         }
@@ -245,11 +279,16 @@ impl Gateway {
         Attempt::Done(response)
     }
 
-    fn exchange(&self, request: Inquiry, mut stream: Option<&mut UnixStream>) -> Result<Response> {
+    fn exchange(
+        &self,
+        mut request: Inquiry,
+        mut stream: Option<&mut UnixStream>,
+    ) -> Result<Response> {
         let alias = match &request {
             Inquiry::Native(n) => &n.quote.alias,
             Inquiry::Supervised(s) => &s.alias,
         };
+        let alias = &alias.clone();
         let quote = self.config.quote(alias)?;
         let mut down = match &request {
             Inquiry::Native(n) => {
@@ -297,6 +336,8 @@ impl Gateway {
                     first.get_or_insert_with(|| format!("{why}-{}", upstream.name));
                     down.push(upstream.name.clone());
                 }
+                Attempt::Done(Response::Refused(reason))
+                    if unwelcome(&reason) && forget(&mut request, upstream) => {}
                 Attempt::Done(mut response) => {
                     let asked = matches!(&request, Inquiry::Native(n) if n.thinking);
                     if let Response::Billed { bill, .. } | Response::Relayed { bill, .. } =
@@ -304,6 +345,12 @@ impl Gateway {
                         && !asked
                     {
                         bill.thinking = None;
+                    }
+                    let asked = matches!(&request, Inquiry::Native(n) if n.thoughts.is_some());
+                    if let Response::Billed { thoughts, .. } = &mut response
+                        && !asked
+                    {
+                        *thoughts = None;
                     }
                     return Ok(response);
                 }
@@ -324,7 +371,7 @@ impl Gateway {
             Ok(Command::Routes {}) => Ok(Response::Routes(relay::routes(&self.config))),
             Ok(Command::Tools {}) => {
                 let tools = Tool::ALL.iter().map(|tool| tool.name());
-                let names = tools.chain([THINKING]).map(str::to_owned);
+                let names = tools.chain([THINKING, THOUGHTS]).map(str::to_owned);
                 Ok(Response::Tools(names.collect()))
             }
             Ok(Command::Detail { alias }) => self.detail(&alias).map(Response::Detail),

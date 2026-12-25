@@ -623,6 +623,17 @@ the provider decides. The gateway refuses another word with
 the client. When a provider counts the thinking, the gateway prints a line
 for each reply: `usage code input 91 output 9 thinking 7`.
 
+A model gets back what it thought before each tool call, with the text it
+wrote beside that call, as its provider sent both. No other model and no
+other upstream gets it. The app holds it in memory for one prompt. It is in
+no saved chat, log, view or question to you, so the next prompt and a chat
+opened with `--resume` go on without it. It counts against the `context` of
+the route and goes together with the oldest calls. A worker keeps its calls
+and gives up only its oldest thoughts. When a provider refuses the thoughts,
+the gateway sends the request once more without them. The app and the gateway
+must both be new enough. With an older one, a model starts to think again
+after each call.
+
 ### Example configuration
 
 This example expects a gateway serving a Responses endpoint under
