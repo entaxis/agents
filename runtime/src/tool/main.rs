@@ -10,6 +10,7 @@ use rustix::{
     io::Errno,
 };
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{BufRead, BufReader, Read, Write},
     os::unix::fs::MetadataExt,
@@ -23,7 +24,10 @@ type Result<T> = std::result::Result<T, &'static str>;
 const MAX_FILE: usize = 1024 * 1024;
 const MAX_OUTPUT: usize = 16 * 1024;
 const MAX_READ: usize = 32 * 1024;
+/// How much of a line a search shows.
+const MAX_LINE: usize = 1024;
 const MAX_ENTRIES: usize = 4096;
+const LARGE: &str = "larger than 1 MiB";
 
 /// Open a path of the project. No link and no other file system is followed.
 fn reach(path: &Path, dir: bool) -> rustix::io::Result<File> {
@@ -42,8 +46,11 @@ fn open(path: &Path, dir: bool) -> Result<File> {
     let file = reach(path, dir).map_err(|_| "not-accessible")?;
     if !dir {
         let meta = file.metadata().map_err(|_| "not-accessible")?;
-        if !meta.is_file() || meta.nlink() != 1 || meta.len() > MAX_FILE as u64 {
+        if !meta.is_file() || meta.nlink() != 1 {
             return Err("not-a-small-regular-file");
+        }
+        if meta.len() > MAX_FILE as u64 {
+            return Err(LARGE);
         }
     }
     Ok(file)
@@ -303,11 +310,12 @@ impl Query {
         Ok(Query::Plain(raw.to_owned()))
     }
 
-    fn matches(&self, line: &str) -> bool {
+    /// Where a line matches. Small letters can have another length, so the place
+    /// of a `Fold` is only near.
+    fn find(&self, line: &str) -> Option<usize> {
         match self {
-            Query::Plain(needle) => line.contains(needle.as_str()),
-            Query::Fold(needle) => line.to_lowercase().contains(needle.as_str()),
-            Query::Glob { needle, .. } => line.contains(needle.as_str()),
+            Query::Fold(needle) => line.to_lowercase().find(needle.as_str()),
+            Query::Plain(needle) | Query::Glob { needle, .. } => line.find(needle.as_str()),
         }
     }
 }
@@ -353,14 +361,25 @@ fn search_file(path: &Path, query: &Query, bytes: &mut usize, output: &mut Strin
             return Ok(());
         }
     }
-    let file = open(path, false)?;
-    let mut reader = BufReader::new(file);
+    search_lines(open(path, false)?, path, query, bytes, output)
+}
+
+/// The file can grow while this reads it, and one line can be all of it. So the
+/// read has an end of its own.
+fn search_lines(
+    file: impl Read,
+    path: &Path,
+    query: &Query,
+    bytes: &mut usize,
+    output: &mut String,
+) -> Result<()> {
+    let mut reader = BufReader::new(file.take(MAX_FILE as u64 + 1));
     let first = reader.fill_buf().map_err(|_| "not-text")?;
     if first.contains(&0) {
         return Err("not-a-small-text-file");
     }
     let mut line = String::new();
-    let mut number = 0usize;
+    let (mut number, mut read) = (0usize, 0);
     loop {
         line.clear();
         let consumed = reader.read_line(&mut line).map_err(|_| "not-text")?;
@@ -368,11 +387,16 @@ fn search_file(path: &Path, query: &Query, bytes: &mut usize, output: &mut Strin
             break;
         }
         *bytes += consumed;
+        read += consumed;
+        if read > MAX_FILE {
+            return Err(LARGE);
+        }
         number += 1;
         let text = line.strip_suffix('\n').unwrap_or(&line);
         let text = text.strip_suffix('\r').unwrap_or(text);
-        if query.matches(text) {
-            output.push_str(&format!("{}:{}: {}\n", path.display(), number, text));
+        if let Some(at) = query.find(text) {
+            let part = around(text, at);
+            output.push_str(&format!("{}:{}: {}\n", path.display(), number, part));
             if output.len() >= MAX_OUTPUT {
                 break;
             }
@@ -381,9 +405,31 @@ fn search_file(path: &Path, query: &Query, bytes: &mut usize, output: &mut Strin
     Ok(())
 }
 
+/// The part of a long line where it matches. A whole one would leave no room
+/// for the other matches.
+fn around(line: &str, at: usize) -> String {
+    if line.len() <= MAX_LINE {
+        return line.into();
+    }
+    let from = line.floor_char_boundary(at.saturating_sub(MAX_LINE / 4));
+    let to = line.floor_char_boundary(from + MAX_LINE);
+    let whole = list::size(line.len() as u64);
+    format!("{} [cut from a line of {whole}]", &line[from..to])
+}
+
+/// Whether a file starts as text does. Nobody searches a picture.
+fn starts_as_text(path: &Path) -> bool {
+    let mut start = [0; 4096];
+    reach(path, false).is_ok_and(|mut file| {
+        file.read(&mut start)
+            .is_ok_and(|count| !start[..count].contains(&0))
+    })
+}
+
 fn search(root: &Path, query: &str) -> Result<String> {
     let query = Query::parse(query)?;
     let mut pending = vec![root.to_owned()];
+    let mut left = BTreeMap::<_, Vec<_>>::new();
     let mut examined = 0;
     let mut bytes = 0;
     let mut output = String::new();
@@ -408,11 +454,28 @@ fn search(root: &Path, query: &str) -> Result<String> {
                 }
                 pending.push(p);
             }
-        } else if search_file(&path, &query, &mut bytes, &mut output).is_err() && path == root {
-            return Err("not-accessible");
+            continue;
+        }
+        match search_file(&path, &query, &mut bytes, &mut output) {
+            Err(LARGE) if path == root => return Err(LARGE),
+            Err(_) if path == root => return Err("not-accessible"),
+            Err(LARGE) if starts_as_text(&path) => left.entry(LARGE).or_default().push(path),
+            _ => {}
         }
     }
-    Ok(output)
+    Ok(notes(&left) + &output)
+}
+
+/// What a search left out, by the reason. The first lines of the answer say it.
+fn notes(left: &BTreeMap<&str, Vec<PathBuf>>) -> String {
+    let note = |(reason, paths): (&&str, &Vec<PathBuf>)| {
+        let mut some = names(&paths[..paths.len().min(3)]).join(", ");
+        if paths.len() > 3 {
+            some.push_str(&format!(" and {} more", paths.len() - 3));
+        }
+        format!("[not searched, {reason}: {some}]\n")
+    };
+    left.iter().map(note).collect()
 }
 
 /// Folders of builds and of other version controls. A search stays out of them.
@@ -816,5 +879,56 @@ mod tests {
         assert_eq!(search(&root, ""), Err("empty-query"));
         assert_eq!(search(&root, "i:"), Err("empty-query"));
         assert_eq!(search(&root, "glob:*.rs"), Err("empty-query"));
+    }
+
+    #[test]
+    fn a_huge_line_hides_no_other_match() {
+        let (before, after) = ("x".repeat(MAX_FILE / 4), "é".repeat(MAX_FILE / 4));
+        let huge = format!("{before}Needle{after}\nneedle here\n");
+        let (root, _keep) = workspace(&[("a.json", &huge), ("b.txt", "a needle\n")]);
+        let result = bounded(search(&root, "i:needle").unwrap());
+        let rows: Vec<_> = result.lines().collect();
+        let at = |name: &str| root.join(name).display().to_string();
+        assert_eq!(rows.len(), 3, "{result}");
+        assert!(rows[0].starts_with(&format!("{}:1: ", at("a.json"))));
+        assert!(rows[0].contains("xNeedleé") && rows[0].len() < 2 * MAX_LINE);
+        assert!(rows[0].ends_with(" [cut from a line of 768.0 KiB]"));
+        assert_eq!(rows[1], format!("{}:2: needle here", at("a.json")));
+        assert_eq!(rows[2], format!("{}:1: a needle", at("b.txt")));
+    }
+
+    #[test]
+    fn a_search_ends_in_a_file_that_grows_on() {
+        let more = std::io::repeat(b'x').take(16 * MAX_FILE as u64);
+        let file = "needle\n".as_bytes().chain(more);
+        let query = Query::parse("needle").unwrap();
+        let (mut bytes, mut output) = (0, String::new());
+        let result = search_lines(file, Path::new("log"), &query, &mut bytes, &mut output);
+        assert_eq!(result, Err(LARGE));
+        assert_eq!((bytes, output.as_str()), (MAX_FILE + 1, "log:1: needle\n"));
+    }
+
+    #[test]
+    fn a_search_names_the_files_that_are_too_large_for_it() {
+        let large = format!("needle\n{}\nneedle\n", "x".repeat(MAX_FILE));
+        let binary = format!("\0{large}");
+        let (root, _keep) = workspace(&[
+            ("a.log", &large),
+            ("picture.png", &binary),
+            ("small.txt", "needle\n"),
+        ]);
+        let at = |name: &str| root.join(name).display().to_string();
+        let found = format!("{}:1: needle\n", at("small.txt"));
+        let note = |names: &str| format!("[not searched, larger than 1 MiB: {names}]\n");
+        let result = search(&root, "needle").unwrap();
+        assert_eq!(result, note(&at("a.log")) + &found);
+        for name in ["b.log", "c.log", "d.log", "e.log"] {
+            fs::write(root.join(name), &large).unwrap();
+        }
+        let names = ["a.log", "b.log", "c.log"].map(at).join(", ");
+        let result = search(&root, "needle").unwrap();
+        assert_eq!(result, note(&format!("{names} and 2 more")) + &found);
+        let alone = search(&root.join("a.log"), "needle");
+        assert_eq!(alone, Err("larger than 1 MiB"));
     }
 }

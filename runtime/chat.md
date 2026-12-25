@@ -431,6 +431,11 @@ match, the indentation says where an item ends. A file with too many items
 leaves out the deepest ones first, and the first line of the result says so.
 The row of the call shows the number of items.
 
+## Search the project
+
+A search shows each line that matches, and of a long line the part around the
+match. It leaves out files over 1 MiB and names them.
+
 ## Read several files at once
 
 On a compatible Chat Completions route, ask Native to read several
