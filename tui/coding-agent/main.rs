@@ -537,7 +537,7 @@ fn main() -> ExitCode {
         return match native::run(options.native, options.print) {
             Ok(()) => ExitCode::SUCCESS,
             Err(reason) => {
-                eprintln!("{reason}");
+                eprintln!("{}", native::reported(&reason, &reason));
                 ExitCode::FAILURE
             }
         };

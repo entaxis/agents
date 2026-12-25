@@ -1037,10 +1037,12 @@ fn broken(f: &mut Fixture, requests: &mpsc::Receiver<()>) {
         .args(["-p", "read"])
         .output()
         .unwrap();
+    let why = String::from_utf8_lossy(&ended.stderr);
+    assert_eq!(ended.status.code(), Some(1), "{why}");
     assert!(
-        !ended.status.success()
-            && String::from_utf8_lossy(&ended.stderr).contains("sandbox-failed"),
-        "{ended:?}"
+        why.contains("the tools of the agent cannot run on this computer")
+            && why.trim_end().ends_with("(sandbox-failed)"),
+        "{why}"
     );
     asked("a prompt");
     terminal::drive(

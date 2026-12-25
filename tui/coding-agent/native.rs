@@ -877,6 +877,7 @@ fn lines(
                     },
                 );
                 let cut = turn.cut.take();
+                let reason = result.as_ref().err().cloned();
                 let settled = turn.finish(&mut repl, &run, result);
                 log.push(match &settled {
                     Ok(text) => Message::Agent(text.clone()),
@@ -884,7 +885,9 @@ fn lines(
                 });
                 log.extend(cut.map(Message::Note));
                 persist(&repl, &run, &mut record, &log, None);
-                println!("{}", settled?);
+                let answer = settled
+                    .map_err(|error| reported(&error, reason.as_deref().unwrap_or(&error)))?;
+                println!("{answer}");
             }
         }
     }
@@ -1692,6 +1695,16 @@ impl Chat {
             Intent::Submit => self.submit(state)?,
         }
         Ok(Intent::Idle)
+    }
+}
+
+/// The words of the page, and behind them the bare reason for a script.
+pub(super) fn reported(error: &str, reason: &str) -> String {
+    let (words, reason) = (problem(error), visible(reason));
+    if words.contains(&reason) {
+        words
+    } else {
+        format!("{words} ({reason})")
     }
 }
 

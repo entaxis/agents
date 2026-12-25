@@ -192,6 +192,10 @@ button in the window:
 - `build`: `task build`
 - `validate`: `spec check`
 
+A script that uses `-p` or a pipe reads why a prompt ended on the error output:
+the words of the page, and behind them the bare reason in brackets, such as
+`(gateway-not-running)`.
+
 Use `--read-only` to offer just the read tools. Piped input and one-shot
 `-p` requests default to read-only. In those two modes `--write` grants
 Native the change tools without an interactive approval, but never

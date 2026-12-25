@@ -394,6 +394,134 @@ fn demo(home: &Path) -> Command {
     cmd
 }
 
+/// A script reads the words of the page and behind them the bare reason, once.
+/// The exit status says only whether the prompt has its answer.
+#[cfg(feature = "native")]
+#[test]
+fn a_piped_prompt_says_in_words_why_it_ended() {
+    use agents_runtime::native::{RouteInfo, listen, protocol, read_frame, write_frame};
+    use protocol::{Bill, Content, Quote, Response};
+    use rustix::net::sockopt::{Timeout, set_socket_timeout};
+    use std::os::unix::fs::DirBuilderExt;
+    use std::process::Stdio;
+    type Reply = fn() -> Response;
+    let home = root("piped");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&home)
+        .unwrap();
+    let socket = home.join("model.sock");
+    // The prompt comes as an argument or as a line.
+    let ask = |piped: bool| {
+        let mut client = demo(&home);
+        client.args(["--native", "--gateway"]).arg(&socket);
+        if !piped {
+            client.args(["-p", "Greet"]);
+        }
+        let client = client.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut client = client.stderr(Stdio::piped()).spawn().unwrap();
+        // It can end before it reads the line.
+        let _ = client.stdin.take().unwrap().write_all(b"Greet\n");
+        // A client that hangs is killed, and then it has no exit status.
+        let limit = Instant::now() + Duration::from_secs(30);
+        while client.try_wait().unwrap().is_none() {
+            if Instant::now() > limit {
+                client.kill().unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let out = client.wait_with_output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (out.status.code(), text(out.stdout), text(out.stderr))
+    };
+    for piped in [false, true] {
+        let (status, _, why) = ask(piped);
+        let words = "Gateway offline · /model to retry (gateway-not-running)";
+        assert_eq!((status, why.trim()), (Some(1), words));
+    }
+    let gateway = listen(&socket).unwrap();
+    let wait = Some(Duration::from_millis(50));
+    set_socket_timeout(&gateway.listener, Timeout::Recv, wait).unwrap();
+    // Answer the next command, if one comes in this time.
+    let serve = |ceiling: i64, reply: Reply| {
+        let Ok((mut client, _)) = gateway.listener.accept() else {
+            return;
+        };
+        let reply = match read_frame(&mut client) {
+            Ok(protocol::Command::Routes {}) => Response::Routes(vec![RouteInfo {
+                alias: "code".into(),
+                codex: false,
+                claude: false,
+            }]),
+            Ok(protocol::Command::Quote { alias }) => Response::Quote(Quote {
+                alias,
+                context: 65_536,
+                output: 1_024,
+                ceiling,
+                revision: 1,
+            }),
+            Ok(protocol::Command::Tools {}) => Response::Tools(Vec::new()),
+            Ok(_) => reply(),
+            Err(_) => return,
+        };
+        // The end of the client tells what a lost reply does.
+        let _ = write_frame(&mut client, &reply);
+    };
+    let refused: Reply = || Response::Refused("provider-http-404-no-host".into());
+    let broken: Reply = || Response::Uncertain("interrupted-stream".into());
+    let hello: Reply = || Response::Billed {
+        bill: Bill {
+            input: 20,
+            output: 4,
+            units: 30,
+            thinking: None,
+        },
+        content: Content::Answer("Hello".into()),
+        thoughts: None,
+    };
+    let cases = [
+        // These words name the reason themselves.
+        (
+            5_000,
+            refused,
+            1,
+            "on the route code: no host may take it. Check",
+            "provider-http-404-no-host",
+        ),
+        (
+            5_000,
+            broken,
+            1,
+            "charge unknown, reservation retained",
+            "(interrupted-stream)",
+        ),
+        (
+            1 << 40,
+            hello,
+            1,
+            "does not cover another model call",
+            "(over-budget)",
+        ),
+        (5_000, hello, 0, "", ""),
+    ];
+    for (ceiling, reply, ends, words, reason) in cases {
+        for piped in [false, true] {
+            let (status, answer, why) = std::thread::scope(|scope| {
+                let client = scope.spawn(|| ask(piped));
+                while !client.is_finished() {
+                    serve(ceiling, reply);
+                }
+                client.join().unwrap()
+            });
+            assert_eq!(status, Some(ends), "{why}");
+            assert_eq!(answer.trim(), if ends == 0 { "Hello" } else { "" });
+            let last = why.lines().last().unwrap_or_default();
+            assert!(last.contains(words), "{why}");
+            assert!(ends == 0 || last.matches(reason).count() == 1, "{why}");
+        }
+    }
+}
+
 #[test]
 fn standalone_conversation_uses_real_receipts_and_reopens() {
     let home = root("chat");
