@@ -13,8 +13,13 @@ use agents_runtime::native::{
 use clap::Parser;
 use config::{Config, Route, Upstream, Wire};
 use std::{
-    collections::BTreeMap, io::Write, os::unix::net::UnixStream, path::PathBuf, process::ExitCode,
-    sync::Mutex, time::Duration,
+    collections::BTreeMap,
+    io::Write,
+    os::unix::net::{UnixListener, UnixStream},
+    path::PathBuf,
+    process::ExitCode,
+    sync::{Condvar, Mutex},
+    time::Duration,
 };
 use zeroize::Zeroizing;
 
@@ -32,11 +37,32 @@ struct Options {
     check: bool,
 }
 
+/// As many model calls run at the same time. One more waits for its place.
+const CALLS: usize = 8;
+/// As many connections are open at the same time. The calls that wait and the
+/// connections that send nothing leave room for the short questions.
+const CONNECTIONS: usize = 64;
+
 struct Gateway {
     config: Config,
     http: ureq::Agent,
     /// One window per process. Unreported attempts keep their reservation.
     tokens: Mutex<BTreeMap<String, i64>>,
+    /// The model calls that run now.
+    calls: Mutex<usize>,
+    ended: Condvar,
+}
+
+/// The place of one model call.
+struct Place<'a>(&'a Gateway);
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut calls) = self.0.calls.lock() {
+            *calls -= 1;
+        }
+        self.0.ended.notify_one();
+    }
 }
 
 // Categorize documented rejections, never copy provider messages to clients.
@@ -167,7 +193,19 @@ impl Gateway {
             config,
             http,
             tokens: Mutex::new(BTreeMap::new()),
+            calls: Mutex::new(0),
+            ended: Condvar::new(),
         }
+    }
+
+    /// Wait until another model call may run.
+    fn place(&self) -> Result<Place<'_>> {
+        let lost = "accounting-unavailable";
+        let calls = self.calls.lock().map_err(|_| lost)?;
+        let full = |calls: &mut usize| *calls >= CALLS;
+        let mut calls = self.ended.wait_while(calls, full).map_err(|_| lost)?;
+        *calls += 1;
+        Ok(Place(self))
     }
 
     fn forward(
@@ -330,6 +368,7 @@ impl Gateway {
             }
             Inquiry::Supervised(s) => relay::incompatible(&self.config, &s.path)?,
         };
+        let _place = self.place()?;
         let mut first = None;
         loop {
             let (route, upstream) = {
@@ -432,6 +471,19 @@ impl Gateway {
         .unwrap_or_else(Response::Refused);
         write_frame(&mut stream, &reply)
     }
+
+    /// Serve all that connect, until the socket ends.
+    fn attend(&self, listener: &UnixListener) {
+        std::thread::scope(|scope| {
+            for _ in 0..CONNECTIONS {
+                scope.spawn(|| {
+                    while let Ok((stream, _)) = listener.accept() {
+                        let _ = self.serve(stream);
+                    }
+                });
+            }
+        });
+    }
 }
 
 fn run(options: Options) -> Result<()> {
@@ -453,15 +505,7 @@ fn run(options: Options) -> Result<()> {
     let gateway = Gateway::new(config);
     println!("ready {}", path.display());
     std::io::stdout().flush().map_err(|_| "stdout")?;
-    std::thread::scope(|scope| {
-        for _ in 0..8 {
-            scope.spawn(|| {
-                while let Ok((stream, _)) = owner.listener.accept() {
-                    let _ = gateway.serve(stream);
-                }
-            });
-        }
-    });
+    gateway.attend(&owner.listener);
     Err("gateway-stopped".into())
 }
 

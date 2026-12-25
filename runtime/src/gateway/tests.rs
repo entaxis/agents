@@ -10,6 +10,7 @@ use std::{
 };
 
 mod cut;
+mod queue;
 mod thoughts;
 
 /// Ends the threads that wait for a connection, also when the test fails.
