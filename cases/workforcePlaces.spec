@@ -62,13 +62,13 @@ system Site {
         let used = contains(state.begun, key);
         update {
             phase: if used { Phase.ending } else { Phase.running },
-            how: if used { "RESULT=exit-code\nCODE=exited\n" } else { state.how },
+            how: if used { "RESULT=exit-code\nCODE=\n" } else { state.how },
             begun: if used { state.begun } else { state.begun + [key] },
             refused: state.refused || used,
         };
     }
 
-    /// Every process of the worker is gone.
+    /// Every process of the worker is gone. A unit without its limits ends in the same way, before its worker begins.
     operation fall(result: String, code: String) {
         require state.phase == Phase.running else no-worker;
         update { phase: Phase.ending, how: "RESULT=" + result + "\nCODE=" + code + "\n" };

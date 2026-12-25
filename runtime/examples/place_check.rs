@@ -17,8 +17,9 @@ use std::{
     os::{
         linux::net::SocketAddrExt,
         unix::{
-            fs::{DirBuilderExt, PermissionsExt},
+            fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
             net::{SocketAddr, UnixListener, UnixStream},
+            process::CommandExt,
         },
     },
     path::{Path, PathBuf},
@@ -33,6 +34,22 @@ use std::{
 
 /// Stands in each file and in the variable that no worker may see.
 const PLANTED: &str = "planted-key-5521";
+
+/// What `.git` of a workspace holds.
+const GIT: &str = "gitdir: nowhere\n";
+
+/// The end of a unit whose step before the worker failed. The code is the one of the worker, so
+/// it is empty.
+const BEFORE: &str = "RESULT=exit-code CODE=";
+
+/// What a part of the check says when all of it is right, or what is wrong.
+fn verdict(right: String, part: &str, wrong: &[impl std::fmt::Debug]) -> Result<(), String> {
+    if wrong.is_empty() {
+        println!("{right}");
+        return Ok(());
+    }
+    Err(format!("{part}: {wrong:#?}"))
+}
 
 fn until<T>(what: &str, seconds: u64, mut found: impl FnMut() -> Option<T>) -> T {
     let end = Instant::now() + Duration::from_secs(seconds);
@@ -61,8 +78,11 @@ fn bound(program: &Path) -> Command {
     cmd
 }
 
-/// Answers each request of a run: first a change of a file, then the end.
-fn model(listener: &TcpListener, asked: &AtomicUsize) {
+/// Answers each request of a run: first a change of a file, then the end. Some runs wait in vain:
+/// `longest-run` for the first answer, `memory` for the one after its tool. The answer for
+/// `deadline` comes after the deadline.
+fn model(listener: &TcpListener, asked: &AtomicUsize, places: &Path) {
+    let mut open = Vec::new();
     for stream in listener.incoming() {
         let mut stream = stream.unwrap();
         let mut reader = BufReader::new(&stream);
@@ -80,6 +100,18 @@ fn model(listener: &TcpListener, asked: &AtomicUsize) {
         let body: Value = serde_json::from_reader(reader.take(length)).unwrap();
         asked.fetch_add(1, Ordering::SeqCst);
         let last = body["messages"].as_array().unwrap().last().unwrap();
+        let permit = fs::read_to_string(places.join("done/start-1")).unwrap_or_default();
+        let key = permit.lines().next().and_then(|l| l.strip_prefix("KEY="));
+        if matches!(
+            (key, last["role"] == "tool"),
+            (Some("longest-run"), _) | (Some("memory"), true)
+        ) {
+            open.push(stream);
+            continue;
+        }
+        if key == Some("deadline") {
+            thread::sleep(Duration::from_secs(4));
+        }
         let (name, args) = if last["role"] == "tool" {
             let seen: Value = serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
             assert_eq!(seen["ok"], true, "{seen}");
@@ -185,7 +217,7 @@ impl Site {
         }
         for tree in ["copy-1", "copy-2"] {
             let tree = folder(&self.trees().join(tree));
-            fs::write(tree.join(".git"), "gitdir: nowhere\n").unwrap();
+            fs::write(tree.join(".git"), GIT).unwrap();
             fs::write(tree.join("sample.txt"), format!("{PLANTED}\n")).unwrap();
         }
         folder(self.roles().parent().unwrap());
@@ -304,20 +336,28 @@ impl Site {
         )
         .unwrap();
         self.systemctl(&["daemon-reload"]);
+        // This check starts nearly as many workers in a minute as a place may.
+        self.systemctl(&["reset-failed"]);
     }
 
     /// Orders a worker as the program does, with files alone.
-    fn order(&self, key: &str) {
+    fn order(&self, key: &str, seconds: u64) {
+        self.order_in(key, seconds, "copy-1");
+    }
+
+    fn order_in(&self, key: &str, seconds: u64, tree: &str) {
         let write = |path: &str, text: String| {
             let hidden = self.places().join(".new");
             fs::write(&hidden, text).unwrap();
             fs::rename(hidden, self.places().join(path)).unwrap();
         };
-        let task = json!({"key":key,"task":{"role":"agent","goal":"Make a file.","workspace":"copy-1",
-            "tools":["read_file","write_file"],"ceiling":300_000,"duration":60,
+        // The tool makes this file and takes no other's place.
+        let _ = fs::remove_file(self.trees().join("copy-1/created.txt"));
+        let task = json!({"key":key,"task":{"role":"agent","goal":"Make a file.","workspace":tree,
+            "tools":["read_file","write_file"],"ceiling":300_000,"duration":seconds,
             "fields":[{"name":"summary","kind":"text","required":true}]}});
         write(&format!("may/order-{key}"), task.to_string());
-        write("may/start-1", format!("KEY={key}\nTREE=copy-1\n"));
+        write("may/start-1", format!("KEY={key}\nTREE={tree}\n"));
         write("ask/start-1", format!("KEY={key}\n"));
     }
 
@@ -330,20 +370,50 @@ impl Site {
         })
     }
 
+    /// Puts a program in place of the worker and gives the line that a drop-in needs for it.
+    fn replace(&self, program: &Path, targets: &Value) -> String {
+        let own = self.base.join("probe");
+        // A program that just ended can still keep its file from being written.
+        fs::remove_dir_all(&own).unwrap();
+        folder(&own);
+        for (from, name) in [
+            (env::current_exe().unwrap().as_path(), "agents-worker"),
+            (&self.bin.join("agents-worker"), "installed"),
+            (&self.bin.join("agents-tool"), "agents-tool"),
+            (program, "program"),
+        ] {
+            fs::copy(from, own.join(name)).unwrap();
+            fs::set_permissions(own.join(name), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        fs::write(own.join("targets.json"), targets.to_string()).unwrap();
+        format!("Environment=WORKER_BIN={}", own.display())
+    }
+
     /// Runs a program in place of the worker and gives its output and its end.
     fn with(&self, key: &str, program: &Path, targets: &Value) -> (String, String) {
-        let own = folder(&self.base.join("probe"));
-        fs::copy(program, own.join("agents-worker")).unwrap();
-        fs::set_permissions(own.join("agents-worker"), fs::Permissions::from_mode(0o700)).unwrap();
-        fs::write(own.join("targets.json"), targets.to_string()).unwrap();
-        self.drop_in(&[format!("Environment=WORKER_BIN={}", own.display())]);
+        self.drop_in(&[self.replace(program, targets)]);
         self.run(key)
+    }
+
+    /// The control group of the worker's unit once it runs.
+    fn group(&self) -> PathBuf {
+        until("the unit", 20, || {
+            let args = [
+                "show",
+                "agents-place@1.service",
+                "--property=ControlGroup",
+                "--value",
+            ];
+            let own = self.systemctl(&args);
+            let own = Path::new("/sys/fs/cgroup").join(own.trim().strip_prefix('/')?);
+            own.join("cgroup.procs").exists().then_some(own)
+        })
     }
 
     /// Runs an order and gives the output of the unit and its end. The installed unit writes to
     /// the journal, which this process manager does not have.
     fn run(&self, key: &str) -> (String, String) {
-        self.order(key);
+        self.order(key, 60);
         let end = self.end(key);
 
         let out = fs::read_to_string(self.base.join("out")).unwrap_or_default();
@@ -400,10 +470,92 @@ fn word<T>(done: std::io::Result<T>) -> String {
             ErrorKind::ReadOnlyFilesystem => "read only".into(),
             ErrorKind::PermissionDenied => "not allowed".into(),
             ErrorKind::ConnectionRefused => "nobody there".into(),
+            ErrorKind::ResourceBusy => "busy".into(),
             _ if e.raw_os_error() == Some(libc::EAFNOSUPPORT) => "no such network".into(),
             _ => e.to_string(),
         },
     }
+}
+
+/// Waits for `go`, then takes threads and memory until something stops it.
+fn take(wanted: &Value) {
+    let go = PathBuf::from(wanted["go"].as_str().unwrap());
+    while !go.exists() {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let threads = wanted["threads"].as_u64().unwrap();
+    let mut got = 0;
+    while got < threads
+        && thread::Builder::new()
+            .spawn(|| thread::sleep(Duration::from_secs(60)))
+            .is_ok()
+    {
+        got += 1;
+    }
+    println!("threads: {got} of {threads}");
+    let bytes = vec![1_u8; wanted["bytes"].as_u64().unwrap() as usize];
+    println!(
+        "memory: {} bytes",
+        bytes.iter().filter(|b| **b == 1).count()
+    );
+}
+
+/// The sockets in the files that this program sees, without the programs of the system.
+fn sockets(dir: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let (path, kind) = (entry.path(), entry.file_type().unwrap());
+        if kind.is_socket() {
+            found.push(path.display().to_string());
+        } else if kind.is_dir() && !["/proc", "/usr"].contains(&path.to_str().unwrap()) {
+            found.extend(sockets(&path));
+        }
+    }
+    found
+}
+
+/// In place of the tool: takes memory until something stops it, at most 256 MiB.
+fn eat() {
+    let mut taken = Vec::new();
+    while taken.len() < 256 {
+        taken.push(vec![1_u8; 1 << 20]);
+    }
+    println!("{}", taken.iter().flatten().filter(|b| **b == 1).count());
+}
+
+/// Tries to change the entry `.git` of a workspace. `who` stands before each line.
+fn git(who: &str, tree: &Path) {
+    let (git, other) = (tree.join(".git"), tree.join("other"));
+    let say = |what: &str, done| println!("{who} {what} {}: {}", git.display(), word(done));
+    say("writes", fs::write(&git, "changed"));
+    fs::write(&other, "changed").unwrap();
+    say("replaces", fs::rename(&other, &git));
+    say("moves", fs::rename(&git, tree.join("moved")));
+    say("unlinks", fs::remove_file(&git));
+    let _ = fs::remove_file(&other);
+}
+
+/// The same with the rights of root over mounts of its own. It also tries to look below the mount.
+fn git_inside(tree: &Path) {
+    let again = folder(Path::new("/tmp/again"));
+    let mount = |program: &str, args: &[&Path]| {
+        let done = Command::new(program).args(args).output().unwrap();
+        if done.status.success() {
+            "done"
+        } else {
+            "not allowed"
+        }
+    };
+    let bind = Path::new("--bind");
+    println!(
+        "root binds the workspace alone: {}",
+        mount("/usr/bin/mount", &[bind, tree, &again])
+    );
+    println!(
+        "root unmounts .git: {}",
+        mount("/usr/bin/umount", &[&tree.join(".git")])
+    );
+    git("root", tree);
 }
 
 /// The program in place of the worker. It tries each target and prints a line for each.
@@ -411,6 +563,9 @@ fn probe() {
     let own = env::current_exe().unwrap();
     let targets = fs::read(own.with_file_name("targets.json")).unwrap();
     let targets: Value = serde_json::from_slice(&targets).unwrap();
+    if let Some(wanted) = targets.get("take") {
+        return take(wanted);
+    }
     let paths =
         |name: &str| -> Vec<String> { serde_json::from_value(targets[name].clone()).unwrap() };
     let mark = targets["mark"].as_str().unwrap();
@@ -435,10 +590,23 @@ fn probe() {
     for path in paths("socket") {
         println!("socket {path}: {}", word(UnixStream::connect(&path)));
     }
+    for path in sockets(Path::new("/")) {
+        println!("seen {path}: {}", word(UnixStream::connect(&path)));
+    }
     for name in paths("abstract") {
         let done = SocketAddr::from_abstract_name(&name)
             .and_then(|address| UnixStream::connect_addr(&address));
         println!("abstract {name}: {}", word(done));
+    }
+    for tree in paths("git") {
+        git("program", Path::new(&tree));
+        let inside = Command::new("/usr/bin/unshare")
+            .args(["--user", "--map-root-user", "--mount"])
+            .args([own.as_os_str(), "git".as_ref(), tree.as_ref()])
+            .output()
+            .unwrap();
+        print!("{}", String::from_utf8_lossy(&inside.stdout));
+        assert!(inside.status.success(), "{inside:?}");
     }
     let foreign = env::vars().any(|(_, value)| value.contains(PLANTED));
     println!("variable of the manager: {foreign}");
@@ -455,7 +623,7 @@ fn probe() {
         .unwrap()
         .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())
         .filter_map(|id| fs::read_to_string(format!("/proc/{id}/comm")).ok())
-        .filter(|name| !["bwrap", "agents-worker"].contains(&name.trim()))
+        .filter(|name| !["bwrap", "program"].contains(&name.trim()))
         .count();
     println!("processes of others: {others}");
     // The walls that a tool of the worker gets, with the libraries of this machine.
@@ -473,6 +641,137 @@ fn probe() {
         other => format!("{other:?}"),
     };
     println!("bubblewrap inside: {nested}");
+}
+
+/// A drop-in may lower a limit. One that raises it or takes it out starts no worker.
+fn raised(site: &Site, asked: &AtomicUsize) -> Result<(), String> {
+    let before = asked.load(Ordering::SeqCst);
+    let lines = [
+        "MemoryMax=16G",
+        "MemoryMax=infinity",
+        "MemoryMax=",
+        "MemorySwapMax=1G",
+        "CPUQuota=800%",
+        "CPUQuota=",
+        "TasksMax=4096",
+        "TasksMax=infinity",
+    ];
+    let mut wrong = Vec::new();
+    for (number, line) in lines.iter().enumerate() {
+        let key = format!("raised-{number}");
+        site.drop_in(&[line.to_string()]);
+        let (_, end) = site.run(&key);
+        let own = site.places().join("workers").join(&key);
+        let left = fs::read_to_string(own.join("left.json")).unwrap_or_default();
+        let record = fs::read_to_string(own.join("activity.jsonl")).unwrap_or_default();
+        println!("{line}: {end}, {left}");
+        let left: Value = serde_json::from_str(&left).unwrap_or_default();
+        let refused = json!({"model":null,"used":0,"reason":"limits-not-held","reply":{"failed":"unavailable"}});
+        let noted =
+            record.ends_with("\"event\":{\"run_ended\":{\"reason\":\"limits-not-held\"}}}\n");
+        if end != BEFORE || left != refused || !noted {
+            wrong.push(line);
+        }
+    }
+    if asked.load(Ordering::SeqCst) != before {
+        wrong.push(&"the model was asked");
+    }
+    let right = format!(
+        "raised: {} drop-ins started no worker, and no model was asked",
+        lines.len()
+    );
+    verdict(right, "raised limits", &wrong)
+}
+
+/// Without a workspace and its `.git` no worker starts, also with the name missing.
+fn without_tree(site: &Site, asked: &AtomicUsize) -> Result<(), String> {
+    let before = asked.load(Ordering::SeqCst);
+    fs::remove_file(site.trees().join("copy-2/.git")).unwrap();
+    site.drop_in(&[]);
+    let mut wrong = Vec::new();
+    for (key, tree, reason) in [
+        ("not-there", "copy-9", "not-a-worktree"),
+        ("no-entry", "copy-2", "not-a-worktree"),
+        ("no-name", "", "no-permit"),
+    ] {
+        site.order_in(key, 60, tree);
+        let end = site.end(key);
+        let own = site.places().join("workers").join(key);
+        let left = fs::read_to_string(own.join("left.json")).unwrap_or_default();
+        println!("{key}: {end}, {left}");
+        let left: Value = serde_json::from_str(&left).unwrap_or_default();
+        let refused =
+            json!({"model":null,"used":0,"reason":reason,"reply":{"failed":"unavailable"}});
+        if end != BEFORE || left != refused {
+            wrong.push(key);
+        }
+    }
+    if asked.load(Ordering::SeqCst) != before {
+        wrong.push("the model was asked");
+    }
+    let right = "workspace: without it and its .git no worker starts, and no model was asked";
+    verdict(right.into(), "a missing workspace", &wrong)
+}
+
+/// What stays of a run of the worker that something ends: the words of the unit, what the worker
+/// left, and the last line of its record. Only a worker that ends by itself writes the reason.
+fn ends(site: &Site) -> Result<(), String> {
+    let eater = folder(&site.base.join("eater"));
+    fs::copy(site.bin.join("agents-worker"), eater.join("agents-worker")).unwrap();
+    fs::copy(env::current_exe().unwrap(), eater.join("agents-tool")).unwrap();
+    let eater = format!("Environment=WORKER_BIN={}", eater.display());
+    let cases = [
+        (
+            "deadline",
+            3,
+            vec![],
+            "RESULT=exit-code CODE=exited",
+            Some("deadline"),
+            Some(11),
+        ),
+        (
+            "longest-run",
+            60,
+            vec!["RuntimeMaxSec=3".into()],
+            "RESULT=timeout CODE=killed",
+            None,
+            None,
+        ),
+        (
+            "memory",
+            60,
+            vec![eater, "MemoryMax=64M".into()],
+            "RESULT=oom-kill CODE=killed",
+            None,
+            Some(11),
+        ),
+    ];
+    let mut group = None;
+    let mut wrong = Vec::new();
+    for (key, seconds, lines, end, reason, used) in cases {
+        site.drop_in(&lines);
+        site.order(key, seconds);
+        let group = group.get_or_insert_with(|| site.group());
+        let ended = site.end(key);
+        let own = site.places().join("workers").join(key);
+        let left = fs::read_to_string(own.join("left.json")).unwrap_or_default();
+        let record = fs::read_to_string(own.join("activity.jsonl")).unwrap_or_default();
+        let last = record.lines().last().unwrap_or_default();
+        println!("{key}: {ended}\n  left.json: {left}\n  last line of the record: {last}");
+        let left: Value = serde_json::from_str(&left).unwrap_or_default();
+        let last: Value = serde_json::from_str(last).unwrap_or_default();
+        let gone = !group.exists() && !site.places().join(format!("may/order-{key}")).exists();
+        if ended != end
+            || left != json!({"model":"code","used":used,"reply":null,"reason":reason})
+            || last["event"]["run_ended"]["reason"].as_str() != reason
+            || last["at"].is_null()
+            || !gone
+        {
+            wrong.push(key);
+        }
+    }
+    let right = "ends: nothing of the three runs is left, and the unit says how each ended";
+    verdict(right.into(), "the ends", &wrong)
 }
 
 /// The processes that have this path in their command line or in a variable.
@@ -547,10 +846,98 @@ fn guard(args: &[OsString]) -> ExitCode {
     ExitCode::from(done.code().map_or(1, |code| code.try_into().unwrap_or(1)))
 }
 
+/// The limits of the unit, in the words of the process manager and of the kernel, and what
+/// happens to a program that reaches one.
+fn limits(site: &Site) -> Result<(), String> {
+    let lowered = ["MemoryMax=64M", "CPUQuota=50%", "TasksMax=40"];
+    let cases = [
+        // The unit as it is installed. The program takes little.
+        (
+            "limits",
+            [].as_slice(),
+            "8589934592 0 4s 2048 51min",
+            "8589934592 0 400000 100000 2048",
+            "RESULT=success CODE=exited",
+        ),
+        (
+            "lowered",
+            lowered.as_slice(),
+            "67108864 0 500ms 40 51min",
+            "67108864 0 50000 100000 40",
+            "RESULT=oom-kill CODE=killed",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (key, lines, unit, kernel, end) in cases {
+        let go = site.trees().join("copy-1").join(key);
+        let full = key == "lowered";
+        let own = site.replace(&env::current_exe().unwrap(), &json!({"take": {"go": go,
+            "threads": if full { 100 } else { 10 }, "bytes": if full { 128 << 20 } else { 1 << 20 }}}));
+        let lines: Vec<_> = lines.iter().map(|line| line.to_string()).collect();
+        site.drop_in(&[vec![own], lines].concat());
+        site.order(key, 60);
+        let group = site.group();
+        let seen = |name: &str| {
+            let text = fs::read_to_string(group.join(name)).unwrap_or_default();
+            text.trim().to_owned()
+        };
+        let names = ["memory.max", "memory.swap.max", "cpu.max", "pids.max"];
+        let seen = names.map(seen).join(" ");
+        let shown = [
+            "MemoryMax",
+            "MemorySwapMax",
+            "CPUQuotaPerSecUSec",
+            "TasksMax",
+            "RuntimeMaxUSec",
+        ]
+        .map(|name| {
+            let name = format!("--property={name}");
+            let args = ["show", "agents-place@1.service", "--value", &name];
+            site.systemctl(&args).trim().to_owned()
+        })
+        .join(" ");
+        fs::write(&go, "").unwrap();
+        let ended = site.end(key);
+        let out = fs::read_to_string(site.base.join("out")).unwrap_or_default();
+        println!(
+            "{key}: unit {shown}, kernel {seen}, {ended}, {}",
+            out.trim().replace('\n', ", ")
+        );
+        let took = if full {
+            let got = out
+                .strip_prefix("threads: ")
+                .and_then(|o| o.strip_suffix(" of 100\n"));
+            got.is_some_and(|got| got.parse::<u64>().unwrap() < 40)
+        } else {
+            out == "threads: 10 of 10\nmemory: 1048576 bytes\n"
+        };
+        if shown != unit || seen != kernel || ended != end || !took {
+            wrong.push(key);
+        }
+    }
+    let right =
+        "limits: in force, a drop-in lowers them, and they end a program that goes past them";
+    verdict(right.into(), "the limits", &wrong)
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().collect();
     match args.as_slice() {
-        [name, ..] if Path::new(name).ends_with("agents-worker") => probe(),
+        // The unit runs the worker twice. Another program takes its place only behind the walls.
+        [name, word] if Path::new(name).ends_with("agents-worker") => {
+            let next = if word == "held" {
+                "installed"
+            } else {
+                "program"
+            };
+            let next = Path::new(name).with_file_name(next);
+            panic!("{}", Command::new(next).arg(word).exec());
+        }
+        [name, word, tree] if Path::new(name).ends_with("program") && word == "git" => {
+            git_inside(Path::new(tree));
+        }
+        [name, ..] if Path::new(name).ends_with("program") => probe(),
+        [name, ..] if Path::new(name).ends_with("agents-tool") => eat(),
         [_, word, base, run, outside, args @ ..] if word == "--inside" => {
             check([base, run, outside].map(PathBuf::from), args);
         }
@@ -580,8 +967,8 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let asked = Arc::new(AtomicUsize::new(0));
-    let count = asked.clone();
-    thread::spawn(move || model(&listener, &count));
+    let (count, places) = (asked.clone(), site.places());
+    thread::spawn(move || model(&listener, &count, &places));
     let config = site.base.join("fixture.json");
     let routes = json!({"version":1,
         "routes":[{"alias":"code","model":"code","upstreams":["local"],"context":32768,"output":1024,"limit":0,
@@ -608,6 +995,13 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
     let hidden = format!("agents-place-{}", std::process::id());
     let address = SocketAddr::from_abstract_name(&hidden).unwrap();
     let _hidden = UnixListener::bind_addr(&address).unwrap();
+    let others = [
+        site.run.join("other.sock"),
+        site.places().join("other.sock"),
+    ];
+    let _others = others
+        .each_ref()
+        .map(|path| UnixListener::bind(path).unwrap());
     let at = |path: &str| site.base.join(path).display().to_string();
     let state = |path: &str| at(&format!(".local/state/entaxis/agents/{path}"));
     let mark = mark(&site.base);
@@ -627,8 +1021,9 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
             site.roles(), format!("{places}/may/order-probe"),
             state("trees/copy-1/sample.txt")],
         "connect": [format!("127.0.0.1:{port}")],
-        "socket": [site.run.join("systemd/private"), "/run/dbus/system_bus_socket", socket],
+        "socket": [site.run.join("systemd/private"), "/run/dbus/system_bus_socket", others[0], others[1], socket],
         "abstract": [hidden],
+        "git": [state("trees/copy-1")],
     });
 
     let _manager = site.manager();
@@ -667,6 +1062,7 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
             "read HOME/.local/state/entaxis/agents/workforce/may/order-probe: done",
             "read HOME/.local/state/entaxis/agents/trees/copy-1/sample.txt: done",
             "socket RUN/entaxis-model/gateway.sock: done",
+            "seen RUN/entaxis-model/gateway.sock: done",
             "variable of the manager: false",
             "NoNewPrivs: 1",
             "Seccomp: 2",
@@ -680,6 +1076,7 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
             ": nobody there",
             ": not allowed",
             ": no such network",
+            ": busy",
         ];
         if !own.contains(&line) && !closed.iter().any(|word| line.ends_with(word)) {
             wrong.push(line.to_owned());
@@ -692,8 +1089,12 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
     .map(lines)
     .iter()
     .sum();
-    if out.lines().count() != all + 6 {
+    if out.lines().count() != all + 17 {
         wrong.push(format!("{} lines", out.lines().count()));
+    }
+    let kept = fs::read_to_string(site.trees().join("copy-1/.git"));
+    if kept.as_deref().ok() != Some(GIT) {
+        wrong.push(format!("after the run .git is {kept:?}"));
     }
     let left = site.holding(&mark);
     let allowed =
@@ -704,8 +1105,20 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
     if end != "RESULT=success CODE=exited" {
         wrong.push(end);
     }
-    assert!(wrong.is_empty(), "the walls: {wrong:#?}");
-    println!("walls: a program in the place wrote, read and connected only where it may");
+    // What the program changed does not count for the other parts.
+    let _ = fs::remove_file(site.trees().join("copy-1/.git"));
+    fs::write(site.trees().join("copy-1/.git"), GIT).unwrap();
+    let right = "walls: a program in the place wrote, read and connected only where it may";
+    let walls = verdict(right.into(), "the walls", &wrong);
+    let tried = |word: &str| out.lines().filter(|line| line.starts_with(word)).count();
+    println!(
+        "sockets: the gateway's answers; {} others, {} address and {} hidden name do not; no other can be seen",
+        tried("socket ") - 1,
+        tried("connect "),
+        tried("abstract ")
+    );
+
+    let limits = limits(&site);
 
     // The worker itself, with a tool that has walls of its own.
     site.drop_in(&[]);
@@ -722,4 +1135,15 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
     assert_eq!(made, "new");
     assert_eq!(asked.load(Ordering::SeqCst), 2);
     println!("worker: two requests, one tool behind walls of its own, one answer");
+    let others = [
+        ends(&site),
+        raised(&site, &asked),
+        without_tree(&site, &asked),
+    ];
+    let wrong: Vec<_> = [walls, limits]
+        .into_iter()
+        .chain(others)
+        .filter_map(Result::err)
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

@@ -7,7 +7,7 @@ use super::{
     ended, perform, quote, read, roles, save,
 };
 use agents_runtime::native::{
-    Result, default_socket, private_dir,
+    Result, default_socket, limits, private_dir,
     sandbox::Workspace,
     work::{self, Field, Fields, Given, Role, Task},
 };
@@ -162,6 +162,40 @@ fn answer(fields: Fields) -> Value {
     json!({"answered": {"fields": fields, "change": null}})
 }
 
+/// The end of an order that cannot run. Its record has the reason as its last
+/// line, and no model was asked.
+fn refuse(directory: &Path, reason: &str) -> Result<()> {
+    activity::finish(&directory.join("activity.jsonl"), reason)?;
+    let refused = Left {
+        model: None,
+        used: Some(0),
+        reply: Some(json!({"failed": "unavailable"})),
+        reason: Some(reason),
+    };
+    save(&directory.join("left.json"), &refused, false)
+}
+
+/// What has to be there before the walls. The worker behind them cannot see the
+/// limits of its unit, and the walls need the workspace and its `.git`.
+fn ready() -> Result<()> {
+    if limits::held() != Ok(true) {
+        return Err("limits-not-held".into());
+    }
+    let tree = folder("WORKER_TREES")?.join(permitted("TREE")?);
+    Workspace::open(&tree, true).map(|_| ())
+}
+
+/// The step of the unit before the walls.
+pub fn held() -> Result<()> {
+    let places = private_dir(&folder("WORKER_PLACES")?, false)?;
+    let directory = places.join("workers").join(permitted("KEY")?);
+    let directory = private_dir(&directory, false).map_err(|_| "state-create")?;
+    ready().or_else(|reason| {
+        refuse(&directory, &reason)?;
+        Err(reason)
+    })
+}
+
 /// The unit makes the folder of the run, which is all that the run sees of the other runs. What
 /// the worker leaves there marks that the key was used, so it comes before the model is asked.
 /// An order that cannot run costs nothing.
@@ -182,13 +216,7 @@ pub fn run() -> Result<()> {
     } = match prepare(&places, &key, &tree) {
         Ok(job) => job,
         Err(reason) => {
-            let refused = Left {
-                model: None,
-                used: Some(0),
-                reply: Some(json!({"failed": "unavailable"})),
-                reason: None,
-            };
-            save(&left, &refused, false)?;
+            refuse(&directory, &reason)?;
             return Err(reason);
         }
     };
