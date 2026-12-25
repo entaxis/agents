@@ -548,52 +548,66 @@ impl<'de> Visitor<'de> for UniqueFields {
     }
 }
 
-pub(super) fn function(id: String, name: String, args: &str) -> Option<Content> {
-    if !args.trim_start().starts_with('{') {
-        return None;
+pub(super) fn function(
+    id: String,
+    name: String,
+    args: &str,
+) -> std::result::Result<Content, Reading> {
+    let tool = Tool::ALL.into_iter().find(|tool| tool.name() == name);
+    if tool.is_none() && name != "finish" {
+        return Err(Reading::Unknown);
     }
+    if !args.trim_start().starts_with('{') {
+        return Err(Reading::Broken);
+    }
+    let broken = |e: serde_json::Error| match e.is_data() {
+        true => Reading::Unfit,
+        false => Reading::Broken,
+    };
     // The arguments are one JSON object. A literal name from our closed
     // enum is the only discriminator. Parse once, preserving duplicate keys.
     let mut decoder = serde_json::Deserializer::from_str(args);
-    if name == "finish" {
-        let fields = serde::Deserializer::deserialize_map(&mut decoder, UniqueFields).ok()?;
-        decoder.end().ok()?;
-        return Some(Content::Finish { id, fields });
-    }
-    let name: Tool = serde_json::from_value(Value::String(name)).ok()?;
-    let obj = Box::<serde_json::value::RawValue>::deserialize(&mut decoder).ok()?;
-    decoder.end().ok()?;
-    let raw = format!(r#"{{"{}":{}}}"#, name.name(), obj.get());
-    let action: Action = serde_json::from_str(&raw).ok()?;
-    Some(Content::Call(Call { id, action }))
+    let Some(tool) = tool else {
+        let fields = serde::Deserializer::deserialize_map(&mut decoder, UniqueFields);
+        let fields = fields.map_err(broken)?;
+        decoder.end().map_err(broken)?;
+        return Ok(Content::Finish { id, fields });
+    };
+    let obj = Box::<serde_json::value::RawValue>::deserialize(&mut decoder).map_err(broken)?;
+    decoder.end().map_err(broken)?;
+    let raw = format!(r#"{{"{}":{}}}"#, tool.name(), obj.get());
+    let action: Action = serde_json::from_str(&raw).map_err(broken)?;
+    Ok(Content::Call(Call { id, action }))
 }
 
-// A stream index must never cause unbounded allocation. Admission of
-// the complete typed batch and all its grants belongs to NativeSession.
-pub(super) const MAX_CALLS: usize = 8;
+// A stream index must never cause unbounded allocation. The Spec refuses a
+// group long before this, and says so with the number of its calls. Admission
+// of the complete typed batch and all its grants belongs to NativeSession.
+pub(super) const MAX_CALLS: usize = 64;
 
-/// One call, or a group of reads. Text beside them is a remark of the model.
-/// It never becomes a part of the action or the approval. The model gets it
-/// back with its thoughts.
-pub(super) fn functions(
-    mut calls: Vec<(String, String, String)>,
-    parallel: bool,
-) -> Option<Content> {
+/// One call, or a group of reads, or the rule that they break. Text beside
+/// them is a remark of the model. It never becomes a part of the action or the
+/// approval. The model gets it back with its thoughts.
+pub(super) fn functions(calls: Vec<(String, String, String)>, parallel: bool) -> Option<Content> {
+    let calls: Vec<_> = calls
+        .into_iter()
+        .map(|(id, name, args)| (name.clone(), function(id, name, &args)))
+        .collect();
+    if let Some(why) = misfit(&calls, parallel).ok()? {
+        return Some(Content::Unfit(why));
+    }
+    let mut calls: Vec<_> = calls
+        .into_iter()
+        .filter_map(|(_, call)| call.ok())
+        .collect();
     if calls.len() == 1 {
-        let (id, name, args) = calls.pop()?;
-        return function(id, name, &args);
+        return calls.pop();
     }
-    if !parallel || calls.is_empty() || calls.len() > MAX_CALLS {
-        return None;
-    }
-    let mut decoded = Vec::with_capacity(calls.len());
-    for (id, name, args) in calls {
-        let Content::Call(call) = function(id, name, &args)? else {
-            return None;
-        };
-        decoded.push(call);
-    }
-    Content::reads(decoded)
+    let reads = calls.into_iter().map(|content| match content {
+        Content::Call(call) => Some(call),
+        _ => None,
+    });
+    Content::reads(reads.collect::<Option<_>>()?)
 }
 
 fn chat(bytes: &[u8], parallel: bool, remark: &mut String) -> Option<Content> {
@@ -841,7 +855,7 @@ pub fn decode(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool) -> (Respons
             response,
             Response::Uncertain(_)
                 | Response::Billed {
-                    content: Content::Invalid,
+                    content: Content::Invalid | Content::Unfit(_),
                     ..
                 }
         )
@@ -872,6 +886,7 @@ fn settled(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool, remark: &mut S
         Some(Content::Call(c)) => Content::Call(c),
         Some(Content::Reads(calls)) => Content::Reads(calls),
         Some(Content::Finish { id, fields }) => Content::Finish { id, fields },
+        Some(Content::Unfit(why)) => Content::Unfit(why),
         _ => Content::Invalid,
     };
     let thoughts = thoughts(r, u, &content, || said(u.wire, bytes));

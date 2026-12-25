@@ -36,8 +36,9 @@ separate from these live pages.
 A turn that ends with an error stays in the conversation: the next prompt
 carries the error, the tools that ran and their newest results, so you can
 ask what went wrong. A refused tool call shows its target and the reason.
-Nothing runs, and the agent gets the reason and tries again, up to three
-times in a turn. Each try is charged. A cancelled turn adds nothing.
+Nothing runs, and the agent reads the rule that its reply breaks and tries
+again, up to three times in a turn. Each try is charged. A cancelled turn adds
+nothing.
 
 One prompt can use 64 model calls. [Settings](#settings) or `--max-turns` change that, up to 128. The
 agent reads how many are left before the last ones, and the last one offers

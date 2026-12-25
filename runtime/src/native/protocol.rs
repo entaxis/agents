@@ -462,6 +462,8 @@ impl Serialize for ToolRound {
 /// Stands among the names of `Response::Tools` when the gateway can add the
 /// thinking tokens to a bill. No tool has this name.
 pub const THINKING: &str = "thinking";
+/// The same for `Content::Unfit`.
+pub const REASONS: &str = "reasons";
 
 /// Stands there too when the gateway gives `Thoughts` and takes them back.
 pub const THOUGHTS: &str = "thoughts";
@@ -518,6 +520,9 @@ pub struct Request {
     /// stands here for a gateway from before them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thoughts: Option<Vec<Thoughts>>,
+    /// Asks for the rule that a refused reply breaks, in the same way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reasons: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -608,8 +613,13 @@ pub enum Content {
     Answer(String),
     Call(Call),
     Reads(Vec<Call>),
-    Finish { id: String, fields: Fields },
+    Finish {
+        id: String,
+        fields: Fields,
+    },
     Invalid,
+    /// Calls that break a rule, and the rule in words for the model.
+    Unfit(String),
 }
 
 impl Content {
@@ -619,6 +629,39 @@ impl Content {
             .ok()?
             .then_some(Self::Reads(calls))
     }
+}
+
+/// Why nobody can run a call that the model wrote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reading {
+    /// No tool has its name.
+    Unknown,
+    /// Its arguments are no JSON object.
+    Broken,
+    /// Its tool has other parameters.
+    Unfit,
+}
+
+/// The rule that the calls of one reply break, in words, if they break one.
+pub fn misfit(
+    calls: &[(String, std::result::Result<Content, Reading>)],
+    parallel: bool,
+) -> Result<Option<String>> {
+    let written = |(name, call): &(String, std::result::Result<Content, Reading>)| {
+        let (reading, call) = match call {
+            Ok(Content::Call(call)) => ("fits", call.value()),
+            Ok(_) => ("fits", none()),
+            Err(Reading::Unknown) => ("unknown", none()),
+            Err(Reading::Broken) => ("broken", none()),
+            Err(Reading::Unfit) => ("unfit", none()),
+        };
+        let reading = member("live::Reading", reading);
+        let parts = [("name", text(name)), ("reading", reading), ("call", call)];
+        record("live::Written", &parts)
+    };
+    let calls = V2_ListOf(&calls.iter().map(written).collect());
+    let values = [("calls", calls), ("parallel", ValBool(parallel))];
+    decode(&ingress("misfit", &values)?)
 }
 
 #[derive(Debug, Serialize, Deserialize)]

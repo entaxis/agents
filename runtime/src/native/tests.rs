@@ -793,6 +793,7 @@ fn a_chat_larger_than_its_route_gives_up_its_oldest_results() {
     let request = Request {
         thinking: false,
         thoughts: None,
+        reasons: false,
         version: 1,
         quote: quote(),
         previous: vec![Round {

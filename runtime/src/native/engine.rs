@@ -476,7 +476,7 @@ impl Engine {
                     ],
                 ),
             ),
-            Content::Invalid | Content::Finish { .. } => {
+            Content::Invalid | Content::Unfit(_) | Content::Finish { .. } => {
                 return Err("invalid-provider-result".into());
             }
         };
@@ -718,7 +718,7 @@ fn objection(
         ) if !tools => "this request offered no tool, so only an answer in text counts",
         ("invalid-call", Some(action)) => return action.objection().map(Some),
         ("invalid-provider-result", _) => {
-            "a change or check must be the only call in a reply and its arguments must be valid"
+            "the reply is neither an answer nor a call that a tool can take. A group takes 2 to 8 reads, a change or check must be the only call in a reply, and the arguments must be valid"
         }
         ("invalid-batch", _) => "a group takes 2 to 8 valid reads and nothing else",
         ("reused-id", _) => "the call repeats the ID of an earlier call",
@@ -758,15 +758,16 @@ impl Run {
     /// The tools that the gateway knows. Only a session that can offer
     /// delete_file or a later tool has to ask. A gateway from before them
     /// refuses the question, and the Spec then leaves them out. A task asks
-    /// whether the gateway can count the thinking tokens too. The last answer
-    /// is whether it keeps the thoughts of a model.
-    fn served(&self) -> Result<(Option<Vec<Tool>>, bool, bool)> {
+    /// whether the gateway can count the thinking tokens too. The last answers
+    /// are whether it keeps the thoughts of a model, and whether it names the
+    /// rule which a refused reply breaks.
+    fn served(&self) -> Result<(Option<Vec<Tool>>, bool, bool, bool)> {
         let later = |tool: &Tool| tool.needs_person() || *tool == Tool::Outline;
         let named = self.allowed.as_ref();
         let settled =
             self.workspace.is_none() || named.is_some_and(|tools| !tools.iter().any(later));
         if settled && !self.works() {
-            return Ok((None, false, false));
+            return Ok((None, false, false, false));
         }
         match request(&self.gateway, Command::Tools {})? {
             Response::Tools(names) => {
@@ -774,9 +775,9 @@ impl Run {
                 let tools = Tool::ALL.into_iter().filter(|tool| knows(tool.name()));
                 let counts = self.works() && knows(THINKING);
                 let served = (!settled).then(|| tools.collect());
-                Ok((served, counts, knows(THOUGHTS)))
+                Ok((served, counts, knows(THOUGHTS), knows(REASONS)))
             }
-            Response::Refused(_) => Ok((None, false, false)),
+            Response::Refused(_) => Ok((None, false, false, false)),
             _ => Err("invalid-tools".into()),
         }
     }
@@ -815,7 +816,7 @@ impl Run {
         let quote = self.quote()?;
         // The gateway takes only its own quote, and a new one after a restart.
         let mut current = quote.clone();
-        let (served, counts, keeps) = self.served()?;
+        let (served, counts, keeps, reasons) = self.served()?;
         let knows = served.as_ref().is_some_and(|t| t.contains(&Tool::Delegate));
         let wanted = self.delegates && self.workspace.is_some();
         let older = wanted && !knows;
@@ -863,6 +864,7 @@ impl Run {
             let mut body = Request::project(asked, &quote, prior, fields, call, &refusal)?;
             body.thinking = counts;
             body.thoughts = thoughts.clone();
+            body.reasons = reasons;
             body.quote = current;
             let more = body.previous.len() < prior.len();
             let mut body = body.framed(more, &engine.touched)?;
@@ -916,6 +918,7 @@ impl Run {
                 _ => None,
             };
             let grouped = matches!(content, Content::Reads(_));
+            let mut rule = None;
             let received = match content {
                 #[cfg(not(feature = "worker"))]
                 Content::Finish { .. } => return Err("tool-denied".into()),
@@ -939,6 +942,10 @@ impl Run {
                 }
                 Content::Reads(_) if !body.parallel() => Err("tool-denied".into()),
                 Content::Invalid => Err(unreadable(bill.output, &quote)?),
+                Content::Unfit(why) => {
+                    rule = Some(why);
+                    Err(unreadable(bill.output, &quote)?)
+                }
                 other => engine.receive(&id, other),
             };
             match received {
@@ -956,8 +963,12 @@ impl Run {
                     let Some(Objection { fault, mut why }) = found else {
                         return Err(reason);
                     };
-                    // An older gateway drops the name of a tool it does not know.
-                    if older && tools && reason == "invalid-provider-result" {
+                    if let Some(rule) =
+                        rule.filter(|_| (tools || works) && reason != "output-limit")
+                    {
+                        why = rule;
+                    } else if older && tools && reason == "invalid-provider-result" {
+                        // An older gateway drops the name of a tool it does not know.
                         why.push_str(", and the running gateway is older than this app, so it has no delegate");
                     }
                     let call = action.map(|action| (action.tool(), action.target().to_owned()));

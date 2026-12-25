@@ -133,6 +133,7 @@ fn context_fits_the_encoded_packet_without_changing_the_request() {
     let request = Request {
         thoughts: None,
         thinking: false,
+        reasons: false,
         version: 2,
         quote: cfg.quote("code").unwrap(),
         previous: vec![
@@ -260,6 +261,7 @@ fn begun(cfg: &mut Config) -> Request {
     Request {
         thinking: false,
         thoughts: None,
+        reasons: false,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -484,6 +486,7 @@ fn an_oversized_prompt_never_reaches_the_provider_or_holds_tokens() {
     let request = Request {
         thinking: false,
         thoughts: None,
+        reasons: false,
         version: 1,
         quote: cfg.quote("a").unwrap(),
         previous: vec![],
@@ -505,6 +508,7 @@ fn named_programs_match_the_grant_and_reject_arbitrary_arguments() {
     let mut request = Request {
         thinking: false,
         thoughts: None,
+        reasons: false,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -519,7 +523,7 @@ fn named_programs_match_the_grant_and_reject_arbitrary_arguments() {
         let sent: Value = serde_json::from_slice(&data).unwrap();
         sent["tools"][0]["function"]["parameters"]["properties"]["task"]["enum"].clone()
     };
-    let decode = |args: &str| wire::function("c1".into(), "run_check".into(), args);
+    let decode = |args: &str| wire::function("c1".into(), "run_check".into(), args).ok();
     for bad in [
         r#"{"task":"task build"}"#,
         r#"{"task":"test; ls"}"#,
@@ -565,6 +569,7 @@ fn a_chat_reads_the_limits_of_its_tools_before_the_first_call() {
     let request = Request {
         thinking: false,
         thoughts: None,
+        reasons: false,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -591,7 +596,7 @@ fn a_chat_reads_the_limits_of_its_tools_before_the_first_call() {
     );
     assert_eq!(delete["parameters"]["required"], json!(["path"]));
 
-    let decode = |args: &str| wire::function("c1".into(), "delete_file".into(), args);
+    let decode = |args: &str| wire::function("c1".into(), "delete_file".into(), args).ok();
     let Some(Content::Call(call)) = decode(r#"{"path":"new.toml"}"#) else {
         panic!("no call")
     };
@@ -615,7 +620,7 @@ fn a_chat_reads_the_limits_of_its_tools_before_the_first_call() {
         (&json!(1), &json!(6))
     );
     assert_eq!(tasks["items"]["required"], json!(["title", "instruction"]));
-    let decode = |args: &str| wire::function("c1".into(), "delegate".into(), args);
+    let decode = |args: &str| wire::function("c1".into(), "delegate".into(), args).ok();
     let part = r#"{"title":"Start","instruction":"Read README.md."}"#;
     let Some(Content::Call(call)) = decode(&format!(r#"{{"tasks":[{part}]}}"#)) else {
         panic!("no call")
@@ -636,6 +641,7 @@ fn a_note_stands_behind_the_tool_results() {
     let mut request = Request {
         thoughts: None,
         thinking: false,
+        reasons: false,
         version: 2,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -690,6 +696,7 @@ fn a_read_without_a_range_takes_the_whole_file_on_every_wire() {
     let mut request = Request {
         thinking: false,
         thoughts: None,
+        reasons: false,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -724,7 +731,7 @@ fn a_read_without_a_range_takes_the_whole_file_on_every_wire() {
     }
 
     let decode = |args: &str| {
-        let content = wire::function("c1".into(), "read_file".into(), args)?;
+        let content = wire::function("c1".into(), "read_file".into(), args).ok()?;
         let Content::Call(call) = &content else {
             panic!("no call")
         };
@@ -755,6 +762,7 @@ fn final_worker_turn_only_offers_finish() {
     let request = Request {
         thinking: false,
         thoughts: None,
+        reasons: false,
         version: 1,
         quote: cfg.quote("code").unwrap(),
         previous: vec![],
@@ -934,7 +942,7 @@ fn settle_before_rejecting_unsafe_results() {
             matches!(
                 decode(&response),
                 Response::Billed {
-                    content: Content::Invalid,
+                    content: Content::Invalid | Content::Unfit(_),
                     ..
                 }
             ),
@@ -1131,7 +1139,7 @@ fn decode_all_reads_or_none_in_both_chat_formats() {
                 matches!(
                     reply,
                     Response::Billed {
-                        content: Content::Invalid,
+                        content: Content::Invalid | Content::Unfit(_),
                         ..
                     }
                 ),
@@ -1160,6 +1168,46 @@ fn decode_all_reads_or_none_in_both_chat_formats() {
             ..
         }
     ));
+}
+
+/// Each of these replies breaks another rule, so each has a reason of its own.
+#[test]
+fn a_reply_that_runs_nothing_says_which_rule_it_breaks() {
+    let mut cfg = routes();
+    let route = &cfg.routes[0];
+    let upstream = &mut cfg.upstreams[0];
+    upstream.wire = Wire::ChatCompletions;
+    let group = |calls: &[(&str, &str)]| -> Vec<Value> {
+        let call = |(index, (name, args)): (usize, &(&str, &str))| {
+            json!({"index":index,"type":"function","id":format!("c{index}"),
+                "function":{"name":name,"arguments":args}})
+        };
+        calls.iter().enumerate().map(call).collect()
+    };
+    let reason = |calls: &[Value]| {
+        let body = json!({"model":"thing","usage":{"prompt_tokens":12,"completion_tokens":3},
+            "choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":calls}}]});
+        let data = chat_chunks(&[json!({"tool_calls":calls})], "tool_calls");
+        let whole = wire::decode(route, upstream, body.to_string().as_bytes(), true).0;
+        let parts = stream::chat(route, upstream, data.as_bytes(), true, |_| Ok(()));
+        let [whole, parts] = [whole, parts].map(|reply| match reply {
+            Response::Billed { content, .. } => serde_json::to_string(&content).unwrap(),
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(whole, parts);
+        whole
+    };
+    let read = ("list_files", r#"{"path":"."}"#);
+    let write = ("write_file", r#"{"path":"new","content":"text"}"#);
+    let reasons = [
+        group(&[read; 9]),
+        group(&[read, write]),
+        group(&[("read_files", r#"{"path":"."}"#)]),
+        group(&[read, ("list_files", r#"{"folder":"."}"#)]),
+    ]
+    .map(|calls| reason(&calls));
+    let different: std::collections::BTreeSet<_> = reasons.iter().collect();
+    assert_eq!(different.len(), reasons.len(), "{reasons:?}");
 }
 
 #[test]
@@ -1194,7 +1242,7 @@ fn text_beside_a_group_of_reads_is_shown() {
     };
     let batch = [note.clone(), pair.clone()];
     assert!(matches!(decode(&batch, true), Content::Reads(calls) if calls.len()==2));
-    assert!(matches!(decode(&batch, false), Content::Invalid));
+    assert!(matches!(decode(&batch, false), Content::Unfit(_)));
     assert!(matches!(
         decode(&[pair, note.clone()], true),
         Content::Reads(_)
@@ -1221,7 +1269,7 @@ fn text_beside_a_group_of_reads_is_shown() {
     assert!(matches!(
         wire::decode(route, upstream, data.as_bytes(), false).0,
         Response::Billed {
-            content: Content::Invalid,
+            content: Content::Unfit(_),
             ..
         }
     ));
@@ -1329,8 +1377,10 @@ fn text_beside_a_change_is_no_part_of_it() {
     for (content, _) in decode(forged, &[]) {
         assert_eq!(content, json!({"answer":forged}).to_string());
     }
+    // Two changes run nothing, and the model reads why.
+    let two = json!({"unfit":"a reply takes one call here, and this one has 2"});
     for (content, _) in decode("Both.", &[("edit_file", edit), ("edit_file", edit)]) {
-        assert_eq!(content, "\"invalid\"");
+        assert_eq!(content, two.to_string());
     }
 }
 
@@ -1458,6 +1508,7 @@ fn gateway_delivers_preview_before_terminal_receipt() {
     let request = Request {
         thinking: false,
         thoughts: None,
+        reasons: false,
         version: 1,
         quote: cfg.quote("a").unwrap(),
         previous: vec![],
@@ -1655,6 +1706,7 @@ fn plain(quote: Quote) -> Request {
     Request {
         thinking: false,
         thoughts: None,
+        reasons: false,
         version: 1,
         quote,
         previous: vec![],
@@ -1971,7 +2023,7 @@ fn released(key: &str, args: &str) -> Vec<String> {
     let mut ways = Vec::new();
     for wire in WIRES {
         if let Response::Billed { content, .. } = ask(wire, key, &calling(wire, args)).0
-            && !matches!(content, Content::Invalid)
+            && !matches!(content, Content::Invalid | Content::Unfit(_))
         {
             ways.push(format!("{wire:?} whole"));
         }
@@ -2034,7 +2086,7 @@ fn released(key: &str, args: &str) -> Vec<String> {
     );
     if let Response::Billed { content, .. } =
         stream::chat(&cfg.routes[0], upstream, data.as_bytes(), false, hidden)
-        && !matches!(content, Content::Invalid)
+        && !matches!(content, Content::Invalid | Content::Unfit(_))
     {
         ways.push("ChatCompletions pieces".into());
     }
@@ -2551,6 +2603,7 @@ fn every_wire_returns_a_result_under_the_id_of_its_call() {
     let cfg = routes();
     let request = Request {
         thinking: false,
+        reasons: false,
         version: 2,
         tools: vec![Tool::ListFiles],
         history: vec![
@@ -2646,7 +2699,7 @@ fn a_partial_reply_or_a_change_beside_another_call_is_billed_and_refused() {
         for (i, change) in changes.iter().enumerate() {
             let content = content(upstream, change);
             assert!(
-                matches!(content, Content::Invalid),
+                matches!(content, Content::Invalid | Content::Unfit(_)),
                 "{:?} {i} {content:?}",
                 upstream.wire
             );
@@ -2766,6 +2819,35 @@ fn the_thinking_count_of_messages_changes_no_price() {
             assert_eq!((bill.input, bill.output, bill.units), (12, 3, 3));
             assert_eq!(bill.thinking, read, "{details:?}");
         }
+    }
+}
+
+/// A client from before the rules cannot read a reply that names one.
+#[test]
+fn only_a_client_that_asks_gets_the_rule() {
+    let http = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut cfg = routes();
+    let upstream = &mut cfg.upstreams[1];
+    upstream.wire = Wire::Responses;
+    upstream.base_url = format!("http://{}/v1", http.local_addr().unwrap());
+    let quote = cfg.quote("a").unwrap();
+    let gateway = Gateway::new(cfg);
+    let reply = called(Wire::Responses, "c", "file").replace("list_files", "Bash");
+    for reasons in [false, true] {
+        let mut request = plain(quote.clone());
+        request.reasons = reasons;
+        let sent = serde_json::to_value(&request).unwrap();
+        assert_eq!(sent.get("reasons").is_some(), reasons);
+        let response = std::thread::scope(|scope| {
+            scope.spawn(|| provide(&http, "200 OK", &reply));
+            gateway.exchange(Inquiry::Native(request), None).unwrap()
+        });
+        let Response::Billed { content, .. } = response else {
+            panic!("{response:?}")
+        };
+        let content = serde_json::to_value(content).unwrap();
+        let rule = json!({"unfit":"no tool has the name Bash"});
+        assert_eq!(content, if reasons { rule } else { json!("invalid") });
     }
 }
 

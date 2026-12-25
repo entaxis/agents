@@ -336,7 +336,7 @@ pub(super) fn chat(
                     !upstream.private_in(&serde_json::to_string(content).unwrap_or_default())
                 })
                 .unwrap_or(Content::Invalid);
-            if !matches!(content, Content::Invalid) {
+            if !matches!(content, Content::Invalid | Content::Unfit(_)) {
                 let _ = answer.preview.finish(send);
             }
             content

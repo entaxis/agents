@@ -403,3 +403,35 @@ fn a_chat_goes_on_when_its_tools_work_again() {
     let (end, asked) = restless(deciding(Ok(false)), calls);
     assert_eq!((end.unwrap_err().as_str(), asked), ("sandbox-failed", 4));
 }
+
+/// The attempt that replaces a refused reply carries its rule, no other does.
+#[test]
+fn the_model_reads_the_rule_that_its_reply_breaks() {
+    let unfit = |why: &str| Some(billed(Content::Unfit(why.into())));
+    let rules = ["no tool has the name Bash", "a group takes 8 reads at most"];
+    let done = Some(billed(Content::Answer("Done".into())));
+    let [first, second] = rules.map(unfit);
+    let replies = vec![quoted(quote()), tools(&[REASONS]), first, second, done];
+    let (talk, asked) = talk(deciding(Ok(false)), replies);
+    assert_eq!(talk.end.as_deref(), Ok("Done"));
+    assert!(asked.iter().all(|body| body.reasons));
+    for (body, told) in asked.iter().zip([None, Some(rules[0]), Some(rules[1])]) {
+        for rule in rules {
+            let times = usize::from(told == Some(rule));
+            assert_eq!(body.prompt.matches(rule).count(), times, "{}", body.prompt);
+        }
+        assert!(!body.prompt.contains("must be the only call"));
+    }
+}
+
+/// A gateway from before the rules cannot read a request that asks for them.
+#[test]
+fn an_older_gateway_is_not_asked_for_the_rule() {
+    let invalid = Some(billed(Content::Invalid));
+    let replies = vec![quoted(quote()), tools(&[THINKING]), invalid, hello()];
+    let (talk, asked) = talk(deciding(Ok(false)), replies);
+    assert_eq!(talk.end.as_deref(), Ok("Hello"));
+    assert!(asked.iter().all(|body| !body.reasons));
+    let told = "the reply is neither an answer nor a call that a tool can take";
+    assert!(asked[1].prompt.contains(told), "{}", asked[1].prompt);
+}
