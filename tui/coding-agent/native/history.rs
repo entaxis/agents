@@ -10,6 +10,7 @@ use std::{
     io::{self, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -189,11 +190,17 @@ fn new_id() -> String {
     }
 }
 
+/// The time in milliseconds. A client gets each one only once, so the order of
+/// its saves stays known.
 pub fn now_millis() -> i64 {
-    SystemTime::now()
+    static LAST: Mutex<i64> = Mutex::new(0);
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|since| since.as_millis() as i64)
-        .unwrap_or(0)
+        .unwrap_or(0);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    *last = now.max(*last + 1);
+    *last
 }
 
 #[cfg(test)]

@@ -57,8 +57,10 @@ nothing. Ctrl+F finds text in the window.
 
 The client saves each chat with content below
 `~/.local/state/entaxis/agents/sessions`, readable for you alone. `--resume`
-opens the chats of the project again, up to 16 of them. A chat that another
-window or terminal has open stays there, and the new one says so.
+opens the chats of the project again, up to 16 of them. The chat that was in
+front at the end is in front again. If it was still empty, the chat used
+before it is. A chat that another window or terminal has open stays there,
+and the new one says so.
 
 A prompt is saved when you send it, and each step of its turn when it ends.
 If the app stops in a turn, the chat opens again with the prompt, the tools
