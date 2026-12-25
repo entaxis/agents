@@ -1498,13 +1498,13 @@ fn provide(http: &TcpListener, status: &str, reply: &str) -> (String, String) {
     (head, body)
 }
 
+/// In one write: a client that cannot read the first line closes at once.
 fn answer(mut upstream: std::net::TcpStream, status: &str, reply: &str) {
-    write!(
-        upstream,
+    let reply = format!(
         "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}",
         reply.len()
-    )
-    .unwrap();
+    );
+    upstream.write_all(reply.as_bytes()).unwrap();
 }
 
 /// Send one request to a provider that holds this credential.
