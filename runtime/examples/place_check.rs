@@ -1261,6 +1261,39 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// A gateway with a synthetic model of its own, which counts its requests in `asked`. Without
+/// `socket` it takes the default one. The gateway makes the folder of the socket. The number is
+/// the port of the model.
+fn gateway(site: &Site, socket: Option<&Path>, asked: &Arc<AtomicUsize>) -> (Ends, u16) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (count, places) = (asked.clone(), site.places());
+    thread::spawn(move || model(&listener, &count, &places));
+    let routes = json!({"version":1,
+        "routes":[{"alias":"code","model":"code","upstreams":["local"],"context":32768,"output":1024,"limit":0,
+            "prompt_micros_per_million":100_000,"completion_micros_per_million":200_000}],
+        "upstreams":[{"name":"local","wire":"chat-completions","base_url":format!("http://127.0.0.1:{port}/v1"),
+            "credential":{"kind":"local"}}]});
+    let default = site.run.join("entaxis-model/gateway.sock");
+    let config = site
+        .base
+        .join(socket.map_or("fixture.json", |_| "workers.json"));
+    fs::write(&config, routes.to_string()).unwrap();
+    let mut gateway = site.below_manager(site.bin.join("agents-gateway").to_str().unwrap());
+    gateway.arg("--config").arg(&config).stdout(Stdio::piped());
+    if let Some(socket) = socket {
+        gateway.arg("--socket").arg(socket);
+    }
+    let mut gateway = Ends(gateway.spawn().unwrap());
+    let mut ready = String::new();
+    BufReader::new(gateway.0.stdout.take().unwrap())
+        .read_line(&mut ready)
+        .unwrap();
+    let socket = socket.unwrap_or(&default);
+    assert_eq!(ready, format!("ready {}\n", socket.display()));
+    (gateway, port)
+}
+
 fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
     let args: Vec<_> = args.iter().map(PathBuf::from).collect();
     let (paths, other, served) = match args.as_slice() {
@@ -1295,38 +1328,15 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
         site.prepare(units, roles);
     }
 
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
     let asked = Arc::new(AtomicUsize::new(0));
-    let (count, places) = (asked.clone(), site.places());
-    thread::spawn(move || model(&listener, &count, &places));
-    let config = site.base.join("fixture.json");
-    let routes = json!({"version":1,
-        "routes":[{"alias":"code","model":"code","upstreams":["local"],"context":32768,"output":1024,"limit":0,
-            "prompt_micros_per_million":100_000,"completion_micros_per_million":200_000}],
-        "upstreams":[{"name":"local","wire":"chat-completions","base_url":format!("http://127.0.0.1:{port}/v1"),
-            "credential":{"kind":"local"}}]});
-    fs::write(&config, routes.to_string()).unwrap();
-    let socket = folder(&site.run.join("entaxis-model")).join("gateway.sock");
-    let mut gateway = Ends(
-        site.below_manager(site.bin.join("agents-gateway").to_str().unwrap())
-            .arg("--config")
-            .arg(&config)
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
-    let mut ready = String::new();
-    BufReader::new(gateway.0.stdout.take().unwrap())
-        .read_line(&mut ready)
-        .unwrap();
-    assert_eq!(ready, format!("ready {}\n", socket.display()));
+    let (gateway, port) = gateway(&site, None, &asked);
     match served {
         Some((true, program)) => return installed::run(&site, [units, roles], program, &asked),
         Some((false, program)) => return work::run(&site, program, gateway, &asked),
         None => {}
     }
 
+    let socket = site.run.join("entaxis-model/gateway.sock");
     let hidden = format!("agents-place-{}", std::process::id());
     let address = SocketAddr::from_abstract_name(&hidden).unwrap();
     let _hidden = UnixListener::bind_addr(&address).unwrap();

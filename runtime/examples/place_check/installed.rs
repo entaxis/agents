@@ -170,8 +170,10 @@ fn workspace(site: &Site) {
     }
 }
 
-pub fn run(site: &Site, [units, roles]: [&Path; 2], program: [&Path; 3], asked: &AtomicUsize) {
+/// `other` counts the requests at the gateway with the default socket. The workers never use it.
+pub fn run(site: &Site, [units, roles]: [&Path; 2], program: [&Path; 3], other: &AtomicUsize) {
     let places = site.places();
+    let asked = Arc::new(AtomicUsize::new(0));
     let count = || asked.load(Ordering::SeqCst);
     let ready = || fs::read_to_string(places.join("done/ready-1")).unwrap_or_default();
     let running = || places.join("done/start-1").exists();
@@ -183,6 +185,18 @@ pub fn run(site: &Site, [units, roles]: [&Path; 2], program: [&Path; 3], asked: 
         folder(&places.join(part));
     }
     workspace(site);
+
+    // The default socket is taken, so the gateway of the workers gets a folder of its own.
+    let second = site
+        .below_manager(site.bin.join("agents-gateway").to_str().unwrap())
+        .arg("--config")
+        .arg(site.base.join("fixture.json"))
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&second.stderr);
+    assert_eq!(said, "gateway-already-running\n");
+    let socket = site.run.join("entaxis-workers/gateway.sock");
+    let (_gateway, _) = gateway(site, Some(&socket), &asked);
 
     let programs = folder(&site.base.join(".local/lib/entaxis/agents"));
     for name in ["agents-worker", "agents-tool"] {
@@ -198,9 +212,13 @@ pub fn run(site: &Site, [units, roles]: [&Path; 2], program: [&Path; 3], asked: 
         names.push(unit.file_name());
     }
     assert_eq!(names.len(), 7, "{names:?}");
+    let drop_in = folder(&installed.join("agents-place@.service.d"));
+    let lines = "[Service]\nEnvironment=WORKER_GATEWAY=%t/entaxis-workers\n";
+    fs::write(drop_in.join("gateway.conf"), lines).unwrap();
     let probe = site
         .below_manager(programs.join("agents-worker").to_str().unwrap())
         .env("WORKER_ROLES", site.roles())
+        .env("AGENTS_GATEWAY", &socket)
         .arg("probe")
         .output()
         .unwrap();
@@ -226,7 +244,12 @@ pub fn run(site: &Site, [units, roles]: [&Path; 2], program: [&Path; 3], asked: 
     let end = json!({"completed":{"fields":summary,"change":null}});
     assert_eq!(caller.end("first"), json!([22, true, end]));
     caller.release("first");
-    assert_eq!(count(), 2);
+    let requests = [other.load(Ordering::SeqCst), count()];
+    assert_eq!(
+        requests,
+        [0, 2],
+        "at the default socket, and at the workers' own"
+    );
     println!("work: one run of the example's role came to its end and cost what the model said");
 
     // All ends at once, as with the machine. The place comes back with the next login alone.
@@ -275,6 +298,7 @@ pub fn run(site: &Site, [units, roles]: [&Path; 2], program: [&Path; 3], asked: 
     for name in names {
         fs::remove_file(installed.join(name)).unwrap();
     }
+    fs::remove_dir_all(drop_in).unwrap();
     site.systemctl(&["daemon-reload"]);
     site.systemctl(&["reset-failed", "agents-place*"]);
     let shown = ["list-units", "--all", "--no-legend", "--plain"];
@@ -286,6 +310,7 @@ pub fn run(site: &Site, [units, roles]: [&Path; 2], program: [&Path; 3], asked: 
     }
     fs::remove_dir_all(programs).unwrap();
     fs::remove_file(site.roles()).unwrap();
-    assert_eq!(count(), 4);
+    assert_eq!([other.load(Ordering::SeqCst), count()], [0, 4]);
+    println!("gateway: the one at the default socket had no request, and the workers' own had 4");
     println!("out: the program ended ({end}), and no unit is left or loaded");
 }
