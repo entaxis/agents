@@ -72,8 +72,8 @@ zeroize = { version = "1.8", optional = true }
 agents = { path = "model" }
 clap = { version = "4.5", features = ["derive"] }
 crossterm = "0.28"
-entaxis-host = { git = "https://github.com/entaxis/entaxis-host.git", rev = "ae01652b5f9d6d5e1c4297ead9e026566a46657a" }
-entaxis-host-local = { git = "https://github.com/entaxis/entaxis-host.git", rev = "ae01652b5f9d6d5e1c4297ead9e026566a46657a" }
+entaxis-host = { git = "https://github.com/entaxis/entaxis-host.git", rev = "078f6f9d89960bdea674a2f07106c974b2d15515" }
+entaxis-host-local = { git = "https://github.com/entaxis/entaxis-host.git", rev = "078f6f9d89960bdea674a2f07106c974b2d15515" }
 getrandom = "0.2"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }

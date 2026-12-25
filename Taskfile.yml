@@ -1,7 +1,7 @@
 version: '3'
 
 vars:
-  SPEC_REV: '6009fa7354fcb1b0c47319b45a579c6c9bc2c374'
+  SPEC_REV: 'fcb4b753c88e8ccb97600380cc683372fbe1c337'
   SPEC_ROOT: '{{.TASKFILE_DIR}}/target/spec-tool/{{.SPEC_REV}}'
   CATALOG_REV: '30858b3b6ec4e61499902662b3649b7d83fe648c'
   CATALOG: '{{.TASKFILE_DIR}}/target/catalog/{{.CATALOG_REV}}'

@@ -850,7 +850,7 @@ dependencies = [
 [[package]]
 name = "entaxis-host"
 version = "0.1.0"
-source = "git+https://github.com/entaxis/entaxis-host.git?rev=ae01652b5f9d6d5e1c4297ead9e026566a46657a#ae01652b5f9d6d5e1c4297ead9e026566a46657a"
+source = "git+https://github.com/entaxis/entaxis-host.git?rev=078f6f9d89960bdea674a2f07106c974b2d15515#078f6f9d89960bdea674a2f07106c974b2d15515"
 dependencies = [
  "serde",
 ]
@@ -858,7 +858,7 @@ dependencies = [
 [[package]]
 name = "entaxis-host-local"
 version = "0.1.0"
-source = "git+https://github.com/entaxis/entaxis-host.git?rev=ae01652b5f9d6d5e1c4297ead9e026566a46657a#ae01652b5f9d6d5e1c4297ead9e026566a46657a"
+source = "git+https://github.com/entaxis/entaxis-host.git?rev=078f6f9d89960bdea674a2f07106c974b2d15515#078f6f9d89960bdea674a2f07106c974b2d15515"
 dependencies = [
  "entaxis-host",
  "entaxis-host-record",
@@ -876,7 +876,7 @@ dependencies = [
 [[package]]
 name = "entaxis-host-record"
 version = "0.1.0"
-source = "git+https://github.com/entaxis/entaxis-host.git?rev=ae01652b5f9d6d5e1c4297ead9e026566a46657a#ae01652b5f9d6d5e1c4297ead9e026566a46657a"
+source = "git+https://github.com/entaxis/entaxis-host.git?rev=078f6f9d89960bdea674a2f07106c974b2d15515#078f6f9d89960bdea674a2f07106c974b2d15515"
 dependencies = [
  "entaxis-host",
  "serde",
@@ -1012,7 +1012,7 @@ dependencies = [
 [[package]]
 name = "framing"
 version = "0.1.0"
-source = "git+https://github.com/entaxis/entaxis-host.git?rev=ae01652b5f9d6d5e1c4297ead9e026566a46657a#ae01652b5f9d6d5e1c4297ead9e026566a46657a"
+source = "git+https://github.com/entaxis/entaxis-host.git?rev=078f6f9d89960bdea674a2f07106c974b2d15515#078f6f9d89960bdea674a2f07106c974b2d15515"
 
 [[package]]
 name = "futures-core"

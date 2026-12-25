@@ -431,6 +431,8 @@ impl Config {
             &strings(down),
             &V2_Int(used),
             &V2_Int(requested),
+            // No loop calls it here, so no index of a loop is handed on.
+            &Default::default(),
         );
         if !V2_VarIs(&choice, &key("agentic-dev::RouteDecision.selected")) {
             return Err(match decode::<String>(&choice)?.as_str() {

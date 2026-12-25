@@ -142,7 +142,7 @@ The inherited input tree stays read-only. Only `work/out/p7` is staged
 in the scenario. An out-of-scope read, a source write, a sibling write,
 a similar directory name and a parent traversal are refused. A provider
 failure leaves the previous staged result intact. No file is touched by
-the simulated calls. The [pinned compiler](https://github.com/entaxis/spec/blob/6009fa7354fcb1b0c47319b45a579c6c9bc2c374/docs/systems-n.md#L553-L608)
+the simulated calls. The [pinned compiler](https://github.com/entaxis/spec/blob/fcb4b753c88e8ccb97600380cc683372fbe1c337/docs/systems-n.md#L553-L608)
 checks the declarations and simulates file refusals. It refuses both Go and Rust
 builds for this file policy, except a program whose scenario answers every call.
 Native polling has separate support for
