@@ -302,6 +302,9 @@ impl Turn {
                 self.crew = rows;
                 label
             }
+            Progress::Waiting { why, seconds } => {
+                format!("{} · trying again in {seconds} s", visible(&why))
+            }
             Progress::Delta(_) => "Responding…".into(),
             Progress::Completed(_) => "Completed".into(),
             Progress::Forgotten => FORGOTTEN.into(),

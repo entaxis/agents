@@ -27,6 +27,18 @@ fn failures() -> List<Failure> {
     ]
 }
 
+/// The seconds before each new try of a call that cost nothing.
+fn pauses() -> List<Int> { [2, 5, 15, 45] }
+
+/// No provider of the route worked. The name of the first one follows.
+fn busy() -> String { "provider-busy-" }
+fn offline() -> String { "provider-offline-" }
+
+/// Nobody listens at the socket. A gateway that starts again makes its folder too.
+fn away() -> List<String> { ["gateway-not-running", "private-directory-required", "bad-gateway-directory"] }
+
+fn rest(text: String, start: String) -> String { slice(text, len(start), len(text)) }
+
 fn sized(quote: Quote) -> String {
     str(quote.context) + " tokens with a reply of " + str(quote.output)
 }
@@ -71,7 +83,10 @@ extend system ModelClient {
     /// work away. A reason without words of its own stays as it is.
     query failure(reason: String) -> String {
         let known = filter(failures(), |f| f.reason == reason);
-        if len(known) == 0 { reason } else { known[0].words }
+        if len(known) > 0 { known[0].words }
+        else if startswith(reason, busy()) { "the provider " + rest(reason, busy()) + " has no room now" }
+        else if startswith(reason, offline()) { "the provider " + rest(reason, offline()) + " cannot be reached" }
+        else { reason }
     }
 
     /// The same for a person, when the provider answered with an error. Null
@@ -100,6 +115,8 @@ extend system ModelClient {
     scenario a-lost-reply-has-words {
         step failure("silent-stream") expect { result == "the provider sent nothing for too long, so the gateway gave the reply up"; };
         step failure("invalid-call") expect { result == "invalid-call"; };
+        step failure("provider-busy-local") expect { result == "the provider local has no room now"; };
+        step failure("provider-offline-local") expect { result == "the provider local cannot be reached"; };
     }
 
     /// How many seconds a call waits before it goes out again after this
@@ -107,7 +124,10 @@ extend system ModelClient {
     /// Whatever can have a charge has no place here.
     query pause(reason: String, tries: Int) -> Int? {
         require tries > 0 else invalid-count;
-        if reason == "stale-quote" && tries <= 8 { 0 } else { null }
+        if reason == "stale-quote" { if tries <= 2 * len(pauses()) { 0 } else { null } }
+        else if tries > len(pauses()) { null }
+        else if contains(away(), reason) || startswith(reason, busy()) || startswith(reason, offline()) { pauses()[tries - 1] }
+        else { null }
     }
 
     scenario a-new-quote-needs-no-pause {
@@ -115,6 +135,18 @@ extend system ModelClient {
         step pause("stale-quote", 9) expect { result == null; };
         step pause("charge-unknown", 1) expect { result == null; };
         step pause("stale-quote", 0) refused(invalid-count);
+    }
+
+    /// A status such as 500 can come after the provider has worked.
+    scenario only-a-free-refusal-is-tried-again {
+        step pause("provider-busy-local", 1) expect { result == 2; };
+        step pause("provider-offline-local", 2) expect { result == 5; };
+        step pause("gateway-not-running", 4) expect { result == 45; };
+        step pause("private-directory-required", 1) expect { result == 2; };
+        step pause("provider-busy-local", 5) expect { result == null; };
+        step pause("provider-http-500", 1) expect { result == null; };
+        step pause("provider-http-400", 1) expect { result == null; };
+        step pause("interrupted-stream", 1) expect { result == null; };
     }
 
     /// A gateway that started again takes only its own quotes. Null lets the

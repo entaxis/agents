@@ -56,6 +56,7 @@ fn rejection(status: u16, body: &[u8]) -> String {
     for (needle, code) in [
         // The names of hosts and settings follow, so this one stands first.
         ("no allowed providers", "no-host"),
+        ("routing requirements", "no-host"),
         ("guardrail", "guardrail"),
         ("data policy", "data-policy"),
         ("privacy", "privacy"),
@@ -89,6 +90,22 @@ enum Attempt {
 /// model, so a stream takes much more than its text.
 const BODY: u64 = 2 * 1024 * 1024;
 const STREAM: u64 = 64 * 1024 * 1024;
+
+/// Whether this status says that no provider worked. OpenRouter answers 503
+/// when none of the route takes the request. Of others it can hide a charge.
+fn idle(status: u16, upstream: &Upstream) -> bool {
+    status == 429 || status == 503 && upstream.openrouter()
+}
+
+/// The provider refused the request without a bill. It can have room later, but
+/// a route that no host may take stays so.
+fn refused(status: u16, upstream: &Upstream, body: &[u8]) -> Attempt {
+    let reason = rejection(status, body);
+    if idle(status, upstream) && !reason.ends_with("-no-host") {
+        return Attempt::Unavailable("provider-busy");
+    }
+    Attempt::Done(Response::Refused(reason))
+}
 
 /// A reply in one piece is silent until all of it is there, so it has this many
 /// times as long as the next piece of a stream.
@@ -219,8 +236,7 @@ impl Gateway {
         let status = reply.status().as_u16();
         match status {
             200 => {}
-            429 => return Attempt::Unavailable("provider-busy"),
-            400..=499 => {
+            _ if (400..=499).contains(&status) || idle(status, upstream) => {
                 let body = Zeroizing::new(
                     reply
                         .body_mut()
@@ -229,7 +245,7 @@ impl Gateway {
                         .read_to_vec()
                         .unwrap_or_default(),
                 );
-                return Attempt::Done(Response::Refused(rejection(status, &body)));
+                return refused(status, upstream, &body);
             }
             _ => return Attempt::Done(Response::Uncertain(format!("provider-http-{status}"))),
         }

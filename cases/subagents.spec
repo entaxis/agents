@@ -233,6 +233,33 @@ extend system Delegation {
         expect { ended; }
     }
 
+    /// The chat paid for what a sub-agent read. It learns how far that one came,
+    /// so it can give away the rest alone. An answer says that by itself.
+    scenario one-fails-after-its-reads {
+        step begin([part("One"), part("Two")], 100, 0);
+        step start(0);
+        step start(1);
+        step reserve(0, 10);
+        step settle(0, 5);
+        step reserve(0, 10);
+        step settle(0, 5);
+        step act(0, on(agentic-sdk::Tool.list_files, "src"));
+        step acted(0, true);
+        step act(0, on(agentic-sdk::Tool.read_file, "src/a.rs"));
+        step acted(0, true);
+        step act(0, on(agentic-sdk::Tool.read_file, "src/none.rs"));
+        step acted(0, false);
+        step act(0, on(agentic-sdk::Tool.write_file, "notes.md"));
+        step acted(0, true);
+        step act(1, on(agentic-sdk::Tool.read_file, "src/b.rs"));
+        step acted(1, true);
+        step fail(0, "the provider local has no room now");
+        step finish(1, "It is short.");
+        step report() expect {
+            result.output == "[1] One: failed, the provider local has no room now\nChanged files, which stay as they are: notes.md\nRead in 2 model calls, and not reported: src, src/a.rs\n\n[2] Two: done\nIt is short.";
+        };
+    }
+
     /// The call failed as a whole, and the chat still learns what is different.
     scenario changes-of-those-that-failed {
         step begin([part("One"), part("Two")], 100, 0);

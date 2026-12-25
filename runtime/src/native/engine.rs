@@ -4,7 +4,7 @@ use super::{
     Result, connect,
     context::Touched,
     delegate,
-    failure::{Patient, pause, renewed},
+    failure::{Patient, failure, pause, renewed, span, wait},
     live::*,
     protocol::*,
     read_frame,
@@ -49,6 +49,11 @@ pub enum Progress {
         tool: Tool,
         target: String,
         to: Option<String>,
+    },
+    /// The call cost nothing and goes out again after this pause.
+    Waiting {
+        why: String,
+        seconds: u64,
     },
     /// The result of the oldest open tool call, with the text that came back.
     Observed {
@@ -852,7 +857,8 @@ impl Run {
                 turn,
                 ceiling: quote.ceiling,
             })?;
-            let response = self.send(&mut body, &quote, streaming, cancel, &mut emit);
+            let until = engine.started + self.timeout;
+            let response = self.send(&mut body, &quote, streaming, until, cancel, &mut emit);
             current = body.quote.clone();
             let (bill, content, said) = match response {
                 Ok(Response::Billed {
@@ -1030,6 +1036,7 @@ impl Run {
         request: &mut Request,
         agreed: &Quote,
         streaming: bool,
+        until: Instant,
         cancel: &AtomicBool,
         emit: &mut impl FnMut(Progress) -> Result<()>,
     ) -> Result<Response> {
@@ -1040,12 +1047,26 @@ impl Run {
                 other => return other,
             };
             tries += 1;
-            let Ok(Some(_)) = pause(&reason, tries) else {
+            let Ok(Some(seconds)) = pause(&reason, tries) else {
                 return Ok(Response::Refused(reason));
             };
-            match self.quote().and_then(|offered| renewed(agreed, offered)) {
-                Ok(quote) => request.quote = quote,
-                Err(why) => return Ok(Response::Refused(why)),
+            if reason == "stale-quote" {
+                match self.quote().and_then(|offered| renewed(agreed, offered)) {
+                    Ok(quote) => request.quote = quote,
+                    Err(why) => return Ok(Response::Refused(why)),
+                }
+                continue;
+            }
+            let pause = span(Duration::from_secs(seconds));
+            if Instant::now() + pause >= until {
+                return Ok(Response::Refused(reason));
+            }
+            let why = failure(&reason).unwrap_or(reason);
+            if let Err(gone) = emit(Progress::Waiting { why, seconds }) {
+                return Ok(Response::Refused(gone));
+            }
+            if !wait(pause, cancel) {
+                return Ok(Response::Refused("cancelled".into()));
             }
         }
     }

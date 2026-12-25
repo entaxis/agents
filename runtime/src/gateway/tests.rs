@@ -2387,6 +2387,32 @@ fn a_quote_that_nobody_gave_is_refused_before_a_route_is_taken() {
     assert!(gateway.tokens.lock().unwrap().is_empty());
 }
 
+/// OpenRouter answers so when it found no provider. Another service can fail
+/// with it after the work.
+#[test]
+fn only_a_router_without_a_provider_surely_billed_nothing() {
+    let router = &example().upstreams[0];
+    let other = &routes().upstreams[0];
+    assert!(idle(429, router) && idle(429, other));
+    assert!(idle(503, router) && !idle(503, other));
+    for status in [500, 502, 504, 529] {
+        assert!(!idle(status, router) && !idle(status, other), "{status}");
+    }
+    // The text that OpenRouter documents for a route which no host may take.
+    let route = "There is no available model provider that meets your routing requirements";
+    for (text, busy) in [("Provider is temporarily overloaded", true), (route, false)] {
+        let body = json!({"error":{"message":text}}).to_string();
+        match refused(503, router, body.as_bytes()) {
+            Attempt::Unavailable(why) => assert!(busy, "{why}"),
+            Attempt::Done(Response::Refused(why)) => {
+                assert!(!busy);
+                assert_eq!(why, "provider-http-503-no-host");
+            }
+            Attempt::Done(other) => panic!("{other:?}"),
+        }
+    }
+}
+
 #[test]
 fn a_route_has_one_kind_of_upstream_and_room_for_one_reservation() {
     let mut cfg = example();

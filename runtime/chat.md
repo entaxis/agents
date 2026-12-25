@@ -548,7 +548,8 @@ These limits hold, and [delegation.spec](../sdk/delegation.spec) is their source
 - A sub-agent has no sub-agents.
 
 Esc in the chat cancels all of them. A file that one has written stays, and its
-row names it.
+row names it. When a sub-agent fails, the chat reads why, which files it changed
+and which ones it had read.
 
 Only the terminal client and the window offer sub-agents, because only they can
 show them. One-shot `-p` requests, piped input, workers and the vendor agents
@@ -645,6 +646,12 @@ prompt. A missing charge can keep a reservation open.
 A call that finds no gateway costs nothing. A gateway that starts again in the
 middle of a turn gives a new quote, and the turn goes on when a call costs no
 more than before. Otherwise the turn ends and says what changed.
+
+A provider that answers 429 has billed nothing, and neither has OpenRouter when
+it answers 503. The client sends such a call again after 2, 5, 15 and 45
+seconds, and also when it finds no gateway. The status line shows why it waits,
+and Esc ends the turn. Every other error can hide a charge, so the client never
+sends that call again.
 
 A route for Native needs a `context` of more than 8,192. The client counts
 a byte as a token. It keeps the reply free, 2,048 for the request around

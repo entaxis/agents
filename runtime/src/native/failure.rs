@@ -10,6 +10,7 @@ use std::{
     io::{self, Read},
     os::unix::net::UnixStream,
     sync::atomic::{AtomicBool, Ordering},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -21,10 +22,10 @@ pub const REPLY: Duration = Duration::from_secs(30 * 60);
 /// bill matters, and this is all the time that it has.
 const BILL: Duration = Duration::from_secs(140);
 /// How soon a cancel reaches a call that waits.
-const TICK: Duration = Duration::from_secs(1);
+const TICK: Duration = Duration::from_millis(200);
 
 /// The tests of this library run a hundred times as fast.
-fn span(time: Duration) -> Duration {
+pub(super) fn span(time: Duration) -> Duration {
     if cfg!(test) { time / 100 } else { time }
 }
 
@@ -55,6 +56,21 @@ pub(super) fn pause(reason: &str, tries: i64) -> Result<Option<u64>> {
         "pause",
         &[("reason", text(reason)), ("tries", V2_Int(tries))],
     )
+}
+
+/// Wait before a new try. False when the person cancels.
+pub(super) fn wait(pause: Duration, cancel: &AtomicBool) -> bool {
+    let until = Instant::now() + pause;
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return false;
+        }
+        let rest = until.saturating_duration_since(Instant::now());
+        if rest.is_zero() {
+            return true;
+        }
+        thread::sleep(rest.min(span(TICK)));
+    }
 }
 
 /// The new quote, or in words what is worse than in the one of this turn.

@@ -359,6 +359,7 @@ impl Activity {
             Progress::Forgotten => log.push(Message::Note(FORGOTTEN.into())),
             Progress::Delegated(rows) => self.members = rows.rows.clone(),
             Progress::Delta(_)
+            | Progress::Waiting { .. }
             | Progress::Completed(_)
             | Progress::OlderGateway
             | Progress::Sub { .. }

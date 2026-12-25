@@ -260,19 +260,22 @@ fn sub_agents_work_at_the_same_time_and_the_chat_pays_and_reads() {
 
 #[test]
 fn a_part_that_fails_leaves_the_others_and_says_why() {
-    let seen = ask(setup(&AtomicBool::new(false)), &|body| match part(body) {
-        None if body.history.is_empty() => delegates(&["Start", "Lost", "Limits"]),
-        None => {
-            let report = result(body);
-            assert!(report.starts_with("[1] Start: failed, upstream-error\n\n"));
-            assert!(report.contains("[2] Lost: failed, charge-unknown"));
-            assert!(report.ends_with("[3] Limits: done\nThere are no limits."));
-            says("One part is read.")
-        }
-        Some("Start") => Response::Refused("upstream-error".into()),
-        Some("Lost") => Response::Uncertain("charge-unknown".into()),
-        Some(_) => says("There are no limits."),
-    });
+    let seen =
+        ask(setup(&AtomicBool::new(false)), &|body| match part(body) {
+            None if body.history.is_empty() => delegates(&["Start", "Lost", "Limits"]),
+            None => {
+                let report = result(body);
+                assert!(report.starts_with("[1] Start: failed, upstream-error\n\n"));
+                assert!(report.contains(
+                    "[2] Lost: failed, the gateway went away before the reply was complete"
+                ));
+                assert!(report.ends_with("[3] Limits: done\nThere are no limits."));
+                says("One part is read.")
+            }
+            Some("Start") => Response::Refused("upstream-error".into()),
+            Some("Lost") => Response::Uncertain("charge-unknown".into()),
+            Some(_) => says("There are no limits."),
+        });
     assert_eq!(seen.answer.unwrap(), "One part is read.");
     assert_eq!(
         seen.rows.rows.iter().map(|r| r.units).collect::<Vec<_>>(),
@@ -280,6 +283,46 @@ fn a_part_that_fails_leaves_the_others_and_says_why() {
     );
     // The call without a bill counts with all that it can have cost.
     assert_eq!(seen.units, 3 * 30 + CEILING);
+}
+
+/// No provider has worked for a call that it refused, so nothing is lost.
+#[test]
+fn a_part_outlasts_a_busy_provider() {
+    let refused = AtomicBool::new(false);
+    let seen = ask(setup(&AtomicBool::new(false)), &|body| match part(body) {
+        None if body.history.is_empty() => delegates(&["Start"]),
+        None => {
+            assert_eq!(result(body), "[1] Start: done\nIt is read.");
+            says("The part is read.")
+        }
+        Some(_) if !refused.swap(true, Ordering::SeqCst) => {
+            Response::Refused("provider-busy-local".into())
+        }
+        Some(_) => says("It is read."),
+    });
+    assert_eq!(seen.answer.unwrap(), "The part is read.");
+    assert_eq!(seen.units, 3 * 30);
+}
+
+/// The tries come to an end, and the chat reads why and does the part itself.
+#[test]
+fn a_part_whose_provider_stays_busy_says_why() {
+    let tries = Mark::default();
+    let seen = ask(setup(&AtomicBool::new(false)), &|body| match part(body) {
+        None if body.history.is_empty() => delegates(&["Start"]),
+        None => {
+            let why = "[1] Start: failed, the provider local has no room now";
+            assert_eq!(result(body), why);
+            says("I read it myself.")
+        }
+        Some(_) => {
+            tries.set();
+            Response::Refused("provider-busy-local".into())
+        }
+    });
+    assert_eq!(seen.answer.unwrap(), "I read it myself.");
+    assert_eq!(*tries.0.lock().unwrap(), 5);
+    assert_eq!(seen.units, 2 * 30);
 }
 
 /// Answers the questions of the sub-agents, always with no.

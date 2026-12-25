@@ -43,13 +43,14 @@ struct SubagentMeter {
 }
 
 /// A change waits in `doing` until the person decides. `changed` holds those
-/// that ran.
+/// that ran, and `seen` the reads that brought something back.
 struct Subagent {
     task: agentic-sdk::DelegatedWork;
     state: SubagentState;
     doing: Act?;
     meter: SubagentMeter;
     changed: List<Act>;
+    seen: List<Act>;
     answer: agentic-sdk::ModelAnswer;
 }
 
@@ -165,26 +166,33 @@ fn reported(one: Subagent, number: Int, part: Int) -> String {
     let note = stateNote(one.state);
     "[" + str(number) + "] " + one.task.title + ": " + stateWord(one.state) + (if note == "" { "" } else { ", " + note })
         + (if len(one.changed) == 0 { "" } else { "\nChanged files, which stay as they are: " + someFiles(places(one.changed)) })
+        + (if len(one.seen) == 0 || one.state == SubagentState.done { "" }
+            else { "\nRead in " + str(one.meter.calls) + (if one.meter.calls == 1 { " model call" } else { " model calls" }) + ", and not reported: " + someFiles(places(one.seen)) })
         + (if one.answer == "" { "" } else { "\n" + cutAnswer(one.answer, part) })
 }
 
 fn fresh(task: agentic-sdk::DelegatedWork) -> Subagent {
     Subagent {
         task: task, state: SubagentState.waiting, doing: null, meter: SubagentMeter {calls: 0, units: 0, open: null},
-        changed: [], answer: "",
+        changed: [], seen: [], answer: "",
     }
 }
 
 fn entered(one: Subagent, state: SubagentState, answer: agentic-sdk::ModelAnswer) -> Subagent {
-    Subagent {task: one.task, state: state, doing: null, meter: one.meter, changed: one.changed, answer: answer}
+    Subagent {task: one.task, state: state, doing: null, meter: one.meter, changed: one.changed, seen: one.seen, answer: answer}
 }
 
 fn metered(one: Subagent, meter: SubagentMeter) -> Subagent {
-    Subagent {task: one.task, state: one.state, doing: one.doing, meter: meter, changed: one.changed, answer: one.answer}
+    Subagent {task: one.task, state: one.state, doing: one.doing, meter: meter, changed: one.changed, seen: one.seen, answer: one.answer}
 }
 
-fn acting(one: Subagent, doing: Act?, changed: List<Act>) -> Subagent {
-    Subagent {task: one.task, state: one.state, doing: doing, meter: one.meter, changed: changed, answer: one.answer}
+fn acting(one: Subagent, doing: Act?, changed: List<Act>, seen: List<Act>) -> Subagent {
+    Subagent {task: one.task, state: one.state, doing: doing, meter: one.meter, changed: changed, seen: seen, answer: one.answer}
+}
+
+/// The same act counts once.
+fn with(acts: List<Act>, act: Act?) -> List<Act> {
+    if act == null || contains(acts, act) { acts } else { append(acts, act) }
 }
 
 fn swapped(members: List<Subagent>, who: Int, one: Subagent) -> List<Subagent> {
@@ -272,20 +280,21 @@ system Delegation {
         require !contains(state.asking, who) else outstanding;
         require what.tool != agentic-sdk::Tool.delegate else tool-denied;
         update {
-            members: swapped(state.members, who, acting(state.members[who], what, state.members[who].changed)),
+            members: swapped(state.members, who, acting(state.members[who], what, state.members[who].changed, state.members[who].seen)),
             asking: if contains(agentic-sdk::read_tools(), what.tool) { state.asking } else { append(state.asking, who) },
         };
     }
 
-    /// The tool has run. Only the holder can have made a change.
+    /// The tool has run. Only the holder can have made a change, and all others
+    /// have read.
     operation acted(who: Int, ok: Bool) {
         require who >= 0, who < len(state.members), working(state.members[who]) else not-working;
         require !contains(state.asking, who) || holder == who else not-asked;
         let one = state.members[who];
-        let made: Act? = if holder == who && ok { one.doing } else { null };
+        let ran: Act? = if ok { one.doing } else { null };
         update {
-            members: swapped(state.members, who, acting(one, null,
-                if made == null || contains(one.changed, made) { one.changed } else { append(one.changed, made) })),
+            members: swapped(state.members, who, if holder == who { acting(one, null, with(one.changed, ran), one.seen) }
+                else { acting(one, null, one.changed, with(one.seen, ran)) }),
             asking: filter(state.asking, |i| i != who),
         };
     }

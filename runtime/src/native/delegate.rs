@@ -4,6 +4,7 @@
 //! steps back until the rules let them go.
 use super::{
     Progress, Result, Run,
+    failure::failure,
     live::*,
     protocol::{DelegatedTask, Observation, Tool},
     sandbox::Asker,
@@ -330,7 +331,7 @@ impl Desk<'_> {
     }
 
     fn fail(&mut self, who: usize, why: &str) -> Result<()> {
-        self.note("fail", who, &[("reason", text(why))])
+        self.note("fail", who, &[("reason", text(&failure(why)?))])
     }
 
     /// Let go what the rules allow now, in the order of the wishes.

@@ -206,3 +206,87 @@ fn a_dearer_route_ends_the_turn_in_words() {
     assert!(why.contains("USD 0.005000"), "{why}");
     assert_eq!((talk.charged, talk.held), (vec![0], None));
 }
+
+/// No provider has worked, so the next try cannot pay twice.
+#[test]
+fn a_refusal_without_a_bill_is_tried_again() {
+    for reason in ["provider-busy-x", "provider-offline-x"] {
+        let replies = vec![quoted(quote()), refused(reason), refused(reason), hello()];
+        let (talk, asked) = talk(coder(), replies);
+        assert_eq!(talk.end.as_deref(), Ok("Hello"), "{reason}");
+        assert_eq!((talk.charged, talk.held), (vec![30], None));
+        assert_eq!(asked.len(), 3);
+    }
+}
+
+#[test]
+fn a_provider_that_stays_busy_ends_the_turn() {
+    let busy = std::iter::repeat_with(|| refused("provider-busy-x"));
+    let replies = std::iter::once(quoted(quote())).chain(busy.take(5));
+    let (talk, asked) = talk(coder(), replies.collect());
+    assert_eq!(talk.end.unwrap_err(), "provider-busy-x");
+    assert_eq!((talk.charged, talk.held), (vec![0], None));
+    assert_eq!(asked.len(), 5);
+}
+
+/// The provider may have worked before it answered with this status.
+#[test]
+fn a_call_with_an_uncertain_charge_is_not_sent_again() {
+    let failed = Some(Response::Uncertain("provider-http-500".into()));
+    let (talk, asked) = talk(coder(), vec![quoted(quote()), failed, hello()]);
+    assert_eq!(talk.end.unwrap_err(), "provider-http-500");
+    assert_eq!((talk.charged, talk.held), (vec![], Some(5000)));
+    assert_eq!(asked.len(), 1);
+}
+
+#[test]
+fn a_cancel_ends_the_pause_before_a_new_try() {
+    let waits = |step: &Progress| matches!(step, Progress::Waiting { .. });
+    let (talk, asked) = turn(coder(), waits, |socket, _| {
+        let mut asked = 0;
+        while let Some((mut client, command)) = hear(&socket) {
+            let reply = match command {
+                Command::Quote { .. } => quoted(quote()),
+                _ => refused("provider-busy-x"),
+            };
+            asked += i32::from(matches!(command, Command::Stream(_)));
+            write_frame(&mut client, &reply.unwrap()).unwrap();
+        }
+        asked
+    });
+    assert_eq!(talk.end.unwrap_err(), "cancelled");
+    assert_eq!((talk.charged, talk.held, asked), (vec![0], None, 1));
+}
+
+/// The gateway stops after its quote and starts again in the pause.
+#[test]
+fn a_gateway_that_comes_back_gets_the_call() {
+    let new = Quote {
+        revision: 8,
+        ..quote()
+    };
+    let offered = new.clone();
+    let (talk, asked) = turn(
+        coder(),
+        |_| false,
+        move |socket, path| {
+            let (mut client, _) = hear(&socket).unwrap();
+            drop(socket);
+            write_frame(&mut client, &quoted(quote()).unwrap()).unwrap();
+            drop(client);
+            let socket = listen(&path).unwrap();
+            let mut asked = Vec::new();
+            for reply in [refused("stale-quote"), quoted(offered), hello()] {
+                let (mut client, command) = hear(&socket).unwrap();
+                if let Command::Stream(body) = command {
+                    asked.push(body);
+                }
+                write_frame(&mut client, &reply.unwrap()).unwrap();
+            }
+            asked
+        },
+    );
+    assert_eq!(talk.end.as_deref(), Ok("Hello"));
+    assert_eq!((talk.charged, talk.held), (vec![30], None));
+    assert_eq!(asked.last().unwrap().quote, new);
+}
