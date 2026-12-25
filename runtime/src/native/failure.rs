@@ -1,6 +1,7 @@
 //! A call of the model that brings no answer. The rules and the words are in
 //! `runtime/native/failure.spec`. This file holds the clock.
 use super::{Result, live::*, protocol::client};
+use serde::de::DeserializeOwned;
 use std::{
     io::{self, Read},
     os::unix::net::UnixStream,
@@ -23,14 +24,25 @@ fn span(time: Duration) -> Duration {
     if cfg!(test) { time / 100 } else { time }
 }
 
-/// Why a turn ended, in words.
-pub fn failure(reason: &str) -> Result<String> {
-    let mut answer = client("failure", &[("reason", text(reason))])?;
+fn ask<T: DeserializeOwned>(query: &str, values: &[(&str, Val)]) -> Result<T> {
+    let mut answer = client(query, values)?;
     decode(
         &answer
             .remove(b"returns".as_slice())
-            .ok_or("missing-words")?,
+            .ok_or("missing-answer")?,
     )
+}
+
+/// Why a turn ended, in words.
+pub fn failure(reason: &str) -> Result<String> {
+    ask("failure", &[("reason", text(reason))])
+}
+
+/// What a person can check after an answer with an error from the provider. None
+/// for every other reason.
+pub fn refusal(reason: &str, route: Option<&str>) -> Option<String> {
+    let route = route.map_or_else(none, text);
+    ask("refusal", &[("reason", text(reason)), ("route", route)]).ok()?
 }
 
 /// The connection of one model call. The gateway ends each call within its own

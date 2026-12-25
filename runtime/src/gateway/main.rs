@@ -54,6 +54,8 @@ fn rejection(status: u16, body: &[u8]) -> String {
     };
     let message = value.error.message.to_lowercase();
     for (needle, code) in [
+        // The names of hosts and settings follow, so this one stands first.
+        ("no allowed providers", "no-host"),
         ("guardrail", "guardrail"),
         ("data policy", "data-policy"),
         ("privacy", "privacy"),

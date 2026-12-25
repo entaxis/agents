@@ -20,7 +20,7 @@ mod walls;
 pub mod work;
 
 pub use engine::{Progress, Run, Usage};
-pub use failure::{REPLY, SILENCE, failure};
+pub use failure::{REPLY, SILENCE, failure, refusal};
 pub use local::{Socket, connect, default_socket, listen, peer, read_frame, write_frame};
 pub use protocol::RouteInfo;
 pub use stream::{RelayReply, Report, relay, report, routes};

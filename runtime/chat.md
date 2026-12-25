@@ -662,6 +662,14 @@ step. The text that came stays on the page and ends with `The reply broke off
 here.`, and the turn names the reason. Its charge is not known then, so the
 reservation stays.
 
+When the provider refuses a request, nothing is charged. The page names the
+route and what to check: the price cap, the no-data condition, the parameters,
+the model, the key or the credits. OpenRouter may use only the one host of the
+route, so the turn ends when this host asks more than the cap.
+The page shows a code too, such as `provider-http-404-no-host` when no host may
+take the request. The text of the provider is neither shown nor kept, and the
+model gets the code only.
+
 A route can bound how much its model thinks. `"effort"` is `none`, `low`,
 `high` or `max`, and the gateway sends it with each request. Thinking is
 paid as output and counts against the route's `output`. Without the setting

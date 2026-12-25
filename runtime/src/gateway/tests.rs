@@ -805,6 +805,7 @@ fn final_worker_turn_only_offers_finish() {
 #[test]
 fn provider_refusals_are_classified_without_echoing_provider_text() {
     for (needle, code) in [
+        ("no allowed providers", "no-host"),
         ("guardrail", "guardrail"),
         ("data policy", "data-policy"),
         ("privacy", "privacy"),
@@ -839,6 +840,54 @@ fn provider_refusals_are_classified_without_echoing_provider_text() {
         rejection(403, br#"{"error":{"message":"AUTH  failed"}}"#),
         "provider-http-403-auth"
     );
+}
+
+/// Texts that OpenRouter sends. The first one also comes when the one host of a
+/// route asks more than its price cap. It can go on with the names of hosts and
+/// of a setting.
+#[test]
+fn a_route_without_a_host_is_no_missing_model() {
+    let http = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut cfg = routes();
+    cfg.upstreams[1].wire = Wire::ChatCompletions;
+    cfg.upstreams[1].base_url = format!("http://{}/v1", http.local_addr().unwrap());
+    cfg.routes[0].prompt_micros_per_million = 100_000;
+    cfg.routes[0].completion_micros_per_million = 300_000;
+    let quote = cfg.quote("a").unwrap();
+    let gateway = Gateway::new(cfg);
+    let bare = "No allowed providers are available for the selected model.";
+    let hosts = "No allowed providers are available for the selected model. It is served by: fixture-host. The guardrail of fixture-account permits only: other-host.";
+    for (text, code) in [
+        (bare, "no-host"),
+        (hosts, "no-host"),
+        (
+            "No endpoints found that satisfy the max price for this request",
+            "price",
+        ),
+        (
+            "No endpoints found that can handle the requested parameters.",
+            "parameters",
+        ),
+        (
+            "No endpoints found matching your data policy (Zero data retention)",
+            "data-policy",
+        ),
+        ("fixture-model is not a valid model ID", "model"),
+    ] {
+        let body = json!({"error":{"message":text,"code":404}}).to_string();
+        let reply = std::thread::scope(|scope| {
+            scope.spawn(|| provide(&http, "404 Not Found", &body));
+            let request = plain(quote.clone());
+            gateway.exchange(Inquiry::Native(request), None).unwrap()
+        });
+        let named = format!("provider-http-404-{code}");
+        assert!(
+            matches!(&reply, Response::Refused(why) if *why == named),
+            "{reply:?}"
+        );
+    }
+    // Without a bill the tokens of the route are free again.
+    assert_eq!(gateway.tokens.lock().unwrap()["a"], 0);
 }
 
 #[test]

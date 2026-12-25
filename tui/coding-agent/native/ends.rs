@@ -36,3 +36,42 @@ fn a_broken_reply_keeps_its_text_and_says_why() {
     assert!(why.contains("the provider broke before"), "{why}");
     assert!(why.contains("charge unknown"), "{why}");
 }
+
+/// The provider refused the request. A person reads what to check, and the next
+/// prompt gives the model the bare reason.
+#[test]
+fn a_refusal_names_its_route_and_what_to_check() {
+    for (code, parts) in [
+        (
+            "404-no-host",
+            &["price cap", "keeps no data", "parameter"][..],
+        ),
+        ("404-model", &["no such model", "price cap"]),
+        ("404-price", &["price cap"]),
+        ("404-data-policy", &["no-data condition"]),
+        ("403-guardrail", &["guardrail"]),
+        ("402", &["credits"]),
+        ("401", &["key"]),
+    ] {
+        let reason = format!("provider-http-{code}");
+        let mut chat = waiting();
+        step(&mut chat, charged(1));
+        chat.update(Instant::now(), Update::Done(Err(reason.clone())));
+        let [.., Message::Error(why), Message::Summary(_)] = &chat.log[..] else {
+            panic!("{:?}", chat.log)
+        };
+        assert!(why.contains("the route code"), "{why}");
+        // In the order of the list, the most likely one first.
+        let places: Vec<_> = parts.iter().map(|part| why.find(part)).collect();
+        assert!(places.is_sorted(), "{why}");
+        assert!(why.contains(&reason), "{why}");
+        for part in parts {
+            assert!(why.contains(part), "{why}");
+            // The row of a sub-agent says it too.
+            assert!(problem(&reason).contains(part), "{reason}");
+        }
+        let told = &chat.ui.screen().unwrap().previous[0].answer;
+        assert!(told.contains(&format!("Error: {reason}. ")), "{told}");
+        assert!(!told.contains("Check"), "{told}");
+    }
+}

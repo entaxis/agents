@@ -103,3 +103,14 @@ fn a_cancelled_call_gives_its_bill_up_in_the_end() {
     assert_eq!(talk.end.unwrap_err(), "cancelled");
     assert_eq!((talk.charged, talk.held), (vec![], Some(5000)));
 }
+
+/// The provider refused the call and sent no bill.
+#[test]
+fn a_refused_call_costs_nothing_and_keeps_its_bare_reason() {
+    let talk = called(|mut client| {
+        let refusal = Response::Refused("provider-http-404-no-host".into());
+        write_frame(&mut client, &refusal).unwrap();
+    });
+    assert_eq!(talk.end.unwrap_err(), "provider-http-404-no-host");
+    assert_eq!((talk.charged, talk.held), (vec![0], None));
+}

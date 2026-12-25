@@ -341,7 +341,9 @@ impl Turn {
             }
             Err(_) => repl.finish(None, units)?,
         }
+        // The chat that the model reads keeps the bare reason.
         answer.map(|a| visible(&a)).map_err(|e| {
+            let e = refusal(&e, Some(&run.model)).unwrap_or(e);
             if turn.held().is_some() {
                 format!("{e}{HELD}")
             } else {
@@ -462,7 +464,7 @@ pub(super) use drive::hand;
 use agents_runtime::native::{
     RouteInfo, connect, failure,
     protocol::{Command, Quote, Response, Round, recent},
-    read_frame, routes, vendor, write_frame,
+    read_frame, refusal, routes, vendor, write_frame,
 };
 use screen::{Message, Opens, Painter, Theme, View};
 use settings::{Preferences, Values};
@@ -1708,7 +1710,10 @@ fn problem(error: &str) -> String {
         "invalid-provider-result" => {
             "Invalid model reply · request one change or task per step".into()
         }
-        _ => visible(&failure(error).unwrap_or_else(|_| error.into())),
+        _ => {
+            let words = refusal(error, None).or_else(|| failure(error).ok());
+            visible(words.as_deref().unwrap_or(error))
+        }
     }
 }
 
