@@ -21,6 +21,9 @@ pub const REPLY: Duration = Duration::from_secs(30 * 60);
 /// How much longer than the gateway a client waits. After a cancel only the
 /// bill matters, and this is all the time that it has.
 const BILL: Duration = Duration::from_secs(140);
+/// How long a question about the settings of the gateway may take. A busy
+/// gateway can answer late.
+const QUESTION: Duration = Duration::from_secs(140);
 /// How soon a cancel reaches a call that waits.
 const TICK: Duration = Duration::from_millis(200);
 
@@ -105,17 +108,33 @@ pub(super) fn renewed(agreed: &Quote, offered: Quote) -> Result<Quote> {
     ask::<Option<String>>("renewed", &quotes)?.map_or(Ok(offered), Err)
 }
 
-/// The connection of one model call. The gateway ends each call within its own
+/// The connection of one call. The gateway ends each model call within its own
 /// limits, so only a gateway that broke lets this time run out.
 pub(super) struct Patient<'a> {
     pub connection: UnixStream,
     cancel: &'a AtomicBool,
     cancelled: bool,
     until: Instant,
+    /// How long the answer may still take after a cancel.
+    bill: Duration,
 }
 
 impl<'a> Patient<'a> {
     pub fn new(connection: UnixStream, cancel: &'a AtomicBool) -> Result<Self> {
+        Self::within(connection, cancel, span(REPLY + BILL), span(BILL))
+    }
+
+    /// A question that costs nothing, so a cancel ends it at once.
+    pub fn question(connection: UnixStream, cancel: &'a AtomicBool) -> Result<Self> {
+        Self::within(connection, cancel, QUESTION, Duration::ZERO)
+    }
+
+    fn within(
+        connection: UnixStream,
+        cancel: &'a AtomicBool,
+        limit: Duration,
+        bill: Duration,
+    ) -> Result<Self> {
         connection
             .set_read_timeout(Some(span(TICK)))
             .map_err(|_| "gateway-timeout")?;
@@ -123,7 +142,8 @@ impl<'a> Patient<'a> {
             connection,
             cancel,
             cancelled: false,
-            until: Instant::now() + span(REPLY + BILL),
+            until: Instant::now() + limit,
+            bill,
         })
     }
 }
@@ -134,7 +154,7 @@ impl Read for Patient<'_> {
             let now = Instant::now();
             if !self.cancelled && self.cancel.load(Ordering::Acquire) {
                 self.cancelled = true;
-                self.until = self.until.min(now + span(BILL));
+                self.until = self.until.min(now + self.bill);
             }
             if now >= self.until {
                 return Err(io::ErrorKind::TimedOut.into());

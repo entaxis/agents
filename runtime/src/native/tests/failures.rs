@@ -1,7 +1,13 @@
 //! A turn that meets a gateway or a provider which does not answer. The time
 //! limits of these tests are a hundred times as short.
 use super::*;
-use std::{os::unix::net::UnixStream, path::PathBuf, sync::atomic::Ordering, time::Duration};
+use std::{
+    io::Read,
+    os::unix::net::UnixStream,
+    path::PathBuf,
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
 
 /// How one turn ended, with the units after each call that was settled, and
 /// what the call without a bill still holds.
@@ -271,6 +277,48 @@ fn a_cancel_ends_the_pause_before_a_new_try() {
     });
     assert_eq!(talk.end.unwrap_err(), "cancelled");
     assert_eq!((talk.charged, talk.held, asked), (vec![0], None, 1));
+}
+
+/// Nothing is reserved yet, so nobody has to wait for a bill.
+#[test]
+fn a_cancel_ends_the_wait_for_a_gateway_that_does_not_answer() {
+    for silent in ["quote", "tools"] {
+        let dir = tempfile::Builder::new()
+            .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .tempdir_in(std::env::current_dir().unwrap())
+            .unwrap();
+        let gateway = dir.path().join("model.sock");
+        let socket = listen(&gateway).unwrap();
+        let (stop, mut steps) = (AtomicBool::new(false), 0);
+        let (end, waited) = std::thread::scope(|scope| {
+            let service = scope.spawn(|| {
+                let (mut client, _) = next(&socket).unwrap();
+                if silent == "tools" {
+                    write_frame(&mut client, &Response::Quote(quote())).unwrap();
+                    client = next(&socket).unwrap().0;
+                }
+                stop.store(true, Ordering::Release);
+                let cancelled = Instant::now();
+                // The client hangs up. One that does not is let go in the end.
+                let limit = Some(Duration::from_secs(10));
+                client.set_read_timeout(limit).unwrap();
+                let _ = client.read_exact(&mut [0]);
+                cancelled.elapsed()
+            });
+            let run = Run {
+                gateway: gateway.clone(),
+                ..coder()
+            };
+            let end = run.perform_stream("Greet", &[], &stop, |_| {
+                steps += 1;
+                Ok(())
+            });
+            (end, service.join().unwrap())
+        });
+        assert_eq!(end.unwrap_err(), "cancelled", "{silent}");
+        assert!(waited < Duration::from_secs(5), "{silent}: {waited:?}");
+        assert_eq!(steps, 0, "{silent}");
+    }
 }
 
 /// The gateway stops before the call and starts again in the pause.

@@ -126,12 +126,19 @@ fn send_command(
     }
 }
 
-fn request(path: &std::path::Path, command: Command) -> Result<Response> {
-    let mut connection = connect(path)?;
-    if let Some(refusal) = send_command(&mut connection, &command)? {
+/// Ask the gateway about its settings.
+fn request(path: &std::path::Path, command: Command, cancel: &AtomicBool) -> Result<Response> {
+    let mut call = Patient::question(connect(path)?, cancel)?;
+    if let Some(refusal) = send_command(&mut call.connection, &command)? {
         return Ok(refusal);
     }
-    read_frame(&mut connection)
+    read_frame(&mut call).map_err(|reason| {
+        if cancel.load(Ordering::Acquire) {
+            "cancelled".into()
+        } else {
+            reason
+        }
+    })
 }
 
 #[test]
@@ -748,9 +755,9 @@ impl Run {
         !self.works() && self.budget - engine.paid() < quote.ceiling
     }
 
-    fn quote(&self) -> Result<Quote> {
+    fn quote(&self, cancel: &AtomicBool) -> Result<Quote> {
         let alias = self.model.clone();
-        match request(&self.gateway, Command::Quote { alias })? {
+        match request(&self.gateway, Command::Quote { alias }, cancel)? {
             Response::Quote(q) if q.alias == self.model => Ok(q),
             Response::Refused(reason) => Err(reason),
             _ => Err("invalid-quote".into()),
@@ -761,12 +768,12 @@ impl Run {
     /// The tools matter only to a session that can offer delete_file or a later
     /// one. A gateway from before them refuses the question, and the Spec then
     /// leaves them out.
-    fn served(&self) -> Result<(Option<Vec<Tool>>, Vec<String>)> {
+    fn served(&self, cancel: &AtomicBool) -> Result<(Option<Vec<Tool>>, Vec<String>)> {
         let later = |tool: &Tool| tool.needs_person() || *tool == Tool::Outline;
         let named = self.allowed.as_ref();
         let settled =
             self.workspace.is_none() || named.is_some_and(|tools| !tools.iter().any(later));
-        match request(&self.gateway, Command::Tools {})? {
+        match request(&self.gateway, Command::Tools {}, cancel)? {
             Response::Tools(names) => {
                 let knows = |tool: &Tool| names.iter().any(|known| known == tool.name());
                 let tools = Tool::ALL.into_iter().filter(knows);
@@ -809,10 +816,10 @@ impl Run {
         if !(1..=128).contains(&self.max_turns) || self.budget < 0 {
             return Err("invalid-limits".into());
         }
-        let quote = self.quote()?;
+        let quote = self.quote(cancel)?;
         // The gateway takes only its own quote, and a new one after a restart.
         let mut current = quote.clone();
-        let (served, names) = self.served()?;
+        let (served, names) = self.served(cancel)?;
         let able = |name: &str| names.iter().any(|known| known == name);
         let knows = served.as_ref().is_some_and(|t| t.contains(&Tool::Delegate));
         let wanted = self.delegates && self.workspace.is_some();
@@ -1094,7 +1101,10 @@ impl Run {
                 return Ok(Response::Refused(reason));
             };
             if reason == "stale-quote" {
-                match self.quote().and_then(|offered| renewed(agreed, offered)) {
+                match self
+                    .quote(cancel)
+                    .and_then(|offered| renewed(agreed, offered))
+                {
                     Ok(quote) => request.quote = quote,
                     Err(why) => return Ok(Response::Refused(why)),
                 }
