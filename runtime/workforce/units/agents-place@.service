@@ -20,6 +20,7 @@ EnvironmentFile=-%S/entaxis/agents/workforce/done/start-%i
 ExecStartPre=/usr/bin/mv -T %S/entaxis/agents/workforce/ask/start-%i %S/entaxis/agents/workforce/done/asked-%i
 ExecStartPre=/usr/bin/mv -T %S/entaxis/agents/workforce/may/start-%i %S/entaxis/agents/workforce/done/start-%i
 ExecStartPre=/usr/bin/mkdir ${WORKER_PLACES}/workers/${KEY}
+ExecStartPre=/usr/bin/env ${WORKER_BIN}/agents-worker held
 ExecStart=/usr/bin/bwrap --unshare-all --die-with-parent --new-session --clearenv \
   --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
   --proc /proc --dev /dev --tmpfs /tmp --tmpfs %h/.local/state \
@@ -29,7 +30,8 @@ ExecStart=/usr/bin/bwrap --unshare-all --die-with-parent --new-session --clearen
   --perms 0700 --dir ${WORKER_PLACES} \
   --ro-bind-try ${WORKER_PLACES}/may/order-${KEY} ${WORKER_PLACES}/may/order-${KEY} \
   --bind ${WORKER_PLACES}/workers/${KEY} ${WORKER_PLACES}/workers/${KEY} \
-  --bind-try ${WORKER_TREES}/${TREE} ${WORKER_TREES}/${TREE} \
+  --bind ${WORKER_TREES}/${TREE} ${WORKER_TREES}/${TREE} \
+  --ro-bind ${WORKER_TREES}/${TREE}/.git ${WORKER_TREES}/${TREE}/.git \
   --remount-ro / --chdir / \
   --setenv HOME %h --setenv PATH /usr/bin --setenv KEY ${KEY} --setenv TREE ${TREE} \
   --setenv WORKER_PLACES ${WORKER_PLACES} --setenv WORKER_TREES ${WORKER_TREES} \
@@ -39,5 +41,9 @@ NoNewPrivileges=yes
 SystemCallFilter=~@keyring @module @reboot @swap @clock @raw-io @obsolete @cpu-emulation bpf io_uring_setup io_uring_enter io_uring_register
 SystemCallErrorNumber=ENOSYS
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
+MemoryMax=8G
+MemorySwapMax=0
+CPUQuota=400%
+TasksMax=2048
 RuntimeMaxSec=3060
 TimeoutStopSec=10

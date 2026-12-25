@@ -355,11 +355,10 @@ does so once more with a kill of the program while the worker runs: the worker g
 on, and the program that starts next stops it and starts the second one. Then it
 places a start and a stop that nobody can take away, and counts 20 starts for each.
 
-Not tried: a reboot of the machine, a folder that cannot be written, the longest run,
-and a real model. `task native:host-check` runs the native worker with an order and a
-local model, without the units. The [scenarios and the
-search](../cases/workforcePlaces.spec) take these rules as given and put a kill of the
-program between any two steps.
+Not tried: a reboot of the machine, a folder that cannot be written, and a real model.
+`task native:host-check` runs the native worker with an order and a local model, without
+the units. The [scenarios and the search](../cases/workforcePlaces.spec) take these rules
+as given and put a kill of the program between any two steps.
 
 ## Supervised workers
 
@@ -622,7 +621,7 @@ programs in `/usr` and the paths below, and nothing else of the machine:
 | `WORKER_ROLES` | `~/.config/entaxis/agents/worker-roles.json` | read |
 | `WORKER_GATEWAY` | `entaxis-model` in the folder of the user's sockets | connect to `gateway.sock` in it |
 | `WORKER_PLACES` | `~/.local/state/entaxis/agents/workforce` | read `may/order-<key>`, and write in `workers/<key>`, both of its run |
-| `WORKER_TREES` | `~/.local/state/entaxis/agents/trees` | write in the one workspace of its run |
+| `WORKER_TREES` | `~/.local/state/entaxis/agents/trees` | write in the one workspace of its run, but not change its `.git` |
 
 - Of the home folder it sees only these paths, so a key file elsewhere in it is not
   there. The same holds for the key folders of other services.
@@ -638,20 +637,27 @@ programs in `/usr` and the paths below, and nothing else of the machine:
 - The tools of the worker need a system whose loader lies in `/usr/lib`. On another one
   a run ends with `sandbox-failed`.
 
-The limits stand in a drop-in, and a machine with other paths adds a line for each:
+The unit also holds each worker to 8 GB of memory without swap, four processors, 2,048
+processes and 3,060 seconds. No number has to be filled in. A drop-in may set another
+path or a lower limit:
 
 ```ini
 [Service]
 Environment=WORKER_TREES=/srv/agents/trees
-MemoryMax=8G
-MemorySwapMax=0
-CPUQuota=400%
-TasksMax=2048
+MemoryMax=4G
 ```
 
-`task place:check` runs a program in the place that tries to get out, and then the worker
-with a gateway and a model of its own. `-- --with PROGRAM` runs another program there.
-It prints what that program wrote, how it ended and which files it left.
+Before the walls the unit asks `agents-worker held`, which reads memory, swap,
+processors and processes from the kernel. When one of these limits is too high, taken
+out or not readable, no worker starts, and the run ends as an order that cannot run. It
+also looks for the workspace. A drop-in that writes the lines `ExecStartPre=` anew can
+leave this step out. Then nothing looks at the limits.
+
+`task place:check` runs a program in the place that tries to get out. Then it runs the
+worker with a gateway and a model of its own: up to an answer, to its deadline, to the
+longest run and to its limit of memory. At the end it raises each limit once.
+`-- --with PROGRAM` runs another program there. It prints what that program wrote, how
+it ended and which files it left.
 
 - `WORKER_TREES` is the folder of the workspaces. `TREE` is the name of one of them.
 - `WORKER_ROLES` gives each role its model, its tools and its highest limits, as in
@@ -660,11 +666,14 @@ It prints what that program wrote, how it ended and which files it left.
   the unit sets them.
 - The run gets the tools of its order and `finish`, no other. Without a tool that
   writes, its sandbox cannot write in the workspace.
-- `ceiling` is in millionths of a dollar and `duration` in seconds.
+- `ceiling` is in millionths of a dollar and `duration` in seconds. The worker looks at
+  its deadline before each model call. When it passes during a call, the program above
+  stops the worker.
 
 The unit first creates `workers/<key>`. When that folder is there, the key was used:
 it ends without a change. An order that the worker cannot run ends as `unavailable` with the
-cost 0, and no model was asked. The journal of the unit has the reason:
+cost 0, and no model was asked. The reason is the last line of its record, `run_ended`,
+and stands in `left.json` and in the journal of the unit:
 
 | Reason | The order |
 |---|---|
@@ -674,6 +683,7 @@ cost 0, and no model was asked. The journal of the unit has the reason:
 | `over-ceiling`, `over-deadline` | asks for more than the role may use, or for less than one model call can cost. |
 | `not-a-worktree` | names a workspace that is not there or no worktree. |
 | `no-gateway`, `model-unknown` | finds no gateway, or no route for the model of the role. |
+| `limits-not-held` | came to a unit whose limits are not in force. |
 
 An answer never has a `change`: the caller takes it from the workspace. A worker that
 was killed adds no `run_ended` to its record. The end is the one of the run.

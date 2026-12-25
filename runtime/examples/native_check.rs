@@ -1273,8 +1273,10 @@ fn placed(f: &Fixture) {
     refused(done, "unknown-tool");
     assert_eq!(
         left,
-        json!({"model":null,"used":0,"reason":null,"reply":{"failed":"unavailable"}})
+        json!({"model":null,"used":0,"reason":"unknown-tool","reply":{"failed":"unavailable"}})
     );
+    let record = fs::read_to_string(places.join("workers/k4/activity.jsonl")).unwrap();
+    assert!(record.ends_with("\"event\":{\"run_ended\":{\"reason\":\"unknown-tool\"}}}\n"));
     println!("runs in a place: goal, tools, answer, a used key and a refused order");
 }
 

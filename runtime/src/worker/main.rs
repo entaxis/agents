@@ -525,6 +525,9 @@ fn execute(args: &[String]) -> Result<()> {
     if args == ["place"] {
         return order::run();
     }
+    if args == ["held"] {
+        return order::held();
+    }
     let state = PathBuf::from(env::var_os("WORKER_STATE").ok_or("no-state-directory")?);
     let root = private_dir(&state, true)?;
     match args {
@@ -572,7 +575,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     if args == ["--help"] {
         println!(
-            "agents-worker probe | start|run <task.json> | running | stop|outcome|activity <key> | place\nSet WORKER_STATE, WORKER_ROLES and AGENTS_GATEWAY. AGENTS_MODEL overrides the role's alias.\nplace runs the order of KEY in the workspace TREE. Set WORKER_PLACES, WORKER_TREES, WORKER_ROLES and AGENTS_GATEWAY."
+            "agents-worker probe | start|run <task.json> | running | stop|outcome|activity <key> | place | held\nSet WORKER_STATE, WORKER_ROLES and AGENTS_GATEWAY. AGENTS_MODEL overrides the role's alias.\nplace runs the order of KEY in the workspace TREE. Set WORKER_PLACES, WORKER_TREES, WORKER_ROLES and AGENTS_GATEWAY.\nheld ends the run of KEY unless the limits of its unit hold and its workspace is there."
         );
         return ExitCode::SUCCESS;
     }

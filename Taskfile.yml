@@ -727,7 +727,8 @@ tasks:
     cmds:
       - task: certificates
         vars: {OUT: '{{.D}}'}
-      - cd {{.D}} && mkdir -p -m 700 store entaxis/agents/workforce/ask entaxis/agents/workforce/done entaxis/agents/workforce/may entaxis/agents/workforce/workers
+      - cd {{.D}} && mkdir -p -m 700 store entaxis/agents/workforce/ask entaxis/agents/workforce/done entaxis/agents/workforce/may entaxis/agents/workforce/workers bin
+      - ln -s /usr/bin/true {{.D}}/bin/agents-worker
       - task: errand:folder
         vars: {D: '{{.D}}'}
       - >-
@@ -740,7 +741,7 @@ tasks:
       - printf '{"model":"code","used":300,"reply":{"answered":{"fields":[{"name":"summary","value":{"text":"Zwei Dateien geändert."}}]}}}' > {{.AT}}/k2.json
       - head -n 2 cases/rehearsal-activity.jsonl > {{.AT}}/k1.jsonl
       - >-
-        printf '%s\n' '[Service]' 'WorkingDirectory={{.AT}}' 'ExecStart=' 'ExecStart=/usr/bin/sh -c "grep -q goal may/order-$$KEY || exit 1; echo $$KEY $$TREE >> begun; test $$KEY = k2 || cp k1.jsonl workers/k1/activity.jsonl; cp $$KEY.json workers/$$KEY/left.json; test $$KEY = k2 || exec tail -f /dev/null"'
+        printf '%s\n' '[Service]' 'WorkingDirectory={{.AT}}' 'Environment=WORKER_BIN={{.STORE}}/bin' 'ExecStart=' 'ExecStart=/usr/bin/sh -c "grep -q goal may/order-$$KEY || exit 1; echo $$KEY $$TREE >> begun; test $$KEY = k2 || cp k1.jsonl workers/k1/activity.jsonl; cp $$KEY.json workers/$$KEY/left.json; test $$KEY = k2 || exec tail -f /dev/null"'
         > {{.D}}/units/agents-place@.service.d/program.conf
       - >-
         printf '%s\n' '[Unit]' 'Requires=basic.target agents-place-open@1.service' 'After=basic.target agents-place-open@1.service' 'SuccessAction=exit' 'FailureAction=exit' 'FailureActionExitStatus=1'
