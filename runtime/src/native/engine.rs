@@ -12,6 +12,7 @@ use std::{
 };
 
 const SESSION: &str = "live::codingSession";
+const AGENT: &str = "live::codingSession.agent";
 /// How often a conversation asks again after a reply it cannot use.
 const REPAIRS: i64 = 3;
 
@@ -139,6 +140,47 @@ fn checked(result: V2_Ck) -> Result<()> {
     }
 }
 
+#[test]
+fn a_step_refuses_a_session_that_breaks_a_rule() {
+    let quote = Quote {
+        alias: "code".into(),
+        context: 16384,
+        output: 512,
+        ceiling: 5000,
+        revision: 7,
+    };
+    let options = Run {
+        gateway: PathBuf::new(),
+        model: "code".into(),
+        instructions: String::new(),
+        workspace: None,
+        allowed: None,
+        #[cfg(feature = "worker")]
+        task: None,
+        reviewer: false,
+        delegates: false,
+        max_turns: 2,
+        budget: 50000,
+        timeout: Duration::from_secs(30),
+    };
+    let started = || {
+        let mut engine = Engine::new(&options, &quote, None, "").unwrap();
+        let (run, at) = (engine.run.clone(), engine.at());
+        let fields = [("run", run), ("prompt", text("Look")), ("at", at)];
+        engine.step("start", &fields).unwrap();
+        engine
+    };
+    started().reserve().unwrap();
+    // Paid without a charge.
+    let mut engine = started();
+    engine.world.i0.s_spent = V2_Int(1);
+    assert_eq!(engine.reserve().unwrap_err(), "native-invariant");
+    // Answered, but still running. Only the check of the conversation sees it.
+    let mut engine = started();
+    engine.world.i1.s_answer = text("early");
+    assert_eq!(engine.reserve().unwrap_err(), "native-invariant");
+}
+
 struct Engine {
     world: V2_W,
     handle: V2_H,
@@ -248,27 +290,25 @@ impl Engine {
             started: Instant::now(),
             touched: Touched::new(),
         };
-        engine.verify()?;
+        engine.verify(SESSION)?;
+        engine.verify(AGENT)?;
         Ok(engine)
     }
 
-    fn verify(&self) -> Result<()> {
-        for name in [SESSION, "live::codingSession.agent"] {
-            let h = V2_Find(&self.world, &key(name));
-            if h.k < 0 {
-                return Err("missing-native-part".into());
-            }
-            checked(V2_CkAt(
-                &self.world,
-                &h,
-                &Map_::default(),
-                false,
-                &key(""),
-                &Map_::default(),
-                &Map_::default(),
-            ))?;
+    fn verify(&self, name: &str) -> Result<()> {
+        let h = V2_Find(&self.world, &key(name));
+        if h.k < 0 {
+            return Err("missing-native-part".into());
         }
-        Ok(())
+        checked(V2_CkAt(
+            &self.world,
+            &h,
+            &Map_::default(),
+            false,
+            &key(""),
+            &Map_::default(),
+            &Map_::default(),
+        ))
     }
 
     fn field(&self, name: &str) -> Val {
@@ -320,6 +360,7 @@ impl Engine {
             return Err(reason(&failed.line.refusal));
         }
         self.world = V2_Clear(V2_Carry(result.w));
+        // This covers every rule that the check without a step has.
         checked(V2_CkAt(
             &self.world,
             &self.handle,
@@ -329,7 +370,7 @@ impl Engine {
             &values,
             &ran.after,
         ))?;
-        self.verify()
+        self.verify(AGENT)
     }
 
     /// Reserve and send. Returns the attempt and the number of its model call.
