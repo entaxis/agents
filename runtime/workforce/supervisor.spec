@@ -30,12 +30,29 @@ fn opening(one: worker-orders::Open, sandbox: worker-orders::Confinement) -> Mov
     else { Move.close(worker-orders::Reply.failed(worker-orders::WorkerFailure.unavailable)) }
 }
 
+/// The request itself is too large, so the next try would meet the same.
+fn tooLarge() -> List<String> { ["context-full", "gateway-frame-too-large", "provider-http-413"] }
+
+/// The starts of the reasons that come from the machine, the gateway or the provider and not from the task. The cost says whether a model was paid.
+/// The first five are orders that never began. `no-route` stands for a run without a call: with one the worker says `over-budget`.
+fn unavailable() -> List<String> {
+    [
+        "limits-not-held", "over-ceiling", "over-deadline", "install-agents-tool", "no-route",
+        "gateway-", "provider-", "model-unknown", "stale-quote", "sandbox-", "state-", "invalid-activity",
+        "charge-unknown", "missing-usage", "interrupted-stream", "incomplete-stream", "silent-stream", "long-stream", "oversized-stream",
+    ]
+}
+
 /// What the supervisor reports for a run that ended without an answer. `reason` is the name in the last line of its record.
-/// An answer that nobody could read, and a reason that is not known here, is the end of a worker without an answer.
+/// A reason that is not known here is the end of a worker without an answer. That is a used try, so a new name never leads to runs without an end.
 fn endFor(reason: String) -> worker-orders::Reply {
-    if reason == "output-limit" { worker-orders::Reply.failed(worker-orders::WorkerFailure.outputLimit) }
+    if any(tooLarge(), |start| startswith(reason, start)) { worker-orders::Reply.exited }
+    else if startswith(reason, "provider-busy") { worker-orders::Reply.failed(worker-orders::WorkerFailure.rateLimited) }
+    else if any(unavailable(), |start| startswith(reason, start)) { worker-orders::Reply.failed(worker-orders::WorkerFailure.unavailable) }
+    else if reason == "output-limit" { worker-orders::Reply.failed(worker-orders::WorkerFailure.outputLimit) }
     else if reason == "deadline" { worker-orders::Reply.failed(worker-orders::WorkerFailure.timeout) }
     else if reason == "tool-denied" { worker-orders::Reply.failed(worker-orders::WorkerFailure.toolDenied) }
+    else if reason == "over-budget" { worker-orders::Reply.failed(worker-orders::WorkerFailure.overBudget) }
     else if reason == "stopped" { worker-orders::Reply.stopped }
     else { worker-orders::Reply.exited }
 }

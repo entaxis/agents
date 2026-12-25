@@ -85,9 +85,9 @@ fn bound(program: &Path) -> Command {
     cmd
 }
 
-/// Answers each request of a run: first a change of a file, then the end. Some runs wait in vain:
-/// `longest-run` for the first answer, `memory` for the one after its tool. The answer for
-/// `deadline` comes after the deadline.
+/// Answers each request of a run: first a change of a file, then the end. `longest-run` and
+/// `killed` wait in vain. The answer for `deadline` comes after the deadline. `used-up` never
+/// comes to an end by itself, and each of its calls has a large bill.
 fn model(listener: &TcpListener, asked: &AtomicUsize, places: &Path) {
     let mut open = Vec::new();
     for stream in listener.incoming() {
@@ -105,37 +105,41 @@ fn model(listener: &TcpListener, asked: &AtomicUsize, places: &Path) {
             continue;
         }
         let body: Value = serde_json::from_reader(reader.take(length)).unwrap();
-        asked.fetch_add(1, Ordering::SeqCst);
+        let number = asked.fetch_add(1, Ordering::SeqCst);
         let last = body["messages"].as_array().unwrap().last().unwrap();
         let permit = fs::read_to_string(places.join("done/start-1")).unwrap_or_default();
         let key = permit.lines().next().and_then(|l| l.strip_prefix("KEY="));
-        if matches!(
-            (key, last["role"] == "tool"),
-            (Some("longest-run"), _) | (Some("memory"), true)
-        ) {
+        if matches!(key, Some("longest-run" | "killed")) {
             open.push(stream);
             continue;
         }
         if key == Some("deadline") {
             thread::sleep(Duration::from_secs(4));
         }
-        let (name, args) = if last["role"] == "tool" {
+        let status = match key {
+            Some("busy") => "429 Too Many Requests",
+            Some("broken") => "500 Internal Server Error",
+            _ => "200 OK",
+        };
+        let long = key == Some("used-up");
+        let read = if long { 10_000 } else { 91 };
+        let (name, args) = if last["role"] == "tool" && !long {
             let seen: Value = serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
             assert_eq!(seen["ok"], true, "{seen}");
             ("finish", json!({"summary":"done"}))
         } else {
             ("write_file", json!({"path":"created.txt","content":"new"}))
         };
-        let call = json!({"id":format!("call_{name}"),"type":"function",
+        let call = json!({"id":format!("call_{number}"),"type":"function",
             "function":{"name":name,"arguments":args.to_string()}});
         let reply = json!({"model":body["model"],
-            "usage":{"prompt_tokens":91,"completion_tokens":9,"total_tokens":100},
+            "usage":{"prompt_tokens":read,"completion_tokens":9,"total_tokens":read + 9},
             "choices":[{"finish_reason":"tool_calls",
                 "message":{"role":"assistant","content":null,"tool_calls":[call]}}]})
         .to_string();
         let _ = write!(
             stream,
-            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}",
+            "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}",
             reply.len()
         );
     }
@@ -349,12 +353,9 @@ impl Site {
         self.systemctl(&["reset-failed"]);
     }
 
-    /// Orders a worker as the program does, with files alone.
-    fn order(&self, key: &str, seconds: u64) {
-        self.order_in(key, seconds, "copy-1");
-    }
-
-    fn order_in(&self, key: &str, seconds: u64, tree: &str) {
+    /// Orders a worker as the program does, with files alone. `other` is what differs from the usual
+    /// order. With null the order itself is not there.
+    fn order(&self, key: &str, other: &Value) {
         let write = |path: &str, text: String| {
             let hidden = self.places().join(".new");
             fs::write(&hidden, text).unwrap();
@@ -362,10 +363,17 @@ impl Site {
         };
         // The tool makes this file and takes no other's place.
         let _ = fs::remove_file(self.trees().join("copy-1/created.txt"));
-        let task = json!({"key":key,"task":{"role":"agent","goal":"Make a file.","workspace":tree,
-            "tools":["read_file","write_file"],"ceiling":300_000,"duration":seconds,
-            "fields":[{"name":"summary","kind":"text","required":true}]}});
-        write(&format!("may/order-{key}"), task.to_string());
+        let mut task = json!({"role":"agent","goal":"Make a file.","workspace":"copy-1",
+            "tools":["read_file","write_file"],"ceiling":300_000,"duration":60,
+            "fields":[{"name":"summary","kind":"text","required":true}]});
+        for (name, value) in other.as_object().into_iter().flatten() {
+            task[name] = value.clone();
+        }
+        let tree = task["workspace"].as_str().unwrap();
+        if !other.is_null() {
+            let order = json!({"key":key,"task":task});
+            write(&format!("may/order-{key}"), order.to_string());
+        }
         write("may/start-1", format!("KEY={key}\nTREE={tree}\n"));
         write("ask/start-1", format!("KEY={key}\n"));
     }
@@ -435,10 +443,20 @@ impl Site {
         self.group.get_or_init(|| own)
     }
 
+    /// What the worker left for the program and the record of its run.
+    fn left(&self, key: &str) -> (Value, String) {
+        let read = |name: &str| {
+            fs::read_to_string(self.places().join("workers").join(key).join(name))
+                .unwrap_or_default()
+        };
+        let left = serde_json::from_str(&read("left.json")).unwrap_or_default();
+        (left, read("activity.jsonl"))
+    }
+
     /// Runs an order and gives the output of the unit and its end. The installed unit writes to
     /// the journal, which this process manager does not have.
     fn run(&self, key: &str) -> (String, String) {
-        self.order(key, 60);
+        self.order(key, &json!({}));
         let end = self.end(key);
 
         let out = fs::read_to_string(self.base.join("out")).unwrap_or_default();
@@ -539,7 +557,15 @@ fn sockets(dir: &Path) -> Vec<String> {
     found
 }
 
-/// In place of the tool: takes memory until something stops it, at most 256 MiB.
+/// In place of the tool: starts a process that takes memory and stays. So the worker still waits
+/// for its tool when the unit ends.
+fn feed() {
+    let own = env::current_exe().unwrap();
+    println!("{:?}", Command::new(own).arg0("eater").status());
+    thread::sleep(Duration::from_secs(60));
+}
+
+/// Takes memory until something stops it, at most 256 MiB.
 fn eat() {
     let mut taken = Vec::new();
     while taken.len() < 256 {
@@ -722,7 +748,7 @@ fn without_tree(site: &Site, asked: &AtomicUsize) -> Result<(), String> {
         ("no-entry", "copy-2", "not-a-worktree"),
         ("no-name", "", "no-permit"),
     ] {
-        site.order_in(key, 60, tree);
+        site.order(key, &json!({"workspace":tree}));
         let end = site.end(key);
         let own = site.places().join("workers").join(key);
         let left = fs::read_to_string(own.join("left.json")).unwrap_or_default();
@@ -743,62 +769,240 @@ fn without_tree(site: &Site, asked: &AtomicUsize) -> Result<(), String> {
     verdict(right.into(), "a missing workspace", &wrong)
 }
 
-/// What stays of a run of the worker that something ends: the words of the unit, what the worker
-/// left, and the last line of its record. Only a worker that ends by itself writes the reason.
-fn ends(site: &Site) -> Result<(), String> {
-    let eater = folder(&site.base.join("eater"));
-    fs::copy(site.bin.join("agents-worker"), eater.join("agents-worker")).unwrap();
-    fs::copy(env::current_exe().unwrap(), eater.join("agents-tool")).unwrap();
-    let eater = format!("Environment=WORKER_BIN={}", eater.display());
-    let cases = [
-        (
-            "deadline",
-            3,
-            vec![],
-            "RESULT=exit-code CODE=exited",
-            Some("deadline"),
-            Some(11),
+/// One order and all that stays of it.
+struct Run {
+    key: &'static str,
+    /// What differs from the usual order. Null: the order is not there.
+    order: Value,
+    /// Settings of the unit, on top of the installed ones.
+    unit: Vec<String>,
+    end: &'static str,
+    left: Value,
+    /// The reason in the last line of the record. Only a worker that ends by itself writes one.
+    reason: Option<&'static str>,
+    /// How many requests reached the model.
+    asked: usize,
+}
+
+/// What `left.json` holds of a run without an answer.
+fn left(used: Option<i64>, reason: Option<&str>) -> Value {
+    json!({"model":"code","used":used,"reply":null,"reason":reason})
+}
+
+/// What it holds of an order that could not run.
+fn never(reason: &str) -> Value {
+    json!({"model":null,"used":0,"reply":{"failed":"unavailable"},"reason":reason})
+}
+
+/// Each way in which a run ends without an answer: the words of the unit, what the worker left,
+/// the last line of its record, and how often the model was asked.
+fn ends(site: &Site, asked: &AtomicUsize) -> Result<(), String> {
+    let bins = |name: &str| folder(&site.base.join(name));
+    fs::copy(
+        site.bin.join("agents-worker"),
+        bins("eater").join("agents-worker"),
+    )
+    .unwrap();
+    fs::copy(
+        env::current_exe().unwrap(),
+        bins("eater").join("agents-tool"),
+    )
+    .unwrap();
+    fs::copy(
+        site.bin.join("agents-worker"),
+        bins("alone").join("agents-worker"),
+    )
+    .unwrap();
+    let from = |name: &str| format!("Environment=WORKER_BIN={}", bins(name).display());
+    let nowhere = |name: &str| format!("Environment={name}={}/nowhere", site.base.display());
+    let exited = "RESULT=exit-code CODE=exited";
+    let run = |key, order, unit, end, left, reason, asked| Run {
+        key,
+        order,
+        unit,
+        end,
+        left,
+        reason,
+        asked,
+    };
+    let ended = |key, order, used, reason, asked| Run {
+        key,
+        order,
+        unit: vec![],
+        end: exited,
+        left: left(used, Some(reason)),
+        reason: Some(reason),
+        asked,
+    };
+    let refused = |key, order, unit, end, reason| Run {
+        key,
+        order,
+        unit,
+        end,
+        left: never(reason),
+        reason: Some(reason),
+        asked: 0,
+    };
+    let runs = [
+        ended("deadline", json!({"duration":3}), Some(11), "deadline", 1),
+        // Two bills of 1,002, and the rest does not cover the highest price of a third call.
+        ended(
+            "used-up",
+            json!({"ceiling":5000}),
+            Some(2004),
+            "over-budget",
+            2,
         ),
-        (
+        ended(
+            "too-large",
+            json!({"goal":"Read. ".repeat(5500)}),
+            Some(0),
+            "context-full",
+            0,
+        ),
+        ended(
+            "busy",
+            json!({"duration":10}),
+            Some(0),
+            "provider-busy-local",
+            3,
+        ),
+        ended("broken", json!({}), None, "provider-http-500", 1),
+        run(
             "longest-run",
-            60,
+            json!({}),
             vec!["RuntimeMaxSec=3".into()],
             "RESULT=timeout CODE=killed",
+            left(None, None),
             None,
-            None,
+            1,
         ),
-        (
+        run(
             "memory",
-            60,
-            vec![eater, "MemoryMax=64M".into()],
+            json!({}),
+            vec![from("eater"), "MemoryMax=64M".into()],
             "RESULT=oom-kill CODE=killed",
+            left(Some(11), None),
             None,
-            Some(11),
+            1,
+        ),
+        run(
+            "killed",
+            json!({}),
+            vec![],
+            "RESULT=signal CODE=killed",
+            left(None, None),
+            None,
+            1,
+        ),
+        refused("no-order", Value::Null, vec![], exited, "missing-input"),
+        refused(
+            "no-roles",
+            json!({}),
+            vec![nowhere("WORKER_ROLES")],
+            exited,
+            "no-roles",
+        ),
+        refused(
+            "no-gateway",
+            json!({}),
+            vec![nowhere("WORKER_GATEWAY")],
+            exited,
+            "gateway-not-running",
+        ),
+        refused(
+            "no-tool",
+            json!({}),
+            vec![from("alone")],
+            BEFORE,
+            "install-agents-tool",
+        ),
+        refused(
+            "too-little",
+            json!({"ceiling":100}),
+            vec![],
+            exited,
+            "over-ceiling",
+        ),
+        refused(
+            "too-long",
+            json!({"duration":3601}),
+            vec![],
+            exited,
+            "over-deadline",
+        ),
+        // Nobody is there who could write a reason, and no file means that no model was asked.
+        run(
+            "no-worker",
+            json!({}),
+            vec![nowhere("WORKER_BIN")],
+            BEFORE,
+            Value::Null,
+            None,
+            0,
+        ),
+        // The folder of the run alone marks a key as used.
+        run(
+            "folder-alone",
+            json!({}),
+            vec![],
+            BEFORE,
+            Value::Null,
+            None,
+            0,
+        ),
+        run(
+            "k1",
+            json!({}),
+            vec![],
+            BEFORE,
+            answered(),
+            Some("completed"),
+            0,
         ),
     ];
+    folder(&site.places().join("workers/folder-alone"));
     let mut wrong = Vec::new();
-    for (key, seconds, lines, end, reason, used) in cases {
-        site.drop_in(&lines);
-        site.order(key, seconds);
-        let ended = site.end(key);
-        let own = site.places().join("workers").join(key);
-        let left = fs::read_to_string(own.join("left.json")).unwrap_or_default();
-        let record = fs::read_to_string(own.join("activity.jsonl")).unwrap_or_default();
+    for run in &runs {
+        site.drop_in(&run.unit);
+        let before = asked.load(Ordering::SeqCst);
+        site.order(run.key, &run.order);
+        if run.key == "killed" {
+            until("the request", 20, || {
+                (asked.load(Ordering::SeqCst) > before).then_some(())
+            });
+            site.systemctl(&["kill", "--signal=KILL", "agents-place@1.service"]);
+        }
+        let end = site.end(run.key);
+        let (left, record) = site.left(run.key);
+        let counted = asked.load(Ordering::SeqCst) - before;
         let last = record.lines().last().unwrap_or_default();
-        println!("{key}: {ended}\n  left.json: {left}\n  last line of the record: {last}");
-        let left: Value = serde_json::from_str(&left).unwrap_or_default();
+        println!(
+            "{}: {end}, {counted} requests\n  left.json: {left}\n  last line of the record: {last}",
+            run.key
+        );
         let last: Value = serde_json::from_str(last).unwrap_or_default();
-        let left = left == json!({"model":"code","used":used,"reply":null,"reason":reason});
-        let last = last["event"]["run_ended"]["reason"].as_str() == reason && !last["at"].is_null();
+        let closed = last["event"]["run_ended"]["reason"].as_str();
+        let noted = closed == run.reason && (closed.is_none() || !last["at"].is_null());
         let seen = [
-            (ended.as_str(), ended == end),
-            ("left.json", left),
-            ("the last line of the record", last),
+            (end.as_str(), end == run.end),
+            ("left.json", left == run.left),
+            ("the last line of the record", noted),
+            ("the number of requests", counted == run.asked),
         ];
-        wrong.extend(parts(key, &seen));
+        wrong.extend(parts(run.key, &seen));
     }
-    let right = "ends: nothing of the three runs is left, and the unit says how each ended";
-    verdict(right.into(), "the ends", &wrong)
+    let right = format!(
+        "ends: {} runs left what they should, and nothing of them runs",
+        runs.len()
+    );
+    verdict(right, "the ends", &wrong)
+}
+
+/// What the run `k1` leaves.
+fn answered() -> Value {
+    json!({"model":"code","used":22,"reason":null,
+        "reply":{"answered":{"change":null,"fields":[{"name":"summary","value":{"text":"done"}}]}}})
 }
 
 /// The processes that have this path in their command line or in a variable.
@@ -902,7 +1106,7 @@ fn limits(site: &Site) -> Result<(), String> {
             "threads": if full { 100 } else { 10 }, "bytes": if full { 128 << 20 } else { 1 << 20 }}}));
         let lines: Vec<_> = lines.iter().map(|line| line.to_string()).collect();
         site.drop_in(&[vec![own], lines].concat());
-        site.order(key, 60);
+        site.order(key, &json!({}));
         let group = site.group();
         let seen = |name: &str| {
             let text = fs::read_to_string(group.join(name)).unwrap_or_default();
@@ -968,7 +1172,8 @@ fn main() -> ExitCode {
             git_inside(Path::new(tree));
         }
         [name, ..] if Path::new(name).ends_with("program") => probe(),
-        [name, ..] if Path::new(name).ends_with("agents-tool") => eat(),
+        [name, ..] if Path::new(name).ends_with("agents-tool") => feed(),
+        [name] if name == "eater" => eat(),
         [_, word, base, run, outside, args @ ..] if word == "--inside" => {
             check([base, run, outside].map(PathBuf::from), args);
         }
@@ -1155,20 +1360,30 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
     // The worker itself, with a tool that has walls of its own.
     site.drop_in(&[]);
     let (out, end) = site.run("k1");
-    let left = fs::read_to_string(site.places().join("workers/k1/left.json")).unwrap();
+    let (left, record) = site.left("k1");
     assert_eq!(end, "RESULT=success CODE=exited", "{out}{left}");
-    let left: Value = serde_json::from_str(&left).unwrap();
+    assert_eq!(left, answered());
+    let events: Vec<Value> = record
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["event"].take())
+        .collect();
+    let paid = events
+        .iter()
+        .map(|event| &event["turn_ended"])
+        .filter(|turn| turn["input"] == 91 && turn["output"] == 9);
+    assert_eq!(paid.count(), 2, "{record}");
     assert_eq!(
-        left,
-        json!({"model":"code","used":22,"reason":null,
-            "reply":{"answered":{"change":null,"fields":[{"name":"summary","value":{"text":"done"}}]}}})
+        events.last().unwrap(),
+        &json!({"run_ended":{"reason":"completed"}})
     );
     let made = fs::read_to_string(site.trees().join("copy-1/created.txt")).unwrap();
     assert_eq!(made, "new");
     assert_eq!(asked.load(Ordering::SeqCst), 2);
-    println!("worker: two requests, one tool behind walls of its own, one answer");
+    println!(
+        "worker: two requests, one tool behind walls of its own, one answer, and a record of both turns"
+    );
     let others = [
-        ends(&site),
+        ends(&site, &asked),
         raised(&site, &asked),
         without_tree(&site, &asked),
     ];

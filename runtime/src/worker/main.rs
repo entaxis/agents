@@ -29,6 +29,8 @@ use std::{
     time::Duration,
 };
 
+/// Nobody answers at the socket of the gateway.
+const AWAY: &str = "gateway-not-running";
 /// The model calls one task may make.
 const TURNS: i64 = 64;
 /// A gateway draws its revision from 1 to 2^32, so none ever has this one.
@@ -234,7 +236,7 @@ fn roles() -> Result<BTreeMap<String, Role>> {
 }
 
 fn ask(socket: &Path, request: &Request) -> Result<Response> {
-    let mut connection = connect(socket).map_err(|_| "no-gateway")?;
+    let mut connection = connect(socket).map_err(|_| AWAY)?;
     write_frame(&mut connection, request)?;
     read_frame(&mut connection)
 }
@@ -246,7 +248,7 @@ fn quote(socket: &Path, alias: &str) -> Result<Quote> {
     match ask(socket, &request)? {
         Response::Quote(q) if q.alias == alias => Ok(q),
         Response::Refused(r) => Err(r),
-        _ => Err("no-gateway".into()),
+        _ => Err("gateway-mismatch".into()),
     }
 }
 
@@ -426,10 +428,10 @@ fn perform(
 
 /// The name that an outcome has for the reason of the model loop.
 fn ended(reason: String) -> String {
-    if reason == "expired" {
-        "deadline".into()
-    } else {
-        reason
+    match reason.as_str() {
+        "expired" => "deadline".into(),
+        "private-directory-required" | "bad-gateway-directory" => AWAY.into(),
+        _ => reason,
     }
 }
 

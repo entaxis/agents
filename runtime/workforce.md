@@ -192,7 +192,8 @@ the unit is gone.
 
 When a worker ended without an answer, say how:
 
-- `{"failed":"outputLimit"}`: the record ends with the reason `output-limit`.
+- `{"failed":"…"}` with the word that belongs to the last reason of the record. [In a
+  place](#in-a-place) has the list.
 - `{"exited":true}`: it ended by itself. The caller reads `{"failed":"invalidOutput"}`.
 - `{"stopped":true}`: somebody stopped its unit from outside. The caller reads
   `stopped`, although it asked for no stop. A deadline or a ceiling that the
@@ -305,6 +306,8 @@ name of the place stands after the `@`. The files are in
   unit (`ExecStopPost=`) does not run after a kill of the whole unit. There are two
   units for it with the same content: with one unit for success and failure the
   process manager does not say how the worker ended.
+  When `done/ended` names a run, no process of it is left. Its order goes a moment later
+  and `done/start` last. Only then the unit of the next worker begins.
 - **The limit of starts.** 20 in 60 seconds for each unit, also for those that wait
   for a file, never none. One worker needs two starts at most, the second for a
   request that was written twice, so ten workers can follow each other in a minute.
@@ -561,8 +564,9 @@ time in milliseconds since 1970.
 - Refused replies are paid out of the limit of the run, never on top of it. Before
   each call, also one that replaces a reply, the worker sets aside the highest price
   of a call on its route. When the rest of the limit does not cover that price, the
-  run sends nothing more and ends with the reason `no-route`. A bill above the
-  highest price ends the run with `invalid-charge`, and its cost is `null`.
+  run sends nothing more and ends with the reason `no-route`, in a place with
+  `over-budget`. A bill above the highest price ends the run with `invalid-charge`, and
+  its cost is `null`.
 - The `fault` of `tool_denied` names what is wrong with the arguments of an
   `invalid-call`. The model reads the same reason in words:
 
@@ -670,8 +674,8 @@ it ended and which files it left.
   its deadline before each model call. When it passes during a call, the program above
   stops the worker.
 
-The unit first creates `workers/<key>`. When that folder is there, the key was used:
-it ends without a change. An order that the worker cannot run ends as `unavailable` with the
+The unit first creates `workers/<key>`. When that folder is there, the key was used: the
+unit ends without a change, also when the folder is empty. An order that the worker cannot run ends as `unavailable` with the
 cost 0, and no model was asked. The reason is the last line of its record, `run_ended`,
 and stands in `left.json` and in the journal of the unit:
 
@@ -682,8 +686,37 @@ and stands in `left.json` and in the journal of the unit:
 | `unknown-role`, `unknown-tool` | names a role that `WORKER_ROLES` does not have, or a tool that the role does not have. |
 | `over-ceiling`, `over-deadline` | asks for more than the role may use, or for less than one model call can cost. |
 | `not-a-worktree` | names a workspace that is not there or no worktree. |
-| `no-gateway`, `model-unknown` | finds no gateway, or no route for the model of the role. |
+| `no-roles` | finds no file `WORKER_ROLES`, or one that cannot be read. |
+| `install-agents-tool` | finds no `agents-tool` beside the worker. |
+| `gateway-not-running`, `model-unknown` | finds no gateway, or no route for the model of the role. |
 | `limits-not-held` | came to a unit whose limits are not in force. |
 
-An answer never has a `change`: the caller takes it from the workspace. A worker that
-was killed adds no `run_ended` to its record. The end is the one of the run.
+A run that began and has no answer reads like this. Whether a model was paid is not in
+the word but in `used` and `measured`. With `measured` true `used` is the cost, also when
+it is 0. With `measured` false nobody knows the cost: `used` is only the last one that the
+worker reported, and the whole `ceiling` counts.
+
+| Last reason of the record | The caller reads |
+|---|---|
+| `deadline` | `timeout` |
+| `over-budget`: the rest of the `ceiling` does not cover another call | `overBudget` |
+| `output-limit` | `outputLimit` |
+| `tool-denied` | `toolDenied` |
+| `provider-busy-…` | `rateLimited` |
+| `context-full`, `gateway-frame-too-large`, `provider-http-413`: the request is too large, and the next try would meet the same | `invalidOutput` |
+| any other `gateway-…` or `provider-…`, `charge-unknown`, `missing-usage`, a reply that broke off, `sandbox-…`, `state-…` | `unavailable` |
+| any other | `invalidOutput` |
+
+A worker that was killed cannot write `run_ended`, so its record ends with what it did
+last. Then the end of its unit decides, and the last cost in `left.json` counts:
+
+- The limit of memory: `{"limited":"memory"}` in the mode `supervised` with `memory` in
+  `sets` and `bounds`, else `invalidOutput`.
+- The longest run of the unit: `timeout`.
+- A stop or a kill: `stopped`. A kill together with the process manager: `lost`.
+
+Without a `left.json` no model was asked, because the worker writes the cost 0 before its
+first call. The cost is 0 then. A unit that ended by itself reads `unavailable`: it found
+no worker, or could not make the folder of the run.
+
+An answer never has a `change`: the caller takes it from the workspace.

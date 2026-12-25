@@ -126,7 +126,10 @@ fn prepare(places: &Path, key: &str, tree: &str) -> Result<Job> {
     if own != key || task.workspace != tree {
         return Err("wrong-task".into());
     }
-    let mut role = roles()?.remove(&task.role).ok_or("unknown-role")?;
+    let mut role = roles()
+        .map_err(|_| "no-roles")?
+        .remove(&task.role)
+        .ok_or("unknown-role")?;
     task.narrow(&mut role)?;
     let budget = task.ceiling;
     let workspace = Workspace::open(&folder("WORKER_TREES")?.join(tree), role.writes)?;
@@ -223,7 +226,7 @@ pub fn run() -> Result<()> {
     save(&left, &Left::running(&role, Some(0)), false)?;
     let record = directory.join("activity.jsonl");
     let mut activity = Activity::create(&record, &role.model, TURNS, &task)?;
-    let mut used = Some(0);
+    let (mut turns, mut used) = (0, Some(0));
     let result = perform(
         &task,
         &role,
@@ -231,11 +234,15 @@ pub fn run() -> Result<()> {
         budget,
         &mut activity,
         |spent: Spent| {
-            used = spent.units;
+            (turns, used) = (spent.turns, spent.units);
             save(&left, &Left::running(&role, used), true)
         },
     )
-    .map_err(ended);
+    .map_err(|reason| match ended(reason) {
+        // The price of one call was checked before, so only the limit can end a run after it.
+        reason if reason == "no-route" && turns > 0 => "over-budget".into(),
+        reason => reason,
+    });
     let noted = activity.leave();
     let reason = result.as_ref().err().cloned();
     // Who reads the answer finds the end of the record too.

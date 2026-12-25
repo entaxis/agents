@@ -36,6 +36,12 @@ fn leftIn(text: String) -> Left? {
     }
 }
 
+/// No file. A worker leaves its cost 0 before it asks a model, so no model was asked. When nothing else ended the unit, the order could not begin.
+fn neverBegun(ended: Ended?) -> Left {
+    let alone = ended != null && replyFor(ended, null, true) == worker-orders::Reply.exited;
+    Left {model: null, used: 0, reply: if alone { worker-orders::Reply.failed(worker-orders::WorkerFailure.unavailable) } else { null }}
+}
+
 /// How a write ended. `foreign`: another text stands there, so nothing was written.
 struct Written { foreign: Bool; failed: Bool; }
 
@@ -80,7 +86,7 @@ system Folders {
     operation leave(place: Place, key: worker-orders::Key, texts: List<String?>) answers { content: String, version: String, failure: String }
         via boundary::fs_get { path: "workers/" + input.key + "/left.json" }
     {
-        let left = if answer.failure == "" && utf8_valid(answer.content) { leftIn(octets_text(answer.content, "utf8")) } else { null };
+        let left = if answer.failure == "" && answer.version == "" { neverBegun(filesIn(input.texts).ended) } else if answer.failure == "" && utf8_valid(answer.content) { leftIn(octets_text(answer.content, "utf8")) } else { null };
         emit Looked {place: input.place, files: filesIn(input.texts), left: left};
     }
 
