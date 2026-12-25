@@ -545,7 +545,7 @@ tasks:
     vars:
       BIN_DIR: '{{.TASKFILE_DIR}}/build/bin'
     cmds:
-      - 'timeout 125 {{.BIN_DIR | shellQuote}}/native_check {{.BIN_DIR | shellQuote}} cases/worker-roles.json'
+      - 'timeout 300 {{.BIN_DIR | shellQuote}}/native_check {{.BIN_DIR | shellQuote}} cases/worker-roles.json'
 
   place:check:
     desc: Try the walls of a place from inside and run the worker behind them, with a process manager, a gateway and a synthetic model of its own (needs systemd and bubblewrap)

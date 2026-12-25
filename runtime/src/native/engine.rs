@@ -919,13 +919,11 @@ impl Run {
             let mut rule = None;
             let mut cut = None;
             let received = match content {
-                #[cfg(not(feature = "worker"))]
-                Content::Finish { .. } => return Err("tool-denied".into()),
                 #[cfg(feature = "worker")]
                 Content::Finish {
                     id: call_id,
                     fields,
-                } => {
+                } if self.task.is_some() => {
                     body.finish(&call_id)?;
                     self.task.as_ref().ok_or("tool-denied")?.accept(&fields)?;
                     let answer = engine
@@ -936,6 +934,11 @@ impl Run {
                 }
                 #[cfg(feature = "worker")]
                 Content::Answer(_) if self.task.is_some() => return Err("missing-finish".into()),
+                // Only a task has it. A model can know the name from elsewhere.
+                Content::Finish { .. } => {
+                    rule = Some("no tool has the name finish".into());
+                    Err("tool-denied".into())
+                }
                 Content::Call(ref call) if !body.allows_program(&call.action) => {
                     Err("tool-denied".into())
                 }

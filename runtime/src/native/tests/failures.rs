@@ -474,3 +474,18 @@ fn an_older_gateway_is_not_asked_for_a_text_that_was_cut_off() {
     assert_eq!(talk.charged, [30, 60]);
     assert!(asked.len() == 2 && asked.iter().all(|body| !body.cut));
 }
+
+/// Only a task ends with that call. A chat has no such tool.
+#[test]
+fn a_chat_that_calls_finish_is_asked_again() {
+    let finish = Content::Finish {
+        id: "c1".into(),
+        fields: Default::default(),
+    };
+    let finish = Some(billed(finish));
+    let replies = vec![quoted(quote()), tools(&[]), finish, hello()];
+    let (talk, asked) = talk(deciding(Ok(false)), replies);
+    assert_eq!(talk.end.as_deref(), Ok("Hello"));
+    let prompt = &asked[1].prompt;
+    assert!(prompt.contains("no tool has the name finish"), "{prompt}");
+}

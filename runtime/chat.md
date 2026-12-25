@@ -43,10 +43,11 @@ nothing.
 One prompt can use 64 model calls. [Settings](#settings) or `--max-turns` change that, up to 128. The
 agent reads how many are left before the last ones, and the last one offers
 no tool, so it has to answer. A prompt that ends without an answer because
-its model calls, the context or the budget are used up shows `Stopped at a limit`
-and the reason. After the first two, send `continue`: the next prompt knows
-what this one read and changed. The budget holds for the whole chat. Start a
-new one with `/new`, or raise the budget with `/settings` or `--budget-cents`.
+its model calls, its hour, the context or the budget are used up shows `Stopped
+at a limit` and the reason. After the first three, send `continue`: the next
+prompt knows what this one read and changed. The budget holds for the whole
+chat. Start a new one with `/new`, or raise the budget with `/settings` or
+`--budget-cents`.
 
 `@path` in a prompt adds that file of the project, such as `@README.md`: up
 to eight files, and the first 8 KiB of each. A name that the agent may not
@@ -191,6 +192,10 @@ button in the window:
 - `test`: `task test`
 - `build`: `task build`
 - `validate`: `spec check`
+
+A script that uses `-p` or a pipe reads why a prompt ended on the error output:
+the words of the page, and behind them the bare reason in brackets, such as
+`(gateway-not-running)`.
 
 Use `--read-only` to offer just the read tools. Piped input and one-shot
 `-p` requests default to read-only. In those two modes `--write` grants
