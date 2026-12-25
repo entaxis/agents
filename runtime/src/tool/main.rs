@@ -56,14 +56,6 @@ fn open(path: &Path, dir: bool) -> Result<File> {
     Ok(file)
 }
 
-fn bounded(mut text: String) -> String {
-    if text.len() > MAX_OUTPUT {
-        text.truncate(text.floor_char_boundary(MAX_OUTPUT));
-        text.push_str("\n[output truncated]");
-    }
-    text
-}
-
 /// Whole lines below a first line that says which ones they are. Only a line
 /// that is longer than one result is cut itself.
 fn passage(content: &str, offset: i64, limit: i64) -> Result<String> {
@@ -277,6 +269,62 @@ fn entries(path: &Path) -> Result<Vec<(PathBuf, bool)>> {
     Ok(items)
 }
 
+/// `skip:N ` in front of a query asks for the matches after the first N.
+fn skipped(raw: &str) -> (usize, &str) {
+    raw.strip_prefix("skip:")
+        .and_then(|rest| rest.split_once(' '))
+        .and_then(|(count, query)| Some((count.parse().ok()?, query)))
+        .unwrap_or((0, raw))
+}
+
+/// The matches of one search. All of them count, and the rows that fit into one
+/// answer stay.
+#[derive(Default)]
+struct Matches {
+    skip: usize,
+    count: usize,
+    rows: Vec<String>,
+    size: usize,
+}
+
+impl Matches {
+    fn add(&mut self, path: &Path, number: usize, line: &str, at: usize) {
+        self.count += 1;
+        if self.count > self.skip && self.size < MAX_OUTPUT {
+            let row = format!("{}:{number}: {}", path.display(), around(line, at));
+            self.size += row.len();
+            self.rows.push(row);
+        }
+    }
+
+    /// The first line says which matches follow, as the one of a read does.
+    fn answer(mut self, notes: &str) -> String {
+        let Self { skip, count, .. } = self;
+        let mut room = MAX_OUTPUT.saturating_sub(notes.len() + 160);
+        let fits = self.rows.iter().take_while(|row| {
+            let fits = row.len() < room;
+            room = room.saturating_sub(row.len() + 1);
+            fits
+        });
+        let last = skip + fits.count().max(1).min(self.rows.len());
+        self.rows.truncate(last - skip);
+        let head = match (count, self.rows.is_empty()) {
+            (0, _) => "no match".into(),
+            (_, true) => format!("no match after skip:{skip}. Matches: {count}"),
+            _ if last < count => format!(
+                "matches {} to {last} of {count}. For the rest put skip:{last} and a space in front of the query",
+                skip + 1
+            ),
+            _ => format!("matches {} to {last} of {count}", skip + 1),
+        };
+        self.rows.insert(0, format!("[{head}]"));
+        if !notes.is_empty() {
+            self.rows.insert(1, notes.into());
+        }
+        self.rows.join("\n")
+    }
+}
+
 /// The three accepted search shapes: a plain substring, a case-insensitive
 /// substring (`i:` prefix) and a filename glob plus a substring (`glob:` prefix).
 enum Query {
@@ -348,10 +396,10 @@ fn glob_matches(pattern: &str, name: &str) -> bool {
     pi == pattern.len()
 }
 
-/// Streams one matching file line by line, appending hits to `output` and
+/// Streams one matching file line by line, adding hits to `found` and
 /// charging consumed bytes to `bytes`. `Ok(())` means the file was searched
 /// (or filtered out by a glob) regardless of how many lines matched.
-fn search_file(path: &Path, query: &Query, bytes: &mut usize, output: &mut String) -> Result<()> {
+fn search_file(path: &Path, query: &Query, bytes: &mut usize, found: &mut Matches) -> Result<()> {
     if let Query::Glob { pattern, .. } = query {
         let name = path
             .file_name()
@@ -361,7 +409,7 @@ fn search_file(path: &Path, query: &Query, bytes: &mut usize, output: &mut Strin
             return Ok(());
         }
     }
-    search_lines(open(path, false)?, path, query, bytes, output)
+    search_lines(open(path, false)?, path, query, bytes, found)
 }
 
 /// The file can grow while this reads it, and one line can be all of it. So the
@@ -371,7 +419,7 @@ fn search_lines(
     path: &Path,
     query: &Query,
     bytes: &mut usize,
-    output: &mut String,
+    found: &mut Matches,
 ) -> Result<()> {
     let mut reader = BufReader::new(file.take(MAX_FILE as u64 + 1));
     let first = reader.fill_buf().map_err(|_| "not-text")?;
@@ -395,11 +443,7 @@ fn search_lines(
         let text = line.strip_suffix('\n').unwrap_or(&line);
         let text = text.strip_suffix('\r').unwrap_or(text);
         if let Some(at) = query.find(text) {
-            let part = around(text, at);
-            output.push_str(&format!("{}:{}: {}\n", path.display(), number, part));
-            if output.len() >= MAX_OUTPUT {
-                break;
-            }
+            found.add(path, number, text, at);
         }
     }
     Ok(())
@@ -427,19 +471,23 @@ fn starts_as_text(path: &Path) -> bool {
 }
 
 fn search(root: &Path, query: &str) -> Result<String> {
+    let (skip, query) = skipped(query);
     let query = Query::parse(query)?;
     let mut pending = vec![root.to_owned()];
     let mut left = BTreeMap::<_, Vec<_>>::new();
     let mut examined = 0;
     let mut bytes = 0;
-    let mut output = String::new();
+    let mut stop = None;
+    let mut found = Matches {
+        skip,
+        ..Matches::default()
+    };
     while let Some(path) = pending.pop() {
-        if examined >= MAX_ENTRIES
-            || bytes >= 32 * MAX_FILE
-            || output.len() >= MAX_OUTPUT
-            || pending.len() > MAX_ENTRIES
-        {
-            output.push_str("\n[search truncated]");
+        if examined >= MAX_ENTRIES || bytes >= 32 * MAX_FILE || pending.len() > MAX_ENTRIES {
+            stop = Some(format!(
+                "[stopped at a limit, not searched from {} on. Search smaller folders]",
+                path.display()
+            ));
             break;
         }
         examined += 1;
@@ -456,24 +504,25 @@ fn search(root: &Path, query: &str) -> Result<String> {
             }
             continue;
         }
-        match search_file(&path, &query, &mut bytes, &mut output) {
+        match search_file(&path, &query, &mut bytes, &mut found) {
             Err(LARGE) if path == root => return Err(LARGE),
             Err(_) if path == root => return Err("not-accessible"),
             Err(LARGE) if starts_as_text(&path) => left.entry(LARGE).or_default().push(path),
             _ => {}
         }
     }
-    Ok(notes(&left) + &output)
+    let notes: Vec<_> = stop.into_iter().chain(notes(&left)).collect();
+    Ok(found.answer(&notes.join("\n")))
 }
 
-/// What a search left out, by the reason. The first lines of the answer say it.
-fn notes(left: &BTreeMap<&str, Vec<PathBuf>>) -> String {
+/// What a search left out, by the reason.
+fn notes(left: &BTreeMap<&str, Vec<PathBuf>>) -> Vec<String> {
     let note = |(reason, paths): (&&str, &Vec<PathBuf>)| {
         let mut some = names(&paths[..paths.len().min(3)]).join(", ");
         if paths.len() > 3 {
             some.push_str(&format!(" and {} more", paths.len() - 3));
         }
-        format!("[not searched, {reason}: {some}]\n")
+        format!("[not searched, {reason}: {some}]")
     };
     left.iter().map(note).collect()
 }
@@ -506,7 +555,7 @@ fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
             offset,
             limit,
         } => passage(&read(Path::new(&path))?.0, offset, limit)?,
-        Action::Search { path, query } => bounded(search(Path::new(&path), &query)?),
+        Action::Search { path, query } => search(Path::new(&path), &query)?,
         Action::EditFile {
             path,
             before,
@@ -872,10 +921,10 @@ mod tests {
     fn search_plain_substring_keeps_line_numbers() {
         let (root, _keep) = workspace(&[("src/x.txt", "hello world\nsecond line\n")]);
         let result = search(&root, "world").unwrap();
-        let expected = format!("{}:1: hello world\n", root.join("src/x.txt").display());
-        assert_eq!(result, expected);
+        let row = format!("{}:1: hello world", root.join("src/x.txt").display());
+        assert_eq!(result, format!("[matches 1 to 1 of 1]\n{row}"));
 
-        assert_eq!(search(&root, "missing").unwrap(), "");
+        assert_eq!(search(&root, "missing").unwrap(), "[no match]");
         assert_eq!(search(&root, ""), Err("empty-query"));
         assert_eq!(search(&root, "i:"), Err("empty-query"));
         assert_eq!(search(&root, "glob:*.rs"), Err("empty-query"));
@@ -886,9 +935,10 @@ mod tests {
         let (before, after) = ("x".repeat(MAX_FILE / 4), "é".repeat(MAX_FILE / 4));
         let huge = format!("{before}Needle{after}\nneedle here\n");
         let (root, _keep) = workspace(&[("a.json", &huge), ("b.txt", "a needle\n")]);
-        let result = bounded(search(&root, "i:needle").unwrap());
-        let rows: Vec<_> = result.lines().collect();
+        let result = search(&root, "i:needle").unwrap();
+        let mut rows: Vec<_> = result.lines().collect();
         let at = |name: &str| root.join(name).display().to_string();
+        assert_eq!(rows.remove(0), "[matches 1 to 3 of 3]");
         assert_eq!(rows.len(), 3, "{result}");
         assert!(rows[0].starts_with(&format!("{}:1: ", at("a.json"))));
         assert!(rows[0].contains("xNeedleé") && rows[0].len() < 2 * MAX_LINE);
@@ -902,10 +952,54 @@ mod tests {
         let more = std::io::repeat(b'x').take(16 * MAX_FILE as u64);
         let file = "needle\n".as_bytes().chain(more);
         let query = Query::parse("needle").unwrap();
-        let (mut bytes, mut output) = (0, String::new());
-        let result = search_lines(file, Path::new("log"), &query, &mut bytes, &mut output);
+        let (mut bytes, mut found) = (0, Matches::default());
+        let result = search_lines(file, Path::new("log"), &query, &mut bytes, &mut found);
         assert_eq!(result, Err(LARGE));
-        assert_eq!((bytes, output.as_str()), (MAX_FILE + 1, "log:1: needle\n"));
+        assert_eq!(
+            (bytes, found.rows),
+            (MAX_FILE + 1, vec!["log:1: needle".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_full_search_says_how_to_get_the_rest() {
+        let text = format!("needle {}\n", "x".repeat(90)).repeat(400);
+        let (root, _keep) = workspace(&[("a.txt", &text), ("b.txt", "the last needle\n")]);
+        let ask = |query: &str| {
+            let path = root.to_str().unwrap().to_owned();
+            let query = query.to_owned();
+            execute(Action::Search { path, query }, None)
+                .unwrap()
+                .output
+        };
+        let (mut rows, mut query) = (Vec::new(), "needle".to_owned());
+        loop {
+            let output = ask(&query);
+            assert!(output.len() <= MAX_OUTPUT, "{}", output.len());
+            let (head, body) = output.split_once('\n').unwrap();
+            let first = rows.len() + 1;
+            rows.extend(body.lines().map(str::to_owned));
+            let count = format!("matches {first} to {} of 401", rows.len());
+            if rows.len() == 401 {
+                assert_eq!(head, format!("[{count}]"));
+                break;
+            }
+            let skip = format!("skip:{}", rows.len());
+            let rest = format!("For the rest put {skip} and a space in front of the query");
+            assert_eq!(head, format!("[{count}. {rest}]"));
+            query = format!("{skip} needle");
+        }
+        for (n, row) in rows[..400].iter().enumerate() {
+            assert!(row.contains(&format!("a.txt:{}: needle x", n + 1)), "{row}");
+        }
+        assert!(rows[400].ends_with("b.txt:1: the last needle"));
+        assert!(ask("skip:400 i:NEEDLE").starts_with("[matches 401 to 401 of 401]\n"));
+        assert_eq!(
+            ask("skip:401 needle"),
+            "[no match after skip:401. Matches: 401]"
+        );
+        // Without a number it is a text like any other.
+        assert_eq!(ask("skip:all needle"), "[no match]");
     }
 
     #[test]
@@ -918,16 +1012,19 @@ mod tests {
             ("small.txt", "needle\n"),
         ]);
         let at = |name: &str| root.join(name).display().to_string();
-        let found = format!("{}:1: needle\n", at("small.txt"));
-        let note = |names: &str| format!("[not searched, larger than 1 MiB: {names}]\n");
+        let found = format!("{}:1: needle", at("small.txt"));
+        let answer = |names: &str| {
+            let note = format!("[not searched, larger than 1 MiB: {names}]");
+            format!("[matches 1 to 1 of 1]\n{note}\n{found}")
+        };
         let result = search(&root, "needle").unwrap();
-        assert_eq!(result, note(&at("a.log")) + &found);
+        assert_eq!(result, answer(&at("a.log")));
         for name in ["b.log", "c.log", "d.log", "e.log"] {
             fs::write(root.join(name), &large).unwrap();
         }
         let names = ["a.log", "b.log", "c.log"].map(at).join(", ");
         let result = search(&root, "needle").unwrap();
-        assert_eq!(result, note(&format!("{names} and 2 more")) + &found);
+        assert_eq!(result, answer(&format!("{names} and 2 more")));
         let alone = search(&root.join("a.log"), "needle");
         assert_eq!(alone, Err("larger than 1 MiB"));
     }

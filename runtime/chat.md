@@ -437,7 +437,11 @@ The row of the call shows the number of items.
 ## Search the project
 
 A search shows each line that matches, and of a long line the part around the
-match. It leaves out files over 1 MiB and names them.
+match. The first line of the result counts the matches. When not all of them
+fit into 16 KiB, it says how to ask for the rest: `skip:87 text` leaves out the
+first 87.
+
+It leaves out files over 1 MiB and names them.
 
 ## Read several files at once
 
