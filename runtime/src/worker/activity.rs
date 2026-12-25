@@ -384,6 +384,21 @@ mod tests {
         );
     }
 
+    /// The engine ends a run whose tools only break. The reader sees why.
+    #[test]
+    fn a_run_whose_tools_break_tells_it_at_its_end() {
+        let mut log = Log::new();
+        for turn in 1..=3 {
+            log.turn(turn, turn * 11, turn * 91, turn * 9);
+            log.call(read_file("a"));
+            log.observe(false);
+        }
+        log.activity.leave().unwrap();
+        finish(&log.path, "sandbox-failed").unwrap();
+        let ended = json!({"run_ended":{"reason":"sandbox-failed"}});
+        assert_eq!(log.events().last(), Some(&ended));
+    }
+
     #[test]
     fn a_planted_text_reaches_no_line() {
         let mut log = Log::new();

@@ -2,6 +2,7 @@
 //! the model socket, service environment and budget. No tool runs a check.
 use super::{
     Result,
+    failure::ToolUse,
     protocol::{Action, Observation, Task},
     work::{self, Walls},
 };
@@ -335,12 +336,17 @@ impl Workspace {
     }
 
     pub fn execute(&self, action: &Action) -> Result<Observation> {
+        self.attempt(action).map(|(_, answer)| answer)
+    }
+
+    /// Execute an action. The answer comes with what its tool did.
+    pub(super) fn attempt(&self, action: &Action) -> Result<(ToolUse, Observation)> {
         // The engine runs sub-agents itself. They are no tool of the sandbox.
         if let Action::Delegate { .. } = action {
             return Err("no-sub-agents".into());
         }
         if let Action::RunCheck { task } = action {
-            return Ok(refused(command_for(*task)));
+            return Ok((ToolUse::Idle, refused(command_for(*task))));
         }
         let mut version = None;
         if !matches!(
@@ -354,9 +360,8 @@ impl Workspace {
                 return Err("read-only".into());
             }
             if action.tool().needs_person() && !self.asks() {
-                return Ok(refused(
-                    "Not done: a person has to approve this, and nobody is there to ask.",
-                ));
+                let answer = "Not done: a person has to approve this, and nobody is there to ask.";
+                return Ok((ToolUse::Idle, refused(answer)));
             }
             // An approved edit must not write over a file that changed while
             // the person was reading the question.
@@ -373,7 +378,8 @@ impl Workspace {
                     Err(answer) => return Ok(answer),
                 };
                 if !approval.confirm(action, &look, self.asker.as_ref())? {
-                    return Ok(refused("User denied this action. Do not retry it."));
+                    let answer = refused("User denied this action. Do not retry it.");
+                    return Ok((ToolUse::Gave, answer));
                 }
                 version = look.found.map(|found| found.version);
             }
@@ -381,34 +387,36 @@ impl Workspace {
                 && let Action::EditFile { path, .. } = action
                 && edit_snapshot(&self.directory, path) != snapshot
             {
-                return Ok(Observation {
-                    ok: false,
-                    output: "File changed on disk while awaiting approval. Re-read the file before editing."
-                        .into(),
-                });
+                let answer = "File changed on disk while awaiting approval. Re-read the file before editing.";
+                return Ok((ToolUse::Gave, refused(answer)));
             }
         }
         // The tool broke, not the turn. The agent decides what is next.
-        Ok(self
-            .run(action, version)
-            .unwrap_or_else(|code| broken(&format!("ended without a result ({code})"))))
+        Ok(match self.run(action, version) {
+            Ok(answer) => (ToolUse::Gave, answer),
+            Err(code) => {
+                let answer = broken(&format!("ended without a result ({code})"));
+                (ToolUse::Broke, answer)
+            }
+        })
     }
 
     /// What the change would meet, or the answer when a person has nothing to
     /// decide.
-    fn look(&self, action: &Action) -> std::result::Result<Look, Observation> {
+    fn look(&self, action: &Action) -> std::result::Result<Look, (ToolUse, Observation)> {
         // A test without a tool has nothing that could look.
         if cfg!(test) && !self.program.exists() {
             return Ok(Look::default());
         }
         let unseen = |code: String| {
-            refused(format!(
+            let answer = format!(
                 "Not done: the tool could not run, so nothing changed and nobody was asked ({code})."
-            ))
+            );
+            (ToolUse::Broke, refused(answer))
         };
         let seen = self.run(action, Some(LOOK.into())).map_err(unseen)?;
         if !seen.ok {
-            return Err(seen);
+            return Err((ToolUse::Gave, seen));
         }
         let mut look: Look =
             serde_json::from_str(&seen.output).map_err(|_| unseen("invalid-tool-output".into()))?;
@@ -419,10 +427,11 @@ impl Workspace {
             found.lost = git::lost(&self.directory, action.target(), &found.files);
         }
         if matches!(action, Action::CreateFolder { .. }) && look.folders.is_empty() {
-            return Err(Observation {
+            let answer = Observation {
                 ok: true,
                 output: "The folder exists already. Nothing changed".into(),
-            });
+            };
+            return Err((ToolUse::Gave, answer));
         }
         Ok(look)
     }

@@ -1,5 +1,5 @@
-//! A call of the model that brings no answer. The rules and the words are in
-//! `runtime/native/failure.spec`. This file holds the clock.
+//! A call of the model that brings no answer, and tools that break. The rules and
+//! the words are in `runtime/native/failure.spec`. This file holds the clock.
 use super::{
     Result,
     live::*,
@@ -56,6 +56,32 @@ pub(super) fn pause(reason: &str, tries: i64) -> Result<Option<u64>> {
         "pause",
         &[("reason", text(reason)), ("tries", V2_Int(tries))],
     )
+}
+
+/// What the tool of one call did. The rules say what each name means.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ToolUse {
+    Gave,
+    Broke,
+    Idle,
+}
+
+impl ToolUse {
+    fn value(&self) -> Val {
+        let name = match self {
+            Self::Gave => "gave",
+            Self::Broke => "broke",
+            Self::Idle => "idle",
+        };
+        member("live::ToolUse", name)
+    }
+}
+
+/// How many replies in a row had only tools that broke, with these calls. An
+/// error when that ends the turn.
+pub(super) fn broken(before: i64, calls: &[ToolUse]) -> Result<i64> {
+    let calls = V2_ListOf(&calls.iter().map(ToolUse::value).collect());
+    ask("broken", &[("before", V2_Int(before)), ("calls", calls)])
 }
 
 /// Wait before a new try. False when the person cancels.

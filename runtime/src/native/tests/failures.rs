@@ -330,3 +330,76 @@ fn a_broken_tool_is_a_result_for_the_model() {
         assert!(!result.ok && result.output.contains(told), "{result:?}");
     }
 }
+
+/// Hold a turn whose model never stops to call tools. Each read breaks, because
+/// this workspace has no tool. Return its end and how often the model was asked.
+fn restless(run: Run, calls: Vec<Response>) -> (Result<String>, usize) {
+    let run = Run {
+        max_turns: 16,
+        ..run
+    };
+    let replies = [quoted(quote()), tools(&[])].into_iter();
+    let replies = replies.chain(calls.into_iter().map(Some)).chain([hello()]);
+    let (talk, asked) = talk(run, replies.collect());
+    assert_eq!(talk.held, None);
+    (talk.end, asked.len())
+}
+
+fn look(id: impl std::fmt::Display) -> Call {
+    let action = Action::ListFiles { path: "src".into() };
+    Call {
+        id: format!("c{id}"),
+        action,
+    }
+}
+
+/// Nobody watches a worker, and each of its calls is charged.
+#[cfg(feature = "worker")]
+#[test]
+fn a_task_whose_tools_always_break_asks_three_times() {
+    let task = work::Task {
+        key: "k".into(),
+        role: "coder".into(),
+        goal: "List the files".into(),
+        directory: "/nowhere".into(),
+        returns: vec![work::Field {
+            name: "passed".into(),
+            kind: work::Kind::Flag,
+            required: true,
+        }],
+        ceiling: 50000,
+        deadline: 30,
+    };
+    let workspace = sandbox::Workspace::without_tools(std::path::Path::new("/nowhere"));
+    let run = Run {
+        task: Some(task),
+        workspace: Some(workspace),
+        ..coder()
+    };
+    let calls = (0..8).map(|i| billed(Content::Call(look(i))));
+    let (end, asked) = restless(run, calls.collect());
+    assert_eq!((end.unwrap_err().as_str(), asked), ("sandbox-failed", 3));
+}
+
+#[test]
+fn a_group_of_reads_that_all_break_counts_once() {
+    let group = |i| Content::reads(vec![look(2 * i), look(2 * i + 1)]).unwrap();
+    let calls = (0..8).map(|i| billed(group(i)));
+    let (end, asked) = restless(deciding(Ok(false)), calls.collect());
+    assert_eq!((end.unwrap_err().as_str(), asked), ("sandbox-failed", 3));
+}
+
+/// The person says no to the change. The question shows that a tool worked, so
+/// the count starts anew. A chat has no checks, so that reply is refused. It runs
+/// no tool and changes nothing about the count.
+#[test]
+fn a_chat_goes_on_when_its_tools_work_again() {
+    let read = |i| billed(Content::Call(look(i)));
+    let check = || call("check", Action::RunCheck { task: Task::Check });
+    let calls = vec![read(0), read(1), call("change", write()), read(2), read(3)];
+    let (end, asked) = restless(deciding(Ok(false)), calls);
+    assert_eq!((end.as_deref(), asked), (Ok("Hello"), 6));
+    let calls = vec![read(0), read(1), check(), read(2), read(3)];
+    let (end, asked) = restless(deciding(Ok(false)), calls);
+    assert_eq!((end.unwrap_err().as_str(), asked), ("sandbox-failed", 4));
+}

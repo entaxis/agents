@@ -325,6 +325,30 @@ fn a_part_whose_provider_stays_busy_says_why() {
     assert_eq!(seen.units, 2 * 30);
 }
 
+/// No tool runs in this workspace. The chat pays three calls of the part and not
+/// all that the part may make.
+#[test]
+fn a_part_whose_tools_always_break_says_why() {
+    let tries = Mark::default();
+    let seen = ask(setup(&AtomicBool::new(false)), &|body| match part(body) {
+        None if body.history.is_empty() => delegates(&["Start"]),
+        None => {
+            let why = "[1] Start: failed, the tools of the agent cannot run on this computer";
+            assert!(result(body).starts_with(why), "{}", result(body));
+            says("Nothing can run here.")
+        }
+        Some(_) => {
+            tries.set();
+            let path = "src".into();
+            let id = format!("read{}", body.history.len());
+            calls(&id, Action::ListFiles { path })
+        }
+    });
+    assert_eq!(seen.answer.unwrap(), "Nothing can run here.");
+    assert_eq!(*tries.0.lock().unwrap(), 3);
+    assert_eq!(seen.units, 5 * 30);
+}
+
 /// Answers the questions of the sub-agents, always with no.
 #[derive(Clone, Debug, Default)]
 struct Person {

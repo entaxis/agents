@@ -4,7 +4,7 @@ use super::{
     Result, connect,
     context::Touched,
     delegate,
-    failure::{Patient, failure, pause, renewed, span, wait},
+    failure::{Patient, ToolUse, broken, failure, pause, renewed, span, wait},
     live::*,
     protocol::*,
     read_frame,
@@ -14,7 +14,10 @@ use super::{
 use crate::names::live::{Conversation, conversation_new, session_expr, session_let, session_new};
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -203,6 +206,8 @@ struct Engine {
     revision: Val,
     started: Instant,
     touched: Touched,
+    /// How many replies in a row had only tools that broke.
+    broken: i64,
 }
 
 impl Engine {
@@ -304,6 +309,7 @@ impl Engine {
             revision: V2_Int(quote.revision),
             started: Instant::now(),
             touched: Touched::new(),
+            broken: 0,
         };
         engine.verify(SESSION)?;
         engine.verify(AGENT)?;
@@ -529,9 +535,14 @@ impl Engine {
         if cancel.load(Ordering::Acquire) {
             self.cancel()?;
         }
+        let uses = Mutex::new(Vec::new());
         let observations = parallel_reads(
             &calls,
-            |action| workspace.execute(action),
+            |action| {
+                let (used, answer) = workspace.attempt(action)?;
+                uses.lock().map_err(|_| "read-interrupted")?.push(used);
+                Ok(answer)
+            },
             |Observation { ok, output }| emit(Progress::Observed { ok, output }),
         );
         let observations = match observations {
@@ -552,7 +563,14 @@ impl Engine {
                 ("revision", self.revision.clone()),
                 ("at", self.at()),
             ],
-        )
+        )?;
+        self.used(&uses.into_inner().map_err(|_| "read-interrupted")?)
+    }
+
+    /// The person and the record have the results, so the turn can end here.
+    fn used(&mut self, calls: &[ToolUse]) -> Result<()> {
+        self.broken = broken(self.broken, calls)?;
+        Ok(())
     }
 
     /// Run the sub-agents of one call and book what they cost.
@@ -995,6 +1013,7 @@ impl Run {
                 target: call.action.target().to_owned(),
                 to: call.action.to().map(str::to_owned),
             })?;
+            let mut used = ToolUse::Idle;
             let ran = match &call.action {
                 Action::Delegate { tasks } => {
                     let at = (&id, call.id.as_str());
@@ -1003,7 +1022,10 @@ impl Run {
                     emit(Progress::Charged(usage))?;
                     ran
                 }
-                action => workspace.execute(action),
+                action => workspace.attempt(action).map(|(what, answer)| {
+                    used = what;
+                    answer
+                }),
             };
             let observation = match ran {
                 Ok(result) => result,
@@ -1025,6 +1047,7 @@ impl Run {
             )?;
             let Observation { ok, output } = observation;
             emit(Progress::Observed { ok, output })?;
+            engine.used(&[used])?;
         }
     }
 

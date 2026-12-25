@@ -545,7 +545,9 @@ time in milliseconds since 1970.
   `null`. When a request is refused before it is billed, the cost is 0 and the
   tokens are `null`.
 - `tool_ended` with `"ok":false` is an error of the tool. `ok` is `null` when the
-  run ended before the worker had the result.
+  run ended before the worker had the result. When the tools of three replies in a
+  row break before they give a result, the run ends with the reason
+  `sandbox-failed`, as on a machine where no sandbox starts.
 - `tool_denied` is a reply that the session refused: a tool the role does not
   have, a path outside the project, another invalid call or a reply that nobody
   could read. No tool ran, so none failed. A reply that nobody could read has

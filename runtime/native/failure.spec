@@ -24,11 +24,21 @@ fn failures() -> List<Failure> {
         Failure {reason: "private-directory-required", words: "the gateway cannot be reached, so nothing was sent"},
         Failure {reason: "bad-gateway-directory", words: "the gateway cannot be reached, so nothing was sent"},
         Failure {reason: "stale-quote", words: "the gateway changed its prices again and again"},
+        Failure {reason: "sandbox-failed", words: "the tools of the agent cannot run on this computer. Check that bubblewrap is installed and can start a sandbox"},
     ]
 }
 
 /// The seconds before each new try of a call that cost nothing.
 fn pauses() -> List<Int> { [2, 5, 15, 45] }
+
+/// What the tool of one call did. `gave`: it ran, also when it refused the call
+/// or was stopped at a limit. `broke`: it gave no result, in the look before a
+/// question or in the call itself. `idle`: the call needed no tool.
+enum ToolUse { gave, broke, idle }
+
+/// So many replies in a row whose tools break end a turn. Each has cost a call
+/// of the model.
+fn mostBroken() -> Int { 3 }
 
 /// No provider of the route worked. The name of the first one follows.
 fn busy() -> String { "provider-busy-" }
@@ -147,6 +157,26 @@ extend system ModelClient {
         step pause("provider-http-500", 1) expect { result == null; };
         step pause("provider-http-400", 1) expect { result == null; };
         step pause("interrupted-stream", 1) expect { result == null; };
+    }
+
+    /// How many replies in a row had only tools that broke, with the one that made
+    /// these calls. A group of reads is one reply. Too many end the turn, so that
+    /// nobody pays a model that can do nothing.
+    query broken(before: Int, calls: List<ToolUse>) -> Int {
+        require before >= 0, len(calls) > 0 else invalid-count;
+        let now = if contains(calls, ToolUse.gave) { 0 } else if contains(calls, ToolUse.broke) { before + 1 } else { before };
+        require now < mostBroken() else sandbox-failed;
+        now
+    }
+
+    scenario tools-that-only-break-end-the-turn {
+        step broken(0, [ToolUse.broke]) expect { result == 1; };
+        step broken(1, [ToolUse.broke, ToolUse.broke]) expect { result == 2; };
+        step broken(2, [ToolUse.idle]) expect { result == 2; };
+        step broken(2, [ToolUse.broke, ToolUse.gave]) expect { result == 0; };
+        step broken(2, [ToolUse.broke]) refused(sandbox-failed);
+        step broken(0, []) refused(invalid-count);
+        step failure("sandbox-failed") expect { result == "the tools of the agent cannot run on this computer. Check that bubblewrap is installed and can start a sandbox"; };
     }
 
     /// A gateway that started again takes only its own quotes. Null lets the
