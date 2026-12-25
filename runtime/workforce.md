@@ -632,7 +632,7 @@ programs in `/usr` and the paths below, and nothing else of the machine:
 |---|---|---|
 | `WORKER_BIN` | `~/.local/lib/entaxis/agents` | read: `agents-worker`, and `agents-tool` beside it |
 | `WORKER_ROLES` | `~/.config/entaxis/agents/worker-roles.json` | read |
-| `WORKER_GATEWAY` | `entaxis-model` in the folder of the user's sockets | connect to `gateway.sock` in it |
+| `WORKER_GATEWAY` | `entaxis-model` in the folder of the user's sockets | read all of it, and connect to `gateway.sock` in it |
 | `WORKER_PLACES` | `~/.local/state/entaxis/agents/workforce` | read `may/order-<key>`, and write in `workers/<key>`, both of its run |
 | `WORKER_TREES` | `~/.local/state/entaxis/agents/trees` | write in the one workspace of its run, but not change its `.git` |
 
@@ -741,8 +741,9 @@ Take all files and the gateway from one commit. `task native:build` makes the pr
 | from [`units`](workforce/units): `agents-place-open@.service`, `agents-place@.path`, `agents-place@.service`, `agents-place-ended@.service`, `agents-place-failed@.service`, `agents-place-halt@.path`, `agents-place-halt@.service` | `~/.config/systemd/user/` |
 | the roles, in the form of [`worker-roles.json`](../cases/worker-roles.json) | `~/.config/entaxis/agents/worker-roles.json` |
 
-The units need no value of yours. In `/usr/bin` they need `bwrap` from bubblewrap, `awk`,
-`setpriv` and `timeout`.
+The units need one value of yours, `WORKER_GATEWAY`, and only when another gateway has the
+default socket. In `/usr/bin` they need `bwrap` from bubblewrap, `awk`, `setpriv` and
+`timeout`.
 
 These values have to be filled in. Parameters are those of the `Service` in
 [`program.spec`](workforce/program.spec), and bindings are the file for
@@ -758,6 +759,7 @@ These values have to be filled in. Parameters are those of the `Service` in
 | `address`, `certificate`, `key` and `clientCa` of `caller` | bindings | none | without `address` the program does not start, without one of the others nobody gets an answer |
 | `args` | bindings | empty | the program runs until somebody stops it. The example ends after three seconds |
 | `model` of each role | roles | `code` in the example | it is the name of a route. One that the gateway does not have ends each run as `model-unknown`, cost 0 |
+| `WORKER_GATEWAY` | drop-in for `agents-place@.service` | `entaxis-model` in the folder of the user's sockets | the workers use the gateway at the default socket, with its routes and its key. See step 2 |
 
 The owner of the money and the key decides these:
 
@@ -786,13 +788,39 @@ To put it in:
    ```
 
 2. Start the gateway. The units look for its default socket, `entaxis-model/gateway.sock`
-   in the folder of the user's sockets.
-3. Copy the files and ask the gateway for each role. `ready` is the right answer, and no
-   model is asked:
+   in the folder of the user's sockets. When another gateway has that socket, a second one
+   there ends as `gateway-already-running`, and the workers would use the first one with
+   its routes and its key. In that case give theirs a folder of its own:
 
    ```sh
-   WORKER_ROLES=~/.config/entaxis/agents/worker-roles.json ~/.local/lib/entaxis/agents/agents-worker probe
+   build/bin/agents-gateway --config routes.json --socket "$XDG_RUNTIME_DIR/entaxis-workers/gateway.sock"
    ```
+
+   Name that folder in `~/.config/systemd/user/agents-place@.service.d/gateway.conf`:
+
+   ```ini
+   [Service]
+   Environment=WORKER_GATEWAY=%t/entaxis-workers
+   ```
+
+   - The gateway makes the folder with the mode 700. One that is there already needs that
+     mode.
+   - The worker sees the whole folder. Only `gateway.sock` and the `gateway.owner` of the
+     gateway may be in it, so never name the folder of all the user's sockets.
+   - The socket has to have the name `gateway.sock`.
+   - Give its route a name that the other gateway does not have, and use that name as
+     `model` in the roles. When the drop-in is missing, each run then ends as
+     `model-unknown` with the cost 0.
+3. Copy the files and ask the gateway for each role. `ready` is the right answer, and no
+   model is asked. At the default socket leave `AGENTS_GATEWAY` out:
+
+   ```sh
+   WORKER_ROLES=~/.config/entaxis/agents/worker-roles.json \
+   AGENTS_GATEWAY="$XDG_RUNTIME_DIR/entaxis-workers/gateway.sock" \
+   ~/.local/lib/entaxis/agents/agents-worker probe
+   ```
+
+   This asks the gateway that you name here. It does not look at the drop-in.
 
 4. Start the place. `done/ready-1` is there then, and no worker runs yet:
 
@@ -841,12 +869,14 @@ To take it away again:
 2. Stop the program.
 3. Run `systemctl --user disable --now agents-place-open@1.service`. It also stops a worker
    that still runs. Wait until `done/start-1` is gone.
-4. Remove the seven units and `agents-place@.service.d`, if you made one. Then run
+4. Remove the seven units and the folder `agents-place@.service.d` of step 2. Then run
    `systemctl --user daemon-reload` and `systemctl --user reset-failed 'agents-place*'`.
-5. Remove the two programs and the roles. The gateway can have other clients.
+5. Remove the two programs and the roles. Stop a gateway that only the workers used. One
+   at the default socket can have other clients.
 6. Keep the store of the program and the folder `workers`. Both know which keys were used.
 
 `task place:installed` follows these steps, in and out, in a home folder of its own and with
-a synthetic model. Before it writes anything it refuses the user's own home folder and
+a synthetic model. Another gateway has the default socket there, and its model is never
+asked. Before it writes anything it refuses the user's own home folder and
 process manager, also behind a link; `task place:own` shows that. **Not tried:** a run with
 a real model.
