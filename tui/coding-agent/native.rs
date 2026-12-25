@@ -416,6 +416,8 @@ mod crew;
 mod drive;
 mod history;
 mod permission;
+#[cfg(test)]
+mod saved;
 mod screen;
 mod settings;
 use activity::Activity;
@@ -633,14 +635,14 @@ fn restore(repl: &mut Repl, routes: &[RouteInfo], session: &history::Session) ->
     Ok(())
 }
 
-fn persist(repl: &Repl, run: &Run, agent: &str, id: &str, messages: Option<&[Message]>) {
+fn persist(repl: &Repl, run: &Run, id: &str, messages: Option<&[Message]>) {
     let Ok(screen) = repl.screen() else {
         return;
     };
     let session = history::Session {
         id: id.into(),
-        agent: agent.into(),
-        model: run.model.clone(),
+        agent: screen.agent,
+        model: screen.alias,
         workspace: run
             .workspace
             .as_ref()
@@ -690,18 +692,24 @@ fn lines(
         let line = line.map_err(|_| "stdin")?;
         if line.trim() == "/compact" {
             println!("{}", compact(&mut repl)?);
-            persist(&repl, &run, &agent, &session_id, None);
+            persist(&repl, &run, &session_id, None);
             continue;
         }
         if !selected && !line.trim().is_empty() && !line.trim_start().starts_with('/') {
+            let before = repl.screen()?;
             repl.select(&agent, &run.model, &routes(&run.gateway)?)?;
             selected = true;
+            // Another agent or route starts another chat. The saved one stays.
+            let changed = before.agent != agent || before.alias != run.model;
+            if changed && !before.previous.is_empty() {
+                session_id = history::new_id();
+            }
         }
         repl.insert(&line)?;
         let screen = repl.enter()?;
         match screen.intent {
             Intent::Quit => {
-                persist(&repl, &run, &agent, &session_id, None);
+                persist(&repl, &run, &session_id, None);
                 break;
             }
             Intent::Usage => println!("{}", usage(&screen, &run, fetch_quote(&run).as_ref())),
@@ -734,7 +742,7 @@ fn lines(
                 return Err("interactive-only".into());
             }
             Intent::Idle => {}
-            Intent::Clear => persist(&repl, &run, &agent, &session_id, None),
+            Intent::Clear => persist(&repl, &run, &session_id, None),
             Intent::Submit => {
                 let current = screen;
                 let mut next = run.clone();
@@ -759,7 +767,7 @@ fn lines(
                     },
                 );
                 println!("{}", turn.finish(&mut repl, &run, result)?);
-                persist(&repl, &run, &agent, &session_id, None);
+                persist(&repl, &run, &session_id, None);
             }
         }
     }
@@ -846,6 +854,8 @@ struct Chat {
     /// The sub-agent whose change waits for the approval.
     asker: Option<usize>,
     stop: Arc<AtomicBool>,
+    /// The agent and the route that the person chose for another chat.
+    wanted: Option<(String, String)>,
 }
 
 impl Chat {
@@ -877,6 +887,7 @@ impl Chat {
             approval: None,
             asker: None,
             stop: Arc::default(),
+            wanted: None,
         };
         if chat
             .run
@@ -1016,9 +1027,28 @@ impl Chat {
         self.selected = 0;
     }
 
-    fn select(&mut self, agent: String, alias: String) -> Result<()> {
-        self.ui.select(&agent, &alias, &self.catalog)?;
+    /// The gateway has this route for this agent.
+    fn serves(&self, agent: &str, alias: &str) -> Result<bool> {
+        let aliases = self.ui.aliases(agent, &self.catalog)?;
+        Ok(aliases.iter().any(|known| known == alias))
+    }
+
+    /// Take an agent and a route. A chat with a prompt keeps its own and stays
+    /// as it is: another pair opens another chat.
+    fn select(&mut self, agent: String, alias: String) -> Result<Intent> {
         let changed = self.agent != agent || self.run.model != alias;
+        let prompted = self.log.iter().any(|m| matches!(m, Message::User(_)))
+            || !self.ui.screen()?.previous.is_empty();
+        if changed && prompted {
+            if !self.serves(&agent, &alias)? {
+                return Err("model-unknown".into());
+            }
+            self.reset_picker();
+            self.status.clear();
+            self.wanted = Some((agent, alias));
+            return Ok(Intent::Create);
+        }
+        self.ui.select(&agent, &alias, &self.catalog)?;
         self.agent = agent;
         self.run.model = alias;
         self.quote = fetch_quote(&self.run);
@@ -1031,7 +1061,7 @@ impl Chat {
             self.latest();
             self.status = "New chat".into();
         }
-        Ok(())
+        Ok(Intent::Idle)
     }
 
     fn models(&mut self, agent: String) -> Result<()> {
@@ -1400,8 +1430,7 @@ impl Chat {
                 return Ok(Intent::Idle);
             }
             Picker::Models(agent, aliases) => {
-                self.select(agent.clone(), aliases[self.selected].clone())?;
-                return Ok(Intent::Idle);
+                return self.select(agent.clone(), aliases[self.selected].clone());
             }
             Picker::Audio(_) => return Ok(Intent::Audio),
             Picker::Commands => {}
@@ -1422,11 +1451,7 @@ impl Chat {
             let state = self.ui.screen()?;
             if self.agent != state.agent || self.run.model != state.alias {
                 self.select(self.agent.clone(), self.run.model.clone())?;
-            } else if !self
-                .ui
-                .aliases(&self.agent, &self.catalog)?
-                .contains(&self.run.model)
-            {
+            } else if !self.serves(&self.agent, &self.run.model)? {
                 return Err("model-unknown".into());
             }
         }
@@ -1456,7 +1481,7 @@ impl Chat {
             Intent::Model if state.argument.is_empty() => self.models(self.agent.clone())?,
             Intent::Model => {
                 self.refresh()?;
-                self.select(self.agent.clone(), state.argument)?;
+                return self.select(self.agent.clone(), state.argument);
             }
             Intent::Unknown => return Err("Unknown command · /help for shortcuts".into()),
             Intent::Help => self.log.push(Message::Note(HELP.into())),
@@ -1489,7 +1514,7 @@ fn problem(error: &str) -> String {
         }
         "model-unknown" | "incompatible-model" => "Select a compatible route with /model".into(),
         "context-full" => {
-            "Context full · shorten the prompt or choose a larger route with /model".into()
+            "Context full · shorten the prompt, or /model opens a new chat on a larger route".into()
         }
         "vendor-needs-read-only" => "Reopen without --write for this agent".into(),
         "no-output" => "No tool output yet".into(),
@@ -2592,7 +2617,14 @@ impl Controller {
                     }
                 }
                 Intent::Create => {
-                    let next = Chat::start(base, &prefs.now, &prefs.now.agent, &prefs.now.model);
+                    let wanted = chat.wanted.take();
+                    let (agent, model) = wanted
+                        .as_ref()
+                        .map_or((&prefs.now.agent, &prefs.now.model), |(a, m)| (a, m));
+                    let mut next = Chat::start(base, &prefs.now, agent, model);
+                    if wanted.is_some() {
+                        next.status = "New chat · the one before stays in /chats".into();
+                    }
                     sessions.navigate("create")?;
                     chats.push(next);
                 }

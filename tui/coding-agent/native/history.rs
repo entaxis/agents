@@ -4,7 +4,6 @@ use super::screen::Message;
 use agents_runtime::native::{Result, protocol::Round};
 use serde::{Deserialize, Serialize};
 use std::{
-    env,
     ffi::OsStr,
     fs::{self, OpenOptions},
     io::Write,
@@ -46,15 +45,24 @@ pub fn now_millis() -> i64 {
         .unwrap_or(0)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The state folder of the test on this thread.
+    pub static STATE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A test never reads or writes the saved chats of a person.
+#[cfg(test)]
 fn state_base() -> Option<PathBuf> {
-    // A test never writes into the saved chats of a person.
-    if cfg!(test) {
-        return None;
-    }
-    if let Some(dir) = env::var_os("XDG_STATE_HOME") {
+    STATE.with_borrow(Clone::clone)
+}
+
+#[cfg(not(test))]
+fn state_base() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("XDG_STATE_HOME") {
         return Some(PathBuf::from(dir));
     }
-    env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
 }
 
 /// The private directory holding session files, created `0o700` on demand.

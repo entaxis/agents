@@ -3,8 +3,8 @@
 The Linux client keeps several chats open. Native runs the Entaxis
 session. Codex and Claude Code use their installed programs. Each needs
 a compatible route in the model gateway. Changing the agent or route
-starts a new chat, so a different model never gets the previous one by
-accident.
+opens a new chat, so a different model never gets the previous one by
+accident. The chat before stays open and saved.
 
 ## Open the client
 
@@ -176,6 +176,8 @@ Vendor agents stay read-only.
    and confirm a compatible route.
 2. Use `/model` to change the route. The name in the header is the
    gateway alias. Each alias maps to a model and one or more upstreams.
+   Once a chat has a prompt, another agent or route opens a new chat with a
+   budget of its own. Ctrl+O shows both.
 3. Type a question. Enter sends it. Ctrl+J adds a line. Esc requests
    cancellation while the agent is busy.
 
