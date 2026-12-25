@@ -95,7 +95,7 @@ pub fn connect(path: &Path) -> Result<UnixStream> {
 
 pub struct Socket {
     pub listener: UnixListener,
-    _owner: File,
+    owner: File,
     _dir: File,
     address: PathBuf,
 }
@@ -103,6 +103,9 @@ pub struct Socket {
 impl Drop for Socket {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.address);
+        // Last, or this removes the socket of the next owner. A program that
+        // starts now has a copy of the file, and closing one keeps the lock.
+        let _ = self.owner.unlock();
     }
 }
 
@@ -130,8 +133,38 @@ pub fn listen(path: &Path) -> Result<Socket> {
         .map_err(|_| "gateway-permissions")?;
     Ok(Socket {
         listener,
-        _owner: owner,
+        owner,
         _dir: dir,
         address,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program that starts has a copy of each open file for a moment.
+    #[test]
+    fn a_path_is_free_as_soon_as_its_owner_ends() {
+        let dir = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(env::current_dir().unwrap())
+            .unwrap();
+        let path = dir.path().join("model.sock");
+        let refused = || listen(&path).err();
+        let taken = Some("gateway-already-running".to_owned());
+
+        let first = listen(&path).unwrap();
+        let copy = first.owner.try_clone().unwrap();
+        assert_eq!(refused(), taken);
+        drop(first);
+
+        let second = listen(&path).unwrap();
+        connect(&path).unwrap();
+        assert_eq!(refused(), taken);
+        drop(copy);
+        assert_eq!(refused(), taken);
+        drop(second);
+        assert_eq!(refused(), None);
+    }
 }

@@ -15,7 +15,10 @@ use config::{Config, Route, Upstream, Wire};
 use std::{
     collections::BTreeMap,
     io::Write,
-    os::unix::net::{UnixListener, UnixStream},
+    os::{
+        fd::{AsRawFd, RawFd},
+        unix::net::{UnixListener, UnixStream},
+    },
     path::PathBuf,
     process::ExitCode,
     sync::{Condvar, Mutex},
@@ -37,8 +40,12 @@ struct Options {
     check: bool,
 }
 
-/// As many model calls run at the same time. One more waits for its place.
+/// As many model calls run for clients that are there. One more waits for its
+/// place.
 const CALLS: usize = 8;
+/// As many calls run in all, with those whose client left. Each of them keeps a
+/// connection until its bill comes, and the others need some too.
+const RUNNING: usize = 32;
 /// As many connections are open at the same time. The calls that wait and the
 /// connections that send nothing leave room for the short questions.
 const CONNECTIONS: usize = 64;
@@ -50,8 +57,8 @@ struct Gateway {
     http: ureq::Agent,
     /// One window per process. Unreported attempts keep their reservation.
     tokens: Mutex<BTreeMap<String, i64>>,
-    /// The model calls that run now.
-    calls: Mutex<usize>,
+    /// The clients of the model calls that run now.
+    calls: Mutex<BTreeMap<RawFd, UnixStream>>,
     ended: Condvar,
 }
 
@@ -67,13 +74,13 @@ fn left(client: &UnixStream) -> bool {
     !matches!(more, Ok((1.., _)) | Err(Errno::AGAIN | Errno::INTR))
 }
 
-/// The place of one model call.
-struct Place<'a>(&'a Gateway);
+/// The place of one model call, under the name of its client in `calls`.
+struct Place<'a>(&'a Gateway, RawFd);
 
 impl Drop for Place<'_> {
     fn drop(&mut self) {
         if let Ok(mut calls) = self.0.calls.lock() {
-            *calls -= 1;
+            calls.remove(&self.1);
         }
         self.0.ended.notify_one();
     }
@@ -207,22 +214,26 @@ impl Gateway {
             config,
             http,
             tokens: Mutex::new(BTreeMap::new()),
-            calls: Mutex::new(0),
+            calls: Mutex::new(BTreeMap::new()),
             ended: Condvar::new(),
         }
     }
 
-    /// Wait until another model call may run, or until its client leaves.
+    /// Wait until another model call may run, or until its client leaves. A call
+    /// whose client left runs on to its bill, but nobody has to wait for it.
     fn place(&self, client: &UnixStream) -> Result<Place<'_>> {
         let lost = "accounting-unavailable";
+        let copy = client.try_clone().map_err(|_| lost)?;
+        let name = copy.as_raw_fd();
         let mut calls = self.calls.lock().map_err(|_| lost)?;
         loop {
             if left(client) {
                 return Err("cancelled".into());
             }
-            if *calls < CALLS {
-                *calls += 1;
-                return Ok(Place(self));
+            let there = calls.values().filter(|client| !left(client)).count();
+            if there < CALLS && calls.len() < RUNNING {
+                calls.insert(name, copy);
+                return Ok(Place(self, name));
             }
             (calls, _) = self.ended.wait_timeout(calls, TICK).map_err(|_| lost)?;
         }
