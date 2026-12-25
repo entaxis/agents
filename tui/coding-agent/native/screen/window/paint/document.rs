@@ -135,6 +135,11 @@ pub(super) fn hang(galley: &mut Arc<Galley>, chips: &[u32]) {
     }
 }
 
+/// The button that copies a whole message, at the right of its top.
+fn corner(width: f32, top: f32) -> Rect {
+    area(width - 64., top, 58., 22.)
+}
+
 fn rows(top: u8, bottom: u8) -> CornerRadius {
     CornerRadius {
         nw: top,
@@ -229,6 +234,53 @@ impl Page<'_> {
             links,
             chips,
         }
+    }
+
+    /// Break the rows of a text that stand beside a button, so that they end
+    /// before it. `room` is the width there and `deep` the end of the button.
+    /// The rows below keep the whole width.
+    fn beside(&self, galley: &mut Arc<Galley>, chips: &[u32], room: f32, deep: f32) {
+        let near = |galley: &Galley| {
+            let near = galley.rows.iter().take_while(|row| row.rect.top() < deep);
+            near.count()
+        };
+        let mut rows = galley.rows[..near(galley)].iter();
+        if rows.all(|row| row.rect.right() <= room) {
+            return;
+        }
+        let whole = galley.job.clone();
+        let mut job = LayoutJob::clone(&whole);
+        job.wrap.max_width = room.max(24.);
+        let narrow = self.p.layout_job(job.clone());
+        job.wrap.max_width = whole.wrap.max_width;
+        let mut added = Vec::new();
+        let mut end = 0;
+        for row in &narrow.rows[..near(&narrow)] {
+            let glyphs = job.text[end..].chars().take(row.glyphs.len());
+            end += glyphs.map(char::len_utf8).sum::<usize>();
+            let breaks = !row.ends_with_newline && end < job.text.len();
+            if breaks {
+                let parts = &mut job.sections;
+                let last = parts.iter().rposition(|s| s.byte_range.start < end);
+                let last = last.unwrap_or_default();
+                parts[last].byte_range.end += 1;
+                for part in &mut parts[last + 1..] {
+                    part.byte_range.start += 1;
+                    part.byte_range.end += 1;
+                }
+                job.text.insert(end, '\n');
+            }
+            added.push(breaks);
+            end = (end + 1).min(job.text.len());
+        }
+        *galley = self.p.layout_job(job);
+        // The text stays the source, without these breaks.
+        let laid = Arc::make_mut(galley);
+        laid.job = whole;
+        for (row, added) in laid.rows.iter_mut().zip(added) {
+            row.ends_with_newline &= !added;
+        }
+        hang(galley, chips);
     }
 
     /// Code with a header and a copy button. Added and removed lines of a
@@ -598,6 +650,7 @@ impl Page<'_> {
         let body = FontId::proportional(BODY);
         let half = self.ui.fonts(|fonts| fonts.row_height(&body)) / 2.;
         let number = self.ascent(body) - self.ascent(self.strong(16.));
+        let button = corner(width, 2.);
         let mut out: Vec<Section> = Vec::new();
         let mut above: Vec<Lead> = Vec::new();
         for (n, block) in markdown::blocks(text).into_iter().enumerate() {
@@ -664,15 +717,26 @@ impl Page<'_> {
                 }
             }
             let listed = matches!(block.leads.last(), Some(Lead::List(_)));
+            let card = matches!(block.kind, Kind::Code { .. } | Kind::Table { .. });
+            let share = |piece: &mut Piece| {
+                if let Piece::Text { galley, chips, .. } = piece
+                    && n == 0
+                {
+                    let room = button.left() - 8. - x;
+                    self.beside(galley, chips, room, button.bottom() - top);
+                }
+            };
             let mut section = match block.kind {
                 Kind::Heading(level, rich) => {
                     let size = [26., 22., 19.5, 18., 17., 16.][level.clamp(1, 6) - 1];
                     let line = f32::round(size * 1.36);
-                    let piece = self.rich(&rich, size, line, true, tone, width - x);
+                    let mut piece = self.rich(&rich, size, line, true, tone, width - x);
+                    share(&mut piece);
                     self.text(piece, x, if level < 3 { 22. } else { 18. })
                 }
                 Kind::Text(rich) => {
-                    let piece = self.rich(&rich, BODY, LINE, false, tone, width - x);
+                    let mut piece = self.rich(&rich, BODY, LINE, false, tone, width - x);
+                    share(&mut piece);
                     let tight = listed && !block.gap;
                     self.text(piece, x, if tight { 4. } else { 11. })
                 }
@@ -702,6 +766,7 @@ impl Page<'_> {
                 }
                 section.height += top;
             }
+            let covered = section.pieces.iter().any(|piece| piece.under(button, card));
             section.height = section.height.max(if leads.is_empty() { 0. } else { LINE });
             for (at, shared, ink, notice) in bars.into_iter().rev() {
                 let start = if shared { -section.gap } else { 0. };
@@ -730,6 +795,13 @@ impl Page<'_> {
             section.pieces.extend(leads);
             if n == 0 {
                 section.gap = 18.;
+                if covered {
+                    // A card has a top of its own, so it goes below the button.
+                    for piece in &mut section.pieces {
+                        piece.lower(button.bottom());
+                    }
+                    section.height += button.bottom();
+                }
                 section.pieces.push(Piece::Mark(pos2(13., 13.)));
             }
             above = block.leads;
@@ -737,10 +809,10 @@ impl Page<'_> {
         }
         if let Some(first) = out.first_mut() {
             first.pieces.push(Piece::Copy {
-                rect: area(width - 64., 2., 58., 22.),
+                rect: button,
                 text: text.into(),
             });
-            first.height = first.height.max(24.);
+            first.height = first.height.max(button.bottom());
         }
         out
     }
@@ -953,17 +1025,22 @@ impl Page<'_> {
         boxed: bool,
         width: f32,
     ) -> Section {
-        let galley = self.p.layout(
+        let mut galley = self.p.layout(
             clean(text),
             FontId::proportional(size),
             tone,
             width - GUTTER - 14.,
         );
-        let mut height = galley.size().y;
-        let mut pieces = Vec::new();
+        let button = corner(width, 4.);
         let mut y = 0.;
         if boxed {
             y = 9.;
+            let room = button.left() - 8. - (GUTTER + 10.);
+            self.beside(&mut galley, &[], room, button.bottom() - y);
+        }
+        let mut height = galley.size().y;
+        let mut pieces = Vec::new();
+        if boxed {
             height = (height + 18.).max(26.);
             pieces.push(fill(
                 area(GUTTER - 4., 0., width - GUTTER + 4., height),
@@ -972,7 +1049,7 @@ impl Page<'_> {
                 tone.gamma_multiply(0.28),
             ));
             pieces.push(Piece::Copy {
-                rect: area(width - 64., 4., 58., 22.),
+                rect: button,
                 text: text.into(),
             });
         }
@@ -989,6 +1066,20 @@ impl Page<'_> {
 }
 
 impl Piece {
+    /// Whether a button there would lie over this text, or over this card.
+    fn under(&self, button: Rect, card: bool) -> bool {
+        match self {
+            Self::Text { at, galley, .. } => {
+                let mut glyphs = galley.rows.iter().flat_map(|row| &row.glyphs);
+                glyphs.any(|glyph| {
+                    !glyph.chr.is_whitespace() && cell(glyph).translate(*at).intersects(button)
+                })
+            }
+            Self::Fill { rect, .. } => card && rect.intersects(button),
+            _ => false,
+        }
+    }
+
     fn lower(&mut self, by: f32) {
         match self {
             Self::Text { at, .. } => at.y += by,

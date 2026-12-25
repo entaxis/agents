@@ -384,6 +384,109 @@ fn gpu_is_an_interactive_native_mode_only() {
     assert!(Options::try_parse_from(["chat", "--gpu"]).is_err());
 }
 
+/// The boxes of the glyphs that a person sees, row by row.
+fn inked(galley: &egui::Galley, at: egui::Pos2) -> Vec<Vec<Rect>> {
+    let glyphs = |row: &egui::epaint::text::Row| {
+        let seen = row.glyphs.iter().filter(|g| !g.chr.is_whitespace());
+        seen.map(|g| paint::cell(g).translate(at.to_vec2()))
+            .collect()
+    };
+    galley.rows.iter().map(glyphs).collect()
+}
+
+/// `Copy` of an answer, of a card in it and of an error have a place of their
+/// own at every width. A text gives up no more than the rows beside it.
+#[test]
+fn no_text_lies_under_a_copy_button() {
+    let long = "I have no shell and no task runner, only reads, writes and search. ".repeat(12);
+    let word = "unbroken/".repeat(60);
+    let chips = "Run `task check --all` or `task test` here. ".repeat(12);
+    let table = "| Name | What it does |\n|--|--|\n| check | Look at every file |\n";
+    let wide = format!("| Name | {long} |\n|--|--|\n| check | Read |\n");
+    let answers = [
+        ("paragraph", long.clone()),
+        ("word", word.clone()),
+        ("chips", chips),
+        ("short", "Done.".into()),
+        ("heading 1", format!("# {long}")),
+        ("heading 4", format!("#### {long}")),
+        ("heading 6", format!("###### {long}")),
+        ("list", format!("- {long}\n- {long}\n")),
+        ("tasks", format!("1. [x] {long}\n2. [ ] {long}\n")),
+        ("code", format!("```rust\nfn main() {{}} // {long}\n```\n")),
+        ("listed code", format!("- ```\n  {long}\n  ```\n")),
+        ("table", table.into()),
+        ("wide table", wide),
+        ("rule", format!("---\n\n{long}")),
+        ("quote", format!("> {long}")),
+        ("notice", format!("> [!WARNING]\n> {long}")),
+    ];
+    let answers = answers.map(|(kind, text)| (kind, Message::Agent(text)));
+    let errors = [("error", long.clone()), ("error of one word", word)];
+    let errors = errors.map(|(kind, text)| (kind, Message::Error(text)));
+    let ctx = Context::default();
+    let mut wrong = Vec::new();
+    for (kind, message) in answers.into_iter().chain(errors) {
+        let messages = [message];
+        let view = View {
+            messages: &messages,
+            activity: None,
+            ..sample()
+        };
+        for width in (460..1300).step_by(35) {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    Default::default(),
+                    Vec2::new(width as f32, 1600.),
+                )),
+                ..RawInput::default()
+            };
+            let mut canvas = Canvas::default();
+            let output = ctx.run(input, |ctx| {
+                canvas.draw(ctx, &view, &mut 0, 0, Theme::Terminal).unwrap();
+            });
+            let mut texts = Vec::new();
+            for shape in output.shapes {
+                if let Shape::Text(text) = shape.shape {
+                    texts.push((text.pos, text.galley.clone()));
+                }
+            }
+            let mut buttons = Vec::new();
+            for (n, (at, galley)) in texts.iter().enumerate() {
+                if galley.text() == "Copy" {
+                    let center = galley.rect.translate(at.to_vec2()).center();
+                    buttons.push((n, Rect::from_center_size(center, Vec2::new(58., 22.))));
+                }
+            }
+            assert!(!buttons.is_empty(), "{kind} at {width}");
+            for (n, (at, galley)) in texts.iter().enumerate() {
+                let rows = inked(galley, *at);
+                let under = |glyph: &Rect| {
+                    let mut others = buttons.iter().filter(|(button, _)| *button != n);
+                    others.any(|(_, button)| button.shrink(0.5).intersects(*glyph))
+                };
+                if rows.iter().flatten().any(under) {
+                    let start: String = galley.text().chars().take(20).collect();
+                    wrong.push(format!("{kind} at {width}: {start}"));
+                }
+                if galley.text().trim() != long.trim() || kind.contains("table") {
+                    continue;
+                }
+                // Search counts the characters of the rows.
+                let glyphs = galley.rows.iter().flat_map(|row| &row.glyphs);
+                let shown: String = glyphs.map(|glyph| glyph.chr).collect();
+                assert_eq!(shown, galley.text(), "{kind} at {width}");
+                let ends = rows.iter().skip(1).flatten().map(Rect::right);
+                assert!(
+                    ends.fold(0., f32::max) > buttons[0].1.left(),
+                    "{kind} at {width} leaves the column empty"
+                );
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} places: {wrong:#?}", wrong.len());
+}
+
 /// Every text of one frame and its place.
 fn texts(
     ctx: &Context,

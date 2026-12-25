@@ -215,7 +215,7 @@ fn mark(p: &Painter, at: Pos2, size: f32, tint: Color, pulse: f32) {
 
 /// The font's box around a glyph. A row can be higher than its font, and
 /// then the text stands at the top of the row.
-fn cell(glyph: &egui::epaint::text::Glyph) -> Rect {
+pub(super) fn cell(glyph: &egui::epaint::text::Glyph) -> Rect {
     let top = glyph.pos.y - glyph.font_ascent;
     Rect::from_min_max(
         pos2(glyph.pos.x, top),
