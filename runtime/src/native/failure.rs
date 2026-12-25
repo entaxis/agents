@@ -8,6 +8,7 @@ use super::{
 use serde::de::DeserializeOwned;
 use std::{
     io::{self, Read},
+    net::Shutdown,
     os::unix::net::UnixStream,
     sync::atomic::{AtomicBool, Ordering},
     thread,
@@ -154,6 +155,8 @@ impl Read for Patient<'_> {
             let now = Instant::now();
             if !self.cancelled && self.cancel.load(Ordering::Acquire) {
                 self.cancelled = true;
+                // A gateway that has not sent the call yet refuses it then.
+                let _ = self.connection.shutdown(Shutdown::Write);
                 self.until = self.until.min(now + self.bill);
             }
             if now >= self.until {

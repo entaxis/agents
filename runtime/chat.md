@@ -689,7 +689,8 @@ never runs terminal commands from an answer.
 Before the first call of a turn the app asks the gateway for the price and
 the tools. A busy gateway can answer late. A cancel ends this wait at once and
 costs nothing. After 140 seconds without an answer the turn ends with
-`Gateway unavailable`.
+`Gateway unavailable`. The gateway runs eight model calls at the same time, and
+one more waits. A cancel ends this wait too, and the call costs nothing.
 
 A reply can take 30 minutes. The gateway gives it up after two minutes
 without a new piece, or after ten when the provider sends the answer in one

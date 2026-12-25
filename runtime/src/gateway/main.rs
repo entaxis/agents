@@ -42,6 +42,8 @@ const CALLS: usize = 8;
 /// As many connections are open at the same time. The calls that wait and the
 /// connections that send nothing leave room for the short questions.
 const CONNECTIONS: usize = 64;
+/// How soon a call that waits for its place sees that its client left.
+const TICK: Duration = Duration::from_millis(200);
 
 struct Gateway {
     config: Config,
@@ -51,6 +53,18 @@ struct Gateway {
     /// The model calls that run now.
     calls: Mutex<usize>,
     ended: Condvar,
+}
+
+/// Whether the client hung up or cancelled. It sends nothing after its command,
+/// and a cancel closes its side of the connection.
+fn left(client: &UnixStream) -> bool {
+    use rustix::{
+        io::Errno,
+        net::{RecvFlags, recv},
+    };
+    let flags = RecvFlags::PEEK | RecvFlags::DONTWAIT;
+    let more = recv(client, &mut [0u8], flags);
+    !matches!(more, Ok((1.., _)) | Err(Errno::AGAIN | Errno::INTR))
 }
 
 /// The place of one model call.
@@ -198,14 +212,42 @@ impl Gateway {
         }
     }
 
-    /// Wait until another model call may run.
-    fn place(&self) -> Result<Place<'_>> {
+    /// Wait until another model call may run, or until its client leaves.
+    fn place(&self, client: &UnixStream) -> Result<Place<'_>> {
         let lost = "accounting-unavailable";
-        let calls = self.calls.lock().map_err(|_| lost)?;
-        let full = |calls: &mut usize| *calls >= CALLS;
-        let mut calls = self.ended.wait_while(calls, full).map_err(|_| lost)?;
-        *calls += 1;
-        Ok(Place(self))
+        let mut calls = self.calls.lock().map_err(|_| lost)?;
+        loop {
+            if left(client) {
+                return Err("cancelled".into());
+            }
+            if *calls < CALLS {
+                *calls += 1;
+                return Ok(Place(self));
+            }
+            (calls, _) = self.ended.wait_timeout(calls, TICK).map_err(|_| lost)?;
+        }
+    }
+
+    /// The price of a request, and the upstreams that cannot take it.
+    fn admit(&self, request: &Inquiry) -> Result<(Quote, Vec<String>)> {
+        match request {
+            Inquiry::Native(n) => {
+                let quote = self.config.quote(&n.quote.alias)?;
+                n.admit(&quote)?;
+                Ok((quote, Vec::new()))
+            }
+            Inquiry::Supervised(s) => {
+                let quote = self.config.quote(&s.alias)?;
+                Ok((quote, relay::incompatible(&self.config, &s.path)?))
+            }
+        }
+    }
+
+    /// Make a model call as soon as it has its place.
+    fn call(&self, request: Inquiry, client: &mut UnixStream, pieces: bool) -> Result<Response> {
+        self.admit(&request)?;
+        let _place = self.place(client)?;
+        self.exchange(request, pieces.then_some(client))
     }
 
     fn forward(
@@ -355,20 +397,8 @@ impl Gateway {
         mut request: Inquiry,
         mut stream: Option<&mut UnixStream>,
     ) -> Result<Response> {
-        let alias = match &request {
-            Inquiry::Native(n) => &n.quote.alias,
-            Inquiry::Supervised(s) => &s.alias,
-        };
-        let alias = &alias.clone();
-        let quote = self.config.quote(alias)?;
-        let mut down = match &request {
-            Inquiry::Native(n) => {
-                n.admit(&quote)?;
-                Vec::new()
-            }
-            Inquiry::Supervised(s) => relay::incompatible(&self.config, &s.path)?,
-        };
-        let _place = self.place()?;
+        let (quote, mut down) = self.admit(&request)?;
+        let alias = &quote.alias;
         let mut first = None;
         loop {
             let (route, upstream) = {
@@ -459,12 +489,10 @@ impl Gateway {
                 Ok(Response::Tools(names.collect()))
             }
             Ok(Command::Detail { alias }) => self.detail(&alias).map(Response::Detail),
-            Ok(Command::Infer(request)) => self.exchange(Inquiry::Native(request), None),
-            Ok(Command::Stream(request)) => {
-                self.exchange(Inquiry::Native(request), Some(&mut stream))
-            }
+            Ok(Command::Infer(request)) => self.call(Inquiry::Native(request), &mut stream, false),
+            Ok(Command::Stream(request)) => self.call(Inquiry::Native(request), &mut stream, true),
             Ok(Command::Relay(request)) => {
-                self.exchange(Inquiry::Supervised(request), Some(&mut stream))
+                self.call(Inquiry::Supervised(request), &mut stream, true)
             }
             Err(_) => Err("invalid-request".into()),
         }

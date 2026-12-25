@@ -26,7 +26,7 @@ fn text(wire: Wire, streaming: bool, text: &str, cut: bool) -> String {
 }
 
 /// A chat without a project.
-fn chat() -> Run {
+pub(super) fn chat() -> Run {
     Run {
         gateway: "".into(),
         model: "a".into(),
