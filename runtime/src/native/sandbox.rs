@@ -650,8 +650,8 @@ mod tests {
     fn pipe(project: &Path, name: &str, flags: OFlags) -> fs::File {
         let path = project.join(name);
         mkfifoat(CWD, &path, Mode::from_raw_mode(0o600)).unwrap();
-        let file = openat(CWD, &path, flags | OFlags::NONBLOCK, Mode::empty());
-        file.unwrap().into()
+        let flags = flags | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        openat(CWD, &path, flags, Mode::empty()).unwrap().into()
     }
 
     /// What the pipe says within these seconds.
@@ -664,6 +664,24 @@ mod tests {
         poll(&mut pipes, Some(&wait)).unwrap();
         pipes[0].revents()
     }
+
+    /// Waits until somebody says in this pipe that it began.
+    fn begun(alive: &mut fs::File) {
+        assert!(heard(alive, 10).contains(PollFlags::IN), "nothing began");
+        assert_eq!(alive.read(&mut [0; 16]).unwrap(), "begun\n".len());
+    }
+
+    /// Whether nobody holds this pipe any more. Who holds it may end within these seconds.
+    fn closed(alive: &fs::File, seconds: i64) -> bool {
+        heard(alive, seconds).contains(PollFlags::HUP)
+    }
+
+    /// The line of a tool that starts a process in a session of its own, for which nobody
+    /// waits. That process holds the pipe `alive`. It ends at the latest with the test, which
+    /// alone holds the other end of `go`, or after 60 s.
+    const CHILD: &str = "(setsid -f timeout 60 sh -c \
+                         'exec 3> alive 4< go; echo begun >&3; read -r word <&4' \
+                         > /dev/null 2>&1 &)";
 
     /// The words of a sandbox with one wall replaced, to show that a test sees the difference.
     fn opened(words: &[String], wall: &[&str], instead: &[&str]) -> Vec<String> {
@@ -686,12 +704,16 @@ mod tests {
     #[test]
     #[ignore = "needs the sandbox of a machine that runs the clients, and 30 s"]
     fn a_tool_that_hangs_is_stopped_after_30_s() {
-        let (_folder, _, workspace) = scripted("exec sleep 90");
-        let begun = Instant::now();
+        let (_folder, project, workspace) = scripted(&format!("{CHILD}\nexec sleep 90"));
+        let mut alive = pipe(&project, "alive", OFlags::RDONLY);
+        let _go = pipe(&project, "go", OFlags::RDWR);
+        let start = Instant::now();
         let answer = workspace.execute(&reading("a")).unwrap();
         let words = "longer than 30 s and was stopped. It changed nothing.";
         assert!(answer.output.contains(words), "{answer:?}");
-        assert!((29..36).contains(&begun.elapsed().as_secs()));
+        assert!((29..36).contains(&start.elapsed().as_secs()));
+        begun(&mut alive);
+        assert!(closed(&alive, 5), "a process of the tool runs on");
     }
 
     /// An app that waits for the tool of the test below.
@@ -709,9 +731,10 @@ mod tests {
     #[ignore = "needs the sandbox of a machine that runs the clients"]
     fn a_tool_ends_with_an_app_that_is_killed() {
         let (_folder, project, workspace) =
-            scripted("exec 3> alive\necho begun >&3\nexec sleep 90");
-        // The tool holds the pipe, so the pipe closes when the tool is gone.
+            scripted(&format!("exec 4> alive\n{CHILD}\nexec sleep 90"));
+        // The tool and its process hold the pipe, so it closes when both are gone.
         let mut alive = pipe(&project, "alive", OFlags::RDONLY);
+        let _go = pipe(&project, "go", OFlags::RDWR);
         let name = concat!(module_path!(), "::app").split_once("::").unwrap().1;
         let mut app = Command::new(env::current_exe().unwrap())
             .args(["--ignored", "--exact", name])
@@ -719,14 +742,49 @@ mod tests {
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
-        assert!(heard(&alive, 10).contains(PollFlags::IN), "no tool began");
-        assert_eq!(alive.read(&mut [0; 16]).unwrap(), "begun\n".len());
+        begun(&mut alive);
         app.kill().unwrap();
         app.wait().unwrap();
-        assert!(
-            heard(&alive, 5).contains(PollFlags::HUP),
-            "the tool runs on"
+        assert!(closed(&alive, 5), "the tool or its process runs on");
+    }
+
+    /// The tool ends by itself, or its app ends it. Without a space of its own for processes
+    /// what it started goes on.
+    #[test]
+    #[ignore = "needs the sandbox of a machine that runs the clients"]
+    fn a_tool_leaves_no_process_behind() {
+        let (folder, project, workspace) = scripted(&format!("{CHILD}\nread -r word < end"));
+        let go = pipe(&project, "go", OFlags::RDWR);
+        let mut end = pipe(&project, "end", OFlags::RDWR);
+        let mut run = |words: &[String], killed: bool| {
+            let _ = fs::remove_file(project.join("alive"));
+            let mut alive = pipe(&project, "alive", OFlags::RDONLY);
+            let mut tool = launch(words).unwrap();
+            begun(&mut alive);
+            assert!(!closed(&alive, 0), "its process ended before the tool");
+            if killed {
+                tool.kill().unwrap();
+            } else {
+                end.write_all(b"now\n").unwrap();
+            }
+            assert_eq!(tool.wait().unwrap().success(), !killed);
+            alive
+        };
+        let words = words(folder.path(), &workspace, false);
+        for killed in [false, true] {
+            assert!(closed(&run(&words, killed), 5), "killed: {killed}");
+        }
+
+        let shared = opened(&words, &["--unshare-pid"], &[]);
+        let shared = opened(
+            &shared,
+            &["--proc", "/proc"],
+            &["--ro-bind", "/proc", "/proc"],
         );
+        let alive = run(&shared, false);
+        assert!(!closed(&alive, 1), "this test sees no process");
+        drop(go);
+        assert!(closed(&alive, 5));
     }
 
     /// With a second name in the project a later change would reach the file outside.
@@ -767,12 +825,9 @@ mod tests {
             "case \"$(cat)\" in *slow*) echo begun > begun; read -r word < go ;; esac\n\
              echo '{\"ok\":true,\"output\":\"done\"}'",
         );
-        let mut begun = pipe(&project, "begun", OFlags::RDWR);
+        let mut slow_begun = pipe(&project, "begun", OFlags::RDWR);
         let mut go = pipe(&project, "go", OFlags::RDWR);
-        let mut slow_began = || {
-            assert!(heard(&begun, 10).contains(PollFlags::IN), "no tool began");
-            assert_eq!(begun.read(&mut [0; 16]).unwrap(), "begun\n".len());
-        };
+        let mut slow_began = || begun(&mut slow_begun);
         thread::scope(|scope| {
             let slow = scope.spawn(|| workspace.execute(&reading("slow")));
             slow_began();
