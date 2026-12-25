@@ -479,12 +479,14 @@ whether to group the calls.
 A group can contain two to eight independent `list_files`, `read_file`,
 `search` or `outline` calls. Native checks the entire group before starting any
 tool. Each tool runs in its own sandbox. It is stopped after 30 seconds, and
-it ends with the app, also when the app is killed. A tool that breaks does
-not end the turn: the agent reads that it gave no result. If it broke while
-it looked at what a change would meet, nobody is asked. When the tools of three
-replies in a row only break, the turn ends, because the agent can do nothing
-more. Check then that bubblewrap can start a sandbox. The next model request
-includes all the results in the order requested, with the original call IDs.
+it ends with the app, also when the app is killed. The agent then reads that a
+look changed nothing and how to ask for less, or that a part of a change may be
+done. A tool that breaks does not end the turn: the agent reads that it gave no
+result. If it broke while it looked at what a change would meet, nobody is
+asked. When the tools of three replies in a row only break, the turn ends,
+because the agent can do nothing more. Check then that bubblewrap can start a
+sandbox. The next model request includes all the results in the order requested,
+with the original call IDs.
 Activity counts each tool separately. The group uses one model turn.
 
 If the next request has no room on the route, the gateway sends less of

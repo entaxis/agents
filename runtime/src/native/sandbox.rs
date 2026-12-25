@@ -99,21 +99,43 @@ fn home() -> Result<PathBuf> {
 /// has to know. `timeout` exits with 124 after its deadline. When the sandbox
 /// ignores that, `timeout` kills its whole group, itself too. A tool that was
 /// killed inside the sandbox gives 137.
-fn stopped(status: ExitStatus) -> Option<Observation> {
+fn stopped(status: ExitStatus, changes: bool) -> Option<Observation> {
     let end = match (status.code(), status.signal()) {
         (Some(124), _) => "took longer than 30 s and was stopped",
         (Some(137), _) | (_, Some(9)) => "was killed before it ended",
         _ => return None,
     };
-    Some(broken(end))
+    let mut answer = broken(end, changes);
+    if !changes {
+        let less = " Ask for less, such as a folder further down, one file or fewer lines.";
+        answer.output.push_str(less);
+    }
+    Some(answer)
 }
 
-/// The answer for a tool that gave no result. Nobody knows how far it came.
-fn broken(end: &str) -> Observation {
+/// The answer for a tool that gave no result. Nobody knows how far a change came.
+fn broken(end: &str, changes: bool) -> Observation {
+    if !changes {
+        return refused(format!("The tool {end}. It changed nothing."));
+    }
     refused(format!(
         "The tool {end}. If it was a change, a part of it may be done. Look at the path, \
          and in the folders above it for a name with `.agent-` or `.deleted-by-agent-`."
     ))
+}
+
+/// Whether the tool may change the project. A look never does, also not the one
+/// before a change.
+fn changes(action: &Action, word: Option<&str>) -> bool {
+    matches!(
+        action,
+        Action::EditFile { .. }
+            | Action::WriteFile { .. }
+            | Action::DeleteFile { .. }
+            | Action::CreateFolder { .. }
+            | Action::DeleteFolder { .. }
+            | Action::MoveFile { .. }
+    ) && word != Some(LOOK)
 }
 
 /// Nothing ran, or nothing came of it. The words go to the agent.
@@ -311,15 +333,7 @@ impl Workspace {
         rest: impl IntoIterator<Item = String>,
     ) -> Result<Child> {
         let rest: Vec<_> = rest.into_iter().collect();
-        let changes = matches!(
-            action,
-            Action::EditFile { .. }
-                | Action::WriteFile { .. }
-                | Action::DeleteFile { .. }
-                | Action::CreateFolder { .. }
-                | Action::DeleteFolder { .. }
-                | Action::MoveFile { .. }
-        ) && rest.first().is_none_or(|word| word != LOOK);
+        let changes = changes(action, rest.first().map(String::as_str));
         // `timeout` ends a tool that hangs, and a sandbox that hangs. `setpriv` lets
         // the kernel end `timeout` with this thread, and `bwrap` then ends itself and
         // the tool.
@@ -395,7 +409,8 @@ impl Workspace {
         Ok(match self.run(action, version) {
             Ok(answer) => (ToolUse::Gave, answer),
             Err(code) => {
-                let answer = broken(&format!("ended without a result ({code})"));
+                let end = format!("ended without a result ({code})");
+                let answer = broken(&end, changes(action, None));
                 (ToolUse::Broke, answer)
             }
         })
@@ -443,6 +458,7 @@ impl Workspace {
             Some(LOOK) => 4 * 1024 * 1024,
             _ => 256 * 1024,
         };
+        let changes = changes(action, word.as_deref());
         let home = home()?;
         let ways = tempfile::Builder::new()
             .prefix("ways-")
@@ -482,7 +498,7 @@ impl Workspace {
         }
         let status = child.wait().map_err(|_| "tool-exit-unknown")?;
         result?;
-        if let Some(answer) = stopped(status) {
+        if let Some(answer) = stopped(status, changes) {
             return Ok(answer);
         }
         if !status.success() {
@@ -555,13 +571,52 @@ mod tests {
             (&["sh", "-c", stubborn], "was killed before it ended"),
             (&["sh", "-c", "exit 137"], "was killed before it ended"),
         ] {
-            let answer = stopped(end(words)).expect(reason);
-            assert!(!answer.ok);
-            assert!(answer.output.starts_with(&format!("The tool {reason}.")));
-            assert!(answer.output.contains("a part of it may be done"));
+            for (changes, state) in [
+                (true, "If it was a change, a part of it may be done."),
+                (false, "It changed nothing. Ask for less"),
+            ] {
+                let answer = stopped(end(words), changes).expect(reason);
+                assert!(!answer.ok);
+                let start = format!("The tool {reason}. {state}");
+                assert!(answer.output.starts_with(&start), "{answer:?}");
+            }
         }
         for code in ["exit 0", "exit 1"] {
-            assert!(stopped(end(&["sh", "-c", code])).is_none(), "{code}");
+            let end = end(&["sh", "-c", code]);
+            assert!(stopped(end, true).is_none(), "{code}");
+        }
+    }
+
+    #[test]
+    fn only_a_change_can_be_done_in_part() {
+        let path = || "docs".to_owned();
+        let edit = Action::EditFile {
+            path: path(),
+            before: "a".into(),
+            after: "b".into(),
+        };
+        let looks = [
+            reading("docs"),
+            Action::ListFiles { path: path() },
+            Action::Outline { path: path() },
+            Action::Search {
+                path: path(),
+                query: "a".into(),
+            },
+        ];
+        for look in &looks {
+            assert!(!changes(look, None), "{look:?}");
+        }
+        assert!(changes(&edit, None) && !changes(&edit, Some(LOOK)));
+
+        // There is no tool, so each of them breaks.
+        let folder = tempfile::tempdir_in(env::current_dir().unwrap()).unwrap();
+        let alone = Workspace::without_tools(folder.path());
+        let told = |action| alone.execute(action).unwrap().output;
+        assert!(told(&edit).contains("). If it was a change, a part of it may be done."));
+        for look in &looks {
+            let told = told(look);
+            assert!(told.ends_with("). It changed nothing."), "{told}");
         }
     }
 
@@ -611,7 +666,8 @@ mod tests {
         let (_folder, _, workspace) = scripted("exec sleep 90");
         let begun = Instant::now();
         let answer = workspace.execute(&reading("a")).unwrap();
-        assert!(answer.output.contains("longer than 30 s"), "{answer:?}");
+        let words = "longer than 30 s and was stopped. It changed nothing.";
+        assert!(answer.output.contains(words), "{answer:?}");
         assert!((29..36).contains(&begun.elapsed().as_secs()));
     }
 
