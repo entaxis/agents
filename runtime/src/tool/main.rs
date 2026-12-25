@@ -1064,7 +1064,13 @@ mod tests {
 
     #[test]
     fn a_search_says_that_a_huge_folder_was_not_searched_whole() {
-        let (root, _keep) = workspace(&[]);
+        let (above, _keep) = workspace(&[]);
+        let root = above.join("many");
+        fs::create_dir(&root).unwrap();
+        let row = || {
+            let text = list::list(&above, list::BUDGET).unwrap();
+            text.lines().last().unwrap().trim_start().to_owned()
+        };
         for n in 0..4095 {
             fs::write(root.join(format!("{n:04}")), "").unwrap();
         }
@@ -1073,6 +1079,7 @@ mod tests {
         let whole = search(&root, "needle").unwrap();
         assert!(!whole.contains("searched"), "{whole}");
         let listed = list::list(&root, 0).unwrap();
+        assert!(row().starts_with("4095 entries  "), "{}", row());
         // A name that nobody sees counts too.
         for name in [".env", "4095", "4096"] {
             fs::write(root.join(name), "").unwrap();
@@ -1081,6 +1088,7 @@ mod tests {
         assert!(part.contains(note), "{part}");
         assert!(!listed.contains(more));
         assert!(list::list(&root, 0).unwrap().contains(more));
+        assert!(row().contains(" entries or more  "), "{}", row());
     }
 
     #[test]

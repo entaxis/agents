@@ -42,7 +42,10 @@ pub(super) fn list(path: &Path, budget: usize) -> Result<String> {
                     .then(|| entries(entry).ok())
                     .flatten()
                     .filter(|(inside, _)| spend(inside.len() * ENTRY))
-                    .map(|(inside, _)| counted(inside.len(), "entry", "entries"));
+                    .map(|(inside, more)| {
+                        let count = counted(inside.len(), "entry", "entries");
+                        if more { count + " or more" } else { count }
+                    });
                 return [
                     String::new(),
                     inside.unwrap_or("-".into()),
