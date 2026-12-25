@@ -1100,6 +1100,48 @@ fn children(site: &Site) -> Wrong {
     wrong
 }
 
+/// The sandbox program or the right to make a sandbox is missing. No worker begins.
+fn missing(site: &Site) -> Wrong {
+    let none = site.base.join("none/bwrap");
+    // The outer sandbox takes the right away. Without that it changes nothing.
+    let outer = "/usr/bin/bwrap --die-with-parent --dev-bind / / --unshare-user";
+    let mut wrong = Wrong::new();
+    for (key, program, begins) in [
+        ("inside-another", format!("{outer} /usr/bin/bwrap"), true),
+        (
+            "no-user-spaces",
+            format!("{outer} --disable-userns /usr/bin/bwrap"),
+            false,
+        ),
+        ("no-sandbox", none.display().to_string(), false),
+    ] {
+        site.install(|text| {
+            let walls = "--unshare-all";
+            text.replace(
+                &format!("/usr/bin/bwrap {walls}"),
+                &format!("{program} {walls}"),
+            )
+        });
+        site.programs("installed");
+        site.model.expect(key, &[], usize::MAX);
+        site.order(1, key, &["write_file"], "Say that it is done.");
+        let end = site.end(1, key);
+        let left = site.worker(key, "left.json").exists();
+        let seen = [
+            (end.as_str(), (end == DONE) == begins),
+            (
+                "a request to the model",
+                (site.model.asked(key) > 0) == begins,
+            ),
+            ("left.json", left == begins),
+        ];
+        wrong.extend(parts(key, &seen));
+        println!("{key}: {end}, the worker began: {left}");
+    }
+    site.install(str::to_owned);
+    wrong
+}
+
 /// The processes that have this path in their command line or in a variable.
 fn naming(path: &Path) -> Vec<String> {
     let path = path.as_os_str().as_encoded_bytes();
@@ -1237,5 +1279,6 @@ fn check([base, run]: [PathBuf; 2], args: &[OsString]) {
     case(workers(&site, "2"));
     case(again(&site));
     case(children(&site));
+    case(missing(&site));
     assert_eq!(count, 0, "so many lines are not as wanted");
 }
