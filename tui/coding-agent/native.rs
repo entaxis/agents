@@ -222,6 +222,14 @@ impl Turn {
         self.pending.or(crew)
     }
 
+    fn cost(&self) -> history::Cost {
+        history::Cost {
+            paid: self.paid(),
+            held: self.held(),
+            replies: self.replies,
+        }
+    }
+
     fn update(&mut self, progress: Progress) -> String {
         match progress {
             Progress::Reserved { turn, ceiling } => {
@@ -343,6 +351,12 @@ impl Turn {
 /// The prompt carries a line for the model that says the same.
 const FORGOTTEN: &str =
     "The oldest prompts and answers of this chat no longer fit. The model does not see them";
+
+/// The client ended before the turn did, so nobody saw the end of it.
+const UNENDED: &str = "The app stopped, so this turn did not end";
+
+/// A chat whose last save failed says so until a save works.
+const UNSAVED: &str = "This chat is not saved";
 
 /// A turn that ends at a limit has not failed. Its text starts like this.
 const LIMIT: &str = "Stopped at a limit · ";
@@ -635,24 +649,56 @@ fn restore(repl: &mut Repl, routes: &[RouteInfo], session: &history::Session) ->
     Ok(())
 }
 
-fn persist(repl: &Repl, run: &Run, record: &mut history::Record, log: &[Message]) {
-    let Ok(screen) = repl.screen() else {
-        return;
+/// The last client of this chat ended in a turn. The page and the next prompt
+/// say so and hold what the turn did. A call that was open counts as paid.
+fn recover(
+    repl: &mut Repl,
+    run: &Run,
+    log: &mut Vec<Message>,
+    left: history::Unended,
+) -> Result<()> {
+    repl.insert(&left.prompt)?;
+    repl.enter()?;
+    let mut turn = Turn {
+        units: left.cost.paid,
+        pending: left.cost.held,
+        replies: left.cost.replies,
+        tools: left.deeds,
+        ..Turn::default()
     };
-    let session = history::Session {
-        id: record.id.clone(),
-        agent: screen.agent,
-        model: screen.alias,
-        workspace: run
-            .workspace
-            .as_ref()
-            .map(|workspace| workspace.root().to_string_lossy().into_owned()),
-        spent: screen.spent,
-        rounds: screen.previous.clone(),
-        messages: log.to_vec(),
-        timestamp: history::now_millis(),
-    };
-    let _ = record.save(&session);
+    let end = turn.finish(repl, run, Err(UNENDED.into()));
+    log.extend(left.rows);
+    log.push(ending(&end.err().unwrap_or_default()));
+    Ok(())
+}
+
+/// Save a chat of piped lines. With a prompt its turn begins.
+fn persist(
+    repl: &Repl,
+    run: &Run,
+    record: &mut history::Record,
+    log: &[Message],
+    prompt: Option<&str>,
+) {
+    let saved = repl.screen().and_then(|screen| {
+        let session = history::Session {
+            id: record.id.clone(),
+            agent: screen.agent,
+            model: screen.alias,
+            workspace: run
+                .workspace
+                .as_ref()
+                .map(|workspace| workspace.root().to_string_lossy().into_owned()),
+            spent: screen.spent,
+            rounds: screen.previous,
+            messages: log.to_vec(),
+            timestamp: history::now_millis(),
+        };
+        record.save(&session, prompt)
+    });
+    if let Err(why) = saved {
+        eprintln!("{UNSAVED} · {why}");
+    }
 }
 
 fn lines(
@@ -674,22 +720,24 @@ fn lines(
         saved = history::reopen(workspace_key.as_deref(), 1);
     }
     // A script must not go on with another chat than the newest.
-    if saved.held > 0 {
-        return Err(saved.told());
+    let told = saved.told();
+    if saved.held > 0 || saved.shut.is_some() {
+        return Err(told);
     }
-    if let Some((held, session)) = saved.chats.pop()
-        && restore(
-            &mut repl,
-            &routes(&run.gateway).unwrap_or_default(),
-            &session,
-        )
-        .is_ok()
-    {
-        agent = session.agent.clone();
-        run.model = session.model.clone();
+    if !told.is_empty() {
+        eprintln!("{told}");
+    }
+    if let Some((held, session)) = saved.chats.pop() {
+        let known = routes(&run.gateway).unwrap_or_default();
+        restore(&mut repl, &known, &session)?;
+        agent = session.agent;
+        run.model = session.model;
         record = held;
         log = session.messages;
         selected = true;
+        if let Some(left) = record.turn.take() {
+            recover(&mut repl, &run, &mut log, left)?;
+        }
     }
     for line in source {
         let line = line.map_err(|_| "stdin")?;
@@ -700,7 +748,7 @@ fn lines(
             if long {
                 log = condensed_log(log, note);
             }
-            persist(&repl, &run, &mut record, &log);
+            persist(&repl, &run, &mut record, &log, None);
             continue;
         }
         if !selected && !line.trim().is_empty() && !line.trim_start().starts_with('/') {
@@ -718,7 +766,7 @@ fn lines(
         let screen = repl.enter()?;
         match screen.intent {
             Intent::Quit => {
-                persist(&repl, &run, &mut record, &log);
+                persist(&repl, &run, &mut record, &log, None);
                 break;
             }
             Intent::Usage => println!("{}", usage(&screen, &run, fetch_quote(&run).as_ref())),
@@ -753,7 +801,7 @@ fn lines(
             Intent::Idle => {}
             Intent::Clear => {
                 log.clear();
-                persist(&repl, &run, &mut record, &log);
+                persist(&repl, &run, &mut record, &log, None);
             }
             Intent::Submit => {
                 let current = screen;
@@ -763,6 +811,7 @@ fn lines(
                 let typed = current.pending.as_deref().ok_or("no-prompt")?;
                 let prompt = expand_mentions(typed, run.workspace.as_ref().map(Workspace::root));
                 log.push(Message::User(typed.into()));
+                persist(&repl, &run, &mut record, &log, Some(typed));
                 let result = perform(
                     &next,
                     &agent,
@@ -773,6 +822,9 @@ fn lines(
                     |e| {
                         if !matches!(e, Progress::Delta(_)) {
                             eprintln!("{}", turn.update(e));
+                            if let Err(why) = record.step(&[], &turn.tools, turn.cost()) {
+                                eprintln!("{UNSAVED} · {why}");
+                            }
                         }
                         Ok(())
                     },
@@ -782,7 +834,7 @@ fn lines(
                     Ok(text) => Message::Agent(text.clone()),
                     Err(error) => ending(error),
                 });
-                persist(&repl, &run, &mut record, &log);
+                persist(&repl, &run, &mut record, &log, None);
                 println!("{}", settled?);
             }
         }
@@ -852,6 +904,8 @@ struct Chat {
     log: Vec<Message>,
     status: String,
     record: history::Record,
+    /// Why the last save failed.
+    unsaved: Option<String>,
     quote: Option<Quote>,
     picker: Picker,
     selected: usize,
@@ -889,6 +943,7 @@ impl Chat {
             log: Vec::new(),
             status: String::new(),
             record: history::Record::new(),
+            unsaved: None,
             quote: None,
             picker: Picker::Commands,
             selected: 0,
@@ -927,13 +982,20 @@ impl Chat {
     fn restored(
         base: &Run,
         now: &Values,
-        (record, session): (history::Record, history::Session),
+        (mut record, session): (history::Record, history::Session),
     ) -> Self {
         let mut chat = Chat::start(base, now, &session.agent, &session.model);
-        if let Err(error) = restore(&mut chat.ui, &chat.catalog, &session) {
+        let mut log = session.messages.clone();
+        let mut opened = restore(&mut chat.ui, &chat.catalog, &session);
+        if opened.is_ok()
+            && let Some(left) = record.turn.take()
+        {
+            opened = recover(&mut chat.ui, &chat.run, &mut log, left);
+        }
+        if let Err(error) = opened {
             chat.status = format!("A saved chat did not open · {}", problem(&error));
         } else {
-            chat.log = session.messages.clone();
+            chat.log = log;
             // The pages of its sub-agents are not saved.
             for message in &mut chat.log {
                 if let Message::Tool(call) = message
@@ -968,8 +1030,31 @@ impl Chat {
     }
 
     fn save(&mut self) {
+        self.keep(None);
+    }
+
+    /// Save the chat. With a prompt its turn begins.
+    fn keep(&mut self, prompt: Option<&str>) {
         if let Some(session) = self.snapshot() {
-            let _ = self.record.save(&session);
+            self.unsaved = self.record.save(&session, prompt).err();
+        }
+    }
+
+    /// Add the last step of the turn that runs to the saved chat.
+    fn note(&mut self) {
+        let prompt = self.log.iter().rposition(|m| matches!(m, Message::User(_)));
+        let rows = &self.log[prompt.map_or(0, |at| at + 1)..];
+        let cost = self.turn.cost();
+        if let Err(why) = self.record.step(rows, &self.turn.tools, cost) {
+            self.unsaved = Some(why);
+        }
+    }
+
+    /// The status, and before it that the chat is not saved.
+    fn said(&self) -> String {
+        match &self.unsaved {
+            Some(why) => format!("{UNSAVED} · {why}  ·  {}", self.status),
+            None => self.status.clone(),
         }
     }
 
@@ -1209,7 +1294,7 @@ impl Chat {
         let mut status = match state.visited {
             Some(place) => self.crew.status(place),
             None if self.approval.is_some() => permission::STATUS.to_owned(),
-            None => self.status.clone(),
+            None => self.said(),
         };
         if state.waits {
             status.push_str("  ·  Draft kept. Send it when this answer is done.");
@@ -1322,6 +1407,7 @@ impl Chat {
                 if !self.stop.load(Ordering::Acquire) {
                     self.status = label;
                 }
+                self.note();
             }
             Update::Done(result) => {
                 (self.approval, self.asker) = (None, None);
@@ -1345,11 +1431,11 @@ impl Chat {
     fn row(&self, active: bool) -> Result<screen::SessionRow<'_>> {
         let state = self.ui.screen()?;
         let status = if self.approval.is_some() {
-            format!("Open this chat to review · {}", self.status)
+            format!("Open this chat to review · {}", self.said())
         } else if state.pending.is_none() && !state.draft.is_empty() {
             format!("Draft · {}", state.draft.lines().next().unwrap_or_default())
         } else {
-            self.status.clone()
+            self.said()
         };
         Ok(screen::SessionRow {
             activity: &self.activity,
@@ -1414,6 +1500,7 @@ impl Chat {
         self.activity.start(&prompt);
         self.activity.most = run.max_turns;
         self.log.push(Message::User(prompt.clone()));
+        self.keep(Some(&prompt));
         self.status = "Contacting gateway…".into();
         run.budget -= screen.spent;
         let stop = self.stop.clone();
@@ -2663,7 +2750,15 @@ impl Controller {
         for chat in chats.iter_mut() {
             chat.save();
         }
-        Ok(false)
+        let lost: Vec<&String> = chats.iter().filter_map(|c| c.unsaved.as_ref()).collect();
+        match lost.first() {
+            None => Ok(false),
+            Some(why) => Err(format!(
+                "{} of {} chats are not saved · {why}",
+                lost.len(),
+                chats.len()
+            )),
+        }
     }
 }
 

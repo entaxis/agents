@@ -58,6 +58,15 @@ The client saves each chat with content below
 opens the chats of the project again, up to 16 of them. A chat that another
 window or terminal has open stays there, and the new one says so.
 
+A prompt is saved when you send it, and each step of its turn when it ends.
+If the app stops in a turn, the chat opens again with the prompt, the tools
+that ran and the cost, and says that the turn did not end. An open model
+call counts with its whole reservation.
+
+When a chat cannot be saved, its status says why, and so does the app when
+it ends. `--resume` says why a chat does not open, and it names a file that it
+cannot read. Both stay where they are.
+
 Both show a reply as Markdown: headings, nested and numbered lists, task
 lists, tables, quotes, notes such as `> [!WARNING]`, links, rules and code
 with colors. A table that is too wide for the terminal turns into one

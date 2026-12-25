@@ -17,7 +17,8 @@ fn place() -> tempfile::TempDir {
     folder
 }
 
-/// A client whose gateway serves two routes and answers each prompt.
+/// A client whose gateway serves two routes and answers each prompt. The answer
+/// to "Silence" has no text and costs the same.
 fn client() -> (tempfile::TempDir, Run) {
     let folder = place();
     let gateway = folder.path().join("model.sock");
@@ -38,14 +39,17 @@ fn client() -> (tempfile::TempDir, Run) {
                     ceiling: 5000,
                     revision: 7,
                 }),
-                Ok(Command::Infer(_) | Command::Stream(_)) => Response::Billed {
+                Ok(Command::Infer(ask) | Command::Stream(ask)) => Response::Billed {
                     bill: Bill {
                         input: 20,
                         output: 4,
                         units: 30,
                         thinking: None,
                     },
-                    content: Content::Answer("Answer".into()),
+                    content: Content::Answer(match ask.prompt.as_str() {
+                        "Silence" => String::new(),
+                        _ => "Answer".into(),
+                    }),
                     thoughts: None,
                 },
                 _ => Response::Refused("unknown-command".into()),
@@ -194,6 +198,130 @@ fn a_chat_that_another_client_has_open_stays_with_it() {
 }
 
 #[test]
+fn a_turn_that_was_killed_opens_again_with_what_it_did() {
+    let (_folder, run) = client();
+    let mut first = open(&run);
+    let chat = &mut first.chats[0];
+    exchange(chat, "First");
+    chat.ui.insert("Second").unwrap();
+    chat.enter(false, &[], &[]).unwrap();
+    // The prompt alone is there before the first step.
+    drop(first);
+    let mut second = open(&run);
+    let chat = second.chats.last_mut().unwrap();
+    let says = |chat: &Chat, wanted: &str| {
+        let found = chat.log.iter().any(|m| format!("{m:?}").contains(wanted));
+        assert!(found, "no {wanted}: {:?}", chat.log);
+    };
+    says(chat, "User(\"Second\")");
+    says(chat, "did not end");
+
+    chat.ui.insert("Third").unwrap();
+    chat.enter(false, &[], &[]).unwrap();
+    for step in [
+        Progress::Reserved {
+            turn: 1,
+            ceiling: 5000,
+        },
+        charged(1),
+        Progress::Tool {
+            tool: Tool::ReadFile,
+            target: "src/main.rs".into(),
+            to: None,
+        },
+        Progress::Observed {
+            ok: true,
+            output: "fn main() {}".into(),
+        },
+        Progress::Reserved {
+            turn: 2,
+            ceiling: 5000,
+        },
+    ] {
+        chat.update(Instant::now(), Update::Step(step));
+    }
+    let rows = chat.log.clone();
+    drop(second);
+
+    let third = open(&run);
+    let chat = third.chats.last().unwrap();
+    assert_eq!(chat.log[..rows.len()], rows[..]);
+    says(chat, "User(\"Third\")");
+    says(chat, "read_file  src/main.rs  ✓");
+    let screen = chat.ui.screen().unwrap();
+    // The bills of both turns, and what the open call can still cost.
+    assert_eq!(screen.spent, 5 + 9 + 5000);
+    let last = screen.previous.last().unwrap();
+    assert_eq!(last.prompt, "Third");
+    for part in ["did not end", "read_file src/main.rs (done):\nfn main() {}"] {
+        assert!(last.answer.contains(part), "{}", last.answer);
+    }
+}
+
+#[test]
+fn a_chat_that_cannot_be_saved_says_so() {
+    let (folder, run) = client();
+    let mut chat = Chat::new(run, "native".into());
+    fs::write(folder.path().join("entaxis"), "no folder").unwrap();
+    chat.ui.insert("First").unwrap();
+    chat.enter(false, &[], &[]).unwrap();
+    chat.update(Instant::now(), Update::Done(Ok("Answer".into())));
+    let said = chat.status(&chat.ui.screen().unwrap());
+    assert!(said.contains("not saved"), "{said}");
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn a_client_that_loses_a_chat_at_its_end_says_so() {
+    let (folder, run) = client();
+    let mut controller = open(&run);
+    exchange(&mut controller.chats[0], "First");
+    fs::remove_dir_all(folder.path().join("entaxis")).unwrap();
+    fs::write(folder.path().join("entaxis"), "no folder").unwrap();
+    let end = write(&mut controller, "\u{4}");
+    assert!(
+        end.as_ref().is_err_and(|e| e.contains("not saved")),
+        "{end:?}"
+    );
+}
+
+#[test]
+fn a_saved_chat_that_cannot_be_read_is_named() {
+    let (folder, run) = client();
+    exchange(&mut open(&run).chats[0], "First");
+    let bad = folder.path().join("entaxis/agents/sessions/bad.json");
+    fs::write(&bad, "{not json").unwrap();
+    let controller = open(&run);
+    let said = &controller.chats[0].status;
+    assert!(said.contains("bad.json"), "{said}");
+    assert_eq!(controller.chats[0].log.len(), 2);
+    assert!(bad.exists());
+}
+
+#[test]
+fn a_saved_chat_that_cannot_be_opened_says_the_reason() {
+    let (folder, run) = client();
+    let mut first = open(&run);
+    exchange(&mut first.chats[0], "First");
+    let id = first.chats[0].snapshot().unwrap().id;
+    drop(first);
+    let saved = folder.path().join("entaxis/agents/sessions");
+    let lock = saved.join(format!("{id}.open"));
+    let _ = fs::remove_file(&lock);
+    fs::create_dir(&lock).unwrap();
+    let says = |wanted: &str| {
+        let said = open(&run).chats[0].status.clone();
+        assert!(said.contains(wanted), "{said}");
+        let piped = lines(run.clone(), "native".into(), true, std::iter::empty());
+        assert_eq!(piped, Err(said));
+    };
+    says("do not open · Is a directory");
+    fs::remove_dir_all(folder.path().join("entaxis")).unwrap();
+    fs::write(folder.path().join("entaxis"), "no folder").unwrap();
+    says("do not open · ");
+}
+
+#[test]
 fn a_piped_prompt_keeps_the_page_of_a_saved_chat() {
     let (folder, run) = client();
     exchange(&mut open(&run).chats[0], "First");
@@ -206,4 +334,17 @@ fn a_piped_prompt_keeps_the_page_of_a_saved_chat() {
         Message::Agent("Answer".into()),
     ];
     assert_eq!(files(&folder)[0].messages, page);
+}
+
+#[test]
+fn a_piped_turn_that_failed_is_saved_with_its_cost() {
+    let (folder, run) = client();
+    let typed = ["First", "Silence"].map(|line| Ok(line.to_owned()));
+    assert!(lines(run, "native".into(), false, typed.into_iter()).is_err());
+    let saved = &files(&folder)[0];
+    assert_eq!(saved.spent, 60);
+    let [.., Message::User(prompt), Message::Error(_)] = &saved.messages[..] else {
+        panic!("{:?}", saved.messages);
+    };
+    assert_eq!(prompt, "Silence");
 }

@@ -43,6 +43,7 @@ pub struct Screen {
 }
 
 /// One tool call of a turn, how it ended and the text that came back.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Deed {
     pub tool: String,
     pub target: String,

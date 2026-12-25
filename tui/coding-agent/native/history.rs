@@ -1,12 +1,13 @@
 //! Durable live-session transcript: one JSON file per chat, written
-//! atomically so a restart never sees a half-written record.
+//! atomically so a restart never sees a half-written record. A file beside it
+//! takes the steps of the turn that runs.
 use super::screen::Message;
-use agents_runtime::native::{Result, protocol::Round};
+use agents_runtime::native::{Result, protocol::Round, repl::Deed};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsStr,
     fs::{self, File, OpenOptions, TryLockError},
-    io::Write,
+    io::{self, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -33,6 +34,48 @@ pub struct Session {
 pub struct Record {
     pub id: String,
     lock: Option<File>,
+    /// The turn that runs, or in which the last client ended, as the locked
+    /// file has it.
+    pub turn: Option<Unended>,
+}
+
+/// A turn as far as it came.
+#[derive(Default)]
+pub struct Unended {
+    pub prompt: String,
+    /// The rows of the page after the prompt.
+    pub rows: Vec<Message>,
+    pub deeds: Vec<Deed>,
+    pub cost: Cost,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+pub struct Cost {
+    pub paid: i64,
+    /// What an open call can still cost.
+    pub held: Option<i64>,
+    pub replies: i64,
+}
+
+/// One line of the locked file.
+#[derive(Serialize, Deserialize)]
+enum Line {
+    /// The turn begins. It belongs to the save with this time.
+    Prompt { saved: i64, text: String },
+    /// What changed: each list goes on from a place with these entries.
+    Step {
+        rows: (usize, Vec<Message>),
+        deeds: (usize, Vec<Deed>),
+        cost: Cost,
+    },
+}
+
+/// The end of a list that is new. `known` has it afterwards.
+fn news<T: Clone + PartialEq>(known: &mut Vec<T>, now: &[T]) -> (usize, Vec<T>) {
+    let same = known.iter().zip(now).take_while(|(a, b)| a == b).count();
+    known.truncate(same);
+    known.extend_from_slice(&now[same..]);
+    (same, now[same..].to_vec())
 }
 
 impl Record {
@@ -41,11 +84,14 @@ impl Record {
         Self {
             id: new_id(),
             lock: None,
+            turn: None,
         }
     }
 
-    /// A chat without content leaves no file, so that only real chats open again.
-    pub fn save(&mut self, session: &Session) -> Result<()> {
+    /// Save the whole chat. With a prompt its turn begins, and `step` adds to
+    /// it until the next save. A chat without content leaves no file, so that
+    /// only real chats open again.
+    pub fn save(&mut self, session: &Session, prompt: Option<&str>) -> Result<()> {
         let empty = session.rounds.is_empty() && session.messages.is_empty();
         if empty && self.lock.is_none() {
             return Ok(());
@@ -57,10 +103,79 @@ impl Record {
             return Ok(());
         }
         if self.lock.is_none() {
-            self.lock = Some(lock_at(&dir, &self.id)?.ok_or("held-session")?);
+            let lock = lock_at(&dir, &self.id)?;
+            self.lock = Some(lock.ok_or("another window has this chat open")?);
         }
-        save_at(&dir, session)
+        self.turn = None;
+        save_at(&dir, session)?;
+        if let Some(file) = &self.lock {
+            file.set_len(0).map_err(said)?;
+        }
+        if let Some(prompt) = prompt {
+            self.add(&Line::Prompt {
+                saved: session.timestamp,
+                text: prompt.into(),
+            })?;
+            self.turn = Some(Unended {
+                prompt: prompt.into(),
+                ..Unended::default()
+            });
+        }
+        Ok(())
     }
+
+    /// Add what the turn did since the last call. The file of the chat stays
+    /// as it is, so a step of a long chat costs no more than one of a short.
+    pub fn step(&mut self, rows: &[Message], deeds: &[Deed], cost: Cost) -> Result<()> {
+        let Some(mut turn) = self.turn.take() else {
+            return Ok(());
+        };
+        self.add(&Line::Step {
+            rows: news(&mut turn.rows, rows),
+            deeds: news(&mut turn.deeds, deeds),
+            cost,
+        })?;
+        self.turn = Some(turn);
+        Ok(())
+    }
+
+    fn add(&mut self, line: &Line) -> Result<()> {
+        let mut bytes = serde_json::to_vec(line).map_err(|_| "invalid-session")?;
+        bytes.push(b'\n');
+        let file = self.lock.as_mut().ok_or("session-lock")?;
+        file.write_all(&bytes).map_err(said)
+    }
+}
+
+/// What the system says about a failure, for the person.
+fn said(error: io::Error) -> String {
+    error.to_string()
+}
+
+/// The turn in which the last client of a chat ended. Its last line can be cut.
+fn unended(dir: &Path, session: &Session) -> Option<Unended> {
+    let bytes = fs::read(lock_path(dir, &session.id)).ok()?;
+    let mut lines = bytes
+        .split(|&b| b == b'\n')
+        .map_while(|line| serde_json::from_slice(line).ok());
+    let Some(Line::Prompt { saved, text }) = lines.next() else {
+        return None;
+    };
+    let mut turn = Unended {
+        prompt: text,
+        ..Unended::default()
+    };
+    for line in lines {
+        if let Line::Step { rows, deeds, cost } = line {
+            turn.rows.truncate(rows.0);
+            turn.rows.extend(rows.1);
+            turn.deeds.truncate(deeds.0);
+            turn.deeds.extend(deeds.1);
+            turn.cost = cost;
+        }
+    }
+    // A client can end after a save and before it clears this file.
+    (saved == session.timestamp).then_some(turn)
 }
 
 /// A fresh session identifier, independent of the gateway and stable across
@@ -103,7 +218,7 @@ fn state_base() -> Option<PathBuf> {
 
 /// The private directory holding session files, created `0o700` on demand.
 pub fn sessions_dir() -> Result<PathBuf> {
-    let base = state_base().ok_or("no-state-home")?;
+    let base = state_base().ok_or("HOME is not set")?;
     let dir = base.join("entaxis/agents/sessions");
     ensure_dir(&dir)?;
     Ok(dir)
@@ -112,10 +227,8 @@ pub fn sessions_dir() -> Result<PathBuf> {
 /// Create `dir` (and parents) and make it owner-only. Already-created
 /// directories are tightened too, so a widened umask cannot leak transcripts.
 pub fn ensure_dir(dir: &Path) -> Result<()> {
-    fs::create_dir_all(dir).map_err(|_| "no-session-dir")?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-        .map_err(|_| "no-session-permissions")?;
-    Ok(())
+    fs::create_dir_all(dir).map_err(said)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(said)
 }
 
 fn session_path(dir: &Path, id: &str) -> PathBuf {
@@ -138,11 +251,11 @@ fn lock_at(dir: &Path, id: &str) -> Result<Option<File>> {
         .append(true)
         .mode(0o600)
         .open(lock_path(dir, id))
-        .map_err(|_| "session-lock")?;
+        .map_err(said)?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(TryLockError::WouldBlock) => Ok(None),
-        Err(TryLockError::Error(_)) => Err("session-lock".into()),
+        Err(TryLockError::Error(error)) => Err(said(error)),
     }
 }
 
@@ -158,20 +271,15 @@ pub fn save_at(dir: &Path, session: &Session) -> Result<()> {
             .create(true)
             .truncate(true)
             .mode(0o600)
-            .open(&temp)
-            .map_err(|_| "session-write")?;
-        file.write_all(&bytes).map_err(|_| "session-write")?;
-        file.sync_all().map_err(|_| "session-fsync")?;
-        file.set_permissions(fs::Permissions::from_mode(0o600))
-            .map_err(|_| "session-permissions")
+            .open(&temp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        fs::rename(&temp, session_path(dir, &session.id))
     })();
-    if let Err(reason) = written {
+    written.map_err(|error| {
         let _ = fs::remove_file(&temp);
-        return Err(reason.into());
-    }
-    fs::rename(&temp, session_path(dir, &session.id)).map_err(|_| {
-        let _ = fs::remove_file(&temp);
-        "session-rename".into()
+        said(error)
     })
 }
 
@@ -186,13 +294,12 @@ fn remove_at(dir: &Path, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Every parseable session under `dir`, newest first. Unreadable or
-/// corrupted files are skipped rather than aborting a restore.
-pub fn list_at(dir: &Path) -> Vec<Session> {
-    let mut sessions = Vec::new();
-    let Ok(entries) = fs::read_dir(dir) else {
-        return sessions;
-    };
+/// Every parseable session under `dir`, newest first, and the names of the
+/// unreadable or corrupted files. They do not abort a restore.
+fn list_at(dir: &Path) -> Result<(Vec<Session>, Vec<String>)> {
+    let mut sessions: Vec<Session> = Vec::new();
+    let mut broken = Vec::new();
+    let entries = fs::read_dir(dir).map_err(said)?;
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension() != Some(OsStr::new("json")) {
@@ -202,10 +309,12 @@ pub fn list_at(dir: &Path) -> Vec<Session> {
             && let Ok(session) = serde_json::from_slice(&bytes)
         {
             sessions.push(session);
+        } else {
+            broken.push(entry.file_name().to_string_lossy().into_owned());
         }
     }
     sessions.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
-    sessions
+    Ok((sessions, broken))
 }
 
 /// The saved chats that a client opens at its start.
@@ -215,40 +324,72 @@ pub struct Reopened {
     pub chats: Vec<(Record, Session)>,
     /// How many of them stay with another client.
     pub held: usize,
+    /// Why others, or all of them, do not open.
+    pub shut: Option<String>,
+    /// The names of the files that cannot be read, of any workspace.
+    pub broken: Vec<String>,
 }
 
 impl Reopened {
     /// What a person has to know about the others.
     pub fn told(&self) -> String {
-        match self.held {
-            0 => String::new(),
-            1 => "A saved chat is open in another window and stays there".into(),
-            n => format!("{n} saved chats are open in another window and stay there"),
+        let held = match self.held {
+            0 => None,
+            1 => Some("A saved chat is open in another window and stays there".into()),
+            n => Some(format!(
+                "{n} saved chats are open in another window and stay there"
+            )),
+        };
+        let shut = self.shut.as_ref();
+        let shut = shut.map(|why| format!("Saved chats do not open · {why}"));
+        let broken = match &self.broken[..] {
+            [] => None,
+            [name] => Some(format!("The saved chat {name} cannot be read")),
+            [name, ..] => Some(format!(
+                "{} saved chats cannot be read, one is {name}",
+                self.broken.len()
+            )),
+        };
+        let told: Vec<String> = [held, shut, broken].into_iter().flatten().collect();
+        told.join(" · ")
+    }
+
+    fn fill(&mut self, workspace: Option<&str>, most: usize) -> Result<()> {
+        let dir = sessions_dir()?;
+        let (sessions, broken) = list_at(&dir)?;
+        self.broken = broken;
+        let ours = sessions
+            .into_iter()
+            .filter(|session| session.workspace.as_deref() == workspace);
+        let mut shut = Ok(());
+        for Session { id, .. } in ours.take(most) {
+            let lock = match lock_at(&dir, &id) {
+                Ok(Some(lock)) => Some(lock),
+                Ok(None) => {
+                    self.held += 1;
+                    continue;
+                }
+                Err(why) => {
+                    shut = Err(why);
+                    continue;
+                }
+            };
+            // The client before could write until now, so read it again.
+            let Ok(session) = load_at(&dir, &id) else {
+                self.broken.push(format!("{id}.json"));
+                continue;
+            };
+            let turn = unended(&dir, &session);
+            self.chats.push((Record { id, lock, turn }, session));
         }
+        shut
     }
 }
 
 /// Open the newest chats of one workspace (or without one when `None`).
 pub fn reopen(workspace: Option<&str>, most: usize) -> Reopened {
     let mut found = Reopened::default();
-    let Ok(dir) = sessions_dir() else {
-        return found;
-    };
-    let ours = list_at(&dir)
-        .into_iter()
-        .filter(|session| session.workspace.as_deref() == workspace);
-    for Session { id, .. } in ours.take(most) {
-        match lock_at(&dir, &id) {
-            // The client before could write until now, so read it again.
-            Ok(Some(file)) => {
-                if let Ok(session) = load_at(&dir, &id) {
-                    let lock = Some(file);
-                    found.chats.push((Record { id, lock }, session));
-                }
-            }
-            _ => found.held += 1,
-        }
-    }
+    found.shut = found.fill(workspace, most).err();
     found
 }
 
@@ -321,18 +462,19 @@ mod tests {
         session.spent = 99;
         save_at(dir.path(), &session).unwrap();
         assert_eq!(load_at(dir.path(), "same").unwrap().spent, 99);
-        assert_eq!(list_at(dir.path()).len(), 1);
+        assert_eq!(list_at(dir.path()).unwrap().0.len(), 1);
     }
 
     #[test]
-    fn corrupted_files_are_skipped_on_listing_and_refused_on_load() {
+    fn corrupted_files_are_named_on_listing_and_refused_on_load() {
         let dir = tempfile::tempdir().unwrap();
         ensure_dir(dir.path()).unwrap();
         save_at(dir.path(), &sample("good")).unwrap();
         fs::write(session_path(dir.path(), "bad"), b"{not json").unwrap();
-        let listed = list_at(dir.path());
+        let (listed, broken) = list_at(dir.path()).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "good");
+        assert_eq!(broken, ["bad.json"]);
         assert!(load_at(dir.path(), "bad").is_err());
     }
 
@@ -349,6 +491,8 @@ mod tests {
         save_at(dir.path(), &newer).unwrap();
         assert_eq!(
             list_at(dir.path())
+                .unwrap()
+                .0
                 .iter()
                 .map(|s| s.id.as_str())
                 .collect::<Vec<_>>(),
@@ -356,6 +500,8 @@ mod tests {
         );
         assert!(
             list_at(dir.path())
+                .unwrap()
+                .0
                 .into_iter()
                 .all(|s| s.workspace.as_deref() != Some("/work/a") || s.id == "older")
         );
@@ -395,7 +541,7 @@ mod tests {
         )
         .unwrap();
         assert!(load_at(dir.path(), "extra").is_err());
-        assert!(list_at(dir.path()).is_empty());
+        assert!(list_at(dir.path()).unwrap().0.is_empty());
     }
 
     #[test]
@@ -404,6 +550,6 @@ mod tests {
         save_at(dir.path(), &sample("gone")).unwrap();
         remove_at(dir.path(), "gone").unwrap();
         assert!(load_at(dir.path(), "gone").is_err());
-        assert!(list_at(dir.path()).is_empty());
+        assert!(list_at(dir.path()).unwrap().0.is_empty());
     }
 }
