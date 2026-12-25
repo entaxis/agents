@@ -297,6 +297,7 @@ impl Workspace {
     }
 
     /// Start the tool in the sandbox of this action. `rest` is its command line.
+    /// The tool ends with the thread that calls this, so wait for it there.
     pub(super) fn start(
         &self,
         action: &Action,
@@ -313,8 +314,11 @@ impl Workspace {
                 | Action::DeleteFolder { .. }
                 | Action::MoveFile { .. }
         ) && rest.first().is_none_or(|word| word != LOOK);
-        // `timeout` ends a tool that hangs, and a sandbox that hangs.
-        Command::new("/usr/bin/timeout")
+        // `timeout` ends a tool that hangs, and a sandbox that hangs. `setpriv` lets
+        // the kernel end `timeout` with this thread, and `bwrap` then ends itself and
+        // the tool.
+        Command::new("/usr/bin/setpriv")
+            .args(["--pdeathsig", "KILL", "/usr/bin/timeout"])
             .args(["--kill-after=3", "30", "/usr/bin/bwrap"])
             .args(self.words(&home()?, ways, changes, rest)?)
             .env_clear()
@@ -473,6 +477,11 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustix::{
+        event::{PollFd, PollFlags, Timespec, poll},
+        fs::{CWD, mkfifoat, openat},
+    };
+    use std::thread;
 
     #[derive(Debug)]
     struct Unasked;
@@ -538,26 +547,128 @@ mod tests {
         }
     }
 
-    #[test]
-    #[ignore = "needs the sandbox of a machine that runs the clients, and 30 s"]
-    fn a_tool_that_hangs_is_stopped_after_30_s() {
+    /// A project and a tool that runs this script. Both go with the folder.
+    fn scripted(script: &str) -> (tempfile::TempDir, PathBuf, Workspace) {
         use std::os::unix::fs::PermissionsExt;
         let folder = tempfile::tempdir_in(env::current_dir().unwrap()).unwrap();
         let project = folder.path().join("project");
         fs::create_dir_all(project.join(".git")).unwrap();
         let program = folder.path().join("tool");
-        fs::write(&program, "#!/usr/bin/sh\nexec sleep 90\n").unwrap();
+        fs::write(&program, format!("#!/usr/bin/sh\n{script}\n")).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let workspace = Workspace::with_tool(&project, &program);
+        (folder, project, workspace)
+    }
+
+    fn reading(path: &str) -> Action {
+        Action::ReadFile {
+            path: path.into(),
+            offset: 1,
+            limit: 1,
+        }
+    }
+
+    /// A named pipe in the project. To open it like this does not wait.
+    fn pipe(project: &Path, name: &str, flags: OFlags) -> fs::File {
+        let path = project.join(name);
+        mkfifoat(CWD, &path, Mode::from_raw_mode(0o600)).unwrap();
+        let file = openat(CWD, &path, flags | OFlags::NONBLOCK, Mode::empty());
+        file.unwrap().into()
+    }
+
+    /// What the pipe says within these seconds.
+    fn heard(pipe: &fs::File, seconds: i64) -> PollFlags {
+        let wait = Timespec {
+            tv_sec: seconds,
+            tv_nsec: 0,
+        };
+        let mut pipes = [PollFd::new(pipe, PollFlags::IN)];
+        poll(&mut pipes, Some(&wait)).unwrap();
+        pipes[0].revents()
+    }
+
+    #[test]
+    #[ignore = "needs the sandbox of a machine that runs the clients, and 30 s"]
+    fn a_tool_that_hangs_is_stopped_after_30_s() {
+        let (_folder, _, workspace) = scripted("exec sleep 90");
         let begun = Instant::now();
-        let answer = Workspace::with_tool(&project, &program)
-            .execute(&Action::ReadFile {
-                path: "a".into(),
-                offset: 1,
-                limit: 1,
-            })
-            .unwrap();
+        let answer = workspace.execute(&reading("a")).unwrap();
         assert!(answer.output.contains("longer than 30 s"), "{answer:?}");
         assert!((29..36).contains(&begun.elapsed().as_secs()));
+    }
+
+    /// An app that waits for the tool of the test below.
+    #[test]
+    #[ignore = "the test below starts it"]
+    fn app() {
+        let mut paths = env::args().skip(1).filter(|word| word.starts_with('/'));
+        if let (Some(project), Some(program)) = (paths.next(), paths.next()) {
+            let workspace = Workspace::with_tool(Path::new(&project), Path::new(&program));
+            let _ = workspace.execute(&reading("a"));
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the sandbox of a machine that runs the clients"]
+    fn a_tool_ends_with_an_app_that_is_killed() {
+        let (_folder, project, workspace) =
+            scripted("exec 3> alive\necho begun >&3\nexec sleep 90");
+        // The tool holds the pipe, so the pipe closes when the tool is gone.
+        let mut alive = pipe(&project, "alive", OFlags::RDONLY);
+        let name = concat!(module_path!(), "::app").split_once("::").unwrap().1;
+        let mut app = Command::new(env::current_exe().unwrap())
+            .args(["--ignored", "--exact", name])
+            .args([&project, &workspace.program])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        assert!(heard(&alive, 10).contains(PollFlags::IN), "no tool began");
+        assert_eq!(alive.read(&mut [0; 16]).unwrap(), "begun\n".len());
+        app.kill().unwrap();
+        app.wait().unwrap();
+        assert!(
+            heard(&alive, 5).contains(PollFlags::HUP),
+            "the tool runs on"
+        );
+    }
+
+    /// The kernel counts the end of the thread that started the tool as the end
+    /// of the app. The other threads of a group of reads do not matter.
+    #[test]
+    #[ignore = "needs the sandbox of a machine that runs the clients"]
+    fn a_tool_ends_with_its_own_thread_and_with_no_other() {
+        let (folder, project, workspace) = scripted(
+            "case \"$(cat)\" in *slow*) echo begun > begun; read -r word < go ;; esac\n\
+             echo '{\"ok\":true,\"output\":\"done\"}'",
+        );
+        let mut begun = pipe(&project, "begun", OFlags::RDWR);
+        let mut go = pipe(&project, "go", OFlags::RDWR);
+        let mut slow_began = || {
+            assert!(heard(&begun, 10).contains(PollFlags::IN), "no tool began");
+            assert_eq!(begun.read(&mut [0; 16]).unwrap(), "begun\n".len());
+        };
+        thread::scope(|scope| {
+            let slow = scope.spawn(|| workspace.execute(&reading("slow")));
+            slow_began();
+            for _ in 0..3 {
+                let quick = scope.spawn(|| workspace.execute(&reading("quick")));
+                assert_eq!(quick.join().unwrap().unwrap().output, "done");
+            }
+            go.write_all(b"go\n").unwrap();
+            assert_eq!(slow.join().unwrap().unwrap().output, "done");
+        });
+
+        let ways = folder.path().join("ways");
+        fs::create_dir_all(ways.join("empty")).unwrap();
+        let start = || {
+            let action = reading("slow");
+            let mut child = workspace.start(&action, &ways, None).unwrap();
+            serde_json::to_writer(child.stdin.take().unwrap(), &action).unwrap();
+            slow_began();
+            child
+        };
+        let mut left = thread::scope(|scope| scope.spawn(start).join()).unwrap();
+        assert_eq!(left.wait().unwrap().signal(), Some(9));
     }
 
     /// The page takes its facts from the words that start a tool, so a wider

@@ -458,10 +458,10 @@ tasks:
       - build/bin/bin-tests --ignored --nocapture --test-threads=1 virtual_ 2>&1 | tee build/audio.log
 
   sandbox:test:
-    desc: Check in 30 s that a tool that hangs in the sandbox is stopped
+    desc: Check in 30 s that a tool in the sandbox ends after its limit and with the app
     deps: [tests:compiled]
     cmds:
-      - build/bin/lib-tests --ignored --exact native::sandbox::tests::a_tool_that_hangs_is_stopped_after_30_s
+      - build/bin/lib-tests --ignored native::sandbox::tests::a_tool_
 
   gpu:gallery:
     desc: Draw the window's pages as pictures without a display
