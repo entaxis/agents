@@ -321,6 +321,38 @@ fn a_saved_chat_that_cannot_be_opened_says_the_reason() {
     says("do not open · ");
 }
 
+/// Every question of a start is on the thread that draws and takes the keys.
+#[test]
+fn a_gateway_that_does_not_answer_lets_the_client_open() {
+    let (told, answer) = mpsc::channel();
+    let client = std::thread::spawn(move || {
+        let folder = place();
+        let gateway = folder.path().join("model.sock");
+        let _socket = listen(&gateway).unwrap();
+        let saved = folder.path().join("entaxis/agents/sessions");
+        for name in ["one", "two", "three"] {
+            let session = history::Session {
+                id: name.into(),
+                agent: "native".into(),
+                model: "code".into(),
+                workspace: None,
+                spent: 5,
+                rounds: Vec::new(),
+                messages: vec![Message::User(name.into())],
+                timestamp: 0,
+            };
+            history::save_at(&saved, &session).unwrap();
+        }
+        let run = Run {
+            gateway,
+            ..sample()
+        };
+        told.send(open(&run).chats.len()).unwrap();
+    });
+    assert_eq!(answer.recv_timeout(Duration::from_secs(10)), Ok(3));
+    client.join().unwrap();
+}
+
 #[test]
 fn a_piped_prompt_keeps_the_page_of_a_saved_chat() {
     let (folder, run) = client();

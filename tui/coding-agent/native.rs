@@ -180,9 +180,12 @@ fn usage(screen: &Screen, run: &Run, quote: Option<&Quote>) -> String {
 }
 
 /// Ask the gateway for the current route's context window. Optional because
-/// the gateway may be offline while the terminal is still open.
+/// the gateway may be offline while the terminal is still open. This runs on
+/// the input thread, so it waits no longer than a lookup of the routes.
 fn fetch_quote(run: &Run) -> Option<Quote> {
     let mut socket = connect(&run.gateway).ok()?;
+    let most = Some(Duration::from_secs(2));
+    socket.set_read_timeout(most).ok()?;
     write_frame(
         &mut socket,
         &Command::Quote {
@@ -930,6 +933,13 @@ struct Chat {
 
 impl Chat {
     fn new(run: Run, agent: String) -> Self {
+        let known = routes(&run.gateway);
+        Self::with(run, agent, known)
+    }
+
+    /// `known` is what the gateway just said about its routes. After no answer
+    /// nothing else is asked, because each question holds the page.
+    fn with(run: Run, agent: String, known: Result<Vec<RouteInfo>>) -> Self {
         let (tx, rx) = mpsc::sync_channel(128);
         let mut chat = Self {
             tx,
@@ -968,13 +978,15 @@ impl Chat {
         {
             chat.status = "Read only · install agents-tool outside this workspace to edit".into();
         }
+        if known.is_ok() {
+            chat.quote = fetch_quote(&chat.run);
+        }
         if let Err(e) = chat
-            .refresh()
+            .take(known)
             .and_then(|_| chat.ui.select(&chat.agent, &chat.run.model, &chat.catalog))
         {
             chat.status = problem(&e);
         }
-        chat.quote = fetch_quote(&chat.run);
         chat
     }
 
@@ -982,9 +994,11 @@ impl Chat {
     fn restored(
         base: &Run,
         now: &Values,
+        known: Result<Vec<RouteInfo>>,
         (mut record, session): (history::Record, history::Session),
     ) -> Self {
-        let mut chat = Chat::start(base, now, &session.agent, &session.model);
+        let run = Chat::run(base, now, &session.model);
+        let mut chat = Chat::with(run, session.agent.clone(), known);
         let mut log = session.messages.clone();
         let mut opened = restore(&mut chat.ui, &chat.catalog, &session);
         if opened.is_ok()
@@ -1006,7 +1020,6 @@ impl Chat {
             }
             chat.record = record;
             chat.status = "Restored session".into();
-            chat.quote = fetch_quote(&chat.run);
         }
         chat
     }
@@ -1090,6 +1103,10 @@ impl Chat {
     /// A chat with the settings of now. Its folder and gateway stay those of
     /// the app.
     fn start(base: &Run, now: &Values, agent: &str, model: &str) -> Self {
+        Self::new(Self::run(base, now, model), agent.to_owned())
+    }
+
+    fn run(base: &Run, now: &Values, model: &str) -> Run {
         let mut run = base.clone();
         let locked = run.workspace.as_ref().is_none_or(|w| !w.can_write());
         run.model = model.to_owned();
@@ -1097,7 +1114,7 @@ impl Chat {
         run.instructions = instructions(run.reviewer);
         run.max_turns = now.calls;
         run.budget = now.cents * 10_000;
-        Self::new(run, agent.to_owned())
+        run
     }
 
     /// What the next turn runs with. A vendor agent only reads, and a change
@@ -1120,7 +1137,11 @@ impl Chat {
     }
 
     fn refresh(&mut self) -> Result<()> {
-        self.catalog = routes(&self.run.gateway)?;
+        self.take(routes(&self.run.gateway))
+    }
+
+    fn take(&mut self, known: Result<Vec<RouteInfo>>) -> Result<()> {
+        self.catalog = known?;
         if self.catalog.is_empty() {
             return Err("no-routes".into());
         }
@@ -1710,10 +1731,19 @@ fn saved_chats_open_again_with_the_newest_on_the_page() {
         (history::Record::new(), session)
     };
     let now = Preferences::at(None, None, &[], &[]).unwrap().now;
-    let chats = initial_chats(&sample(), &now, ["new", "old", "older"].map(saved).into());
+    let offline = || routes(Path::new(""));
+    let chats = initial_chats(
+        &sample(),
+        &now,
+        offline(),
+        ["new", "old", "older"].map(saved).into(),
+    );
     let focus = seats(chats.len()).unwrap().focus().unwrap();
     assert_eq!((chats.len(), focus.count, focus.active), (3, 3, 2));
-    assert_eq!(initial_chats(&sample(), &now, Vec::new()).len(), 1);
+    assert_eq!(
+        initial_chats(&sample(), &now, offline(), Vec::new()).len(),
+        1
+    );
 }
 
 /// The new chat in its place never writes over the saved file.
@@ -1732,7 +1762,7 @@ fn a_saved_chat_that_does_not_open_says_why() {
         timestamp: 0,
     };
     let now = Preferences::at(None, None, &[], &[]).unwrap().now;
-    let chat = Chat::restored(&sample(), &now, (record, saved));
+    let chat = Chat::restored(&sample(), &now, Ok(Vec::new()), (record, saved));
     let reason = chat.status.strip_prefix("A saved chat did not open · ");
     assert!(reason.is_some_and(|why| !why.is_empty()), "{}", chat.status);
     assert_ne!(chat.record.id, lost);
@@ -2093,12 +2123,14 @@ const REOPENED: usize = 16;
 fn initial_chats(
     base: &Run,
     now: &Values,
+    known: Result<Vec<RouteInfo>>,
     saved: Vec<(history::Record, history::Session)>,
 ) -> Vec<Chat> {
     if saved.is_empty() {
-        return vec![Chat::start(base, now, &now.agent, &now.model)];
+        let run = Chat::run(base, now, &now.model);
+        return vec![Chat::with(run, now.agent.clone(), known)];
     }
-    let reopen = |saved| Chat::restored(base, now, saved);
+    let reopen = |saved| Chat::restored(base, now, known.clone(), saved);
     saved.into_iter().rev().map(reopen).collect()
 }
 
@@ -2228,15 +2260,16 @@ struct Controller {
 impl Controller {
     /// `given` holds the options at the start.
     fn new(base: Run, given: &[Entry], browse: bool, resume: bool) -> Result<Self> {
-        let known = routes(&base.gateway).unwrap_or_default();
-        let prefs = Preferences::load(base.workspace.as_ref(), given, &known)?;
+        let known = routes(&base.gateway);
+        let aliases = known.as_deref().unwrap_or_default();
+        let prefs = Preferences::load(base.workspace.as_ref(), given, aliases)?;
         let root = base.workspace.as_ref().map(|w| w.root().to_string_lossy());
         let mut saved = history::Reopened::default();
         if resume {
             saved = history::reopen(root.as_deref(), REOPENED);
         }
         let notice = saved.told();
-        let mut chats = initial_chats(&base, &prefs.now, saved.chats);
+        let mut chats = initial_chats(&base, &prefs.now, known, saved.chats);
         if let Some(chat) = chats.last_mut().filter(|_| !notice.is_empty()) {
             chat.status = notice.clone();
         }
