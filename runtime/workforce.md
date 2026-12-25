@@ -358,6 +358,15 @@ does so once more with a kill of the program while the worker runs: the worker g
 on, and the program that starts next stops it and starts the second one. Then it
 places a start and a stop that nobody can take away, and counts 20 starts for each.
 
+`task place:work` runs the served program, these units, the native worker, a gateway and a
+synthetic model together. While the model is asked for a run, it kills the worker, the
+program, the process manager with all that it started, and the gateway, and it lets a run
+meet its deadline, its ceiling and its limit of memory. It counts the requests at the
+model: a used key starts nothing. After all that and one more start of the program,
+it still knows to the millionth what is left of `total`. Without the gateway an order
+asks no model and costs nothing. The kill of the process manager stands for a restart of
+the machine.
+
 Not tried: a reboot of the machine, a folder that cannot be written, and a real model.
 `task native:host-check` runs the native worker with an order and a local model, without
 the units. The [scenarios and the search](../cases/workforcePlaces.spec) take these rules

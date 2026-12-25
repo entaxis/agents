@@ -559,9 +559,23 @@ tasks:
 
   place:installed:
     desc: Follow the steps of "Install a place" in runtime/workforce.md, in and out, in a home folder of its own and with a synthetic model (needs entaxis-host-run, openssl, git, systemd and bubblewrap)
-    deps: [catalog]
     vars:
       HOST: {sh: 'command -v entaxis-host-run'}
+    cmds:
+      - task: place:program
+      - build/bin/place_check build/bin {{.UNITS | default "runtime/workforce/units"}} cases/worker-roles.json --installed {{.HOST | shellQuote}} build/installed/bindings.json build/installed/cir/agents.wasm
+
+  place:work:
+    desc: Let the served program order the native worker in one place, and end the worker, the program, the process manager and the gateway while a synthetic model is asked (needs entaxis-host-run, openssl, systemd and bubblewrap)
+    vars:
+      HOST: {sh: 'command -v entaxis-host-run'}
+    cmds:
+      - task: place:program
+      - build/bin/place_check build/bin {{.UNITS | default "runtime/workforce/units"}} cases/worker-roles.json --work {{.HOST | shellQuote}} build/installed/bindings.json build/installed/cir/agents.wasm
+
+  place:program:
+    internal: true
+    deps: [catalog]
     cmds:
       - '{{.SPEC}} build --profile installed --entry service --target Cir/WasiWasm32'
       - task: certificates
@@ -573,7 +587,6 @@ tasks:
         | .capabilities.streamIn.settings.listeners|=(.caller.address="CALLER" | .supervisor.address="SUPERVISOR")
         | .capabilities.streamOut|=(.scope.peers=[] | .settings={"secret":false}) | del(.args)'
         cases/rehearsal-bindings.json > build/installed/bindings.json
-      - build/bin/place_check build/bin {{.UNITS | default "runtime/workforce/units"}} cases/worker-roles.json --installed {{.HOST | shellQuote}} build/installed/bindings.json build/installed/cir/agents.wasm
 
   drive:check:
     desc: Run the scenarios of a person against the final terminal and window programs

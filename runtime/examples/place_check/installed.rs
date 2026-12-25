@@ -21,7 +21,7 @@ pub fn config(base: &Path) -> PathBuf {
     })
 }
 
-struct Caller {
+pub struct Caller {
     _client: Ends,
     requests: ChildStdin,
     answers: mpsc::Receiver<String>,
@@ -56,23 +56,27 @@ impl Caller {
         }
     }
 
-    fn ask(&mut self, request: &Value) -> Value {
+    pub fn ask(&mut self, request: &Value) -> Value {
         writeln!(self.requests, "{request}").unwrap();
         let wait = Duration::from_secs(20);
         let answer = self.answers.recv_timeout(wait);
         serde_json::from_str(&answer.unwrap_or_else(|e| panic!("{request}: {e}"))).unwrap()
     }
 
-    fn start(&mut self, key: &str, ceiling: i64) -> Value {
+    pub fn start(&mut self, key: &str, ceiling: i64) -> Value {
+        self.order(key, ceiling, 60)
+    }
+
+    pub fn order(&mut self, key: &str, ceiling: i64, duration: i64) -> Value {
         self.ask(
             &json!({"start":{"key":key,"task":{"role":"agent","goal":"Make a file.",
-            "workspace":"copy-1","tools":["write_file"],"ceiling":ceiling,"duration":60,
+            "workspace":"copy-1","tools":["write_file"],"ceiling":ceiling,"duration":duration,
             "fields":[{"name":"summary","kind":"text","required":true}]}}}),
         )
     }
 
     /// The cost of a run and how it ended.
-    fn end(&mut self, key: &str) -> Value {
+    pub fn end(&mut self, key: &str) -> Value {
         until(&format!("the end of {key}"), 60, || {
             let answer = self.ask(&json!({"result":{"key":key}}));
             let status = &answer["status"];
@@ -81,13 +85,13 @@ impl Caller {
         })
     }
 
-    fn release(&mut self, key: &str) {
+    pub fn release(&mut self, key: &str) {
         assert_eq!(self.ask(&json!({"release":{"key":key}})), "done");
     }
 }
 
 /// What a person starts by hand: the program with its bindings.
-struct Work<'a> {
+pub struct Work<'a> {
     host: PathBuf,
     program: PathBuf,
     bindings: PathBuf,
@@ -97,7 +101,7 @@ struct Work<'a> {
 }
 
 impl<'a> Work<'a> {
-    fn new(site: &'a Site, [host, bindings, program]: [&Path; 3]) -> Self {
+    pub fn new(site: &'a Site, [host, bindings, program]: [&Path; 3]) -> Self {
         let own = folder(&site.base.join("work"));
         folder(&own.join("store"));
         // The host opens both listeners, also the one that this program never uses.
@@ -121,7 +125,7 @@ impl<'a> Work<'a> {
     }
 
     /// Starts the program and waits until it has found the place.
-    fn begin(&self) -> (Ends, Caller) {
+    pub fn begin(&self) -> (Ends, Caller) {
         let errors = self.site.base.join("work/errors");
         let program = self
             .site

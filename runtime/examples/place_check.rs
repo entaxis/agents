@@ -10,7 +10,8 @@
 //! walls. It finds `targets.json` beside itself.
 //!
 //! `--installed HOST BINDINGS PROGRAM` follows "Install a place" of `runtime/workforce.md` with the
-//! served program, in and out.
+//! served program, in and out. `--work` with the same three ends one part after the other while
+//! the model is asked.
 use serde_json::{Value, json};
 use std::{
     cell::OnceCell,
@@ -41,6 +42,8 @@ use std::{
 mod installed;
 #[path = "place_check/own.rs"]
 mod own;
+#[path = "place_check/work.rs"]
+mod work;
 
 /// Stands in each file and in the variable that no worker may see.
 const PLANTED: &str = "planted-key-5521";
@@ -101,7 +104,8 @@ fn bound(program: &Path) -> Command {
 }
 
 /// Answers each request of a run: first a change of a file, then the end. `longest-run`,
-/// `killed` and `stopped` wait in vain. The answer for `deadline` comes after the deadline.
+/// `killed`, `stopped` and each `wait-` wait in vain. The answer for `deadline` comes after the
+/// deadline, and those for `program-killed` are as late.
 /// `used-up` never comes to an end by itself, and each of its calls has a large bill.
 fn model(listener: &TcpListener, asked: &AtomicUsize, places: &Path) {
     let mut open = Vec::new();
@@ -124,11 +128,15 @@ fn model(listener: &TcpListener, asked: &AtomicUsize, places: &Path) {
         let last = body["messages"].as_array().unwrap().last().unwrap();
         let permit = fs::read_to_string(places.join("done/start-1")).unwrap_or_default();
         let key = permit.lines().next().and_then(|l| l.strip_prefix("KEY="));
-        if matches!(key, Some("longest-run" | "killed" | "stopped")) {
+        if matches!(key, Some("longest-run" | "killed" | "stopped"))
+            || key.is_some_and(|key| key.starts_with("wait-"))
+        {
+            // The gateway has room for eight calls and keeps the one of an ended run open.
+            open.clear();
             open.push(stream);
             continue;
         }
-        if key == Some("deadline") {
+        if matches!(key, Some("deadline" | "program-killed")) {
             thread::sleep(Duration::from_secs(4));
         }
         let status = match key {
@@ -1249,23 +1257,26 @@ fn main() -> ExitCode {
 
 fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
     let args: Vec<_> = args.iter().map(PathBuf::from).collect();
-    let (paths, other, program) = match args.as_slice() {
+    let (paths, other, served) = match args.as_slice() {
         [paths @ .., word, program] if word == "--with" => (paths, Some(program), None),
-        [paths @ .., word, host, bindings, program] if word == "--installed" => {
-            (paths, None, Some([host, bindings, program]))
+        [paths @ .., word, host, bindings, program]
+            if word == "--installed" || word == "--work" =>
+        {
+            let program = [host, bindings, program].map(PathBuf::as_path);
+            (paths, None, Some((word == "--installed", program)))
         }
         paths => (paths, None, None),
     };
     let [bin, units, roles] = paths else {
         panic!(
-            "place_check BIN_DIR UNITS_DIR WORKER_ROLES [--with PROGRAM | --installed HOST BINDINGS PROGRAM]"
+            "place_check BIN_DIR UNITS_DIR WORKER_ROLES [--with PROGRAM | (--installed | --work) HOST BINDINGS PROGRAM]"
         )
     };
     let site = Site {
         // The files of the walls all stand in the folder of the state.
-        config: match program {
-            Some(_) => installed::config(&base),
-            None => base.join(".local/state"),
+        config: match served {
+            Some((true, _)) => installed::config(&base),
+            _ => base.join(".local/state"),
         },
         bin: bin.canonicalize().unwrap(),
         base,
@@ -1274,7 +1285,7 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
         group: OnceCell::new(),
     };
     own::refuse(&site);
-    if program.is_none() {
+    if !matches!(served, Some((true, _))) {
         site.prepare(units, roles);
     }
 
@@ -1304,8 +1315,10 @@ fn check([base, run, outside]: [PathBuf; 3], args: &[OsString]) {
         .read_line(&mut ready)
         .unwrap();
     assert_eq!(ready, format!("ready {}\n", socket.display()));
-    if let Some(program) = program {
-        return installed::run(&site, [units, roles], program.map(PathBuf::as_path), &asked);
+    match served {
+        Some((true, program)) => return installed::run(&site, [units, roles], program, &asked),
+        Some((false, program)) => return work::run(&site, program, gateway, &asked),
+        None => {}
     }
 
     let hidden = format!("agents-place-{}", std::process::id());
