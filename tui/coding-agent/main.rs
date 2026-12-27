@@ -50,6 +50,10 @@ struct Options {
     #[cfg(feature = "native")]
     #[arg(long, num_args = 1..)]
     trace_report: Vec<PathBuf>,
+    /// Connect configured MCP servers, print their allowlisted tools and exit
+    #[cfg(feature = "native")]
+    #[arg(long)]
+    mcp_list: bool,
 }
 
 #[derive(Deserialize)]
@@ -556,6 +560,7 @@ fn effective_args(raw: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
         || has("--store")
         || has("--chat")
         || has("--trace-report")
+        || has("--mcp-list")
     {
         return raw;
     }
@@ -599,6 +604,19 @@ fn main() -> ExitCode {
         return match native::trace_report(&options.trace_report) {
             Ok(report) => {
                 print!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(reason) => {
+                eprintln!("{reason}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    #[cfg(feature = "native")]
+    if options.mcp_list {
+        return match native::mcp_list(None) {
+            Ok(listing) => {
+                println!("{listing}");
                 ExitCode::SUCCESS
             }
             Err(reason) => {
@@ -690,5 +708,27 @@ mod entry_tests {
             options.trace_report,
             vec![PathBuf::from("a.json"), PathBuf::from("traces")]
         );
+    }
+
+    #[test]
+    fn mcp_list_bypasses_default_gpu_and_workspace_flags() {
+        let args = strs(effective_args(vec![
+            "entaxis-window".into(),
+            "--mcp-list".into(),
+        ]));
+        assert_eq!(args, vec!["entaxis-window", "--mcp-list"]);
+        assert!(!args.iter().any(|arg| arg == "--native"));
+        assert!(!args.iter().any(|arg| arg == "--workspace"));
+        #[cfg(feature = "gpu")]
+        assert!(!args.iter().any(|arg| arg == "--gpu"));
+
+        let chat = strs(effective_args(vec![
+            "entaxis-chat".into(),
+            "--mcp-list".into(),
+        ]));
+        assert_eq!(chat, vec!["entaxis-chat", "--mcp-list"]);
+
+        let options = Options::parse_from(args);
+        assert!(options.mcp_list);
     }
 }

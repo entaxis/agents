@@ -5,6 +5,7 @@ use agents_runtime::native::{
     audio::Devices,
     default_socket,
     delegate::Rows,
+    mcp,
     paths::allowed,
     protocol::Tool,
     repl::{Deed, Intent, Need, Repl, Screen, Sessions},
@@ -95,6 +96,27 @@ pub(super) struct NativeOptions {
 pub(super) fn trace_report(paths: &[PathBuf]) -> std::result::Result<String, String> {
     let traces = export::load_traces(paths)?;
     Ok(export::format_report(&traces))
+}
+
+/// The status and allowlisted tools that `--mcp-list` prints.
+pub(super) fn mcp_list(config_path: Option<&Path>) -> Result<String> {
+    let path = match config_path {
+        Some(path) => Some(path.to_path_buf()),
+        None => mcp::default_config_path(),
+    };
+    let config = match &path {
+        Some(path) => mcp::load_config(path)?,
+        None => mcp::McpConfig::default(),
+    };
+    if config.servers.is_empty() {
+        return Ok(mcp::McpBroker::format_status(&config, path.as_deref()));
+    }
+    let mut broker = mcp::McpBroker::from_config(&config)?;
+    let mut out = mcp::McpBroker::format_status(&config, path.as_deref());
+    for (server, tool) in broker.list_tools()? {
+        out.push_str(&format!("\n  - {server}: {}", tool.name));
+    }
+    Ok(out)
 }
 
 fn visible(text: &str) -> String {
@@ -945,7 +967,9 @@ fn lines(
                 }
                 persist(&repl, &run, &mut record, &log, None);
             }
-            Intent::Changes | Intent::Export => return Err("interactive-only".into()),
+            Intent::Changes | Intent::Export | Intent::Mcp => {
+                return Err("interactive-only".into());
+            }
             Intent::Submit => {
                 let current = screen;
                 let mut next = run.clone();
@@ -1054,6 +1078,7 @@ fn describe(command: &str) -> [&str; 3] {
         "/compact" => ("Summarize older turns", ""),
         "/changes" => ("List workspace changes", ""),
         "/export" => ("Export session trace", ""),
+        "/mcp" => ("List MCP servers", ""),
         "/reset" => ("Clear this chat", ""),
         "/help" => ("View shortcuts", ""),
         "/quit" => ("Exit", ""),
@@ -1877,6 +1902,20 @@ impl Chat {
                 export::write_trace(&path, &trace)?;
                 self.log
                     .push(Message::Note(format!("Exported trace to {}", path.display())));
+            }
+            Intent::Mcp => {
+                let path = mcp::default_config_path();
+                let loaded = match path.as_deref() {
+                    Some(path) => mcp::load_config(path),
+                    None => Ok(mcp::McpConfig::default()),
+                };
+                match loaded {
+                    Ok(config) => self.log.push(Message::Note(mcp::McpBroker::format_status(
+                        &config,
+                        path.as_deref(),
+                    ))),
+                    Err(why) => self.log.push(Message::Error(why)),
+                }
             }
             Intent::Clear => {
                 self.log.clear();

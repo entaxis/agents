@@ -3,7 +3,7 @@ systems 2
 package live;
 
 /// Prompts are inert until Enter. No slash command may reach a model.
-enum Intent { idle, submit, help, usage, clear, quit, agent, model, agents, create, stats, settings, theme, audio, compact, changes, export, unknown }
+enum Intent { idle, submit, help, usage, clear, quit, agent, model, agents, create, stats, settings, theme, audio, compact, changes, export, mcp, unknown }
 enum Key { left, right, home, end, backspace, delete, clear, older, newer }
 enum Engine { native, codex, claude }
 
@@ -50,6 +50,7 @@ fn interpret(text: String) -> Intent {
     else if text == "/compact" { Intent.compact }
     else if text == "/changes" { Intent.changes }
     else if text == "/export" { Intent.export }
+    else if text == "/mcp" { Intent.mcp }
     else if text == "/chats" || text == "/agents" { Intent.agents }
     else if text == "/new" { Intent.create }
     else if text == "/activity" || text == "/stats" { Intent.stats }
@@ -70,7 +71,7 @@ fn completions(draft: String, models: List<String>, themes: List<String>) -> Lis
     let options: List<String> = if startswith(draft, "/model ") { map(models, |name| "/model " + name) }
         else if startswith(draft, "/theme ") { map(themes, |name| "/theme " + name) }
         else if startswith(draft, "/agent ") { ["/agent native", "/agent codex", "/agent claude"] }
-        else { ["/agent", "/model", "/chats", "/new", "/activity", "/settings", "/theme", "/audio", "/usage", "/compact", "/changes", "/export", "/reset", "/help", "/quit"] };
+        else { ["/agent", "/model", "/chats", "/new", "/activity", "/settings", "/theme", "/audio", "/usage", "/compact", "/changes", "/export", "/mcp", "/reset", "/help", "/quit"] };
     let matches = filter(options, |item| startswith(item, draft));
     if !startswith(draft, "/") { [] }
     else if contains(matches, draft) { [draft] + filter(matches, |item| item != draft) }
@@ -526,6 +527,8 @@ system Repl {
         step enter() expect { view.intent == Intent.changes; view.pending == null; };
         step insert("/export");
         step enter() expect { view.intent == Intent.export; view.pending == null; };
+        step insert("/mcp");
+        step enter() expect { view.intent == Intent.mcp; view.pending == null; };
     }
 
     scenario routing {

@@ -8,7 +8,9 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env,
     ffi::OsString,
+    fs,
     io::{BufReader, BufWriter, Write},
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Stdio},
 };
 
@@ -22,6 +24,94 @@ pub struct McpServerConfig {
     #[serde(default)] pub args: Vec<String>,
     #[serde(default)] pub env: BTreeMap<String, String>,
     #[serde(default)] pub allowed_tools: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpConfig {
+    #[serde(default)]
+    pub servers: BTreeMap<String, McpServerConfig>,
+}
+
+/// `$AGENTS_MCP_CONFIG`, else `${XDG_CONFIG_HOME:-~/.config}/entaxis/agents/mcp.json`.
+pub fn default_config_path() -> Option<PathBuf> {
+    if let Some(path) = env::var_os("AGENTS_MCP_CONFIG")
+        && !path.is_empty()
+    {
+        return Some(PathBuf::from(path));
+    }
+    let base = match env::var_os("XDG_CONFIG_HOME") {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => PathBuf::from(env::var_os("HOME")?).join(".config"),
+    };
+    Some(base.join("entaxis").join("agents").join("mcp.json"))
+}
+
+/// A missing file is an empty configuration.
+pub fn load_config(path: &Path) -> Result<McpConfig, String> {
+    if !path.exists() {
+        return Ok(McpConfig::default());
+    }
+    let text = fs::read_to_string(path)
+        .map_err(|e| format!("cannot read MCP config {}: {e}", path.display()))?;
+    serde_json::from_str(&text)
+        .map_err(|e| format!("invalid MCP config {}: {e}", path.display()))
+}
+
+pub struct McpBroker {
+    servers: BTreeMap<String, McpClient>,
+    allowed_counts: BTreeMap<String, usize>,
+}
+
+impl McpBroker {
+    pub fn from_config(config: &McpConfig) -> Result<Self, String> {
+        let mut servers = BTreeMap::new();
+        let mut allowed_counts = BTreeMap::new();
+        for (name, server) in &config.servers {
+            let client = McpClient::connect(server)
+                .map_err(|e| format!("MCP server {name}: {e}"))?;
+            allowed_counts.insert(name.clone(), server.allowed_tools.iter().collect::<BTreeSet<_>>().len());
+            servers.insert(name.clone(), client);
+        }
+        Ok(Self { servers, allowed_counts })
+    }
+
+    pub fn list_tools(&mut self) -> Result<Vec<(String, McpTool)>, String> {
+        let mut listed = Vec::new();
+        for (name, client) in &mut self.servers {
+            for tool in client.list_tools().map_err(|e| format!("MCP server {name}: {e}"))? {
+                listed.push((name.clone(), tool));
+            }
+        }
+        Ok(listed)
+    }
+
+    pub fn call(&mut self, server: &str, tool: &str, arguments: Value) -> Result<String, String> {
+        if !self.allowed_counts.contains_key(server) {
+            return Err(format!("unknown MCP server: {server}"));
+        }
+        let client = self
+            .servers
+            .get_mut(server)
+            .ok_or_else(|| format!("unknown MCP server: {server}"))?;
+        client.call_tool(tool, arguments)
+    }
+
+    pub fn format_status(config: &McpConfig, path: Option<&Path>) -> String {
+        if config.servers.is_empty() {
+            return match path {
+                Some(path) => format!("No MCP servers configured ({}).", path.display()),
+                None => "No MCP servers configured.".into(),
+            };
+        }
+        let mut out = format!("MCP servers ({}):", config.servers.len());
+        for (name, server) in &config.servers {
+            let count = server.allowed_tools.iter().collect::<BTreeSet<_>>().len();
+            let noun = if count == 1 { "tool" } else { "tools" };
+            out.push_str(&format!("\n  - {name}: {count} allowed {noun}"));
+        }
+        out
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,6 +302,79 @@ done"#;
         assert!(client.list_tools().unwrap().is_empty());
         assert_eq!(client.call_tool("ping", json!({})).unwrap_err(), "tool not allowed: ping");
         assert_eq!(client.call_tool("env", json!({})).unwrap_err(), "tool not allowed: env");
+    }
+
+    #[test]
+    fn load_config_handles_missing_valid_and_invalid_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.json");
+        assert!(load_config(&missing).unwrap().servers.is_empty());
+
+        let valid = dir.path().join("mcp.json");
+        fs::write(
+            &valid,
+            r#"{"servers":{"mock":{"command":"/bin/sh","args":["-c","x"],"env":{"K":"V"},"allowed_tools":["ping"]}}}"#,
+        )
+        .unwrap();
+        let config = load_config(&valid).unwrap();
+        let server = config.servers.get("mock").unwrap();
+        assert_eq!(server.command, "/bin/sh");
+        assert_eq!(server.args, ["-c", "x"]);
+        assert_eq!(server.env.get("K").map(String::as_str), Some("V"));
+        assert_eq!(server.allowed_tools, ["ping"]);
+
+        let invalid = dir.path().join("invalid.json");
+        fs::write(&invalid, "{not json").unwrap();
+        let error = load_config(&invalid).unwrap_err();
+        assert!(error.contains("invalid.json"), "{error}");
+    }
+
+    #[test]
+    fn mcp_broker_lists_and_calls_across_named_servers() {
+        let mut beta = mock_config();
+        beta.allowed_tools = vec!["ping".into()];
+        let config = McpConfig {
+            servers: BTreeMap::from([("alpha".into(), mock_config()), ("beta".into(), beta)]),
+        };
+        let mut broker = McpBroker::from_config(&config).unwrap();
+        let listed: Vec<(String, String)> = broker
+            .list_tools()
+            .unwrap()
+            .into_iter()
+            .map(|(server, tool)| (server, tool.name))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("alpha".into(), "ping".into()),
+                ("alpha".into(), "env".into()),
+                ("beta".into(), "ping".into()),
+            ]
+        );
+        assert_eq!(broker.call("alpha", "ping", json!({})).unwrap(), "pong");
+        assert_eq!(broker.call("beta", "ping", json!({})).unwrap(), "pong");
+        assert_eq!(
+            broker.call("missing", "ping", json!({})).unwrap_err(),
+            "unknown MCP server: missing"
+        );
+        assert_eq!(
+            broker.call("alpha", "hidden", json!({})).unwrap_err(),
+            "tool not allowed: hidden"
+        );
+        let status = McpBroker::format_status(&config, Some(Path::new("/tmp/mcp.json")));
+        assert_eq!(
+            status,
+            "MCP servers (2):\n  - alpha: 2 allowed tools\n  - beta: 1 allowed tool"
+        );
+        let empty = McpConfig::default();
+        assert_eq!(
+            McpBroker::format_status(&empty, Some(Path::new("/tmp/mcp.json"))),
+            "No MCP servers configured (/tmp/mcp.json)."
+        );
+        assert_eq!(
+            McpBroker::format_status(&empty, None),
+            "No MCP servers configured."
+        );
     }
 
     #[test]

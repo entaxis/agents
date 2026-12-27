@@ -20,6 +20,7 @@ pub enum Intent {
     Compact,
     Changes,
     Export,
+    Mcp,
     Clear,
     Quit,
     Unknown,
