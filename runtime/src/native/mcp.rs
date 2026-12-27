@@ -38,16 +38,13 @@ pub struct McpConfig {
 
 /// `$AGENTS_MCP_CONFIG`, else `${XDG_CONFIG_HOME:-~/.config}/entaxis/agents/mcp.json`.
 pub fn default_config_path() -> Option<PathBuf> {
-    if let Some(path) = env::var_os("AGENTS_MCP_CONFIG")
-        && !path.is_empty()
-    {
-        return Some(PathBuf::from(path));
-    }
-    let base = match env::var_os("XDG_CONFIG_HOME") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => PathBuf::from(env::var_os("HOME")?).join(".config"),
-    };
-    Some(base.join("entaxis").join("agents").join("mcp.json"))
+    let config = env::var("AGENTS_MCP_CONFIG").ok();
+    let xdg = env::var("XDG_CONFIG_HOME").ok();
+    let home = env::var("HOME").ok();
+    policy::mcp_config_path(config.as_deref(), xdg.as_deref(), home.as_deref())
+        .ok()
+        .flatten()
+        .map(PathBuf::from)
 }
 
 /// A missing file is an empty configuration.
@@ -101,19 +98,15 @@ impl McpBroker {
     }
 
     pub fn format_status(config: &McpConfig, path: Option<&Path>) -> String {
-        if config.servers.is_empty() {
-            return match path {
-                Some(path) => format!("No MCP servers configured ({}).", path.display()),
-                None => "No MCP servers configured.".into(),
-            };
-        }
-        let mut out = format!("MCP servers ({}):", config.servers.len());
-        for (name, server) in &config.servers {
-            let count = server.allowed_tools.iter().collect::<BTreeSet<_>>().len();
-            let noun = if count == 1 { "tool" } else { "tools" };
-            out.push_str(&format!("\n  - {name}: {count} allowed {noun}"));
-        }
-        out
+        let names: Vec<String> = config.servers.keys().cloned().collect();
+        let counts: Vec<usize> = config
+            .servers
+            .values()
+            .map(|server| server.allowed_tools.iter().collect::<BTreeSet<_>>().len())
+            .collect();
+        let path_text = path.map(|path| path.to_string_lossy().into_owned());
+        policy::mcp_status_summary(&names, &counts, path_text.as_deref())
+            .unwrap_or_else(|_| "MCP status unavailable.".into())
     }
 }
 

@@ -107,3 +107,27 @@ pub fn format_usd(micros: i64) -> Result<String> {
             .ok_or("missing-answer")?,
     )
 }
+
+/// Where the trace of one session is written, or `None` when neither
+/// `XDG_STATE_HOME` nor `HOME` is set. The rules are the query
+/// `traceFilePath`.
+pub fn trace_file_path(
+    sanitized_id: &str,
+    xdg_state: Option<&str>,
+    home: Option<&str>,
+) -> Result<Option<String>> {
+    let opt = |value: Option<&str>| value.map_or_else(none, text);
+    let mut answer = client(
+        "traceFilePath",
+        &[
+            ("sanitizedId", text(sanitized_id)),
+            ("xdgState", opt(xdg_state)),
+            ("home", opt(home)),
+        ],
+    )?;
+    decode(
+        &answer
+            .remove(b"returns".as_slice())
+            .ok_or("missing-answer")?,
+    )
+}

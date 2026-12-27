@@ -2,7 +2,7 @@
 use super::screen::Message;
 use agents_runtime::native::trace::{
     TraceRow, changes_summary as summarize_changes, count_refusals, format_usd, summarize,
-    workspace_changes as trace_workspace_changes,
+    trace_file_path, workspace_changes as trace_workspace_changes,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -257,24 +257,19 @@ pub fn format_report(traces: &[Trace]) -> String {
 }
 
 fn sanitize(id: &str) -> String {
-    let clean: String = id
-        .chars()
+    id.chars()
         .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' })
-        .collect();
-    if clean.is_empty() { "session".into() } else { clean }
+        .collect()
 }
 
 /// ${XDG_STATE_HOME:-~/.local/state}/entaxis/agents/traces/<id>.json
 pub fn default_trace_path(session_id: &str) -> Result<PathBuf, String> {
-    let base = if let Some(dir) = std::env::var_os("XDG_STATE_HOME") {
-        PathBuf::from(dir)
-    } else {
-        let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
-        PathBuf::from(home).join(".local/state")
-    };
-    Ok(base
-        .join("entaxis/agents/traces")
-        .join(format!("{}.json", sanitize(session_id))))
+    let id = sanitize(session_id);
+    let xdg = std::env::var("XDG_STATE_HOME").ok();
+    let home = std::env::var("HOME").ok();
+    trace_file_path(&id, xdg.as_deref(), home.as_deref())?
+        .map(PathBuf::from)
+        .ok_or_else(|| "HOME is not set".into())
 }
 
 #[cfg(test)]

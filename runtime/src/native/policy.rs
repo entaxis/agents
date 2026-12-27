@@ -177,3 +177,39 @@ pub fn routes_config_candidates(
         ],
     )
 }
+
+/// Where the client looks for the MCP config file, in order. The rules are
+/// the query `mcpConfigPath`.
+pub fn mcp_config_path(
+    env_path: Option<&str>,
+    xdg_config: Option<&str>,
+    home: Option<&str>,
+) -> Result<Option<String>> {
+    let opt = |value: Option<&str>| value.map_or_else(none, text);
+    query(
+        "mcpConfigPath",
+        &[
+            ("envPath", opt(env_path)),
+            ("xdgConfig", opt(xdg_config)),
+            ("home", opt(home)),
+        ],
+    )
+}
+
+/// What a person reads when they list the MCP servers and their allowed
+/// tools. The rules are the query `mcpStatusSummary`.
+pub fn mcp_status_summary(
+    names: &[String],
+    counts: &[usize],
+    path: Option<&str>,
+) -> Result<String> {
+    let numbers: Val = V2_ListOf(&counts.iter().map(|count| V2_Int(*count as i64)).collect());
+    query(
+        "mcpStatusSummary",
+        &[
+            ("names", strings(names)),
+            ("counts", numbers),
+            ("path", path.map_or_else(none, text)),
+        ],
+    )
+}

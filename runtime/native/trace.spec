@@ -128,6 +128,19 @@ extend system ModelClient {
         "USD " + str(whole) + "." + tracePadded(frac, 6)
     }
 
+    /// Where the trace of one session is written:
+    /// `${XDG_STATE_HOME:-~/.local/state}/entaxis/agents/traces/<id>.json`.
+    query traceFilePath(sanitizedId: String, xdgState: String?, home: String?) -> String? {
+        let id: String = if len(sanitizedId) == 0 { "session" } else { sanitizedId };
+        if xdgState != null && len(xdgState) > 0 {
+            xdgState + "/entaxis/agents/traces/" + id + ".json"
+        } else if home != null && len(home) > 0 {
+            home + "/.local/state/entaxis/agents/traces/" + id + ".json"
+        } else {
+            null
+        }
+    }
+
     scenario a-changes-summary-is-empty-or-lists-the-changes {
         step changesSummary([]) expect { result == "No workspace changes in this chat yet."; };
         step changesSummary(["edit_file a.rs", "delete_file b"]) expect {
@@ -180,5 +193,19 @@ extend system ModelClient {
                 ModelTotals {model: "b", runs: 2, toolCalls: 1, refusals: 0, changes: 0, spentMicros: 5000000},
             ];
         };
+    }
+
+    scenario trace-file-path-uses-xdg-or-home-and-names-empty-ids {
+        step traceFilePath("chat1", "/state", "/home/a") expect {
+            result == "/state/entaxis/agents/traces/chat1.json";
+        };
+        step traceFilePath("chat1", "", "/home/a") expect {
+            result == "/home/a/.local/state/entaxis/agents/traces/chat1.json";
+        };
+        step traceFilePath("", "/state", "/home/a") expect {
+            result == "/state/entaxis/agents/traces/session.json";
+        };
+        step traceFilePath("chat1", null, null) expect { result == null; };
+        step traceFilePath("chat1", null, "") expect { result == null; };
     }
 }
