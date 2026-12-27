@@ -43,6 +43,32 @@ extend system ModelClient {
         len(name) > 0 && contains(allowed, name)
     }
 
+    /// The spending line of a chat: what it cost, its exchanges and its meter.
+    query usageLine(spent: String, budget: String, exchanges: Int, meter: String) -> String {
+        spent + " spent of " + budget + " · " + str(exchanges)
+            + (if exchanges == 1 { " exchange · " } else { " exchanges · " })
+            + meter
+    }
+
+    /// Run a check inside `slot --here` unless we are already inside one.
+    query checkArgv(words: List<String>, inSlot: Bool, slot: String?) -> List<String> {
+        if !inSlot && slot != null && len(slot) > 0 {
+            [slot, "--here", "--"] + words
+        } else {
+            words
+        }
+    }
+
+    /// What to tell the model when a reply was cut off at the output limit.
+    query outputLimitGuidance(limit: Int, hasTools: Bool) -> String {
+        "the reply was cut off at the output limit of " + str(limit) + " tokens. "
+            + (if hasTools {
+                "If a file write was too large, split it into smaller write_file or edit_file calls of under about 150 lines each and continue in later calls, or keep your answer brief"
+            } else {
+                "Keep your answer brief"
+            })
+    }
+
     scenario only-named-environment-variables-reach-a-check {
         step checkEnvAllowed("PATH") expect { result; };
         step checkEnvAllowed("HOME") expect { result; };
@@ -87,5 +113,32 @@ extend system ModelClient {
         step mcpToolAllowed(["ping", "env"], "env") expect { result; };
         step mcpToolAllowed(["ping", "env"], "hidden") expect { !result; };
         step mcpToolAllowed(["ping"], "") expect { !result; };
+    }
+
+    scenario usage-line-names-exchanges-and-meter {
+        step usageLine("USD 0.01", "USD 0.25", 1, "~12 / 64k ctx")
+            expect { result == "USD 0.01 spent of USD 0.25 · 1 exchange · ~12 / 64k ctx"; };
+        step usageLine("USD 0.04", "USD 0.25", 3, "~2k ctx")
+            expect { result == "USD 0.04 spent of USD 0.25 · 3 exchanges · ~2k ctx"; };
+    }
+
+    scenario check-argv-wraps-with-slot-only-outside-a-slot-job {
+        step checkArgv(["task", "build"], false, "/usr/local/bin/slot")
+            expect { result == ["/usr/local/bin/slot", "--here", "--", "task", "build"]; };
+        step checkArgv(["task", "build"], true, "/usr/local/bin/slot")
+            expect { result == ["task", "build"]; };
+        step checkArgv(["task", "build"], false, null)
+            expect { result == ["task", "build"]; };
+        step checkArgv(["task", "build"], false, "")
+            expect { result == ["task", "build"]; };
+    }
+
+    scenario output-limit-guidance-asks-for-smaller-writes {
+        step outputLimitGuidance(4096, true) expect {
+            result == "the reply was cut off at the output limit of 4096 tokens. If a file write was too large, split it into smaller write_file or edit_file calls of under about 150 lines each and continue in later calls, or keep your answer brief";
+        };
+        step outputLimitGuidance(4096, false) expect {
+            result == "the reply was cut off at the output limit of 4096 tokens. Keep your answer brief";
+        };
     }
 }

@@ -36,3 +36,37 @@ pub fn mcp_tool_allowed(allowed: &[String], name: &str) -> bool {
     )
     .unwrap_or(false)
 }
+
+/// The spending line of a chat: what it cost, its exchanges and its meter.
+pub fn usage_line(spent: &str, budget: &str, exchanges: usize, meter: &str) -> Result<String> {
+    query(
+        "usageLine",
+        &[
+            ("spent", text(spent)),
+            ("budget", text(budget)),
+            ("exchanges", V2_Int(exchanges as i64)),
+            ("meter", text(meter)),
+        ],
+    )
+}
+
+/// Run a check inside `slot --here` unless we are already inside one.
+pub fn check_argv(words: &[String], in_slot: bool, slot: Option<&str>) -> Result<Vec<String>> {
+    let slot = slot.map_or_else(none, text);
+    query(
+        "checkArgv",
+        &[
+            ("words", strings(words)),
+            ("inSlot", ValBool(in_slot)),
+            ("slot", slot),
+        ],
+    )
+}
+
+/// What to tell the model when a reply was cut off at the output limit.
+pub fn output_limit_guidance(limit: i64, has_tools: bool) -> Result<String> {
+    query(
+        "outputLimitGuidance",
+        &[("limit", V2_Int(limit)), ("hasTools", ValBool(has_tools))],
+    )
+}

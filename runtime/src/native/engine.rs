@@ -707,15 +707,8 @@ fn objection(
 ) -> Result<Option<Objection>> {
     let why = match (reason, action) {
         ("output-limit", _) => {
-            let next = if tools {
-                "If a file write was too large, split it into smaller write_file or edit_file calls of under about 150 lines each and continue in later calls, or keep your answer brief"
-            } else {
-                "Keep your answer brief"
-            };
-            return Ok(Some(Objection {
-                fault: None,
-                why: format!("the reply was cut off at the output limit of {limit} tokens. {next}"),
-            }));
+            let why = crate::native::policy::output_limit_guidance(limit, tools)?;
+            return Ok(Some(Objection { fault: None, why }));
         }
         (
             "invalid-call"

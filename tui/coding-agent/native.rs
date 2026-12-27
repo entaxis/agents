@@ -180,14 +180,11 @@ fn price(micros: i64) -> String {
 
 fn usage(screen: &Screen, run: &Run, quote: Option<&Quote>) -> String {
     let exchanges = recent(&screen.previous).len();
-    let exchange = if exchanges == 1 { "exchange" } else { "exchanges" };
-    format!(
-        "{} spent of {} · {} {exchange} · {}",
-        dollars(screen.spent),
-        dollars(run.budget),
-        exchanges,
-        context_meter(context_tokens(screen, run), quote)
-    )
+    let spent = dollars(screen.spent);
+    let budget = dollars(run.budget);
+    let meter = context_meter(context_tokens(screen, run), quote);
+    agents_runtime::native::policy::usage_line(&spent, &budget, exchanges, &meter)
+        .unwrap_or_default()
 }
 
 /// Ask the gateway for the current route's context window. Optional because

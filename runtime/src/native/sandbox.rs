@@ -96,18 +96,8 @@ fn slot_on_path() -> Option<PathBuf> {
 /// On hosts that route compilers through `slot`, run checks inside a local
 /// `slot --here` job unless we are already inside one (`SLOT_JOB` set).
 fn check_argv(words: &[String], in_slot: bool, slot: Option<&Path>) -> Vec<String> {
-    if !in_slot
-        && let Some(slot) = slot
-        && let Some(program) = slot.to_str()
-    {
-        let mut argv = Vec::with_capacity(words.len() + 3);
-        argv.push(program.to_owned());
-        argv.push("--here".to_owned());
-        argv.push("--".to_owned());
-        argv.extend(words.iter().cloned());
-        return argv;
-    }
-    words.to_vec()
+    let slot = slot.and_then(Path::to_str);
+    crate::native::policy::check_argv(words, in_slot, slot).unwrap_or_else(|_| words.to_vec())
 }
 
 /// Wait for a check child process, terminating its whole process group if
