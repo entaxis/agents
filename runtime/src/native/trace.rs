@@ -76,3 +76,34 @@ pub fn summarize(rows: &[TraceRow]) -> Result<TraceSummary> {
     let answer = client("summarizeTraces", &[("rows", trace_rows(rows))])?;
     decode_record("live::TraceSummary", answer)
 }
+
+/// The successful workspace changes among the tool rows, in order and without
+/// repeats.
+pub fn workspace_changes(tool_rows: &[String]) -> Result<Vec<String>> {
+    let mut answer = client("workspaceChanges", &[("toolRows", strings(tool_rows))])?;
+    decode(
+        &answer
+            .remove(b"returns".as_slice())
+            .ok_or("missing-answer")?,
+    )
+}
+
+/// How many of the notes say that a call was refused.
+pub fn count_refusals(notes: &[String]) -> Result<usize> {
+    let mut answer = client("countRefusals", &[("notes", strings(notes))])?;
+    decode(
+        &answer
+            .remove(b"returns".as_slice())
+            .ok_or("missing-answer")?,
+    )
+}
+
+/// Money in millionths of a dollar, as a person reads it.
+pub fn format_usd(micros: i64) -> Result<String> {
+    let mut answer = client("formatUsd", &[("micros", V2_Int(micros))])?;
+    decode(
+        &answer
+            .remove(b"returns".as_slice())
+            .ok_or("missing-answer")?,
+    )
+}

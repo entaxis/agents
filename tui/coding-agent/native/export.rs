@@ -1,6 +1,9 @@
 //! JSON traces of a chat or a headless prompt run.
 use super::screen::Message;
-use agents_runtime::native::trace::{TraceRow, changes_summary as summarize_changes, summarize};
+use agents_runtime::native::trace::{
+    TraceRow, changes_summary as summarize_changes, count_refusals, format_usd, summarize,
+    workspace_changes as trace_workspace_changes,
+};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -52,27 +55,26 @@ pub(super) fn is_change_tool(name: &str) -> bool {
 /// The successful workspace changes that Activity wrote into the log, in
 /// order and without repeats.
 pub(super) fn workspace_changes(log: &[Message]) -> Vec<String> {
-    let mut out = Vec::new();
-    for message in log {
-        let Message::Tool(call) = message else { continue };
-        let Some((name, rest)) = call.text.split_once("  ") else { continue };
-        if !is_change_tool(name) || !rest.contains("  ✓") {
-            continue;
-        }
-        let target = rest.split("  ✓").next().unwrap_or(rest).trim();
-        let label = format!("{name} {target}");
-        if !out.contains(&label) {
-            out.push(label);
-        }
-    }
-    out
+    let rows: Vec<String> = log
+        .iter()
+        .filter_map(|message| match message {
+            Message::Tool(call) => Some(call.text.to_string()),
+            _ => None,
+        })
+        .collect();
+    trace_workspace_changes(&rows).unwrap_or_default()
 }
 
 /// How many refusals the turn wrote into the log.
 pub(super) fn refusal_count(log: &[Message]) -> usize {
-    log.iter()
-        .filter(|message| matches!(message, Message::Note(note) if note.starts_with("Refused:")))
-        .count()
+    let notes: Vec<String> = log
+        .iter()
+        .filter_map(|message| match message {
+            Message::Note(note) => Some(note.to_string()),
+            _ => None,
+        })
+        .collect();
+    count_refusals(&notes).unwrap_or_default()
 }
 
 pub fn write_trace(path: &Path, trace: &Trace) -> Result<(), String> {
@@ -122,7 +124,8 @@ pub fn load_traces(paths: &[PathBuf]) -> Result<Vec<Trace>, String> {
 }
 
 fn usd(micros: i64) -> String {
-    format!("USD {}.{:06}", micros / 1_000_000, micros % 1_000_000)
+    format_usd(micros)
+        .unwrap_or_else(|_| format!("USD {}.{:06}", micros / 1_000_000, micros % 1_000_000))
 }
 
 /// A model name that is safe to print on a terminal and in a table cell.

@@ -59,6 +59,30 @@ fn modelTotals(rows: List<TraceRow>, name: String) -> ModelTotals {
     }
 }
 
+/// The tools that change a file or folder.
+fn changeTools() -> List<String> {
+    ["edit_file", "write_file", "delete_file", "move_file", "create_folder", "delete_folder"]
+}
+
+/// The label of one tool row when it shows a successful workspace change,
+/// else the empty text.
+fn changeLabel(row: String) -> String {
+    let parts = split(row, "  ");
+    if len(parts) < 2 { "" }
+    else {
+        let name = parts[0];
+        let rest = join_with(slice(parts, 1, len(parts)), "  ");
+        if !contains(changeTools(), name) || !contains(rest, "  ✓") { "" }
+        else { name + " " + trim(split(rest, "  ✓")[0]) }
+    }
+}
+
+/// The number with leading zeros up to `digits` digits.
+fn tracePadded(value: Int, digits: Int) -> String {
+    let text = str(value);
+    join_with(map(range(digits - len(text)), |i| "0"), "") + text
+}
+
 extend system ModelClient {
     /// What a person reads when they ask what this chat has changed.
     query changesSummary(changes: List<String>) -> String {
@@ -85,11 +109,55 @@ extend system ModelClient {
         }
     }
 
+    /// The successful workspace changes among the tool rows, in order and
+    /// without repeats.
+    query workspaceChanges(toolRows: List<String>) -> List<String> {
+        let labels: List<String> = filter(map(toolRows, |row| changeLabel(row)), |label| label != "");
+        fold(labels, [], |acc, label| if contains(acc, label) { acc } else { append(acc, label) })
+    }
+
+    /// How many of the notes say that a call was refused.
+    query countRefusals(notes: List<String>) -> Int {
+        len(filter(notes, |note| startswith(note, "Refused:")))
+    }
+
+    /// Money in millionths of a dollar, as a person reads it.
+    query formatUsd(micros: Int) -> String {
+        let whole: Int = floor(micros / 1000000);
+        let frac = micros - whole * 1000000;
+        "USD " + str(whole) + "." + tracePadded(frac, 6)
+    }
+
     scenario a-changes-summary-is-empty-or-lists-the-changes {
         step changesSummary([]) expect { result == "No workspace changes in this chat yet."; };
         step changesSummary(["edit_file a.rs", "delete_file b"]) expect {
             result == "Workspace changes (2):\n  - edit_file a.rs\n  - delete_file b";
         };
+    }
+
+    scenario workspace-changes-shown-without-repeats {
+        step workspaceChanges([
+            "edit_file  src/lib.rs  ✓  2ms",
+            "edit_file  src/lib.rs  ✓  3ms",
+            "edit_file  src/broken.rs  failed  boom",
+            "read_file  src/lib.rs  ✓  1ms",
+            "delete_file  old.txt  ✓",
+            "write_file  new.txt  ✓  created",
+        ]) expect {
+            result == ["edit_file src/lib.rs", "delete_file old.txt", "write_file new.txt"];
+        };
+        step workspaceChanges(["read_file  a.rs  ✓"]) expect { result == []; };
+    }
+
+    scenario refusals-count-by-their-note-prefix {
+        step countRefusals(["Refused: no", "note", "Refused: also"]) expect { result == 2; };
+        step countRefusals([]) expect { result == 0; };
+    }
+
+    scenario usd-shows-whole-and-six-digits {
+        step formatUsd(109) expect { result == "USD 0.000109"; };
+        step formatUsd(6000000) expect { result == "USD 6.000000"; };
+        step formatUsd(1500000) expect { result == "USD 1.500000"; };
     }
 
     scenario a-trace-summary-adds-up-its-models-in-order {
