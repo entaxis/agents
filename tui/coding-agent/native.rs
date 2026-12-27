@@ -224,18 +224,7 @@ fn chars_as_tokens(chars: i64) -> i64 {
 }
 
 fn compact_count(tokens: i64) -> String {
-    let tokens = tokens.max(0);
-    if tokens < 1000 {
-        tokens.to_string()
-    } else {
-        let whole = tokens / 1000;
-        let tenth = (tokens % 1000) / 100;
-        if tenth == 0 {
-            format!("{whole}k")
-        } else {
-            format!("{whole}.{tenth}k")
-        }
-    }
+    agents_runtime::native::policy::compact_count(tokens).unwrap_or_default()
 }
 
 /// Characters that still reach the model: the pending prompt, the earlier
@@ -253,26 +242,13 @@ fn context_tokens(screen: &Screen, run: &Run) -> i64 {
 }
 
 fn context_meter(tokens: i64, quote: Option<&Quote>) -> String {
-    match quote {
-        Some(quote) => format!(
-            "~{} / {} ctx",
-            compact_count(tokens),
-            compact_count(quote.context)
-        ),
-        None => format!("~{} ctx", compact_count(tokens)),
-    }
+    let limit = quote.map(|quote| quote.context);
+    agents_runtime::native::policy::context_meter(tokens, limit).unwrap_or_default()
 }
 
 /// A cost at a glance: whole cents, and two digits below one cent.
 fn price(micros: i64) -> String {
-    let (step, digits) = match micros {
-        1..=99 => (1, 6),
-        100..=994 => (10, 5),
-        995..=9_949 => (100, 4),
-        _ => (10_000, 2),
-    };
-    let (parts, whole) = ((micros + step / 2) / step, 1_000_000 / step);
-    format!("USD {}.{:0digits$}", parts / whole, parts % whole)
+    agents_runtime::native::policy::short_price(micros).unwrap_or_default()
 }
 
 fn usage(screen: &Screen, run: &Run, quote: Option<&Quote>) -> String {

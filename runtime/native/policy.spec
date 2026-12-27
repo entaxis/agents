@@ -9,6 +9,22 @@ fn hasCliFlag(args: List<String>, flag: String) -> Bool {
             || (startswith(arg, flag) && slice(arg, len(flag), len(flag) + 1) == "="))
 }
 
+/// A token count at a glance: whole thousands, and one tenth above them.
+fn compactTokenCount(tokens: Int) -> String {
+    let n: Int = if tokens < 0 { 0 } else { tokens };
+    if n < 1000 {
+        str(n)
+    } else {
+        let whole: Int = floor(n / 1000);
+        let tenth: Int = floor((n - whole * 1000) / 100);
+        if tenth == 0 {
+            str(whole) + "k"
+        } else {
+            str(whole) + "." + str(tenth) + "k"
+        }
+    }
+}
+
 extend system ModelClient {
     /// The only variables a check may see: a short list by name, and the
     /// locale and Nix settings. Everything else, above all keys and tokens,
@@ -283,6 +299,41 @@ extend system ModelClient {
         }
     }
 
+    /// A token count for a meter: whole thousands, and one tenth above them.
+    query compactCount(tokens: Int) -> String {
+        compactTokenCount(tokens)
+    }
+
+    /// The context meter of a chat, with its limit when the route has one.
+    query contextMeter(tokens: Int, limit: Int?) -> String {
+        if limit == null {
+            "~" + compactTokenCount(tokens) + " ctx"
+        } else {
+            "~" + compactTokenCount(tokens) + " / " + compactTokenCount(limit) + " ctx"
+        }
+    }
+
+    /// A cost at a glance: whole cents, and two digits below one cent.
+    query shortPrice(micros: Int) -> String {
+        if micros <= 0 {
+            "USD 0.00"
+        } else {
+            let step: Int = if micros <= 99 { 1 }
+                else if micros <= 994 { 10 }
+                else if micros <= 9949 { 100 }
+                else { 10000 };
+            let digits: Int = if micros <= 99 { 6 }
+                else if micros <= 994 { 5 }
+                else if micros <= 9949 { 4 }
+                else { 2 };
+            let parts: Int = floor((micros + floor(step / 2)) / step);
+            let whole: Int = floor(1000000 / step);
+            let dollars: Int = floor(parts / whole);
+            let frac: Int = parts - dollars * whole;
+            "USD " + str(dollars) + "." + tracePadded(frac, digits)
+        }
+    }
+
     scenario only-named-environment-variables-reach-a-check {
         step checkEnvAllowed("PATH") expect { result; };
         step checkEnvAllowed("HOME") expect { result; };
@@ -518,5 +569,22 @@ extend system ModelClient {
         step mcpStatusSummary(["zero"], [0], null) expect {
             result == "MCP servers (1):\n  - zero: 0 allowed tools";
         };
+    }
+
+    scenario token-counts-and-context-meters-stay-short {
+        step compactCount(0) expect { result == "0"; };
+        step compactCount(399) expect { result == "399"; };
+        step compactCount(1000) expect { result == "1k"; };
+        step compactCount(32768) expect { result == "32.7k"; };
+        step contextMeter(1000, null) expect { result == "~1k ctx"; };
+        step contextMeter(32768, 64000) expect { result == "~32.7k / 64k ctx"; };
+    }
+
+    scenario short-prices-round-to-a-glance {
+        step shortPrice(0) expect { result == "USD 0.00"; };
+        step shortPrice(11) expect { result == "USD 0.000011"; };
+        step shortPrice(500) expect { result == "USD 0.00050"; };
+        step shortPrice(2500) expect { result == "USD 0.0025"; };
+        step shortPrice(250000) expect { result == "USD 0.25"; };
     }
 }

@@ -213,3 +213,24 @@ pub fn mcp_status_summary(
         ],
     )
 }
+
+/// A token count at a glance. The rules are the query `compactCount`.
+pub fn compact_count(tokens: i64) -> Result<String> {
+    query("compactCount", &[("tokens", V2_Int(tokens))])
+}
+
+/// The context meter of a chat, with its limit when the route has one.
+pub fn context_meter(tokens: i64, limit: Option<i64>) -> Result<String> {
+    query(
+        "contextMeter",
+        &[
+            ("tokens", V2_Int(tokens)),
+            ("limit", limit.map_or_else(none, V2_Int)),
+        ],
+    )
+}
+
+/// A cost at a glance: whole cents, and two digits below one cent.
+pub fn short_price(micros: i64) -> Result<String> {
+    query("shortPrice", &[("micros", V2_Int(micros))])
+}
