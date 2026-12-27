@@ -4,7 +4,6 @@ use super::{Chat, Result, Theme, drive::Remote, problem, visible};
 use agents_runtime::native::{
     RouteInfo,
     audio::Devices,
-    protocol::{Action, Task},
     report, routes,
     sandbox::Workspace,
     settings::{Around, Entry, Facts, Page, Setting, Settings},
@@ -198,6 +197,14 @@ fn shortened(walls: Walls) -> Walls {
     }
 }
 
+fn check_description(can_write: bool, reviewer: bool) -> String {
+    if !reviewer && can_write {
+        "Runs task check/test/build or spec check in the project folder (600 s limit)".into()
+    } else {
+        "Not offered (read-only)".into()
+    }
+}
+
 /// Ask the running app, not a text about it. The sandboxes are those that
 /// the next turn of this chat starts its tools in.
 fn measure(
@@ -213,8 +220,8 @@ fn measure(
         let walls = workspace.map(|w| w.walls(changes)).transpose()?;
         Ok(walls.map(shortened))
     };
-    let check = Action::RunCheck { task: Task::Check };
     let gateway = &run.gateway;
+    let check = workspace.map(|w| check_description(w.can_write(), run.reviewer));
     Ok(Facts {
         project: workspace.map(|w| short(&w.root().to_string_lossy())),
         writable: can_write(workspace),
@@ -222,10 +229,7 @@ fn measure(
         reading: walls(false)?,
         changing: if asks { walls(true)? } else { None },
         vendor: vendor::walls(workspace).ok().map(shortened),
-        check: workspace
-            .map(|w| w.execute(&check))
-            .transpose()?
-            .map(|observation| observation.output),
+        check,
         agent: chat.agent.clone(),
         alias: run.model.clone(),
         routes: routes(gateway).unwrap_or_default(),
@@ -685,5 +689,12 @@ mod tests {
         let kept = prefs.now.clone();
         press(&mut prefs, &chats, &[KeyCode::Enter, KeyCode::Right]);
         assert_eq!(prefs.now, kept);
+    }
+
+    #[test]
+    fn settings_describes_checks_without_running_them() {
+        assert!(check_description(true, false).contains("600 s limit"));
+        assert_eq!(check_description(false, false), "Not offered (read-only)");
+        assert_eq!(check_description(true, true), "Not offered (read-only)");
     }
 }
