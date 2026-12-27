@@ -334,6 +334,66 @@ extend system ModelClient {
         }
     }
 
+    /// The words for an error code from the runtime, or null when the code
+    /// has no fixed words of its own.
+    query problemMessage(error: String) -> String? {
+        if error == "no-routes" { "No model routes · check gateway settings" }
+        else if error == "private-directory-required"
+            || error == "gateway-not-running"
+            || error == "bad-gateway-directory" { "Gateway offline · /model to retry" }
+        else if error == "gateway-read"
+            || error == "gateway-write"
+            || error == "gateway-timeout" { "Gateway unavailable · /model to retry" }
+        else if error == "model-unknown"
+            || error == "incompatible-model" { "Select a compatible route with /model" }
+        else if error == "context-full" {
+            "Context full · shorten the prompt, or /model opens a new chat on a larger route"
+        }
+        else if error == "vendor-needs-read-only" { "Reopen without --write for this agent" }
+        else if error == "no-output" { "No tool output yet" }
+        else if error == "no-subagent" { "No sub-agents in this chat yet" }
+        else if error == "settings-not-saved" {
+            "This holds until the app ends · could not save the settings"
+        }
+        else if error == "nothing-waits" { "No other chat needs you" }
+        else if error == "output-limit" {
+            "The model's replies were cut off at its output limit · ask for smaller steps"
+        }
+        else if error == "invalid-provider-result" {
+            "Invalid model reply · request one change or task per step"
+        }
+        else { null }
+    }
+
+    /// The columns of a slash-command menu row: the command, what it does and
+    /// its key. An unknown command keeps its name and leaves the rest empty.
+    query commandRow(command: String) -> List<String> {
+        let help: String = if command == "/agent" { "Choose an agent" }
+            else if command == "/chats" { "Switch chats" }
+            else if command == "/new" { "New chat" }
+            else if command == "/activity" { "Show activity" }
+            else if command == "/model" { "Choose a route" }
+            else if command == "/theme" { "Choose a theme" }
+            else if command == "/settings" { "Settings" }
+            else if command == "/audio" { "Recording and devices" }
+            else if command == "/usage" { "Spend and context" }
+            else if command == "/compact" { "Summarize older turns" }
+            else if command == "/changes" { "List workspace changes" }
+            else if command == "/export" { "Export session trace" }
+            else if command == "/mcp" { "List MCP servers" }
+            else if command == "/reset" { "Clear this chat" }
+            else if command == "/help" { "View shortcuts" }
+            else if command == "/quit" { "Exit" }
+            else { "" };
+        let key: String = if command == "/chats" { "Ctrl+O" }
+            else if command == "/new" { "Ctrl+N" }
+            else if command == "/activity" { "Ctrl+T" }
+            else if command == "/theme" { "F4" }
+            else if command == "/settings" { "F5" }
+            else { "" };
+        [command, help, key]
+    }
+
     scenario only-named-environment-variables-reach-a-check {
         step checkEnvAllowed("PATH") expect { result; };
         step checkEnvAllowed("HOME") expect { result; };
@@ -586,5 +646,74 @@ extend system ModelClient {
         step shortPrice(500) expect { result == "USD 0.00050"; };
         step shortPrice(2500) expect { result == "USD 0.0025"; };
         step shortPrice(250000) expect { result == "USD 0.25"; };
+    }
+
+    scenario error-codes-have-their-words {
+        step problemMessage("no-routes") expect {
+            result == "No model routes · check gateway settings";
+        };
+        step problemMessage("private-directory-required") expect {
+            result == "Gateway offline · /model to retry";
+        };
+        step problemMessage("gateway-not-running") expect {
+            result == "Gateway offline · /model to retry";
+        };
+        step problemMessage("bad-gateway-directory") expect {
+            result == "Gateway offline · /model to retry";
+        };
+        step problemMessage("gateway-read") expect {
+            result == "Gateway unavailable · /model to retry";
+        };
+        step problemMessage("gateway-write") expect {
+            result == "Gateway unavailable · /model to retry";
+        };
+        step problemMessage("gateway-timeout") expect {
+            result == "Gateway unavailable · /model to retry";
+        };
+        step problemMessage("model-unknown") expect {
+            result == "Select a compatible route with /model";
+        };
+        step problemMessage("incompatible-model") expect {
+            result == "Select a compatible route with /model";
+        };
+        step problemMessage("context-full") expect {
+            result == "Context full · shorten the prompt, or /model opens a new chat on a larger route";
+        };
+        step problemMessage("vendor-needs-read-only") expect {
+            result == "Reopen without --write for this agent";
+        };
+        step problemMessage("no-output") expect { result == "No tool output yet"; };
+        step problemMessage("no-subagent") expect { result == "No sub-agents in this chat yet"; };
+        step problemMessage("settings-not-saved") expect {
+            result == "This holds until the app ends · could not save the settings";
+        };
+        step problemMessage("nothing-waits") expect { result == "No other chat needs you"; };
+        step problemMessage("output-limit") expect {
+            result == "The model's replies were cut off at its output limit · ask for smaller steps";
+        };
+        step problemMessage("invalid-provider-result") expect {
+            result == "Invalid model reply · request one change or task per step";
+        };
+        step problemMessage("silent-stream") expect { result == null; };
+    }
+
+    scenario each-command-row-shows-its-help-and-key {
+        step commandRow("/agent") expect { result == ["/agent", "Choose an agent", ""]; };
+        step commandRow("/chats") expect { result == ["/chats", "Switch chats", "Ctrl+O"]; };
+        step commandRow("/new") expect { result == ["/new", "New chat", "Ctrl+N"]; };
+        step commandRow("/activity") expect { result == ["/activity", "Show activity", "Ctrl+T"]; };
+        step commandRow("/model") expect { result == ["/model", "Choose a route", ""]; };
+        step commandRow("/theme") expect { result == ["/theme", "Choose a theme", "F4"]; };
+        step commandRow("/settings") expect { result == ["/settings", "Settings", "F5"]; };
+        step commandRow("/audio") expect { result == ["/audio", "Recording and devices", ""]; };
+        step commandRow("/usage") expect { result == ["/usage", "Spend and context", ""]; };
+        step commandRow("/compact") expect { result == ["/compact", "Summarize older turns", ""]; };
+        step commandRow("/changes") expect { result == ["/changes", "List workspace changes", ""]; };
+        step commandRow("/export") expect { result == ["/export", "Export session trace", ""]; };
+        step commandRow("/mcp") expect { result == ["/mcp", "List MCP servers", ""]; };
+        step commandRow("/reset") expect { result == ["/reset", "Clear this chat", ""]; };
+        step commandRow("/help") expect { result == ["/help", "View shortcuts", ""]; };
+        step commandRow("/quit") expect { result == ["/quit", "Exit", ""]; };
+        step commandRow("/unknown") expect { result == ["/unknown", "", ""]; };
     }
 }

@@ -1115,27 +1115,10 @@ enum Picker {
 }
 
 /// The columns of a menu row: the command, what it does and its key.
-fn describe(command: &str) -> [&str; 3] {
-    let (help, key) = match command {
-        "/agent" => ("Choose an agent", ""),
-        "/chats" => ("Switch chats", "Ctrl+O"),
-        "/new" => ("New chat", "Ctrl+N"),
-        "/activity" => ("Show activity", "Ctrl+T"),
-        "/model" => ("Choose a route", ""),
-        "/theme" => ("Choose a theme", "F4"),
-        "/settings" => ("Settings", "F5"),
-        "/audio" => ("Recording and devices", ""),
-        "/usage" => ("Spend and context", ""),
-        "/compact" => ("Summarize older turns", ""),
-        "/changes" => ("List workspace changes", ""),
-        "/export" => ("Export session trace", ""),
-        "/mcp" => ("List MCP servers", ""),
-        "/reset" => ("Clear this chat", ""),
-        "/help" => ("View shortcuts", ""),
-        "/quit" => ("Exit", ""),
-        _ => ("", ""),
-    };
-    [command, help, key]
+fn describe(command: &str) -> [String; 3] {
+    agents_runtime::native::policy::command_row(command).unwrap_or_else(|_| {
+        [command.to_owned(), String::new(), String::new()]
+    })
 }
 
 const AGENTS: [&str; 3] = ["native", "codex", "claude"];
@@ -2015,36 +1998,14 @@ fn problem(error: &str) -> String {
     if let Some(reason) = error.strip_suffix(HELD) {
         return problem(reason) + HELD;
     }
-    match error {
-        "no-routes" => "No model routes · check gateway settings".into(),
-        "private-directory-required" | "gateway-not-running" | "bad-gateway-directory" => {
-            "Gateway offline · /model to retry".into()
-        }
-        "gateway-read" | "gateway-write" | "gateway-timeout" => {
-            "Gateway unavailable · /model to retry".into()
-        }
-        "model-unknown" | "incompatible-model" => "Select a compatible route with /model".into(),
-        "context-full" => {
-            "Context full · shorten the prompt, or /model opens a new chat on a larger route".into()
-        }
-        "vendor-needs-read-only" => "Reopen without --write for this agent".into(),
-        "no-output" => "No tool output yet".into(),
-        "no-subagent" => "No sub-agents in this chat yet".into(),
-        "settings-not-saved" => {
-            "This holds until the app ends · could not save the settings".into()
-        }
-        "nothing-waits" => "No other chat needs you".into(),
-        "output-limit" => {
-            "The model's replies were cut off at its output limit · ask for smaller steps".into()
-        }
-        "invalid-provider-result" => {
-            "Invalid model reply · request one change or task per step".into()
-        }
-        _ => {
-            let words = refusal(error, None).or_else(|| failure(error).ok());
-            visible(words.as_deref().unwrap_or(error))
-        }
+    if let Some(words) = agents_runtime::native::policy::problem_message(error)
+        .ok()
+        .flatten()
+    {
+        return words;
     }
+    let words = refusal(error, None).or_else(|| failure(error).ok());
+    visible(words.as_deref().unwrap_or(error))
 }
 
 #[cfg(test)]

@@ -172,7 +172,7 @@ impl Page<'_> {
                 fit(
                     &self.p,
                     area(x + column, rect.top(), room, rect.height()),
-                    text,
+                    &text,
                     FontId::proportional(15.5),
                     if chosen { c.accent } else { c.text },
                 );

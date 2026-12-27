@@ -234,3 +234,19 @@ pub fn context_meter(tokens: i64, limit: Option<i64>) -> Result<String> {
 pub fn short_price(micros: i64) -> Result<String> {
     query("shortPrice", &[("micros", V2_Int(micros))])
 }
+
+/// The fixed words for an error code, or `None` to fall back to the refusal
+/// and failure tables. The rules are the query `problemMessage`.
+pub fn problem_message(error: &str) -> Result<Option<String>> {
+    query("problemMessage", &[("error", text(error))])
+}
+
+/// The command, help text and key of a slash-command menu row. The rules are
+/// the query `commandRow`.
+pub fn command_row(command: &str) -> Result<[String; 3]> {
+    let row: Vec<String> = query("commandRow", &[("command", text(command))])?;
+    let [name, help, key]: [String; 3] = row
+        .try_into()
+        .map_err(|_| "invalid-command-row".to_string())?;
+    Ok([name, help, key])
+}
