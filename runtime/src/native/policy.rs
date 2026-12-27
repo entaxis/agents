@@ -1,0 +1,38 @@
+//! The confinement and MCP policy tables and allowlist checks, as the check
+//! copy and MCP client read them. The rules are in `runtime/native/policy.spec`.
+use super::{Result, live::*, protocol::client};
+use serde::de::DeserializeOwned;
+
+fn query<T: DeserializeOwned>(op: &str, values: &[(&str, Val)]) -> Result<T> {
+    let mut answer = client(op, values)?;
+    decode(&answer.remove(b"returns".as_slice()).ok_or("missing-answer")?)
+}
+
+/// Whether a check may see this environment variable. Fails closed.
+pub fn check_env_allowed(name: &str) -> bool {
+    query("checkEnvAllowed", &[("name", text(name))]).unwrap_or(false)
+}
+
+/// Folders that a check copy leaves out. Fails safe.
+pub fn check_skip_path(relative: &str) -> bool {
+    query("checkSkipPath", &[("relative", text(relative))]).unwrap_or(false)
+}
+
+/// Folders of the person that a check never sees.
+pub fn masked_home_dirs() -> Result<Vec<String>> {
+    query("maskedHomeDirs", &[])
+}
+
+/// Secret files of the person that a check sees as an empty device.
+pub fn masked_home_files() -> Result<Vec<String>> {
+    query("maskedHomeFiles", &[])
+}
+
+/// Whether an MCP tool is in its server's allowlist. Fails closed.
+pub fn mcp_tool_allowed(allowed: &[String], name: &str) -> bool {
+    query(
+        "mcpToolAllowed",
+        &[("allowed", strings(allowed)), ("name", text(name))],
+    )
+    .unwrap_or(false)
+}

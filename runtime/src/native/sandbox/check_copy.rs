@@ -8,61 +8,11 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::Path,
 };
+use crate::native::policy;
 use tempfile::TempDir;
 
 pub(super) const MAX_COPY_ENTRIES: usize = 25_000;
 pub(super) const MAX_COPY_BYTES: u64 = 512 * 1024 * 1024;
-
-/// The only variables a check gets by name. Everything else, above all keys and
-/// tokens, stays with the app.
-const KEPT: [&str; 16] = [
-    "PATH",
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "LANG",
-    "TERM",
-    "TZ",
-    "TMPDIR",
-    "XDG_CACHE_HOME",
-    "XDG_DATA_HOME",
-    "CARGO_HOME",
-    "RUSTUP_HOME",
-    "GOPATH",
-    "GOMODCACHE",
-    "GOCACHE",
-    "SLOT_JOB",
-];
-
-/// Folders that a check builds or fetches for itself.
-const SKIPPED_NAMES: [&str; 2] = [".git", "node_modules"];
-const SKIPPED_PATHS: [&str; 5] = [
-    "runtime/target",
-    "target/debug",
-    "target/release",
-    "target/spec-tool",
-    "target/catalog",
-];
-
-/// Folders of the person that a check never sees, also behind `--ro-bind / /`.
-const MASKED_HOME: [&str; 8] = [
-    ".ssh",
-    ".gnupg",
-    ".aws",
-    ".config/entaxis",
-    ".local/share/entaxis/agents",
-    ".config/gh",
-    ".kube",
-    ".docker",
-];
-
-/// Secret files of the person that a check sees as an empty device.
-const MASKED_HOME_FILES: [&str; 4] = [
-    ".netrc",
-    ".git-credentials",
-    ".cargo/credentials",
-    ".cargo/credentials.toml",
-];
 
 /// Keep only the variables that a check may know.
 pub(super) fn filter_env(
@@ -72,10 +22,7 @@ pub(super) fn filter_env(
 }
 
 fn kept(key: &OsStr) -> bool {
-    let Some(key) = key.to_str() else {
-        return false;
-    };
-    KEPT.contains(&key) || key.starts_with("LC_") || key.starts_with("NIX_")
+    key.to_str().is_some_and(policy::check_env_allowed)
 }
 
 /// The environment of a check, read from the app's own.
@@ -165,11 +112,7 @@ fn shown(rel: &Path) -> String {
 }
 
 fn skipped(rel: &Path) -> bool {
-    let name = rel.file_name().and_then(OsStr::to_str);
-    if name.is_some_and(|name| SKIPPED_NAMES.contains(&name)) {
-        return true;
-    }
-    SKIPPED_PATHS.iter().any(|path| rel == Path::new(path))
+    rel.to_str().is_some_and(policy::check_skip_path)
 }
 
 fn account(budget: &mut Budget, bytes: u64, rel: &Path) -> Result<(), String> {
@@ -221,8 +164,8 @@ pub(super) fn check_bwrap_argv(
         .map(String::from),
     );
     if let Some(home) = home {
-        for sub in MASKED_HOME {
-            let hidden = home.join(sub);
+        for sub in policy::masked_home_dirs().unwrap_or_default() {
+            let hidden = home.join(&sub);
             if fs::symlink_metadata(&hidden).is_ok() {
                 argv.extend([
                     "--tmpfs".to_owned(),
@@ -230,8 +173,8 @@ pub(super) fn check_bwrap_argv(
                 ]);
             }
         }
-        for sub in MASKED_HOME_FILES {
-            let hidden = home.join(sub);
+        for sub in policy::masked_home_files().unwrap_or_default() {
+            let hidden = home.join(&sub);
             if fs::symlink_metadata(&hidden).is_ok() {
                 argv.extend([
                     "--ro-bind".to_owned(),
@@ -294,10 +237,10 @@ mod tests {
         assert_eq!(kept, ["PATH", "HOME", "LC_ALL", "NIX_PATH", "SLOT_JOB"]);
         for (key, _) in check_env() {
             let key = key.to_string_lossy().into_owned();
-            let known = KEPT.contains(&key.as_str())
-                || key.starts_with("LC_")
-                || key.starts_with("NIX_");
-            assert!(known, "{key} would reach a check");
+            assert!(
+                policy::check_env_allowed(&key),
+                "{key} would reach a check"
+            );
         }
     }
 

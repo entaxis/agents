@@ -9,6 +9,7 @@ pub mod limits;
 mod local;
 pub mod mcp;
 pub mod paths;
+pub mod policy;
 pub mod protocol;
 pub mod repl;
 pub mod sandbox;

@@ -1,6 +1,7 @@
 //! An env-isolated host-side MCP JSON-RPC 2.0 stdio client with explicit
 //! tool allowlists. Each server runs in its own process group under setpriv
 //! with an explicit environment and a bounded line reader.
+use super::policy;
 use rustix::process::{Pid, Signal, kill_process_group};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -36,7 +37,7 @@ pub struct McpClient {
     stdin: BufWriter<ChildStdin>,
     stdout: BufReader<ChildStdout>,
     next_id: u64,
-    allowed: BTreeSet<String>,
+    allowed: Vec<String>,
 }
 
 impl McpClient {
@@ -62,7 +63,7 @@ impl McpClient {
             let _ = child.kill(); let _ = child.wait();
             return Err("mcp server pipes are unavailable".into());
         };
-        let allowed: BTreeSet<String> = config.allowed_tools.iter().cloned().collect();
+        let allowed: Vec<String> = config.allowed_tools.iter().cloned().collect::<BTreeSet<_>>().into_iter().collect();
         let mut client = Self { child, stdin: BufWriter::new(stdin), stdout: BufReader::new(stdout), next_id: 0, allowed };
         client.initialize()?;
         Ok(client)
@@ -118,10 +119,13 @@ impl McpClient {
         let tools: Vec<McpTool> = serde_json::from_value(listed).map_err(|_| "invalid mcp tool list")?;
         // Fail closed: an empty allowlist refuses every tool.
         let allowed = &self.allowed;
-        Ok(tools.into_iter().filter(|tool| allowed.contains(&tool.name)).collect())
+        Ok(tools
+            .into_iter()
+            .filter(|tool| policy::mcp_tool_allowed(allowed, &tool.name))
+            .collect())
     }
     pub fn call_tool(&mut self, name: &str, arguments: Value) -> Result<String, String> {
-        if !self.allowed.contains(name) {
+        if !policy::mcp_tool_allowed(&self.allowed, name) {
             return Err(format!("tool not allowed: {name}"));
         }
         let result = self.request("tools/call", json!({"name": name, "arguments": arguments}))?;
@@ -230,7 +234,7 @@ done"#;
             .unwrap();
         let stdin = BufWriter::new(child.stdin.take().unwrap());
         let stdout = BufReader::new(child.stdout.take().unwrap());
-        let mut client = McpClient { child, stdin, stdout, next_id: 0, allowed: BTreeSet::new() };
+        let mut client = McpClient { child, stdin, stdout, next_id: 0, allowed: Vec::new() };
         assert_eq!(client.read_bounded_line().unwrap_err(), "mcp response exceeded line limit");
     }
 }
