@@ -50,7 +50,7 @@ fn interpret(text: String) -> Intent {
     else if text == "/compact" { Intent.compact }
     else if text == "/changes" { Intent.changes }
     else if text == "/export" { Intent.export }
-    else if text == "/mcp" { Intent.mcp }
+    else if text == "/mcp" || startswith(text, "/mcp ") { Intent.mcp }
     else if text == "/chats" || text == "/agents" { Intent.agents }
     else if text == "/new" { Intent.create }
     else if text == "/activity" || text == "/stats" { Intent.stats }
@@ -289,7 +289,7 @@ system Repl {
         let command = interpret(text);
         update {
             draft: "", cursor: 0, recalled: 0, saved: null, intent: command,
-            argument: if command == Intent.agent || command == Intent.model || command == Intent.theme { trim(slice(text, 6, len(text))) } else { "" },
+            argument: if command == Intent.mcp { trim(slice(text, 4, len(text))) } else if command == Intent.agent || command == Intent.model || command == Intent.theme { trim(slice(text, 6, len(text))) } else { "" },
             details: if command == Intent.stats { !state.details } else { state.details },
             pending: if command == Intent.submit { text } else { null },
             previous: if command == Intent.clear { [] } else { state.previous },
@@ -529,6 +529,8 @@ system Repl {
         step enter() expect { view.intent == Intent.export; view.pending == null; };
         step insert("/mcp");
         step enter() expect { view.intent == Intent.mcp; view.pending == null; };
+        step insert("/mcp alpha ping");
+        step enter() expect { view.intent == Intent.mcp; view.argument == "alpha ping"; };
     }
 
     scenario routing {

@@ -119,6 +119,81 @@ pub(super) fn mcp_list(config_path: Option<&Path>) -> Result<String> {
     Ok(out)
 }
 
+/// Call one allowlisted tool of a configured MCP server and return its text.
+pub(super) fn mcp_call(
+    config_path: Option<&Path>,
+    server: &str,
+    tool: &str,
+    raw_args: Option<&str>,
+) -> Result<String> {
+    let arguments = match raw_args.map(str::trim) {
+        None | Some("") => serde_json::json!({}),
+        Some(raw) => {
+            let value: serde_json::Value = serde_json::from_str(raw)
+                .map_err(|e| format!("invalid JSON arguments: {e}"))?;
+            if !value.is_object() {
+                return Err("MCP arguments must be a JSON object".into());
+            }
+            value
+        }
+    };
+    let path = match config_path {
+        Some(path) => Some(path.to_path_buf()),
+        None => mcp::default_config_path(),
+    };
+    let config = match &path {
+        Some(path) => mcp::load_config(path)?,
+        None => mcp::McpConfig::default(),
+    };
+    let server_config = config
+        .servers
+        .get(server)
+        .ok_or_else(|| format!("unknown MCP server: {server}"))?;
+    let mut client =
+        mcp::McpClient::connect(server_config).map_err(|e| format!("MCP server {server}: {e}"))?;
+    client.call_tool(tool, arguments)
+}
+
+#[test]
+fn mcp_call_runs_an_allowlisted_tool_and_refuses_bad_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = r#"while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2024-11-05","capabilities":{}}}\n' "$id" ;;
+    *'"method":"tools/call"'*)
+      case "$line" in
+        *'"name":"ping"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"pong"}]}}\n' "$id" ;;
+        *) printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"unknown"}]}}\n' "$id" ;;
+      esac ;;
+  esac
+done"#;
+    let config = serde_json::json!({
+        "servers": {"mock": {"command": "/bin/sh", "args": ["-c", script], "allowed_tools": ["ping"]}}
+    });
+    let path = dir.path().join("mcp.json");
+    std::fs::write(&path, config.to_string()).unwrap();
+    assert_eq!(mcp_call(Some(&path), "mock", "ping", None).unwrap(), "pong");
+    assert_eq!(
+        mcp_call(Some(&path), "mock", "ping", Some("{}")).unwrap(),
+        "pong"
+    );
+    let bad = mcp_call(Some(&path), "mock", "ping", Some("not json")).unwrap_err();
+    assert!(bad.contains("invalid JSON"), "{bad}");
+    assert_eq!(
+        mcp_call(Some(&path), "mock", "ping", Some("[]")).unwrap_err(),
+        "MCP arguments must be a JSON object"
+    );
+    assert_eq!(
+        mcp_call(Some(&path), "mock", "hidden", None).unwrap_err(),
+        "tool not allowed: hidden"
+    );
+    assert_eq!(
+        mcp_call(Some(&path), "missing", "ping", None).unwrap_err(),
+        "unknown MCP server: missing"
+    );
+}
+
 fn visible(text: &str) -> String {
     text.chars()
         .filter(|c| {
@@ -1902,6 +1977,25 @@ impl Chat {
                 export::write_trace(&path, &trace)?;
                 self.log
                     .push(Message::Note(format!("Exported trace to {}", path.display())));
+            }
+            Intent::Mcp if !state.argument.trim().is_empty() => {
+                let argument = state.argument.trim();
+                let mut parts = argument.splitn(3, char::is_whitespace);
+                let server = parts.next().unwrap_or_default();
+                let tool = parts.next().filter(|tool| !tool.is_empty());
+                let rest = parts
+                    .next()
+                    .map(str::trim)
+                    .filter(|rest| !rest.is_empty());
+                match tool {
+                    None => self
+                        .log
+                        .push(Message::Error("Usage: /mcp <server> <tool> [json]".into())),
+                    Some(tool) => match mcp_call(None, server, tool, rest) {
+                        Ok(output) => self.log.push(Message::Note(output)),
+                        Err(why) => self.log.push(Message::Error(why)),
+                    },
+                }
             }
             Intent::Mcp => {
                 let path = mcp::default_config_path();

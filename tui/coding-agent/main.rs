@@ -54,6 +54,10 @@ struct Options {
     #[cfg(feature = "native")]
     #[arg(long)]
     mcp_list: bool,
+    /// Call one allowlisted MCP tool on a configured server and exit
+    #[cfg(feature = "native")]
+    #[arg(long, num_args = 2..=3, value_names = ["SERVER", "TOOL", "JSON"])]
+    mcp_call: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -561,6 +565,7 @@ fn effective_args(raw: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
         || has("--chat")
         || has("--trace-report")
         || has("--mcp-list")
+        || has("--mcp-call")
     {
         return raw;
     }
@@ -617,6 +622,20 @@ fn main() -> ExitCode {
         return match native::mcp_list(None) {
             Ok(listing) => {
                 println!("{listing}");
+                ExitCode::SUCCESS
+            }
+            Err(reason) => {
+                eprintln!("{reason}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    #[cfg(feature = "native")]
+    if !options.mcp_call.is_empty() {
+        let raw = options.mcp_call.get(2).map(String::as_str);
+        return match native::mcp_call(None, &options.mcp_call[0], &options.mcp_call[1], raw) {
+            Ok(output) => {
+                println!("{output}");
                 ExitCode::SUCCESS
             }
             Err(reason) => {
@@ -730,5 +749,35 @@ mod entry_tests {
 
         let options = Options::parse_from(args);
         assert!(options.mcp_list);
+    }
+
+    #[test]
+    fn mcp_call_bypasses_default_gpu_and_workspace_flags() {
+        let args = strs(effective_args(vec![
+            "entaxis-window".into(),
+            "--mcp-call".into(),
+            "alpha".into(),
+            "ping".into(),
+            "{}".into(),
+        ]));
+        assert_eq!(
+            args,
+            vec!["entaxis-window", "--mcp-call", "alpha", "ping", "{}"]
+        );
+        assert!(!args.iter().any(|arg| arg == "--native"));
+        assert!(!args.iter().any(|arg| arg == "--workspace"));
+        #[cfg(feature = "gpu")]
+        assert!(!args.iter().any(|arg| arg == "--gpu"));
+
+        let chat = strs(effective_args(vec![
+            "entaxis-chat".into(),
+            "--mcp-call".into(),
+            "alpha".into(),
+            "ping".into(),
+        ]));
+        assert_eq!(chat, vec!["entaxis-chat", "--mcp-call", "alpha", "ping"]);
+
+        let options = Options::parse_from(args);
+        assert_eq!(options.mcp_call, vec!["alpha", "ping", "{}"]);
     }
 }

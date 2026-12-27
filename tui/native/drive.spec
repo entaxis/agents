@@ -1254,4 +1254,10 @@ system Person {
         step sees(Sign.text("Exported trace to "));
         step sees(Sign.text(".json"));
     }
+
+    scenario mcp-status {
+        step types("/mcp");
+        step presses("Enter");
+        step sees(Sign.text("No MCP servers configured"));
+    }
 }
