@@ -1197,4 +1197,44 @@ system Person {
         step sees(Sign.text("Cancelled"));
         step finds("notes.txt", "first\n");
     }
+
+    /// An @-prefix of a file of the workspace completes its path with Tab.
+    /// Tab on plain text without an @ leaves the draft as it is.
+    scenario at-mention-completion {
+        step types("Look at notes");
+        step sees(Sign.draft("Look at notes"));
+        step presses("Tab");
+        step sees(Sign.draft("Look at notes"));
+        step types(" @not");
+        step sees(Sign.draft("Look at notes @not"));
+        step presses("Tab");
+        step sees(Sign.draft("Look at notes @notes.txt"));
+    }
+
+    /// `/usage` shows the spend and the context, and `/reset` clears the chat
+    /// while the spend stays.
+    scenario usage-and-reset {
+        given { params: {cents: 25} }
+        step answers(Script.text("The note has one word."));
+        step types("Explain the project");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("The note has one word."));
+        step types("/usage");
+        step presses("Enter");
+        step sees(Sign.text("USD 0.000011 spent of USD 0.250000 · 1 exchange · ~"));
+        step sees(Sign.text("/ 32.7k ctx"));
+        step types("/reset");
+        step presses("Enter");
+        step sees(Sign.lacks("Explain the project"));
+        step sees(Sign.lacks("The note has one word."));
+        step sees(Sign.text("USD 0.000011 spent of USD 0.250000 · 0 exchanges · ~"));
+        step sees(Sign.text("/ 32.7k ctx"));
+        step answers(Script.text("A fresh start."));
+        step types("Start again");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("A fresh start."));
+        step sees(Sign.lacks("Explain the project"));
+    }
 }

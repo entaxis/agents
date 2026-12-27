@@ -170,11 +170,13 @@ fn price(micros: i64) -> String {
 }
 
 fn usage(screen: &Screen, run: &Run, quote: Option<&Quote>) -> String {
+    let exchanges = recent(&screen.previous).len();
+    let exchange = if exchanges == 1 { "exchange" } else { "exchanges" };
     format!(
-        "{} spent of {} · {} exchanges · {}",
+        "{} spent of {} · {} {exchange} · {}",
         dollars(screen.spent),
         dollars(run.budget),
-        recent(&screen.previous).len(),
+        exchanges,
         context_meter(context_tokens(screen, run), quote)
     )
 }
