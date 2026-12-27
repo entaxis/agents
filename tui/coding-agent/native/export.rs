@@ -1,7 +1,7 @@
 //! JSON traces of a chat or a headless prompt run.
 use super::screen::Message;
+use agents_runtime::native::trace::{TraceRow, changes_summary as summarize_changes, summarize};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -32,14 +32,16 @@ pub struct Trace {
 }
 
 pub fn changes_summary(changes: &[String]) -> String {
-    if changes.is_empty() {
-        return "No workspace changes in this chat yet.".into();
-    }
-    let mut text = format!("Workspace changes ({}):", changes.len());
-    for item in changes {
-        text.push_str(&format!("\n  - {item}"));
-    }
-    text
+    summarize_changes(changes).unwrap_or_else(|_| {
+        if changes.is_empty() {
+            return "No workspace changes in this chat yet.".into();
+        }
+        let mut text = format!("Workspace changes ({}):", changes.len());
+        for item in changes {
+            text.push_str(&format!("\n  - {item}"));
+        }
+        text
+    })
 }
 
 /// Whether a workspace tool changes a file or folder.
@@ -152,27 +154,6 @@ fn usd(micros: i64) -> String {
     format!("USD {}.{:06}", micros / 1_000_000, micros % 1_000_000)
 }
 
-#[derive(Default)]
-struct Totals {
-    runs: usize,
-    exchanges: usize,
-    tool_calls: usize,
-    refusals: usize,
-    changes: usize,
-    spent_micros: i64,
-}
-
-impl Totals {
-    fn add(&mut self, trace: &Trace) {
-        self.runs += 1;
-        self.exchanges += trace.exchanges.len();
-        self.tool_calls += trace.tool_calls;
-        self.refusals += trace.refusals;
-        self.changes += trace.changes.len();
-        self.spent_micros += trace.spent_micros;
-    }
-}
-
 /// A model name that is safe to print on a terminal and in a table cell.
 fn model_label(model: &str) -> String {
     let mut stripped = String::with_capacity(model.len());
@@ -218,46 +199,50 @@ fn model_label(model: &str) -> String {
 }
 
 /// A plain-text report of the KPIs over all traces, with a per-model table.
+/// The KPIs and the rows of the table come from the Spec rule `summarizeTraces`.
 pub fn format_report(traces: &[Trace]) -> String {
-    let mut all = Totals::default();
-    let mut by_model: BTreeMap<String, Totals> = BTreeMap::new();
-    for trace in traces {
-        all.add(trace);
-        by_model.entry(model_label(&trace.model)).or_default().add(trace);
-    }
+    let trace_rows: Vec<TraceRow> = traces
+        .iter()
+        .map(|trace| TraceRow {
+            model: model_label(&trace.model),
+            exchanges: trace.exchanges.len() as i64,
+            tool_calls: trace.tool_calls as i64,
+            refusals: trace.refusals as i64,
+            changes: trace.changes.len() as i64,
+            spent_micros: trace.spent_micros,
+        })
+        .collect();
+    let summary = summarize(&trace_rows).unwrap_or_default();
     let mut out = String::from("Trace report\n");
-    out.push_str(&format!("Runs: {}\n", all.runs));
-    out.push_str(&format!("Exchanges: {}\n", all.exchanges));
-    out.push_str(&format!("Tool calls: {}\n", all.tool_calls));
-    if all.tool_calls > 0 {
+    out.push_str(&format!("Runs: {}\n", summary.runs));
+    out.push_str(&format!("Exchanges: {}\n", summary.exchanges));
+    out.push_str(&format!("Tool calls: {}\n", summary.tool_calls));
+    if summary.tool_calls > 0 {
         out.push_str(&format!(
-            "Refusals: {} ({:.1}%)\n",
-            all.refusals,
-            all.refusals as f64 * 100.0 / all.tool_calls as f64
+            "Refusals: {} ({}.{}%)\n",
+            summary.refusals,
+            summary.refusal_tenths / 10,
+            summary.refusal_tenths % 10
         ));
     } else {
-        out.push_str(&format!("Refusals: {}\n", all.refusals));
+        out.push_str(&format!("Refusals: {}\n", summary.refusals));
     }
-    out.push_str(&format!("Workspace changes: {}\n", all.changes));
-    let average = if all.runs > 0 {
-        all.spent_micros / all.runs as i64
-    } else {
-        0
-    };
+    out.push_str(&format!("Workspace changes: {}\n", summary.changes));
     out.push_str(&format!(
         "Spend: {} (average {} per run)\n",
-        usd(all.spent_micros),
-        usd(average)
+        usd(summary.spent_micros),
+        usd(summary.average_micros)
     ));
-    if by_model.is_empty() {
+    if summary.models.is_empty() {
         return out;
     }
     let header = ["Model", "Runs", "Tool calls", "Refusals", "Changes", "Spend"];
-    let rows: Vec<[String; 6]> = by_model
+    let rows: Vec<[String; 6]> = summary
+        .models
         .iter()
-        .map(|(model, totals)| {
+        .map(|totals| {
             [
-                model.clone(),
+                totals.model.clone(),
                 totals.runs.to_string(),
                 totals.tool_calls.to_string(),
                 totals.refusals.to_string(),

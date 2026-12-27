@@ -1,0 +1,78 @@
+//! The KPIs of exported traces and the summary of workspace changes, as the
+//! report of `export.rs` shows them. The rules are in `runtime/native/trace.spec`.
+use super::{Result, live::*, protocol::client};
+use serde::{Deserialize, Serialize};
+
+/// One exported trace, as the rule `summarizeTraces` reads it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TraceRow {
+    pub model: String,
+    pub exchanges: i64,
+    pub tool_calls: i64,
+    pub refusals: i64,
+    pub changes: i64,
+    pub spent_micros: i64,
+}
+
+/// The KPIs of all runs of one model.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelTotals {
+    pub model: String,
+    pub runs: i64,
+    pub tool_calls: i64,
+    pub refusals: i64,
+    pub changes: i64,
+    pub spent_micros: i64,
+}
+
+/// The KPIs over all traces, with the totals of each model. `refusal_tenths`
+/// is the share of refused tool calls in tenths of a percent.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TraceSummary {
+    pub runs: i64,
+    pub exchanges: i64,
+    pub tool_calls: i64,
+    pub refusals: i64,
+    pub refusal_tenths: i64,
+    pub changes: i64,
+    pub spent_micros: i64,
+    pub average_micros: i64,
+    pub models: Vec<ModelTotals>,
+}
+
+/// The rows as the records of the rule.
+fn trace_rows(rows: &[TraceRow]) -> Val {
+    let each = rows.iter().map(|row| {
+        record(
+            "live::TraceRow",
+            &[
+                ("model", text(&row.model)),
+                ("exchanges", V2_Int(row.exchanges)),
+                ("toolCalls", V2_Int(row.tool_calls)),
+                ("refusals", V2_Int(row.refusals)),
+                ("changes", V2_Int(row.changes)),
+                ("spentMicros", V2_Int(row.spent_micros)),
+            ],
+        )
+    });
+    V2_ListOf(&each.collect())
+}
+
+/// What a person reads when they ask what this chat has changed.
+pub fn changes_summary(changes: &[String]) -> Result<String> {
+    let mut answer = client("changesSummary", &[("changes", strings(changes))])?;
+    decode(
+        &answer
+            .remove(b"returns".as_slice())
+            .ok_or("missing-answer")?,
+    )
+}
+
+/// The KPIs over the rows, with the totals of each model in sorted order.
+pub fn summarize(rows: &[TraceRow]) -> Result<TraceSummary> {
+    let answer = client("summarizeTraces", &[("rows", trace_rows(rows))])?;
+    decode_record("live::TraceSummary", answer)
+}

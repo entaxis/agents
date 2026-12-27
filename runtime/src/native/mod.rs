@@ -16,6 +16,7 @@ pub mod settings;
 mod stream;
 #[cfg(test)]
 mod tests;
+pub mod trace;
 pub mod vendor;
 #[cfg(test)]
 mod walls;
