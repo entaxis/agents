@@ -523,6 +523,55 @@ fn run(options: Options) -> Result<()> {
     }
 }
 
+#[cfg(feature = "native")]
+fn effective_args(raw: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let Some(first) = raw.first() else {
+        return raw;
+    };
+    let name = std::path::Path::new(first)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    let is_window = name == "entaxis-window";
+    let is_chat = name == "entaxis-chat";
+    if !is_window && !is_chat {
+        return raw;
+    }
+    let has = |flag: &str| {
+        raw.iter().skip(1).any(|arg| {
+            arg == flag
+                || arg
+                    .to_str()
+                    .is_some_and(|s| s.starts_with(flag) && s.as_bytes().get(flag.len()) == Some(&b'='))
+        })
+    };
+    if has("-h") || has("--help") || has("-V") || has("--version") || has("--store") || has("--chat")
+    {
+        return raw;
+    }
+    let mut out = Vec::with_capacity(raw.len() + 4);
+    out.push(first.clone());
+    if !has("--native") {
+        out.push("--native".into());
+    }
+    #[cfg(feature = "gpu")]
+    if is_window
+        && !has("--gpu")
+        && !has("--print")
+        && !has("--write")
+        && !has("--prompt")
+        && !has("-p")
+    {
+        out.push("--gpu".into());
+    }
+    if !has("--workspace") {
+        out.push("--workspace".into());
+        out.push(".".into());
+    }
+    out.extend(raw.into_iter().skip(1));
+    out
+}
+
 fn main() -> ExitCode {
     #[cfg(feature = "native")]
     {
@@ -531,6 +580,9 @@ fn main() -> ExitCode {
             return native::hand(arguments);
         }
     }
+    #[cfg(feature = "native")]
+    let options = Options::parse_from(effective_args(std::env::args_os().collect()));
+    #[cfg(not(feature = "native"))]
     let options = Options::parse();
     #[cfg(feature = "native")]
     if options.native.native {
@@ -548,5 +600,45 @@ fn main() -> ExitCode {
             eprintln!("{e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod entry_tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    fn strs(args: Vec<OsString>) -> Vec<String> {
+        args.into_iter()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn entaxis_window_and_chat_default_to_native_and_current_workspace() {
+        let win = strs(effective_args(vec!["entaxis-window".into()]));
+        assert!(win.contains(&"--native".to_owned()));
+        assert!(win.contains(&"--workspace".to_owned()));
+        #[cfg(feature = "gpu")]
+        assert!(win.contains(&"--gpu".to_owned()));
+
+        let chat = strs(effective_args(vec!["/usr/local/bin/entaxis-chat".into()]));
+        assert_eq!(chat, vec!["/usr/local/bin/entaxis-chat", "--native", "--workspace", "."]);
+
+        let custom = strs(effective_args(vec![
+            "entaxis-window".into(),
+            "--workspace".into(),
+            "/tmp/p".into(),
+        ]));
+        assert_eq!(
+            custom.iter().filter(|a| a.as_str() == "--workspace").count(),
+            1
+        );
+
+        let help = strs(effective_args(vec!["entaxis-window".into(), "--help".into()]));
+        assert_eq!(help, vec!["entaxis-window", "--help"]);
+
+        let plain = strs(effective_args(vec!["coding-agent".into()]));
+        assert_eq!(plain, vec!["coding-agent"]);
     }
 }

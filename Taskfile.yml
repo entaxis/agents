@@ -422,6 +422,22 @@ tasks:
       - mkdir -p build/bin
       - cp runtime/target/release/coding-agent build/bin/entaxis-window
 
+  install:
+    desc: Build and install release binaries to ~/.local/share/entaxis/agents/current and ~/.local/bin
+    cmds:
+      - task: native:compile
+      - task: gpu:compile
+      - >-
+        REV=$(git rev-parse --short HEAD) &&
+        DATA="${XDG_DATA_HOME:-$HOME/.local/share}/entaxis/agents" &&
+        mkdir -p "$DATA/$REV/build" "$HOME/.local/bin" &&
+        rm -rf "$DATA/$REV/build/bin" &&
+        cp -a build/bin "$DATA/$REV/build/bin" &&
+        ln -sfn "$REV" "$DATA/current" &&
+        ln -sfn "$DATA/current/build/bin/entaxis-window" "$HOME/.local/bin/entaxis-window" &&
+        ln -sfn "$DATA/current/build/bin/entaxis-chat" "$HOME/.local/bin/entaxis-chat" &&
+        echo "installed $REV to $DATA/current and $HOME/.local/bin"
+
   gpu:test:
     desc: Check shared pages, input and window rendering without a display
     cmds:
