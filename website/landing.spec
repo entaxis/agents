@@ -403,8 +403,8 @@ component Status() {
           <Subheading id="runs-title">Runs today</Subheading>
           <Collection id="runs-list" label="Runs today">
             <Paragraph id="runs-sdk">The session SDK, generated for Go and Rust.</Paragraph>
-            <Paragraph id="runs-clients">Native Linux terminal (entaxis-chat) and wgpu/Vulkan GPU (entaxis-window) clients with reviewed edits, @path Tab-completion, Ctrl+F search, sub-agents and cancellable project checks.</Paragraph>
-            <Paragraph id="runs-sandbox">A Bubblewrap workspace sandbox for file tools and vendor agents, plus a local host (agentsd) that keeps runs going while clients attach and detach. run_check also runs inside a bwrap-confined writable copy of the project with scrubbed env, no network, PID isolation and masked home credentials.</Paragraph>
+            <Paragraph id="runs-clients">Native Linux terminal (entaxis-chat) and wgpu/Vulkan GPU (entaxis-window) clients with reviewed edits, @path Tab-completion, Ctrl+F search, /changes, /export, sub-agents and cancellable project checks. --trace writes a JSON trace of a headless run, and --trace-report prints KPI summaries across trace files per model.</Paragraph>
+            <Paragraph id="runs-sandbox">A Bubblewrap workspace sandbox for file tools and vendor agents, plus a local host (agentsd) that keeps runs going while clients attach and detach. run_check also runs inside a bwrap-confined writable copy of the project with scrubbed env, no network, PID isolation and masked home credentials. An env-isolated MCP stdio client with explicit tool allowlists starts each server under setpriv with an explicit environment, piped stdio and bounded response lines.</Paragraph>
           </Collection>
         </Card>
         <Card id="gateway">

@@ -7,6 +7,7 @@ mod engine;
 mod failure;
 pub mod limits;
 mod local;
+pub mod mcp;
 pub mod paths;
 pub mod protocol;
 pub mod repl;

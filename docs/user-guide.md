@@ -155,6 +155,8 @@ These commands are available while idle:
 | `/theme` | Change the color theme |
 | `/usage` | Show spending |
 | `/reset` | Clear the conversation but keep spending |
+| `/changes` | List the workspace changes made in this chat |
+| `/export` | Write a JSON trace of this chat to the state folder |
 | `/quit` | Leave the terminal |
 | `/agents` | Same as the agent overview (Ctrl+O) |
 | `/new` | Same as a new chat (Ctrl+N) |
@@ -267,6 +269,11 @@ Press **Ctrl+T** to show or hide the activity panel, including during a reply.
 - Token counts come from the gateway when usage arrives; time to first text is
   available for streamed responses. Timings use the local clock and include
   gateway latency.
+
+For later analysis, `--trace <PATH>` writes a JSON trace of a headless `-p`
+run to that path, and `--trace-report <PATHS...>` prints run, exchange, tool
+call, refusal, workspace change and spend totals per model for one or more
+trace files or directories, then exits.
 
 ## Read several files at once
 
@@ -451,7 +458,6 @@ only the public aliases.
 **Only proposed**
 
 - Live integrations with outside services such as Slack and Jira.
-- The sandbox every live agent has to run in.
 - Deployment and automatic tuning.
 
 ## For developers
