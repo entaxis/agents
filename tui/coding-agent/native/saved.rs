@@ -271,7 +271,7 @@ fn the_chat_used_last_is_in_front_after_an_empty_one() {
 fn another_route_in_piped_lines_leaves_the_saved_chat() {
     let (folder, run) = client();
     let typed = ["First", "/model large", "Second"].map(|line| Ok(line.to_owned()));
-    lines(run, "native".into(), false, typed.into_iter()).unwrap();
+    lines(run, "native".into(), false, typed.into_iter(), None).unwrap();
     assert_eq!(
         kept(&folder),
         ["native code: First", "native large: Second"]
@@ -293,7 +293,7 @@ fn a_chat_that_another_client_has_open_stays_with_it() {
     assert_eq!(kept(&folder), ["native code: First, Newer"]);
     let said = &second.chats[0].status;
     assert!(said.contains("open in another window"), "{said}");
-    let piped = || lines(run.clone(), "native".into(), true, std::iter::empty());
+    let piped = || lines(run.clone(), "native".into(), true, std::iter::empty(), None);
     assert!(piped().is_err());
 
     exchange(&mut second.chats[0], "Other");
@@ -418,7 +418,7 @@ fn a_saved_chat_that_cannot_be_opened_says_the_reason() {
     let says = |wanted: &str| {
         let said = open(&run).chats[0].status.clone();
         assert!(said.contains(wanted), "{said}");
-        let piped = lines(run.clone(), "native".into(), true, std::iter::empty());
+        let piped = lines(run.clone(), "native".into(), true, std::iter::empty(), None);
         assert_eq!(piped, Err(said));
     };
     says("do not open · Is a directory");
@@ -491,7 +491,7 @@ fn a_piped_prompt_keeps_the_page_of_a_saved_chat() {
     let (folder, run) = client();
     exchange(&mut open(&run).chats[0], "First");
     let typed = std::iter::once(Ok("Second".to_owned()));
-    lines(run, "native".into(), true, typed).unwrap();
+    lines(run, "native".into(), true, typed, None).unwrap();
     let page = [
         Message::User("First".into()),
         Message::Agent("Answer".into()),
@@ -505,7 +505,7 @@ fn a_piped_prompt_keeps_the_page_of_a_saved_chat() {
 fn a_piped_turn_that_failed_is_saved_with_its_cost() {
     let (folder, run) = client();
     let typed = ["First", "Silence"].map(|line| Ok(line.to_owned()));
-    assert!(lines(run, "native".into(), false, typed.into_iter()).is_err());
+    assert!(lines(run, "native".into(), false, typed.into_iter(), None).is_err());
     let saved = &files(&folder)[0];
     assert_eq!(saved.spent, 60);
     let [.., Message::User(prompt), Message::Error(_)] = &saved.messages[..] else {

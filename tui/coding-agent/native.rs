@@ -75,6 +75,9 @@ pub(super) struct NativeOptions {
     /// One prompt, then exit. Otherwise open the terminal or read lines.
     #[arg(long, short = 'p', requires = "native")]
     prompt: Option<String>,
+    /// Write a JSON trace of a headless prompt run to this path.
+    #[arg(long, requires = "native")]
+    trace: Option<PathBuf>,
     /// Spend limit for this conversation, in US cents. Defaults to the settings of the app, or 25.
     #[arg(long,requires="native",value_parser=clap::value_parser!(i64).range(1..=1000000))]
     budget_cents: Option<i64>,
@@ -469,6 +472,7 @@ mod crew;
 mod drive;
 #[cfg(test)]
 mod ends;
+mod export;
 mod gateway;
 mod history;
 mod permission;
@@ -843,6 +847,7 @@ fn lines(
     mut agent: String,
     resume: bool,
     source: impl Iterator<Item = io::Result<String>>,
+    trace_path: Option<&Path>,
 ) -> Result<()> {
     let mut repl = Repl::default();
     let mut selected = false;
@@ -967,6 +972,22 @@ fn lines(
                 );
                 let cut = turn.cut.take();
                 let reason = result.as_ref().err().cloned();
+                let mut changes: Vec<String> = Vec::new();
+                for deed in &turn.tools {
+                    if deed.end == "done" && export::is_change_tool(&deed.tool) {
+                        let label = format!("{} {}", deed.tool, deed.target);
+                        if !changes.contains(&label) {
+                            changes.push(label);
+                        }
+                    }
+                }
+                let tool_calls = turn.tools.len();
+                let refusals = turn
+                    .tools
+                    .iter()
+                    .filter(|deed| deed.end == "refused")
+                    .count()
+                    + usize::from(turn.refused.is_some());
                 let settled = turn.finish(&mut repl, &run, result);
                 log.push(match &settled {
                     Ok(text) => Message::Agent(text.clone()),
@@ -974,6 +995,11 @@ fn lines(
                 });
                 log.extend(cut.map(Message::Note));
                 persist(&repl, &run, &mut record, &log, None);
+                if let Some(path) = trace_path {
+                    let screen = repl.screen()?;
+                    let trace = trace_of(&agent, &run, &screen, changes, tool_calls, refusals);
+                    export::write_trace(path, &trace)?;
+                }
                 let answer = settled
                     .map_err(|error| reported(&error, reason.as_deref().unwrap_or(&error)))?;
                 println!("{answer}");
@@ -1032,6 +1058,40 @@ fn describe(command: &str) -> [&str; 3] {
 }
 
 const AGENTS: [&str; 3] = ["native", "codex", "claude"];
+
+fn workspace_name(run: &Run) -> Option<String> {
+    let root = run.workspace.as_ref()?.root();
+    Some(root.file_name()?.to_string_lossy().into_owned())
+}
+
+fn trace_of(
+    agent: &str,
+    run: &Run,
+    screen: &Screen,
+    changes: Vec<String>,
+    tool_calls: usize,
+    refusals: usize,
+) -> export::Trace {
+    export::Trace {
+        schema: export::SCHEMA.into(),
+        agent: agent.to_owned(),
+        model: run.model.clone(),
+        workspace: workspace_name(run),
+        spent_micros: screen.spent,
+        budget_micros: run.budget,
+        exchanges: screen
+            .previous
+            .iter()
+            .map(|round| export::TraceExchange {
+                prompt: round.prompt.clone(),
+                answer: round.answer.clone(),
+            })
+            .collect(),
+        changes,
+        tool_calls,
+        refusals,
+    }
+}
 
 struct Chat {
     tx: mpsc::SyncSender<(Instant, Update)>,
@@ -1749,6 +1809,30 @@ impl Chat {
         let draft = self.ui.screen()?.draft;
         if draft.trim() == "/compact" {
             return self.compact();
+        }
+        if draft.trim() == "/changes" {
+            self.ui.key("clear")?;
+            let changes = export::workspace_changes(&self.log);
+            self.log
+                .push(Message::Note(export::changes_summary(&changes)));
+            return Ok(Intent::Idle);
+        }
+        if draft.trim() == "/export" {
+            self.ui.key("clear")?;
+            let screen = self.ui.screen()?;
+            let trace = trace_of(
+                &self.agent,
+                &self.run,
+                &screen,
+                export::workspace_changes(&self.log),
+                self.activity.tools,
+                export::refusal_count(&self.log),
+            );
+            let path = export::default_trace_path(&self.record.id)?;
+            export::write_trace(&path, &trace)?;
+            self.log
+                .push(Message::Note(format!("Exported trace to {}", path.display())));
+            return Ok(Intent::Idle);
         }
         if !draft.trim().is_empty() && !draft.trim().starts_with('/') {
             // Validate before consuming the draft or sending the first byte.
@@ -3130,12 +3214,18 @@ pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
         return interactive(run, &given, true, options.agents, options.resume, None);
     }
     if let Some(prompt) = options.prompt {
-        return lines(run, agent, options.resume, std::iter::once(Ok(prompt)));
+        return lines(
+            run,
+            agent,
+            options.resume,
+            std::iter::once(Ok(prompt)),
+            options.trace.as_deref(),
+        );
     }
     if terminal {
         let remote = options.drive.terminal(person)?;
         interactive(run, &given, false, options.agents, options.resume, remote)
     } else {
-        lines(run, agent, options.resume, io::stdin().lock().lines())
+        lines(run, agent, options.resume, io::stdin().lock().lines(), None)
     }
 }
