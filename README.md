@@ -22,22 +22,20 @@ The agent may use one tool, `lookup`, and gets two model turns. This file,
 ```spec
 systems 2
 
-use agents;
-
 instance session {
-    system: agents::AgentSession;
+    system: agentic-sdk::ConversationSession;
     params: {
         model: "orders",
         instructions: "Use lookup to check the order status.",
-        tools: [agents::Tool.lookup],
-        maxTurns: 2,
+        tools: [agentic-sdk::Tool.lookup],
+        max_turns: 2,
     };
 }
 ```
 
-`task demo` builds the example and prints one JSON line per step. This
-command shortens them to the step, the event, the outcome and the next
-phase or the refusal:
+`task demo` builds the example and runs the Go program, which prints one
+JSON line per step. Once it has run, this command shows the step, event,
+outcome and next phase or refusal:
 
 ```sh
 build/demo/go/agents | jq -r '[.step, .event, .outcome, .refusal // .to] | @tsv' | column -t
@@ -56,36 +54,48 @@ build/demo/go/agents | jq -r '[.step, .event, .outcome, .refusal // .to] | @tsv'
 10  measurements   answered  completed
 ```
 
-Step 6 reports the tool result a second time. The session refuses it and
-nothing changes. Step 8 ends the run with `Order 42 shipped.` The
+An outcome of `moved` changes the phase (from and to in the trace),
+`answered` returns a value such as a dispatch without changing it, and
+`refused` declines the step with the named reason. Step 6 reports the tool
+result a second time. The session refuses it and nothing changes. Step 8
+ends the run with `Order 42 shipped.` The
 [example input](examples/lookup.json) supplies the model replies and the
 order status.
 
 ## Try it
 
 You need [Task](https://taskfile.dev), `jq`, Go, Rust with Cargo and access
-to the private Entaxis repositories. Run the commands from the repository
-root. The first command you run also installs the
-[pinned Spec compiler](Taskfile.yml) in the checkout's build cache, so the
-recorded examples work on a fresh checkout. They need no provider
+to the private Entaxis repositories: the `systems` and `work` checkouts beside
+this one, or `ROOT`, `SYSTEMS_REPO` and `WORK_REPO` for another location. Run
+the commands from the repository root. The first task you run also installs
+the [pinned Spec compiler](Taskfile.yml) in the checkout's build cache, so the
+recorded examples work on a fresh checkout; they need no provider
 credentials.
 
-For an interactive conversation on Linux, [connect the gateway](runtime/chat.md).
-Open the terminal with `task tui` or the native window with `task gpu`.
-Select a project to let Native propose edits and run named checks.
-
-```sh
-task gpu WORKSPACE=/path/to/project
-```
-
-Use `/agent` to choose Native, Codex or Claude Code. Use `/model` to
-choose a model route. The gateway owns the provider configuration.
-
-Run the recorded order example:
+Start with the recorded order example. It needs no gateway or account:
 
 ```sh
 task demo
 ```
+
+To try a client offline, run `task tui:preview` or `task gpu:preview`. Each
+opens a temporary sample workspace with a scripted model. The
+[user guide](docs/user-guide.md) covers chat basics, shortcuts, the command
+reference and troubleshooting.
+
+For live chat on Linux, [connect the gateway](runtime/chat.md), then open the
+terminal or the native window. Point the client at a project with `WORKSPACE`
+to let Native propose edits and run project checks. The window needs a
+graphical session and a wgpu adapter; the terminal works without display
+libraries.
+
+```sh
+task tui WORKSPACE=/path/to/project
+task gpu WORKSPACE=/path/to/project
+```
+
+Use `/agent` to choose Native, Codex or Claude Code, and `/model` to choose a
+model route. The gateway owns the provider configuration.
 
 On Linux, build and open the recorded coding agent:
 
@@ -133,9 +143,10 @@ command again to return to the same run.
 
 ## Use the SDK from Go and Rust
 
-`task build` compiles [the session](https://github.com/entaxis/systems/blob/d4a3fa6dbbfb4791331d6d1e3804c1391a6c7935/specs/domains/agentic-sdk/session.spec) and the [SDK](sdk/README.md)
-from `spec/` and `sdk/`. The consumer examples, host bindings and demo
-grants stay outside the generated library.
+`task build` installs the pinned `entaxis-agent-sdk` catalog package, then
+compiles [the session](https://github.com/entaxis/systems/blob/d4a3fa6dbbfb4791331d6d1e3804c1391a6c7935/specs/domains/agentic-sdk/session.spec) and the [SDK](sdk/README.md)
+from that package and `sdk/`. The examples, host bindings and demo grants
+stay outside the generated library.
 
 | | Go | Rust |
 | --- | --- | --- |
@@ -222,6 +233,8 @@ your program must own, saved state and the `task step` command line.
 
 ## Documents
 
+- [User guide](docs/user-guide.md): requirements, chat basics, commands,
+  troubleshooting
 - [Drive a session](sdk/session.md): operations, tools, retry checks, CLI
 - [Native sessions](sdk/README.md): model routes, budgets and tool grants
 - [Coding agent and local host](runtime/README.md): chat, reattach, recovery

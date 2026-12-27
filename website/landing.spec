@@ -44,13 +44,20 @@ fn region_rules() -> List<String> {
     [
         css_rule("html", [["scroll-padding-top", "1rem"]]),
         css_rule(
+            "body",
+            [[
+                "background-image",
+                "radial-gradient(64rem 28rem at 18% 0%,rgba(153,217,189,.085),transparent 70%)",
+            ]],
+        ),
+        css_rule(
             "main",
             [
                 ["box-sizing", "border-box"],
                 ["width", "min(calc(100% - 2rem),76rem)"],
                 ["max-width", "none"],
                 ["margin-inline", "auto"],
-                ["padding", "clamp(1.5rem,4vw,3rem) 0"],
+                ["padding", "clamp(1.75rem,4vw,3.25rem) 0"],
             ],
         ),
     ]
@@ -107,6 +114,7 @@ fn section_rules() -> List<String> {
         css_rule(
             "@media (min-width:64rem)",
             css_rule("#example-code", [["grid-template-columns", "5fr 4fr"]])
+                + css_rule("#status-cards", [["grid-template-columns", "repeat(2,minmax(0,1fr))"]])
                 + css_rule("#start-body", [["grid-template-columns", "1fr 1fr"]])
                 + css_rule("#still", [["grid-template-columns", "minmax(0,2fr) 1fr"]]),
         ),
@@ -141,7 +149,15 @@ fn card_rules() -> List<String> {
     [
         css_rule(
             ".Column.kit-card",
-            [["border", "1px solid var(--line)"], ["padding", "1.25rem"]],
+            [
+                ["border", "1px solid var(--line)"],
+                ["padding", "1.35rem"],
+                ["transition", "border-color .16s ease"],
+            ],
+        ),
+        css_rule(
+            ".Column.kit-card:hover",
+            [["border-color", "rgba(153,217,189,.45)"]],
         ),
         css_rule(".kit-card .kit-subheading", [["font-size", "1.2rem"]]),
         css_rule(
@@ -153,13 +169,17 @@ fn card_rules() -> List<String> {
                 ["list-style", "disc"],
             ],
         ),
-        css_rule(".kit-card .kit-collection>li+li", [["margin-top", ".5rem"]]),
+        css_rule(".kit-card .kit-collection>li+li", [["margin-top", ".55rem"]]),
     ]
 }
 
 /// Listings keep their line breaks and scroll sideways on a narrow screen.
 fn code_rules() -> List<String> {
     [
+        css_rule(
+            ".code-panel",
+            [["box-shadow", "0 12px 32px rgba(0,0,0,.22)"]],
+        ),
         css_rule(
             ".code-panel .code",
             [["white-space", "pre"], ["overflow-x", "auto"], ["overflow-wrap", "normal"]],
@@ -203,7 +223,7 @@ fn listings() -> Listings {
             changed",
         source: trim(lookup_source()),
         steps: join_with(map(lookup_trace(), |line| step_line(line)), "\n"),
-        start: "task demo\ntask runtime:build\nbuild/bin/coding-agent",
+        start: "task demo\ntask tui:preview\ntask gpu:preview\ntask install\nentaxis-window",
     }
 }
 
@@ -370,11 +390,11 @@ component Example(source: String, steps: String) {
         <Code id="setup" filename="examples/lookup.spec" language="Spec">{source}</Code>
         <Code id="steps" filename="Steps of the run" language="Output">{steps}</Code>
       </Grid>
-      <Paragraph id="example-note">Step 6 reports the tool result a second time. The session refuses it with not-waiting-tool and nothing changes. Step 8 ends the run with the answer “Order 42 shipped.” The example supplies the model replies and the order status. The simulator, the Go program and the Rust program give the same ten steps.</Paragraph>
+      <Paragraph id="example-note">Step 6 reports the tool result a second time. The session refuses it with not-waiting-tool and nothing changes. Step 8 ends the run with the answer “Order 42 shipped.” An outcome of moved changes the phase, answered returns a value such as a dispatch without changing it, and refused declines the step with the named reason. The example supplies the model replies and the order status. The simulator, the Go program and the Rust program give the same ten steps.</Paragraph>
     </Stack>
 }
 
-/// Keep what runs apart from what is simulated and what is only a design.
+/// Keep what runs apart from what is simulated and what is still in progress.
 component Status() {
     <Stack id="status">
       <Subheading id="status-title">What works today</Subheading>
@@ -383,23 +403,29 @@ component Status() {
           <Subheading id="runs-title">Runs today</Subheading>
           <Collection id="runs-list" label="Runs today">
             <Paragraph id="runs-sdk">The session SDK, generated for Go and Rust.</Paragraph>
-            <Paragraph id="runs-demo">A coding demo in a Linux terminal. Close it and open it again to return to the same run.</Paragraph>
-            <Paragraph id="runs-tests">Spec test scenarios for the session and its tools. Run them with task scenarios.</Paragraph>
+            <Paragraph id="runs-clients">Native Linux terminal (entaxis-chat) and wgpu/Vulkan GPU (entaxis-window) clients with reviewed edits, @path Tab-completion, Ctrl+F search, sub-agents and cancellable project checks.</Paragraph>
+            <Paragraph id="runs-sandbox">A Bubblewrap workspace sandbox for file tools and vendor agents, plus a local host (agentsd) that keeps runs going while clients attach and detach.</Paragraph>
+          </Collection>
+        </Card>
+        <Card id="gateway">
+          <Subheading id="gateway-title">Requires a routes file</Subheading>
+          <Collection id="gateway-list" label="Requires a routes file">
+            <Paragraph id="gateway-text">Launching entaxis-window or entaxis-chat auto-starts the local agents-gateway from your routes file and sends prompts to the selected model route. Offline demos and previews need no gateway.</Paragraph>
           </Collection>
         </Card>
         <Card id="simulated">
           <Subheading id="simulated-title">Recorded or simulated</Subheading>
           <Collection id="simulated-list" label="Recorded or simulated">
-            <Paragraph id="simulated-model">The model replies and tool results in the demos.</Paragraph>
-            <Paragraph id="simulated-task">The coding demo knows one task and changes no files.</Paragraph>
-            <Paragraph id="simulated-services">Model charges, Slack mentions, Jira drafts and agent teams use synthetic data.</Paragraph>
+            <Paragraph id="simulated-model">The model replies and tool results in task demo, task tui:preview and task gpu:preview.</Paragraph>
+            <Paragraph id="simulated-services">Model charges, Slack mentions, Jira drafts and thread replies, agent teams and resident agents in Spec scenarios.</Paragraph>
+            <Paragraph id="simulated-task">The recorded coding example has no filesystem tool, provider call or credential access. It changes no files.</Paragraph>
           </Collection>
         </Card>
         <Card id="proposed">
-          <Subheading id="proposed-title">Only proposed</Subheading>
-          <Collection id="proposed-list" label="Only proposed">
-            <Paragraph id="proposed-live">Live integrations with outside services.</Paragraph>
-            <Paragraph id="proposed-confine">The sandbox a live agent has to run in.</Paragraph>
+          <Subheading id="proposed-title">Still in progress</Subheading>
+          <Collection id="proposed-list" label="Still in progress">
+            <Paragraph id="proposed-confine">Confining run_check inside a sandboxed writable copy of the project.</Paragraph>
+            <Paragraph id="proposed-live">Live integrations with outside services such as Slack and Jira.</Paragraph>
             <Paragraph id="proposed-deploy">Deployment and automatic tuning.</Paragraph>
           </Collection>
         </Card>
@@ -413,8 +439,9 @@ component Start(commands: String) {
       <Subheading id="start-title">How to start</Subheading>
       <Grid id="start-body">
         <Stack id="start-text">
-          <Paragraph id="start-access">The source repository is private today, so you need access to it and to the other Entaxis repositories. You also need Task, jq, Go and Rust with Cargo. Run the commands from the repository root.</Paragraph>
-          <Paragraph id="start-note">The first command builds and runs the order example. The other two build and open the coding demo on Linux. Press Tab, then Enter, and ask “Why 404?”. No model account or key is needed.</Paragraph>
+          <Paragraph id="start-access">The source repository is private today. You need Task, jq, Go, Rust with Cargo and access to the private Entaxis repositories: the systems and work checkouts beside this one, or ROOT, SYSTEMS_REPO and WORK_REPO for another location. Run the commands from the repository root. The first task you run installs the pinned Spec compiler, so the recorded examples work on a fresh checkout.</Paragraph>
+          <Paragraph id="start-note">The first command builds and runs the order example without a gateway or account. The two previews open a temporary sample workspace with a scripted model; the GPU preview needs a graphical session and a wgpu adapter.</Paragraph>
+          <Paragraph id="start-live">For live chat on Linux, run task install to place entaxis-window and entaxis-chat in ~/.local/bin, then run entaxis-window in any project folder. It defaults to native GPU mode on the current folder and auto-starts agents-gateway when your routes file is present. Use /agent to choose Native, Codex or Claude Code, and /model to choose a route.</Paragraph>
         </Stack>
         <Code id="commands" filename="Terminal" language="Shell">{commands}</Code>
       </Grid>
