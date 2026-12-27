@@ -53,7 +53,7 @@ fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
             json!({"path":path,"content":string}),
         ),
         Tool::RunCheck => (
-            "Runs nothing. Returns the command of a check, for a person to run.",
+            "Run one named check of the project (task check, task test, task build, or spec check) in the project folder and return its status and output.",
             json!({"task":{"type":"string","enum":request.programs()}}),
         ),
         Tool::DeleteFile => (

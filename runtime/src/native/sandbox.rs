@@ -77,6 +77,30 @@ fn has_taskfile(directory: &Path) -> bool {
     NAMES.iter().any(|name| directory.join(name).is_file())
 }
 
+fn slot_on_path() -> Option<PathBuf> {
+    let paths = env::var_os("PATH")?;
+    env::split_paths(&paths)
+        .map(|dir| dir.join("slot"))
+        .find(|candidate| candidate.is_file())
+}
+
+/// On hosts that route compilers through `slot`, run checks inside a local
+/// `slot --here` job unless we are already inside one (`SLOT_JOB` set).
+fn check_argv(words: &[String], in_slot: bool, slot: Option<&Path>) -> Vec<String> {
+    if !in_slot
+        && let Some(slot) = slot
+        && let Some(program) = slot.to_str()
+    {
+        let mut argv = Vec::with_capacity(words.len() + 3);
+        argv.push(program.to_owned());
+        argv.push("--here".to_owned());
+        argv.push("--".to_owned());
+        argv.extend(words.iter().cloned());
+        return argv;
+    }
+    words.to_vec()
+}
+
 /// Run one named check of the project in its folder with the person's
 /// environment. Time and output are bounded. A check never asks a person.
 fn run_check(workspace: &Workspace, task: Task) -> Observation {
@@ -92,10 +116,13 @@ fn run_check(workspace: &Workspace, task: Task) -> Observation {
             "The check `{label}` did not run: no Taskfile.yml in the project folder."
         ));
     }
+    let in_slot = env::var_os("SLOT_JOB").is_some();
+    let slot = (!in_slot).then(slot_on_path).flatten();
+    let argv = check_argv(&words, in_slot, slot.as_deref());
     let mut command = Command::new("/usr/bin/timeout");
     command
         .args(["--kill-after=5", CHECK_SECONDS])
-        .args(&words)
+        .args(&argv)
         .current_dir(&workspace.directory)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1320,5 +1347,17 @@ mod tests {
             assert!(!result.ok);
             assert_eq!(result.output, "User denied this action. Do not retry it.");
         }
+    }
+
+    #[test]
+    fn check_argv_wraps_with_slot_only_outside_a_slot_job() {
+        let slot = Path::new("/usr/local/bin/slot");
+        let words = vec!["task".to_owned(), "build".to_owned()];
+        assert_eq!(
+            check_argv(&words, false, Some(slot)),
+            vec!["/usr/local/bin/slot", "--here", "--", "task", "build"]
+        );
+        assert_eq!(check_argv(&words, true, Some(slot)), vec!["task", "build"]);
+        assert_eq!(check_argv(&words, false, None), vec!["task", "build"]);
     }
 }

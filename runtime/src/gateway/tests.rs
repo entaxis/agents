@@ -604,7 +604,7 @@ fn a_chat_reads_the_limits_of_its_tools_before_the_first_call() {
         found.unwrap()["function"].clone()
     };
     let check = tool("run_check")["description"].to_string();
-    assert!(check.contains("Runs nothing") && check.contains("for a person to run"));
+    assert!(check.contains("Run one named check") && check.contains("status and output"));
     let delete = tool("delete_file");
     assert!(
         delete["description"]
