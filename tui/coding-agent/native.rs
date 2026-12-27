@@ -467,6 +467,7 @@ mod crew;
 mod drive;
 #[cfg(test)]
 mod ends;
+mod gateway;
 mod history;
 mod permission;
 #[cfg(test)]
@@ -2967,11 +2968,16 @@ pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
     .collect();
     let standard = Preferences::standard()?;
     let agent = options.agent.unwrap_or(standard.agent);
+    let gateway = match options.gateway {
+        Some(p) => p,
+        None => {
+            let socket = default_socket()?;
+            gateway::ensure_local(&socket);
+            socket
+        }
+    };
     let run = Run {
-        gateway: match options.gateway {
-            Some(p) => p,
-            None => default_socket()?,
-        },
+        gateway,
         model: model.unwrap_or(standard.model),
         instructions: instructions(reviewer),
         workspace,
