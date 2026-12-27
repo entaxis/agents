@@ -12,11 +12,6 @@ CLI (`entaxis/agents`).
 |---|---|
 | `spec/` | `systems 2` session model, scenarios and temporal properties |
 | `examples/` | Configured agent and offline tool lookup inputs |
-| `runtime/`, `docs/` | Runtime implementation, docs and `docs/agent-reference.md` |
-
-## Docs
-
-- `docs/agent-reference.md` — full layout, runtime/MCP notes and operational reference.
 
 ## Commands
 
