@@ -2,6 +2,7 @@
 //! channel is consumed by one decision and never reused by the next tool.
 use super::{Instant, Result, Update, mpsc, visible};
 use agents_runtime::native::{
+    policy,
     protocol::{Action, going},
     sandbox::{Approval, Asker, Look},
 };
@@ -77,48 +78,50 @@ fn proposal(action: &Action, look: &Look) -> Result<String> {
         } => {
             lines(&mut text, '-', before);
             lines(&mut text, '+', after);
-            match (before.ends_with('\n'), after.ends_with('\n')) {
-                (true, false) => text.push_str("removes the line break at the end\n"),
-                (false, true) => text.push_str("adds a line break at the end\n"),
-                _ => {}
+            if let Some(note) =
+                policy::line_break_note(before.ends_with('\n'), after.ends_with('\n'))?
+            {
+                writeln!(text, "{note}").unwrap();
             }
-            format!("edit_file {path:?} · replace one match")
+            label("edit_file", path, None, false)?
         }
         Action::WriteFile { path, content } => {
             lines(&mut text, '+', content);
-            if content.is_empty() {
-                text.push_str("an empty file\n");
-            } else if !content.ends_with('\n') {
-                text.push_str("no line break at the end of the file\n");
+            if let Some(note) = policy::write_file_note(content.is_empty(), content.ends_with('\n'))?
+            {
+                writeln!(text, "{note}").unwrap();
             }
             folders(&mut text, look);
-            format!("write_file {path:?} · create file")
+            label("write_file", path, None, false)?
         }
         Action::CreateFolder { path } => {
             folders(&mut text, look);
-            format!("create_folder {path:?} · create folder")
+            label("create_folder", path, None, true)?
         }
         Action::DeleteFile { path } => {
             goes(&mut text, look)?;
-            format!("delete_file {path:?} · delete this file")
+            label("delete_file", path, None, false)?
         }
         Action::DeleteFolder { path } => {
             goes(&mut text, look)?;
-            format!("delete_folder {path:?} · delete the folder with everything in it")
+            label("delete_folder", path, None, true)?
         }
         Action::MoveFile { path, to } => {
             folders(&mut text, look);
             let found = look.found.as_ref().ok_or("missing-facts")?;
-            let what = if found.folder {
-                "the folder with everything in it"
-            } else {
-                "this file"
-            };
-            format!("move_file {path:?} → {to:?} · move {what}")
+            label("move_file", path, Some(to), found.folder)?
         }
         _ => return Err("unexpected-approval".into()),
     };
     Ok(format!("{text}{label}"))
+}
+
+/// The footer of an approval question, with both paths debug-quoted.
+fn label(kind: &str, path: &str, to: Option<&str>, is_folder: bool) -> Result<String> {
+    let path = format!("{path:?}");
+    let to = to.map(|to| format!("{to:?}"));
+    policy::proposal_label(kind, &path, to.as_deref(), is_folder)?
+        .ok_or_else(|| "unexpected-approval".into())
 }
 
 /// One side of a proposal diff after the debug quotes are stripped.

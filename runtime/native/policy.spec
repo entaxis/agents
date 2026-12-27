@@ -136,6 +136,52 @@ extend system ModelClient {
         }
     }
 
+    /// The word for a line break that an edit adds or removes.
+    query lineBreakNote(beforeEndsNewline: Bool, afterEndsNewline: Bool) -> String? {
+        if beforeEndsNewline && !afterEndsNewline {
+            "removes the line break at the end"
+        } else if !beforeEndsNewline && afterEndsNewline {
+            "adds a line break at the end"
+        } else {
+            null
+        }
+    }
+
+    /// The word for a file that is empty or ends without a line break.
+    query writeFileNote(empty: Bool, endsNewline: Bool) -> String? {
+        if empty {
+            "an empty file"
+        } else if !endsNewline {
+            "no line break at the end of the file"
+        } else {
+            null
+        }
+    }
+
+    /// The footer of an approval question. The paths are already debug-quoted.
+    query proposalLabel(kind: String, quotedPath: String, quotedTo: String?, isFolder: Bool) -> String? {
+        if kind == "edit_file" {
+            "edit_file " + quotedPath + " · replace one match"
+        } else if kind == "write_file" {
+            "write_file " + quotedPath + " · create file"
+        } else if kind == "create_folder" {
+            "create_folder " + quotedPath + " · create folder"
+        } else if kind == "delete_file" {
+            "delete_file " + quotedPath + " · delete this file"
+        } else if kind == "delete_folder" {
+            "delete_folder " + quotedPath + " · delete the folder with everything in it"
+        } else if kind == "move_file" {
+            if quotedTo == null {
+                null
+            } else {
+                "move_file " + quotedPath + " → " + quotedTo + " · move "
+                    + (if isFolder { "the folder with everything in it" } else { "this file" })
+            }
+        } else {
+            null
+        }
+    }
+
     scenario only-named-environment-variables-reach-a-check {
         step checkEnvAllowed("PATH") expect { result; };
         step checkEnvAllowed("HOME") expect { result; };
@@ -256,5 +302,43 @@ extend system ModelClient {
             result == "Only a person can raise this";
         };
         step settingsRefusal("something-else", false) expect { result == null; };
+    }
+
+    scenario line-break-notes-name-the-end-of-the-file {
+        step lineBreakNote(true, false) expect { result == "removes the line break at the end"; };
+        step lineBreakNote(false, true) expect { result == "adds a line break at the end"; };
+        step lineBreakNote(true, true) expect { result == null; };
+        step lineBreakNote(false, false) expect { result == null; };
+        step writeFileNote(true, false) expect { result == "an empty file"; };
+        step writeFileNote(false, false) expect {
+            result == "no line break at the end of the file";
+        };
+        step writeFileNote(false, true) expect { result == null; };
+    }
+
+    scenario proposal-labels-name-the-action-and-its-paths {
+        step proposalLabel("edit_file", "\"a.txt\"", null, false) expect {
+            result == "edit_file \"a.txt\" · replace one match";
+        };
+        step proposalLabel("write_file", "\"a.txt\"", null, false) expect {
+            result == "write_file \"a.txt\" · create file";
+        };
+        step proposalLabel("create_folder", "\"a/b\"", null, true) expect {
+            result == "create_folder \"a/b\" · create folder";
+        };
+        step proposalLabel("delete_file", "\"docs\"", null, false) expect {
+            result == "delete_file \"docs\" · delete this file";
+        };
+        step proposalLabel("delete_folder", "\"docs\"", null, true) expect {
+            result == "delete_folder \"docs\" · delete the folder with everything in it";
+        };
+        step proposalLabel("move_file", "\"docs\"", "\"old/docs\"", true) expect {
+            result == "move_file \"docs\" → \"old/docs\" · move the folder with everything in it";
+        };
+        step proposalLabel("move_file", "\"docs\"", "\"old/docs\"", false) expect {
+            result == "move_file \"docs\" → \"old/docs\" · move this file";
+        };
+        step proposalLabel("move_file", "\"docs\"", null, false) expect { result == null; };
+        step proposalLabel("other", "\"docs\"", null, false) expect { result == null; };
     }
 }

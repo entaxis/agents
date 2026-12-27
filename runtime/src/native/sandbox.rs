@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     io::{Read, Write},
-    os::unix::process::{CommandExt, ExitStatusExt},
+    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
@@ -27,6 +27,9 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+#[cfg(test)]
+use std::os::unix::process::CommandExt;
 
 mod check_copy;
 mod git;
@@ -157,18 +160,15 @@ fn run_check(workspace: &Workspace, task: Task, cancel: &AtomicBool) -> Observat
     );
     // `slot --here` stays on the trusted side; bwrap confines what it starts.
     let argv = check_argv(&bwrap, in_slot, slot.as_deref());
-    let mut command = Command::new("/usr/bin/setpriv");
+    let mut timeout_args = vec!["--kill-after=5".to_owned(), CHECK_SECONDS.to_owned()];
+    timeout_args.extend(argv);
+    let mut command =
+        os::setpriv_command("/usr/bin/timeout", &timeout_args, &check_copy::check_env());
     command
-        .args(["--pdeathsig", "KILL", "/usr/bin/timeout"])
-        .args(["--kill-after=5", CHECK_SECONDS])
-        .args(&argv)
-        .env_clear()
-        .envs(check_copy::check_env())
         .current_dir(&workspace.directory)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0);
+        .stderr(Stdio::piped());
     os::close_extra_fds();
     let mut child = match command.spawn() {
         Ok(child) => child,

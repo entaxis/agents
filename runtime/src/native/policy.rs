@@ -106,3 +106,47 @@ pub fn settings_refusal(reason: &str, has_routes: bool) -> Result<Option<String>
         ],
     )
 }
+
+/// The word for a line break that an edit adds or removes.
+pub fn line_break_note(
+    before_ends_newline: bool,
+    after_ends_newline: bool,
+) -> Result<Option<String>> {
+    query(
+        "lineBreakNote",
+        &[
+            ("beforeEndsNewline", ValBool(before_ends_newline)),
+            ("afterEndsNewline", ValBool(after_ends_newline)),
+        ],
+    )
+}
+
+/// The word for a file that is empty or ends without a line break.
+pub fn write_file_note(empty: bool, ends_newline: bool) -> Result<Option<String>> {
+    query(
+        "writeFileNote",
+        &[
+            ("empty", ValBool(empty)),
+            ("endsNewline", ValBool(ends_newline)),
+        ],
+    )
+}
+
+/// The footer of an approval question. The paths are already debug-quoted.
+pub fn proposal_label(
+    kind: &str,
+    quoted_path: &str,
+    quoted_to: Option<&str>,
+    is_folder: bool,
+) -> Result<Option<String>> {
+    let quoted_to = quoted_to.map_or_else(none, text);
+    query(
+        "proposalLabel",
+        &[
+            ("kind", text(kind)),
+            ("quotedPath", text(quoted_path)),
+            ("quotedTo", quoted_to),
+            ("isFolder", ValBool(is_folder)),
+        ],
+    )
+}
