@@ -1237,4 +1237,21 @@ system Person {
         step sees(Sign.text("A fresh start."));
         step sees(Sign.lacks("Explain the project"));
     }
+
+    /// `/changes` says that the chat changed nothing yet, and `/export` writes
+    /// its JSON trace to the state folder.
+    scenario changes-and-export {
+        step types("/changes");
+        step presses("Enter");
+        step sees(Sign.text("No workspace changes in this chat yet."));
+        step answers(Script.text("The note has one word."));
+        step types("Explain the project");
+        step presses("Enter");
+        step sees(Sign.answered);
+        step sees(Sign.text("The note has one word."));
+        step types("/export");
+        step presses("Enter");
+        step sees(Sign.text("Exported trace to "));
+        step sees(Sign.text(".json"));
+    }
 }

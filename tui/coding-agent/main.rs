@@ -46,6 +46,10 @@ struct Options {
     /// Write one plain-text view, leaving the run unchanged.
     #[arg(long)]
     print: bool,
+    /// Summarize one or more exported JSON trace files or directories and exit.
+    #[cfg(feature = "native")]
+    #[arg(long, num_args = 1..)]
+    trace_report: Vec<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -545,7 +549,13 @@ fn effective_args(raw: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
                     .is_some_and(|s| s.starts_with(flag) && s.as_bytes().get(flag.len()) == Some(&b'='))
         })
     };
-    if has("-h") || has("--help") || has("-V") || has("--version") || has("--store") || has("--chat")
+    if has("-h")
+        || has("--help")
+        || has("-V")
+        || has("--version")
+        || has("--store")
+        || has("--chat")
+        || has("--trace-report")
     {
         return raw;
     }
@@ -584,6 +594,19 @@ fn main() -> ExitCode {
     let options = Options::parse_from(effective_args(std::env::args_os().collect()));
     #[cfg(not(feature = "native"))]
     let options = Options::parse();
+    #[cfg(feature = "native")]
+    if !options.trace_report.is_empty() {
+        return match native::trace_report(&options.trace_report) {
+            Ok(report) => {
+                print!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(reason) => {
+                eprintln!("{reason}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     #[cfg(feature = "native")]
     if options.native.native {
         return match native::run(options.native, options.print) {
@@ -640,5 +663,32 @@ mod entry_tests {
 
         let plain = strs(effective_args(vec!["coding-agent".into()]));
         assert_eq!(plain, vec!["coding-agent"]);
+    }
+
+    #[test]
+    fn trace_report_bypasses_default_gpu_and_workspace_flags() {
+        let args = strs(effective_args(vec![
+            "entaxis-window".into(),
+            "--trace-report".into(),
+            "a.json".into(),
+            "traces".into(),
+        ]));
+        assert_eq!(args, vec!["entaxis-window", "--trace-report", "a.json", "traces"]);
+        assert!(!args.iter().any(|arg| arg == "--native"));
+        assert!(!args.iter().any(|arg| arg == "--workspace"));
+        #[cfg(feature = "gpu")]
+        assert!(!args.iter().any(|arg| arg == "--gpu"));
+
+        let chat = strs(effective_args(vec![
+            "entaxis-chat".into(),
+            "--trace-report=a.json".into(),
+        ]));
+        assert_eq!(chat, vec!["entaxis-chat", "--trace-report=a.json"]);
+
+        let options = Options::parse_from(args);
+        assert_eq!(
+            options.trace_report,
+            vec![PathBuf::from("a.json"), PathBuf::from("traces")]
+        );
     }
 }

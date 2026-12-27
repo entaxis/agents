@@ -91,6 +91,12 @@ pub(super) struct NativeOptions {
     drive: drive::DriveOptions,
 }
 
+/// The summary that `--trace-report` prints for the given files or directories.
+pub(super) fn trace_report(paths: &[PathBuf]) -> std::result::Result<String, String> {
+    let traces = export::load_traces(paths)?;
+    Ok(export::format_report(&traces))
+}
+
 fn visible(text: &str) -> String {
     text.chars()
         .filter(|c| {
