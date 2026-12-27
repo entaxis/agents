@@ -348,6 +348,9 @@ mod tests {
         let home = base.path().join("home");
         fs::create_dir_all(home.join(".ssh")).unwrap();
         fs::create_dir_all(home.join(".aws")).unwrap();
+        fs::create_dir_all(home.join(".cargo")).unwrap();
+        fs::write(home.join(".netrc"), "machine example login a password b\n").unwrap();
+        fs::write(home.join(".cargo/credentials.toml"), "token = \"secret\"\n").unwrap();
         let inner = ["task".to_owned(), "test".to_owned()];
         let argv = check_bwrap_argv(&project, &copy, Some(&home), &inner);
         assert_eq!(argv[0], "/usr/bin/bwrap");
@@ -370,6 +373,11 @@ mod tests {
             assert!(text.contains(&line), "{line}: {text}");
         }
         assert!(!text.contains(".config/entaxis"), "{text}");
+        for masked in [".netrc", ".cargo/credentials.toml"] {
+            let line = format!("--ro-bind /dev/null {}", home.join(masked).display());
+            assert!(text.contains(&line), "{line}: {text}");
+        }
+        assert!(!text.contains(".git-credentials"), "{text}");
         let spec = project.join("target/spec-tool");
         let line = format!("--ro-bind {0} {0}", spec.display());
         assert!(text.contains(&line), "{line}: {text}");

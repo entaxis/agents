@@ -404,7 +404,7 @@ component Status() {
           <Collection id="runs-list" label="Runs today">
             <Paragraph id="runs-sdk">The session SDK, generated for Go and Rust.</Paragraph>
             <Paragraph id="runs-clients">Native Linux terminal (entaxis-chat) and wgpu/Vulkan GPU (entaxis-window) clients with reviewed edits, @path Tab-completion, Ctrl+F search, sub-agents and cancellable project checks.</Paragraph>
-            <Paragraph id="runs-sandbox">A Bubblewrap workspace sandbox for file tools and vendor agents, plus a local host (agentsd) that keeps runs going while clients attach and detach.</Paragraph>
+            <Paragraph id="runs-sandbox">A Bubblewrap workspace sandbox for file tools and vendor agents, plus a local host (agentsd) that keeps runs going while clients attach and detach. run_check also runs inside a bwrap-confined writable copy of the project with scrubbed env, no network, PID isolation and masked home credentials.</Paragraph>
           </Collection>
         </Card>
         <Card id="gateway">
@@ -424,7 +424,7 @@ component Status() {
         <Card id="proposed">
           <Subheading id="proposed-title">Still in progress</Subheading>
           <Collection id="proposed-list" label="Still in progress">
-            <Paragraph id="proposed-confine">Confining run_check inside a sandboxed writable copy of the project.</Paragraph>
+            <Paragraph id="proposed-confine">User-approved custom Taskfile targets and confined MCP tool bindings.</Paragraph>
             <Paragraph id="proposed-live">Live integrations with outside services such as Slack and Jira.</Paragraph>
             <Paragraph id="proposed-deploy">Deployment and automatic tuning.</Paragraph>
           </Collection>

@@ -708,9 +708,9 @@ fn objection(
     let why = match (reason, action) {
         ("output-limit", _) => {
             let next = if tools {
-                "Send a smaller edit now and the rest in later ones, or a shorter answer"
+                "If a file write was too large, split it into smaller write_file or edit_file calls of under about 150 lines each and continue in later calls, or keep your answer brief"
             } else {
-                "Send a shorter answer"
+                "Keep your answer brief"
             };
             return Ok(Some(Objection {
                 fault: None,
@@ -738,6 +738,17 @@ fn objection(
         fault: None,
         why: why.into(),
     }))
+}
+
+#[test]
+fn output_limit_guidance_asks_for_smaller_writes() {
+    let guided = objection("output-limit", None, true, 4096).unwrap().unwrap();
+    assert!(guided.why.contains("output limit of 4096 tokens"), "{}", guided.why);
+    assert!(guided.why.contains("150 lines"), "{}", guided.why);
+    assert!(guided.why.contains("write_file"), "{}", guided.why);
+    let brief = objection("output-limit", None, false, 4096).unwrap().unwrap();
+    assert!(brief.why.contains("Keep your answer brief"), "{}", brief.why);
+    assert!(!brief.why.contains("write_file"), "{}", brief.why);
 }
 
 impl Run {
