@@ -37,6 +37,30 @@ extend system ModelClient {
         [".netrc", ".git-credentials", ".cargo/credentials", ".cargo/credentials.toml"]
     }
 
+    /// Whether a file or folder name holds credentials and stays hidden from
+    /// the workspace tools. The name is already lowercase.
+    query pathNameDenied(lower: String) -> Bool {
+        contains([
+            ".git", ".ssh", ".gnupg", ".netrc", ".npmrc", ".pypirc",
+            "credentials", "secret", "secrets", "id_rsa", "id_ed25519",
+            ".aws", ".kube", ".docker", ".git-credentials", ".htpasswd",
+            "id_ecdsa", "id_dsa", "id_rsa.pub", "id_ed25519.pub",
+            "kubeconfig", "terraform.tfvars",
+        ], lower)
+            || startswith(lower, ".env")
+            || endswith(lower, ".pem")
+            || endswith(lower, ".key")
+            || endswith(lower, ".p12")
+            || endswith(lower, ".pfx")
+            || endswith(lower, ".jks")
+            || endswith(lower, ".kdbx")
+            || endswith(lower, ".keystore")
+            || endswith(lower, ".tfstate")
+            || endswith(lower, ".tfstate.backup")
+            || endswith(lower, ".tfvars")
+            || (startswith(lower, "service-account") && endswith(lower, ".json"))
+    }
+
     /// Fail closed: an empty allowlist refuses every tool, and so does an
     /// empty tool name.
     query mcpToolAllowed(allowed: List<String>, name: String) -> Bool {
@@ -105,6 +129,18 @@ extend system ModelClient {
         step maskedHomeFiles() expect {
             result == [".netrc", ".git-credentials", ".cargo/credentials", ".cargo/credentials.toml"];
         };
+    }
+
+    scenario credential-path-names-are-denied {
+        step pathNameDenied(".git") expect { result; };
+        step pathNameDenied(".env.local") expect { result; };
+        step pathNameDenied("server.pem") expect { result; };
+        step pathNameDenied("service-account-prod.json") expect { result; };
+        step pathNameDenied("id_ed25519") expect { result; };
+        step pathNameDenied("README.md") expect { !result; };
+        step pathNameDenied("src") expect { !result; };
+        step pathNameDenied("Cargo.toml") expect { !result; };
+        step pathNameDenied("env.rs") expect { !result; };
     }
 
     scenario mcp-tools-are-allowed-only-when-listed {

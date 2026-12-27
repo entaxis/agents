@@ -12,50 +12,10 @@ pub fn allowed(path: &Path) -> bool {
                     return false;
                 };
                 let lower = name.to_ascii_lowercase();
-                !name.chars().any(char::is_control) && !denied(&lower)
+                !name.chars().any(char::is_control) && !super::policy::path_name_denied(&lower)
             }
             _ => false,
         })
-}
-
-fn denied(lower: &str) -> bool {
-    let service_account = lower.starts_with("service-account") && lower.ends_with(".json");
-    matches!(
-        lower,
-        ".git"
-            | ".ssh"
-            | ".gnupg"
-            | ".netrc"
-            | ".npmrc"
-            | ".pypirc"
-            | "credentials"
-            | "secret"
-            | "secrets"
-            | "id_rsa"
-            | "id_ed25519"
-            | ".aws"
-            | ".kube"
-            | ".docker"
-            | ".git-credentials"
-            | ".htpasswd"
-            | "id_ecdsa"
-            | "id_dsa"
-            | "id_rsa.pub"
-            | "id_ed25519.pub"
-            | "kubeconfig"
-            | "terraform.tfvars"
-    ) || lower.starts_with(".env")
-        || lower.ends_with(".pem")
-        || lower.ends_with(".key")
-        || lower.ends_with(".p12")
-        || lower.ends_with(".pfx")
-        || lower.ends_with(".jks")
-        || lower.ends_with(".kdbx")
-        || lower.ends_with(".keystore")
-        || lower.ends_with(".tfstate")
-        || lower.ends_with(".tfstate.backup")
-        || lower.ends_with(".tfvars")
-        || service_account
 }
 
 #[cfg(test)]

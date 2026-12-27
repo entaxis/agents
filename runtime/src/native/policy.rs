@@ -28,6 +28,12 @@ pub fn masked_home_files() -> Result<Vec<String>> {
     query("maskedHomeFiles", &[])
 }
 
+/// Whether a file or folder name holds credentials. The name is already
+/// lowercase. Fails closed: a name is denied when the answer is missing.
+pub fn path_name_denied(lower: &str) -> bool {
+    query("pathNameDenied", &[("lower", text(lower))]).unwrap_or(true)
+}
+
 /// Whether an MCP tool is in its server's allowlist. Fails closed.
 pub fn mcp_tool_allowed(allowed: &[String], name: &str) -> bool {
     query(

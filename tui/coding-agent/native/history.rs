@@ -242,6 +242,7 @@ fn session_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.json"))
 }
 
+#[cfg(test)]
 fn temp_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!(".{id}.tmp"))
 }
@@ -271,23 +272,10 @@ fn lock_at(dir: &Path, id: &str) -> Result<Option<File>> {
 pub fn save_at(dir: &Path, session: &Session) -> Result<()> {
     ensure_dir(dir)?;
     let bytes = serde_json::to_vec_pretty(session).map_err(|_| "invalid-session")?;
-    let temp = temp_path(dir, &session.id);
-    let written = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&temp)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        fs::rename(&temp, session_path(dir, &session.id))
-    })();
-    written.map_err(|error| {
-        let _ = fs::remove_file(&temp);
-        said(error)
-    })
+    agents_runtime::native::os::write_private_atomic(
+        &session_path(dir, &session.id),
+        &bytes,
+    )
 }
 
 fn load_at(dir: &Path, id: &str) -> Result<Session> {
