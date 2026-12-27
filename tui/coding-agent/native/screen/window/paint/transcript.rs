@@ -342,10 +342,11 @@ impl Page<'_> {
         let c = self.colors;
         let p = self.p.clone();
         let width = (body.width() * 0.72).clamp(230., 420.).min(body.width());
-        let rect = area(body.right() - width, body.top() + 4., width, 34.);
+        let rect = area(body.right() - width, body.top() + 4., width, 56.);
         self.shadow(&p, rect, 9, 0.5);
         shell(&p, rect, 9, c.panel, c.edge);
-        let edit = area(rect.left() + 12., rect.top() + 4., width - 118., 26.);
+        let row = area(rect.left(), rect.top() + 4., width, 26.);
+        let edit = area(row.left() + 12., row.top(), width - 118., row.height());
         if search.query.is_empty() {
             label(
                 &p,
@@ -377,22 +378,24 @@ impl Page<'_> {
         );
         p.galley(
             pos2(
-                rect.right() - 8. - counter_galley.size().x,
-                rect.center().y - counter_galley.size().y / 2.,
+                row.right() - 8. - counter_galley.size().x,
+                row.center().y - counter_galley.size().y / 2.,
             ),
             counter_galley,
             c.muted,
         );
+        let line = Stroke::new(1_f32, c.edge.gamma_multiply(0.55));
+        p.hline((rect.left() + 10.)..=(rect.right() - 10.), rect.top() + 33., line);
         fit(
             &p,
             area(
                 rect.left() + 12.,
-                rect.bottom() + 2.,
+                rect.top() + 36.,
                 rect.width() - 24.,
-                18.,
+                16.,
             ),
             "Shift+Enter ↑   Enter ↓   Esc close",
-            FontId::proportional(12.),
+            FontId::proportional(11.5),
             c.muted,
         );
     }

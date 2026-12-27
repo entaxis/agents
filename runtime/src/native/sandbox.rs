@@ -7,17 +7,24 @@ use super::{
     protocol::{Action, Observation, Task},
     work::{self, Walls},
 };
-use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+use rustix::{
+    fs::{Mode, OFlags, ResolveFlags, openat2},
+    process::{Pid, Signal, kill_process_group},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     io::{Read, Write},
-    os::unix::process::ExitStatusExt,
+    os::unix::process::{CommandExt, ExitStatusExt},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    sync::Arc,
-    time::Instant,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
 };
 
 mod git;
@@ -101,9 +108,42 @@ fn check_argv(words: &[String], in_slot: bool, slot: Option<&Path>) -> Vec<Strin
     words.to_vec()
 }
 
+/// Wait for a check child process, terminating its whole process group if
+/// `cancel` becomes true.
+fn wait_check(child: &mut Child, cancel: &AtomicBool) -> (bool, std::io::Result<ExitStatus>) {
+    let pgid = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return (false, Ok(status)),
+            Ok(None) => {}
+            Err(err) => return (false, Err(err)),
+        }
+        if cancel.load(Ordering::Acquire) {
+            if let Some(pgid) = pgid {
+                let _ = kill_process_group(pgid, Signal::TERM);
+            } else {
+                let _ = child.kill();
+            }
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < deadline {
+                if let Ok(Some(status)) = child.try_wait() {
+                    return (true, Ok(status));
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            if let Some(pgid) = pgid {
+                let _ = kill_process_group(pgid, Signal::KILL);
+            }
+            let _ = child.kill();
+            return (true, child.wait());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Run one named check of the project in its folder with the person's
 /// environment. Time and output are bounded. A check never asks a person.
-fn run_check(workspace: &Workspace, task: Task) -> Observation {
+fn run_check(workspace: &Workspace, task: Task, cancel: &AtomicBool) -> Observation {
     let words = check_command(task);
     let label = words.join(" ");
     if !workspace.directory.is_dir() {
@@ -126,7 +166,8 @@ fn run_check(workspace: &Workspace, task: Task) -> Observation {
         .current_dir(&workspace.directory)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .process_group(0);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(_) => {
@@ -144,21 +185,25 @@ fn run_check(workspace: &Workspace, task: Task) -> Observation {
     let err = std::thread::spawn(move || {
         err.map_or_else(Vec::new, |pipe| keep_end(pipe, CHECK_OUTPUT))
     });
-    let status = child.wait();
+    let (cancelled, status) = wait_check(&mut child, cancel);
     let mut bytes = err.join().unwrap_or_default();
     bytes.extend_from_slice(&out.join().unwrap_or_default());
     let tail = check_text(String::from_utf8_lossy(&bytes).into_owned());
-    let (ok, end) = match status {
-        Ok(status) if status.success() => (true, "passed".to_owned()),
-        Ok(status) if status.code() == Some(124) => (
-            false,
-            format!("took longer than {CHECK_SECONDS} s and was stopped"),
-        ),
-        Ok(status) => match status.code() {
-            Some(code) => (false, format!("failed with exit code {code}")),
-            None => (false, "was killed before it ended".to_owned()),
-        },
-        Err(_) => (false, "ended without a status".to_owned()),
+    let (ok, end) = if cancelled {
+        (false, "was cancelled".to_owned())
+    } else {
+        match status {
+            Ok(status) if status.success() => (true, "passed".to_owned()),
+            Ok(status) if status.code() == Some(124) => (
+                false,
+                format!("took longer than {CHECK_SECONDS} s and was stopped"),
+            ),
+            Ok(status) => match status.code() {
+                Some(code) => (false, format!("failed with exit code {code}")),
+                None => (false, "was killed before it ended".to_owned()),
+            },
+            Err(_) => (false, "ended without a status".to_owned()),
+        }
     };
     let output = if tail.trim().is_empty() {
         format!("`{label}` {end}. No output.")
@@ -501,11 +546,16 @@ impl Workspace {
     }
 
     pub fn execute(&self, action: &Action) -> Result<Observation> {
-        self.attempt(action).map(|(_, answer)| answer)
+        self.attempt(action, &AtomicBool::new(false))
+            .map(|(_, answer)| answer)
     }
 
     /// Execute an action. The answer comes with what its tool did.
-    pub(super) fn attempt(&self, action: &Action) -> Result<(ToolUse, Observation)> {
+    pub(super) fn attempt(
+        &self,
+        action: &Action,
+        cancel: &AtomicBool,
+    ) -> Result<(ToolUse, Observation)> {
         // The engine runs sub-agents itself. They are no tool of the sandbox.
         if let Action::Delegate { .. } = action {
             return Err("no-sub-agents".into());
@@ -514,7 +564,7 @@ impl Workspace {
             if !self.writes {
                 return Err("read-only".into());
             }
-            return Ok((ToolUse::Idle, run_check(self, *task)));
+            return Ok((ToolUse::Idle, run_check(self, *task, cancel)));
         }
         let mut version = None;
         if !matches!(
@@ -1359,5 +1409,33 @@ mod tests {
         );
         assert_eq!(check_argv(&words, true, Some(slot)), vec!["task", "build"]);
         assert_eq!(check_argv(&words, false, None), vec!["task", "build"]);
+    }
+
+    #[test]
+    fn wait_check_cancels_a_running_process_group_promptly() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut child = Command::new("/usr/bin/sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let flag = Arc::clone(&cancel);
+        let trigger = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(80));
+            flag.store(true, Ordering::Release);
+        });
+        let started = Instant::now();
+        let (cancelled, status) = wait_check(&mut child, &cancel);
+        trigger.join().unwrap();
+        assert!(cancelled);
+        assert!(status.is_ok());
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "cancellation took {:?}",
+            started.elapsed()
+        );
     }
 }

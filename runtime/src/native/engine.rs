@@ -548,7 +548,7 @@ impl Engine {
         let observations = parallel_reads(
             &calls,
             |action| {
-                let (used, answer) = workspace.attempt(action)?;
+                let (used, answer) = workspace.attempt(action, cancel)?;
                 uses.lock().map_err(|_| "read-interrupted")?.push(used);
                 Ok(answer)
             },
@@ -1049,7 +1049,7 @@ impl Run {
                     emit(Progress::Charged(usage))?;
                     ran
                 }
-                action => workspace.attempt(action).map(|(what, answer)| {
+                action => workspace.attempt(action, cancel).map(|(what, answer)| {
                     used = what;
                     answer
                 }),
