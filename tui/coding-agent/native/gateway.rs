@@ -86,21 +86,20 @@ fn find_routes_config(
     xdg_data: Option<&Path>,
     home: Option<&Path>,
 ) -> Option<PathBuf> {
-    let mut candidates = Vec::with_capacity(4);
-    if let Some(path) = explicit {
-        candidates.push(path.to_path_buf());
+    fn text(path: Option<&Path>) -> Option<&str> {
+        path.and_then(Path::to_str)
     }
-    if let Some(dir) = xdg_config {
-        candidates.push(dir.join("entaxis/agents/routes.json"));
-    } else if let Some(dir) = home {
-        candidates.push(dir.join(".config/entaxis/agents/routes.json"));
-    }
-    if let Some(dir) = xdg_data {
-        candidates.push(dir.join("entaxis/agents/openrouter.json"));
-    } else if let Some(dir) = home {
-        candidates.push(dir.join(".local/share/entaxis/agents/openrouter.json"));
-    }
-    candidates.into_iter().find(|path| path.is_file())
+    let candidates = agents_runtime::native::policy::routes_config_candidates(
+        text(explicit),
+        text(xdg_config),
+        text(xdg_data),
+        text(home),
+    )
+    .ok()?;
+    candidates
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|path| path.is_file())
 }
 
 #[cfg(test)]

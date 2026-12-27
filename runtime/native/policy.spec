@@ -2,6 +2,13 @@ systems 2
 
 package live;
 
+/// Whether the args name a flag, either bare or with `=value`.
+fn hasCliFlag(args: List<String>, flag: String) -> Bool {
+    any(args, |arg|
+        arg == flag
+            || (startswith(arg, flag) && slice(arg, len(flag), len(flag) + 1) == "="))
+}
+
 extend system ModelClient {
     /// The only variables a check may see: a short list by name, and the
     /// locale and Nix settings. Everything else, above all keys and tokens,
@@ -182,6 +189,68 @@ extend system ModelClient {
         }
     }
 
+    /// The default flags added to `entaxis-window` and `entaxis-chat` args,
+    /// matching `effective_args()`. `words` is `argv[1..]`.
+    query defaultCliArgs(binary: String, words: List<String>) -> List<String> {
+        if binary != "entaxis-window" && binary != "entaxis-chat" {
+            words
+        } else if any(
+            ["-h", "--help", "-V", "--version", "--store", "--chat",
+                "--trace-report", "--mcp-list", "--mcp-call"],
+            |flag| hasCliFlag(words, flag),
+        ) {
+            words
+        } else {
+            let window = binary == "entaxis-window";
+            let native: List<String> =
+                if hasCliFlag(words, "--native") { [] } else { ["--native"] };
+            let gpu: List<String> =
+                if window
+                    && !hasCliFlag(words, "--gpu")
+                    && !hasCliFlag(words, "--print")
+                    && !hasCliFlag(words, "--write")
+                    && !hasCliFlag(words, "--prompt")
+                    && !hasCliFlag(words, "-p")
+                {
+                    ["--gpu"]
+                } else {
+                    []
+                };
+            let workspace: List<String> =
+                if hasCliFlag(words, "--workspace") { [] } else { ["--workspace", "."] };
+            native + gpu + workspace + words
+        }
+    }
+
+    /// Where the client looks for the gateway routes file, in order,
+    /// matching `find_routes_config()`.
+    query routesConfigCandidates(
+        envPath: String?,
+        xdgConfig: String?,
+        xdgData: String?,
+        home: String?,
+    ) -> List<String> {
+        let explicit: List<String> =
+            if envPath != null && len(envPath) > 0 { [envPath] } else { [] };
+        let config: List<String> =
+            if xdgConfig != null && len(xdgConfig) > 0 {
+                [xdgConfig + "/entaxis/agents/routes.json"]
+            } else if home != null && len(home) > 0 {
+                [home + "/.config/entaxis/agents/routes.json"]
+            } else {
+                []
+            };
+        let data: List<String> =
+            if xdgData != null && len(xdgData) > 0 {
+                [xdgData + "/entaxis/agents/openrouter.json"]
+            } else if home != null && len(home) > 0 {
+                [home + "/.local/share/entaxis/agents/openrouter.json"]
+            } else {
+                []
+            };
+        explicit + config + data
+    }
+
     scenario only-named-environment-variables-reach-a-check {
         step checkEnvAllowed("PATH") expect { result; };
         step checkEnvAllowed("HOME") expect { result; };
@@ -340,5 +409,51 @@ extend system ModelClient {
         };
         step proposalLabel("move_file", "\"docs\"", null, false) expect { result == null; };
         step proposalLabel("other", "\"docs\"", null, false) expect { result == null; };
+    }
+
+    scenario default-cli-args-match-the-launcher-policy {
+        step defaultCliArgs("entaxis-window", [])
+            expect { result == ["--native", "--gpu", "--workspace", "."]; };
+        step defaultCliArgs("entaxis-chat", [])
+            expect { result == ["--native", "--workspace", "."]; };
+        step defaultCliArgs("coding-agent", ["--x"]) expect { result == ["--x"]; };
+        step defaultCliArgs("entaxis-window", ["--workspace", "/tmp/p"])
+            expect { result == ["--native", "--gpu", "--workspace", "/tmp/p"]; };
+        step defaultCliArgs("entaxis-window", ["--workspace=/tmp/p"])
+            expect { result == ["--native", "--gpu", "--workspace=/tmp/p"]; };
+        step defaultCliArgs("entaxis-window", ["--native"])
+            expect { result == ["--gpu", "--workspace", ".", "--native"]; };
+        step defaultCliArgs("entaxis-window", ["--print", "hi"])
+            expect { result == ["--native", "--workspace", ".", "--print", "hi"]; };
+        step defaultCliArgs("entaxis-window", ["--help"])
+            expect { result == ["--help"]; };
+        step defaultCliArgs("entaxis-chat", ["--trace-report=a.json"])
+            expect { result == ["--trace-report=a.json"]; };
+        step defaultCliArgs("entaxis-window", ["--mcp-list"])
+            expect { result == ["--mcp-list"]; };
+        step defaultCliArgs("entaxis-chat", ["-V"]) expect { result == ["-V"]; };
+    }
+
+    scenario routes-config-candidates-keep-the-search-order {
+        step routesConfigCandidates("/custom.json", "/cfg", "/data", "/home/a") expect {
+            result == [
+                "/custom.json",
+                "/cfg/entaxis/agents/routes.json",
+                "/data/entaxis/agents/openrouter.json",
+            ];
+        };
+        step routesConfigCandidates(null, null, null, "/home/a") expect {
+            result == [
+                "/home/a/.config/entaxis/agents/routes.json",
+                "/home/a/.local/share/entaxis/agents/openrouter.json",
+            ];
+        };
+        step routesConfigCandidates("", "/cfg", null, "/home/a") expect {
+            result == [
+                "/cfg/entaxis/agents/routes.json",
+                "/home/a/.local/share/entaxis/agents/openrouter.json",
+            ];
+        };
+        step routesConfigCandidates(null, null, null, null) expect { result == []; };
     }
 }

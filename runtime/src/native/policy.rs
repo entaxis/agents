@@ -150,3 +150,30 @@ pub fn proposal_label(
         ],
     )
 }
+
+/// The default flags that `entaxis-window` and `entaxis-chat` add to `args`.
+pub fn default_cli_args(binary: &str, args: &[String]) -> Result<Vec<String>> {
+    query(
+        "defaultCliArgs",
+        &[("binary", text(binary)), ("words", strings(args))],
+    )
+}
+
+/// Where the client looks for the gateway routes file, in order.
+pub fn routes_config_candidates(
+    env_path: Option<&str>,
+    xdg_config: Option<&str>,
+    xdg_data: Option<&str>,
+    home: Option<&str>,
+) -> Result<Vec<String>> {
+    let opt = |value: Option<&str>| value.map_or_else(none, text);
+    query(
+        "routesConfigCandidates",
+        &[
+            ("envPath", opt(env_path)),
+            ("xdgConfig", opt(xdg_config)),
+            ("xdgData", opt(xdg_data)),
+            ("home", opt(home)),
+        ],
+    )
+}

@@ -540,56 +540,21 @@ fn effective_args(raw: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
     let Some(first) = raw.first() else {
         return raw;
     };
-    let name = std::path::Path::new(first)
+    let binary = std::path::Path::new(first)
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("");
-    let is_window = name == "entaxis-window";
-    let is_chat = name == "entaxis-chat";
-    if !is_window && !is_chat {
+    let rest: Vec<String> = raw
+        .iter()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let Ok(args) = agents_runtime::native::policy::default_cli_args(binary, &rest) else {
         return raw;
-    }
-    let has = |flag: &str| {
-        raw.iter().skip(1).any(|arg| {
-            arg == flag
-                || arg
-                    .to_str()
-                    .is_some_and(|s| s.starts_with(flag) && s.as_bytes().get(flag.len()) == Some(&b'='))
-        })
     };
-    if has("-h")
-        || has("--help")
-        || has("-V")
-        || has("--version")
-        || has("--store")
-        || has("--chat")
-        || has("--trace-report")
-        || has("--mcp-list")
-        || has("--mcp-call")
-    {
-        return raw;
-    }
-    let mut out = Vec::with_capacity(raw.len() + 4);
-    out.push(first.clone());
-    if !has("--native") {
-        out.push("--native".into());
-    }
-    #[cfg(feature = "gpu")]
-    if is_window
-        && !has("--gpu")
-        && !has("--print")
-        && !has("--write")
-        && !has("--prompt")
-        && !has("-p")
-    {
-        out.push("--gpu".into());
-    }
-    if !has("--workspace") {
-        out.push("--workspace".into());
-        out.push(".".into());
-    }
-    out.extend(raw.into_iter().skip(1));
-    out
+    std::iter::once(first.clone())
+        .chain(args.into_iter().map(std::ffi::OsString::from))
+        .collect()
 }
 
 fn main() -> ExitCode {
