@@ -1,5 +1,6 @@
 //! A workspace tool gets the task tree and nothing else. The parent keeps
-//! the model socket, service environment and budget. No tool runs a check.
+//! the model socket, service environment and budget. Checks run bounded in
+//! the project folder.
 use super::{
     Result,
     failure::ToolUse,
@@ -21,13 +22,123 @@ use std::{
 
 mod git;
 
-/// The result of every check. The agent hands the command to the person.
-fn command_for(task: Task) -> String {
-    let command = match task {
-        Task::Validate => "spec check".into(),
-        _ => format!("task {}", task.name()),
+/// How long a check may run and how much of its end reaches the model.
+const CHECK_SECONDS: &str = "600";
+const CHECK_OUTPUT: usize = 16 * 1024;
+
+/// The command of a check, word by word.
+fn check_command(task: Task) -> Vec<String> {
+    match task {
+        Task::Validate => vec!["spec".into(), "check".into()],
+        _ => vec!["task".into(), task.name().into()],
+    }
+}
+
+/// Keep only the end of a pipe, draining the rest so the child never waits.
+fn keep_end(mut pipe: impl Read, keep: usize) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        match pipe.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => {
+                kept.extend_from_slice(&chunk[..read]);
+                if kept.len() > 2 * keep {
+                    kept.drain(..kept.len() - keep);
+                }
+            }
+        }
+    }
+    if kept.len() > keep {
+        kept.drain(..kept.len() - keep);
+    }
+    kept
+}
+
+fn check_text(mut text: String) -> String {
+    if text.len() <= CHECK_OUTPUT {
+        return text;
+    }
+    let mut start = text.len() - CHECK_OUTPUT;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    text.drain(..start);
+    format!("[earlier output cut; the last {CHECK_OUTPUT} bytes follow]\n{text}")
+}
+
+fn has_taskfile(directory: &Path) -> bool {
+    const NAMES: [&str; 4] = [
+        "Taskfile.yml",
+        "Taskfile.yaml",
+        "taskfile.yml",
+        "taskfile.yaml",
+    ];
+    NAMES.iter().any(|name| directory.join(name).is_file())
+}
+
+/// Run one named check of the project in its folder with the person's
+/// environment. Time and output are bounded. A check never asks a person.
+fn run_check(workspace: &Workspace, task: Task) -> Observation {
+    let words = check_command(task);
+    let label = words.join(" ");
+    if !workspace.directory.is_dir() {
+        return refused(format!(
+            "The check `{label}` did not run: the project folder is not available."
+        ));
+    }
+    if task != Task::Validate && !has_taskfile(&workspace.directory) {
+        return refused(format!(
+            "The check `{label}` did not run: no Taskfile.yml in the project folder."
+        ));
+    }
+    let mut command = Command::new("/usr/bin/timeout");
+    command
+        .args(["--kill-after=5", CHECK_SECONDS])
+        .args(&words)
+        .current_dir(&workspace.directory)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(_) => {
+            return refused(format!(
+                "The check `{label}` could not start: `{}` is not available.",
+                words[0]
+            ));
+        }
     };
-    format!("The app runs no checks. Run this yourself: {command}")
+    let out = child.stdout.take();
+    let err = child.stderr.take();
+    let out = std::thread::spawn(move || {
+        out.map_or_else(Vec::new, |pipe| keep_end(pipe, CHECK_OUTPUT))
+    });
+    let err = std::thread::spawn(move || {
+        err.map_or_else(Vec::new, |pipe| keep_end(pipe, CHECK_OUTPUT))
+    });
+    let status = child.wait();
+    let mut bytes = err.join().unwrap_or_default();
+    bytes.extend_from_slice(&out.join().unwrap_or_default());
+    let tail = check_text(String::from_utf8_lossy(&bytes).into_owned());
+    let (ok, end) = match status {
+        Ok(status) if status.success() => (true, "passed".to_owned()),
+        Ok(status) if status.code() == Some(124) => (
+            false,
+            format!("took longer than {CHECK_SECONDS} s and was stopped"),
+        ),
+        Ok(status) => match status.code() {
+            Some(code) => (false, format!("failed with exit code {code}")),
+            None => (false, "was killed before it ended".to_owned()),
+        },
+        Err(_) => (false, "ended without a status".to_owned()),
+    };
+    let output = if tail.trim().is_empty() {
+        format!("`{label}` {end}. No output.")
+    } else {
+        format!("`{label}` {end}.\n{tail}")
+    };
+    Observation { ok, output }
 }
 
 /// Asks the tool what a change would meet. The tool then changes nothing.
@@ -373,7 +484,10 @@ impl Workspace {
             return Err("no-sub-agents".into());
         }
         if let Action::RunCheck { task } = action {
-            return Ok((ToolUse::Idle, refused(command_for(*task))));
+            if !self.writes {
+                return Err("read-only".into());
+            }
+            return Ok((ToolUse::Idle, run_check(self, *task)));
         }
         let mut version = None;
         if !matches!(
@@ -1053,10 +1167,13 @@ mod tests {
     }
 
     #[test]
-    fn a_check_gives_its_command_and_asks_nobody() {
-        // Without its tool and its folder this workspace could start nothing.
-        let worker = Workspace::without_tools(Path::new("/nowhere"));
-        let chat = workspace(Path::new("/nowhere"));
+    fn a_check_without_a_project_folder_runs_nothing_and_asks_nobody() {
+        // Without its folder this workspace could start no check and asks no
+        // person. The output names the check and carries no old refusal.
+        let folder = tempfile::tempdir().unwrap();
+        let missing = folder.path().join("project");
+        let worker = Workspace::without_tools(&missing);
+        let chat = workspace(&missing);
         for workspace in [worker, chat] {
             for (task, command) in [
                 (Task::Check, "task check"),
@@ -1068,10 +1185,47 @@ mod tests {
                 assert!(!result.ok);
                 assert_eq!(
                     result.output,
-                    format!("The app runs no checks. Run this yourself: {command}")
+                    format!(
+                        "The check `{command}` did not run: the project folder is not available."
+                    )
                 );
+                assert!(result.output.contains(command));
+                assert!(!result.output.contains("The app runs no checks"));
             }
         }
+    }
+
+    #[test]
+    fn a_check_requires_write_access_and_a_local_taskfile() {
+        let folder = tempfile::tempdir().unwrap();
+        let reader = Workspace {
+            writes: false,
+            ..Workspace::without_tools(folder.path())
+        };
+        assert_eq!(
+            reader
+                .execute(&Action::RunCheck { task: Task::Test })
+                .unwrap_err(),
+            "read-only"
+        );
+        // Without a Taskfile in the project folder, `task` must not walk up
+        // to a parent directory's Taskfile.
+        fs::write(
+            folder.path().join("Taskfile.yml"),
+            "version: '3'\ntasks:\n  test:\n    cmds: ['echo parent']\n",
+        )
+        .unwrap();
+        let child = folder.path().join("sub");
+        fs::create_dir(&child).unwrap();
+        let writer = Workspace::without_tools(&child);
+        let result = writer
+            .execute(&Action::RunCheck { task: Task::Test })
+            .unwrap();
+        assert!(!result.ok);
+        assert_eq!(
+            result.output,
+            "The check `task test` did not run: no Taskfile.yml in the project folder."
+        );
     }
 
     #[test]

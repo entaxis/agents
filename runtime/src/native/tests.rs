@@ -661,7 +661,6 @@ fn a_task_can_finish_in_its_last_call() {
 
 /// The running gateway can be older than the client. It refuses the question
 /// for its tools, and a request that named a later tool would be refused too.
-/// No chat offers run_check, because the app runs no checks.
 #[test]
 fn a_later_tool_is_offered_only_through_a_gateway_that_knows_it() {
     #[derive(Debug)]
@@ -739,7 +738,7 @@ fn a_later_tool_is_offered_only_through_a_gateway_that_knows_it() {
     let mut newer: Vec<_> = names(&Tool::ALL);
     newer.push("from_a_later_version".into());
     let reads = [Tool::ListFiles, Tool::ReadFile, Tool::Search];
-    let changes = [Tool::EditFile, Tool::WriteFile];
+    let changes = [Tool::EditFile, Tool::WriteFile, Tool::RunCheck];
     let delete = [Tool::DeleteFile];
     assert_eq!(offered(refused(), true), [&reads[..], &changes].concat());
     // A gateway from between the two tools.

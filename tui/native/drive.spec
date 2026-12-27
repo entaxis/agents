@@ -451,16 +451,16 @@ system Person {
         step finds("notes.txt", "second\n");
     }
 
-    /// No chat offers a check, but a model can still ask for one.
-    scenario unoffered-check {
+    /// A chat offers `run_check`. Without a local Taskfile it refuses without
+    /// asking the person and without walking up to a parent folder.
+    scenario run-check {
         step answers(Script.call(agentic-sdk::WorkspaceAction.run_check(agentic-sdk::RunCheck {task: agentic-sdk::CheckTask.test})));
-        step answers(Script.text("Run `task test` and tell me what it prints."));
+        step answers(Script.text("There is no Taskfile.yml in this project."));
         step types("Test the project");
         step presses("Enter");
         step sees(Sign.answered);
-        step sees(Sign.text("run_check  test  refused  not run"));
-        step sees(Sign.text("Refused: this tool is not offered"));
-        step sees(Sign.text("Run `task test` and tell me what it prints."));
+        step sees(Sign.text("run_check  test"));
+        step sees(Sign.text("There is no Taskfile.yml in this project."));
         step sees(Sign.unasked);
     }
 

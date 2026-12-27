@@ -183,12 +183,11 @@ that the gateway does not know. Restart the gateway to get it. `delete_file`,
 later than the others. For [sub-agents](#hand-parts-of-the-work-to-sub-agents)
 the chat says this in a note.
 
-The app runs no checks, tests or builds, and it offers Native no tool for
-them. Native reads the project, names the command, such as `task check`, and
-asks you to run it in a terminal. Paste the output into the chat when Native
-should go on with it. A worker whose role names `run_check` is refused. Where an
-older chat shows such a call, the command stands below its row, with a `Copy`
-button in the window:
+Native is offered `run_check` when it may write. It runs `task check`,
+`task test`, `task build` or `spec check` in the project folder with a 600
+second limit and returns the end of the output. A worker whose role names
+`run_check` is still refused. Where an older chat shows the old refusal, the
+command still stands below its row, with a `Copy` button in the window:
 
 - `check`: `task check`
 - `test`: `task test`

@@ -468,7 +468,7 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
             }
         }
         "approval" => {
-            // A delete needs a person to ask, and no chat offers a check.
+            // A delete needs a person to ask, and a writable chat offers a check.
             let alone = last["content"] == "alone";
             assert!(
                 names.contains(&"write_file")
@@ -477,7 +477,7 @@ fn answer(model: &str, path: &str, body: &Value) -> Value {
                     && names.contains(&"create_folder") != alone
                     && names.contains(&"delete_folder") != alone
                     && names.contains(&"move_file") != alone
-                    && !names.contains(&"run_check")
+                    && names.contains(&"run_check")
             );
             if alone {
                 text = "nobody to ask";

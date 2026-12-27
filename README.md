@@ -1,17 +1,16 @@
 # Entaxis Agents
 
 Entaxis Agents provides [terminal and GPU views for coding conversations](runtime/chat.md)
-and an SDK for developers who build agents in Go or Rust.
+and an SDK for developers who build agents in Go or Rust. A session tells
+your program which model or tool to call next; your program makes the call
+and reports the result. A result for the wrong run, turn or tool is refused,
+and the refusal has a name. The session makes no calls and holds no
+credentials.
 
-A session tells your program which model or tool to call next. Your program
-makes the call and reports the result. A result for the wrong run, turn or
-tool is refused, and the refusal has a name. The session makes no calls and
-holds no credentials.
-
-The rules of a session are an [executable model](spec/session.spec) written
+The rules of a session are an [executable model](https://github.com/entaxis/systems/blob/d4a3fa6dbbfb4791331d6d1e3804c1391a6c7935/specs/domains/agentic-sdk/session.spec) written
 in Entaxis Spec. The Spec compiler checks the model, simulates it and
-generates the Go and Rust SDKs. The project is in development. This
-repository is private, and its demos use recorded model replies.
+generates the Go and Rust SDKs. The project is in development; this
+repository is private and its demos use recorded model replies.
 
 [Example](#example-where-is-order-42) · [Try it](#try-it) · [What works today](#what-works-today) · [Use the SDK](#use-the-sdk-from-go-and-rust) · [Documents](#documents)
 
@@ -66,8 +65,10 @@ order status.
 
 You need [Task](https://taskfile.dev), `jq`, Go, Rust with Cargo and access
 to the private Entaxis repositories. Run the commands from the repository
-root. The first one also installs the [pinned Spec compiler](Taskfile.yml)
-in the checkout's build cache. The recorded examples need no provider credentials.
+root. The first command you run also installs the
+[pinned Spec compiler](Taskfile.yml) in the checkout's build cache, so the
+recorded examples work on a fresh checkout. They need no provider
+credentials.
 
 For an interactive conversation on Linux, [connect the gateway](runtime/chat.md).
 Open the terminal with `task tui` or the native window with `task gpu`.
@@ -104,7 +105,7 @@ command again to return to the same run.
 
 **Runs today**
 
-- The [session SDK](spec/session.spec), generated for Go and Rust.
+- The [session SDK](https://github.com/entaxis/systems/blob/d4a3fa6dbbfb4791331d6d1e3804c1391a6c7935/specs/domains/agentic-sdk/session.spec), generated for Go and Rust.
 - The [coding agent](runtime/README.md) in a Linux terminal. It works on one
   recorded task and saves its run on disk.
 - A [local host](runtime/README.md#start-and-reattach) that keeps a run
@@ -132,7 +133,7 @@ command again to return to the same run.
 
 ## Use the SDK from Go and Rust
 
-`task build` compiles [the session](spec/session.spec) and the [SDK](sdk/README.md)
+`task build` compiles [the session](https://github.com/entaxis/systems/blob/d4a3fa6dbbfb4791331d6d1e3804c1391a6c7935/specs/domains/agentic-sdk/session.spec) and the [SDK](sdk/README.md)
 from `spec/` and `sdk/`. The consumer examples, host bindings and demo
 grants stay outside the generated library.
 

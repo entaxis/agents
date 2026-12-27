@@ -15,7 +15,7 @@ const CEILING: i64 = 5000;
 fn quote() -> Quote {
     Quote {
         alias: "code".into(),
-        context: 8192,
+        context: 16384,
         output: 512,
         revision: 7,
         ceiling: CEILING,

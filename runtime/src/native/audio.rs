@@ -822,7 +822,7 @@ mod tests {
 
     #[test]
     fn a_playback_hands_over_every_sample_once_and_in_order_and_then_ends() {
-        let samples = numbered(150_000);
+        let samples = numbered(400_000);
         let sent = bytes(&[&samples[..], &[0; TAIL]].concat());
         let (mut far, near) = std::io::pipe().unwrap();
         let mut command = Command::new("cat");
@@ -831,8 +831,9 @@ mod tests {
         drop(command);
         let mut heard: Vec<u8> = Vec::new();
         for size in PACE.into_iter().cycle() {
-            // The tool cannot be done while more is left than a pipe holds.
-            if sent.len() > heard.len() + 65_536 {
+            // The tool cannot be done while more is left than both pipes and
+            // `cat`'s own buffer (up to 256 KiB in GNU coreutils) can hold.
+            if sent.len() > heard.len() + 524_288 {
                 assert_eq!(playback.ended(), None);
             }
             let mut part = vec![0; size];

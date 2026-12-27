@@ -79,7 +79,7 @@ impl Activity {
                 "call",
                 &[("tool", tool_value(*tool)), ("text", text(target))],
             ),
-            // No check runs here, so there is no exit code.
+            // A check can run, but Progress still carries no exit code here.
             Progress::Observed { ok, .. } => {
                 self.fire("observe", &[("ok", ValBool(*ok)), ("exit", none())])
             }
