@@ -27,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod check_copy;
 mod git;
 
 /// How long a check may run and how much of its end reaches the model.
@@ -141,8 +142,9 @@ fn wait_check(child: &mut Child, cancel: &AtomicBool) -> (bool, std::io::Result<
     }
 }
 
-/// Run one named check of the project in its folder with the person's
-/// environment. Time and output are bounded. A check never asks a person.
+/// Run one named check of the project in a copy of its folder, behind bwrap,
+/// with a small environment of its own. Time and output are bounded. A check
+/// never asks a person.
 fn run_check(workspace: &Workspace, task: Task, cancel: &AtomicBool) -> Observation {
     let words = check_command(task);
     let label = words.join(" ");
@@ -158,16 +160,32 @@ fn run_check(workspace: &Workspace, task: Task, cancel: &AtomicBool) -> Observat
     }
     let in_slot = env::var_os("SLOT_JOB").is_some();
     let slot = (!in_slot).then(slot_on_path).flatten();
-    let argv = check_argv(&words, in_slot, slot.as_deref());
-    let mut command = Command::new("/usr/bin/timeout");
+    // The check gets a copy of the project, never the project itself.
+    let copy = match check_copy::stage_check_copy(&workspace.directory) {
+        Ok(copy) => copy,
+        Err(msg) => return refused(format!("The check `{label}` did not run: {msg}.")),
+    };
+    let bwrap = check_copy::check_bwrap_argv(
+        &workspace.directory,
+        copy.path(),
+        home().ok().as_deref(),
+        &words,
+    );
+    // `slot --here` stays on the trusted side; bwrap confines what it starts.
+    let argv = check_argv(&bwrap, in_slot, slot.as_deref());
+    let mut command = Command::new("/usr/bin/setpriv");
     command
+        .args(["--pdeathsig", "KILL", "/usr/bin/timeout"])
         .args(["--kill-after=5", CHECK_SECONDS])
         .args(&argv)
+        .env_clear()
+        .envs(check_copy::check_env())
         .current_dir(&workspace.directory)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
+    close_fds::set_fds_cloexec_threadsafe(3, &[]);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(_) => {
@@ -186,6 +204,8 @@ fn run_check(workspace: &Workspace, task: Task, cancel: &AtomicBool) -> Observat
         err.map_or_else(Vec::new, |pipe| keep_end(pipe, CHECK_OUTPUT))
     });
     let (cancelled, status) = wait_check(&mut child, cancel);
+    // The copy only has to outlast the check that writes in it.
+    drop(copy);
     let mut bytes = err.join().unwrap_or_default();
     bytes.extend_from_slice(&out.join().unwrap_or_default());
     let tail = check_text(String::from_utf8_lossy(&bytes).into_owned());
