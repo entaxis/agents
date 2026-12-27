@@ -4,7 +4,7 @@ use super::{Chat, Result, Theme, drive::Remote, problem, visible};
 use agents_runtime::native::{
     RouteInfo,
     audio::Devices,
-    report, routes,
+    os, policy, report, routes,
     sandbox::Workspace,
     settings::{Around, Entry, Facts, Page, Setting, Settings},
     vendor,
@@ -13,7 +13,7 @@ use agents_runtime::native::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::{
     env, fs,
-    io::{self, Read, Write},
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
@@ -101,12 +101,7 @@ fn read(path: &Path) -> String {
 }
 
 fn write(path: &Path, text: &str) -> io::Result<()> {
-    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    fs::create_dir_all(folder)?;
-    let mut file = tempfile::NamedTempFile::new_in(folder)?;
-    file.write_all(text.as_bytes())?;
-    file.persist(path)?;
-    Ok(())
+    os::write_private_atomic(path, text.as_bytes()).map_err(io::Error::other)
 }
 
 /// One setting on each line of `settings`, and the theme in a file of its
@@ -179,12 +174,7 @@ fn around<'a>(
 /// A path below the home folder starts with `~`.
 fn short(path: &str) -> String {
     let home = env::var("HOME").unwrap_or_default();
-    match path.strip_prefix(&home) {
-        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
-            format!("~{rest}")
-        }
-        _ => path.into(),
-    }
+    policy::shorten_home_path(path, &home).unwrap_or_else(|_| path.into())
 }
 
 fn shortened(walls: Walls) -> Walls {
@@ -198,11 +188,7 @@ fn shortened(walls: Walls) -> Walls {
 }
 
 fn check_description(can_write: bool, reviewer: bool) -> String {
-    if !reviewer && can_write {
-        "Runs task check/test/build or spec check in the project folder (600 s limit)".into()
-    } else {
-        "Not offered (read-only)".into()
-    }
+    policy::check_description(can_write, reviewer).unwrap_or_default()
 }
 
 /// Ask the running app, not a text about it. The sandboxes are those that
@@ -244,18 +230,10 @@ fn measure(
 }
 
 fn refusal(reason: &str, facts: &Facts) -> String {
-    match reason {
-        "below-spent" => "A chat has already spent or reserved more than that".into(),
-        "project-is-read-only" => {
-            "The running app is part of this project, so its agents only read it".into()
-        }
-        "started-read-only" => "This app was started with --read-only".into(),
-        "no-route" if facts.routes.is_empty() => "The gateway names no route".into(),
-        "no-route" => "The gateway has no route for this agent".into(),
-        "no-device" => "No device found".into(),
-        RAISES => "Only a person can raise this".into(),
-        _ => problem(reason),
-    }
+    policy::settings_refusal(reason, !facts.routes.is_empty())
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| problem(reason))
 }
 
 impl Preferences {

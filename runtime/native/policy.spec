@@ -93,6 +93,49 @@ extend system ModelClient {
             })
     }
 
+    /// A path below the home folder starts with `~`.
+    query shortenHomePath(path: String, home: String) -> String {
+        if len(home) > 0 && path == home {
+            "~"
+        } else if len(home) > 0 && startswith(path, home + "/") {
+            "~" + slice(path, len(home), len(path))
+        } else {
+            path
+        }
+    }
+
+    /// What the check tool of a workspace says it does.
+    query checkDescription(canWrite: Bool, reviewer: Bool) -> String {
+        if !reviewer && canWrite {
+            "Runs task check/test/build or spec check in the project folder (600 s limit)"
+        } else {
+            "Not offered (read-only)"
+        }
+    }
+
+    /// The reason a settings change is refused, or null for the fallback.
+    query settingsRefusal(reason: String, hasRoutes: Bool) -> String? {
+        if reason == "below-spent" {
+            "A chat has already spent or reserved more than that"
+        } else if reason == "project-is-read-only" {
+            "The running app is part of this project, so its agents only read it"
+        } else if reason == "started-read-only" {
+            "This app was started with --read-only"
+        } else if reason == "no-route" {
+            if !hasRoutes {
+                "The gateway names no route"
+            } else {
+                "The gateway has no route for this agent"
+            }
+        } else if reason == "no-device" {
+            "No device found"
+        } else if reason == "raising-needs-a-person" {
+            "Only a person can raise this"
+        } else {
+            null
+        }
+    }
+
     scenario only-named-environment-variables-reach-a-check {
         step checkEnvAllowed("PATH") expect { result; };
         step checkEnvAllowed("HOME") expect { result; };
@@ -176,5 +219,42 @@ extend system ModelClient {
         step outputLimitGuidance(4096, false) expect {
             result == "the reply was cut off at the output limit of 4096 tokens. Keep your answer brief";
         };
+    }
+
+    scenario home-folders-are-shortened {
+        step shortenHomePath("/home/ann/proj", "/home/ann") expect { result == "~/proj"; };
+        step shortenHomePath("/home/ann", "/home/ann") expect { result == "~"; };
+        step shortenHomePath("/home/ann2/proj", "/home/ann") expect { result == "/home/ann2/proj"; };
+        step shortenHomePath("/tmp/x", "") expect { result == "/tmp/x"; };
+        step shortenHomePath("/home/ann", "") expect { result == "/home/ann"; };
+    }
+
+    scenario check-description-depends-on-write-and-reviewer {
+        step checkDescription(true, false) expect {
+            result == "Runs task check/test/build or spec check in the project folder (600 s limit)";
+        };
+        step checkDescription(false, false) expect { result == "Not offered (read-only)"; };
+        step checkDescription(true, true) expect { result == "Not offered (read-only)"; };
+    }
+
+    scenario settings-refusals-map-to-messages {
+        step settingsRefusal("below-spent", false) expect {
+            result == "A chat has already spent or reserved more than that";
+        };
+        step settingsRefusal("project-is-read-only", false) expect {
+            result == "The running app is part of this project, so its agents only read it";
+        };
+        step settingsRefusal("started-read-only", false) expect {
+            result == "This app was started with --read-only";
+        };
+        step settingsRefusal("no-route", false) expect { result == "The gateway names no route"; };
+        step settingsRefusal("no-route", true) expect {
+            result == "The gateway has no route for this agent";
+        };
+        step settingsRefusal("no-device", false) expect { result == "No device found"; };
+        step settingsRefusal("raising-needs-a-person", false) expect {
+            result == "Only a person can raise this";
+        };
+        step settingsRefusal("something-else", false) expect { result == null; };
     }
 }

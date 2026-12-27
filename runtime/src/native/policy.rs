@@ -76,3 +76,33 @@ pub fn output_limit_guidance(limit: i64, has_tools: bool) -> Result<String> {
         &[("limit", V2_Int(limit)), ("hasTools", ValBool(has_tools))],
     )
 }
+
+/// A path below the home folder starts with `~`.
+pub fn shorten_home_path(path: &str, home: &str) -> Result<String> {
+    query(
+        "shortenHomePath",
+        &[("path", text(path)), ("home", text(home))],
+    )
+}
+
+/// What the check tool of a workspace says it does.
+pub fn check_description(can_write: bool, reviewer: bool) -> Result<String> {
+    query(
+        "checkDescription",
+        &[
+            ("canWrite", ValBool(can_write)),
+            ("reviewer", ValBool(reviewer)),
+        ],
+    )
+}
+
+/// The reason a settings change is refused, or `None` for the fallback.
+pub fn settings_refusal(reason: &str, has_routes: bool) -> Result<Option<String>> {
+    query(
+        "settingsRefusal",
+        &[
+            ("reason", text(reason)),
+            ("hasRoutes", ValBool(has_routes)),
+        ],
+    )
+}
