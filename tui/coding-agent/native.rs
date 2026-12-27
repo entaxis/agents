@@ -588,6 +588,87 @@ fn expand_mentions(prompt: &str, root: Option<&Path>) -> String {
     out
 }
 
+/// Complete a partial `@relative/path` token right before `cursor` in `draft`
+/// against safe entries of `root`, returning the suffix to insert.
+fn complete_mention_suffix(draft: &str, cursor: usize, root: &Path) -> Option<String> {
+    let end = draft
+        .char_indices()
+        .nth(cursor)
+        .map_or(draft.len(), |(idx, _)| idx);
+    let before = &draft[..end];
+    let start = before.rfind(|ch: char| ch.is_whitespace()).map_or(0, |idx| {
+        idx + before[idx..].chars().next().map_or(0, char::len_utf8)
+    });
+    let token = &before[start..];
+    let partial = token.strip_prefix('@')?;
+    if partial.starts_with('/') || partial.contains("..") {
+        return None;
+    }
+    let (dir, stem) = match partial.rfind('/') {
+        Some(slash) => (&partial[..slash], &partial[slash + 1..]),
+        None => ("", partial),
+    };
+    if !dir.is_empty() && !allowed(Path::new(dir)) {
+        return None;
+    }
+    let canon_root = std::fs::canonicalize(root).ok()?;
+    let target = if dir.is_empty() {
+        canon_root.clone()
+    } else {
+        let joined = std::fs::canonicalize(root.join(dir)).ok()?;
+        if !joined.starts_with(&canon_root) || !joined.is_dir() {
+            return None;
+        }
+        joined
+    };
+    let mut matches: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(target).ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(stem) {
+            continue;
+        }
+        if matches!(name.as_str(), ".git" | "target" | "node_modules") {
+            continue;
+        }
+        let rel = if dir.is_empty() {
+            name.clone()
+        } else {
+            format!("{dir}/{name}")
+        };
+        if !allowed(Path::new(&rel)) {
+            continue;
+        }
+        let Ok(canon) = std::fs::canonicalize(entry.path()) else {
+            continue;
+        };
+        if !canon.starts_with(&canon_root) {
+            continue;
+        }
+        let mut candidate = name;
+        if canon.is_dir() {
+            candidate.push('/');
+        }
+        matches.push(candidate);
+    }
+    if matches.is_empty() {
+        return None;
+    }
+    let mut common = matches[0].as_str();
+    for other in &matches[1..] {
+        let shared = common
+            .char_indices()
+            .zip(other.chars())
+            .take_while(|((_, a), b)| a == b)
+            .last()
+            .map_or(0, |((idx, ch), _)| idx + ch.len_utf8());
+        common = &common[..shared];
+    }
+    common
+        .strip_prefix(stem)
+        .filter(|suffix| !suffix.is_empty())
+        .map(str::to_owned)
+}
+
 const COMPACT_PROMPT: &str = "[Earlier exchanges compacted into this summary]";
 
 /// A deterministic, bounded digest of the collapsed exchanges. Compaction
@@ -1955,6 +2036,44 @@ fn a_prompt_takes_in_only_files_that_the_tool_may_read() {
     assert_eq!(expand_mentions("@src/a.rs", None), "@src/a.rs");
 }
 
+#[test]
+fn tab_completes_safe_at_mentions_in_the_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::write(root.join("README.md"), "# Hi\n").unwrap();
+    std::fs::write(root.join(".env"), "SECRET=1\n").unwrap();
+    std::fs::write(root.join("src/alpha.rs"), "").unwrap();
+    std::fs::write(root.join("src/alpine.rs"), "").unwrap();
+
+    // Unique file match
+    assert_eq!(
+        complete_mention_suffix("Check @REA", 10, root).as_deref(),
+        Some("DME.md")
+    );
+    // Unique directory match appends '/'
+    assert_eq!(
+        complete_mention_suffix("See @sr", 7, root).as_deref(),
+        Some("c/")
+    );
+    // Multiple matches complete longest common prefix
+    assert_eq!(
+        complete_mention_suffix("See @src/a", 10, root).as_deref(),
+        Some("lp")
+    );
+    // Unique match after common prefix
+    assert_eq!(
+        complete_mention_suffix("See @src/alph", 13, root).as_deref(),
+        Some("a.rs")
+    );
+    // Sensitive and escaping paths are never completed
+    assert_eq!(complete_mention_suffix("@.e", 3, root), None);
+    assert_eq!(complete_mention_suffix("@.g", 3, root), None);
+    assert_eq!(complete_mention_suffix("@../", 4, root), None);
+    assert_eq!(complete_mention_suffix("@/etc/hos", 9, root), None);
+}
+
 /// Whoever approves an edit reads what the model wrote beside it as a quote,
 /// and the edit is the same as without these words.
 #[test]
@@ -2803,6 +2922,16 @@ impl Controller {
                         }
                         KeyCode::Tab if !modal && !menu.is_empty() => {
                             chat.complete(&models, themes)
+                        }
+                        KeyCode::Tab if !modal && menu.is_empty() => {
+                            if let Some(root) = chat.run.workspace.as_ref().map(Workspace::root)
+                                && let Some(suffix) =
+                                    complete_mention_suffix(&state.draft, state.cursor, root)
+                            {
+                                chat.ui.insert(&suffix)
+                            } else {
+                                Ok(())
+                            }
                         }
                         KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab
                             if !menu.is_empty() =>
