@@ -161,6 +161,9 @@ These commands are available while idle:
 | `/agents` | Same as the agent overview (Ctrl+O) |
 | `/new` | Same as a new chat (Ctrl+N) |
 | `/stats` | Same as the activity panel (Ctrl+T) |
+| `/mcp` | List MCP servers and their allowed tools |
+
+MCP servers are configured in `~/.config/entaxis/agents/mcp.json`; `--mcp-list` prints each server's status and allowlisted tools, and `--mcp-call <SERVER> <TOOL> [JSON]` invokes one tool.
 
 ## Review edits and run checks yourself
 

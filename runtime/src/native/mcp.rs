@@ -12,10 +12,12 @@ use std::{
     io::{BufReader, BufWriter, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Stdio},
+    time::Duration,
 };
 
 pub const MAX_MCP_LINE_BYTES: usize = 1024 * 1024;
 pub const MAX_MCP_OUTPUT_BYTES: usize = 64 * 1024;
+pub const DEFAULT_MCP_TIMEOUT_MS: u64 = 30_000;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,6 +26,7 @@ pub struct McpServerConfig {
     #[serde(default)] pub args: Vec<String>,
     #[serde(default)] pub env: BTreeMap<String, String>,
     #[serde(default)] pub allowed_tools: Vec<String>,
+    #[serde(default)] pub timeout_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -127,6 +130,7 @@ pub struct McpClient {
     stdout: BufReader<ChildStdout>,
     next_id: u64,
     allowed: Vec<String>,
+    timeout: Duration,
 }
 
 impl McpClient {
@@ -152,7 +156,8 @@ impl McpClient {
             return Err("mcp server pipes are unavailable".into());
         };
         let allowed: Vec<String> = config.allowed_tools.iter().cloned().collect::<BTreeSet<_>>().into_iter().collect();
-        let mut client = Self { child, stdin: BufWriter::new(stdin), stdout: BufReader::new(stdout), next_id: 0, allowed };
+        let timeout = Duration::from_millis(config.timeout_ms.unwrap_or(DEFAULT_MCP_TIMEOUT_MS).max(1));
+        let mut client = Self { child, stdin: BufWriter::new(stdin), stdout: BufReader::new(stdout), next_id: 0, allowed, timeout };
         client.initialize()?;
         Ok(client)
     }
@@ -189,6 +194,11 @@ impl McpClient {
         }
     }
     fn read_bounded_line(&mut self) -> Result<String, String> {
+        if self.stdout.buffer().is_empty()
+            && !os::wait_readable(self.stdout.get_ref(), self.timeout)?
+        {
+            return Err("mcp server timed out".into());
+        }
         match os::read_bounded_line(&mut self.stdout, MAX_MCP_LINE_BYTES) {
             Ok(Some(line)) => Ok(line),
             Ok(None) => Err("mcp server closed its output".into()),
@@ -247,7 +257,7 @@ impl Drop for McpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
+    use std::{process::Command, time::Instant};
 
     const SCRIPT: &str = r#"while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
@@ -272,6 +282,7 @@ done"#;
             args: vec!["-c".into(), SCRIPT.into()],
             env: BTreeMap::from([("MCP_TEST_TOKEN".into(), "secret-token".into())]),
             allowed_tools: vec!["ping".into(), "env".into()],
+            timeout_ms: None,
         }
     }
 
@@ -388,7 +399,22 @@ done"#;
             .unwrap();
         let stdin = BufWriter::new(child.stdin.take().unwrap());
         let stdout = BufReader::new(child.stdout.take().unwrap());
-        let mut client = McpClient { child, stdin, stdout, next_id: 0, allowed: Vec::new() };
+        let mut client = McpClient { child, stdin, stdout, next_id: 0, allowed: Vec::new(), timeout: Duration::from_secs(30) };
         assert_eq!(client.read_bounded_line().unwrap_err(), "mcp response exceeded line limit");
+    }
+
+    #[test]
+    fn mcp_client_times_out_on_hung_server() {
+        let config = McpServerConfig {
+            command: "/bin/sh".into(),
+            args: vec!["-c".into(), "sleep 30".into()],
+            env: BTreeMap::new(),
+            allowed_tools: Vec::new(),
+            timeout_ms: Some(100),
+        };
+        let started = Instant::now();
+        let error = McpClient::connect(&config).err().expect("connect should time out");
+        assert!(error.contains("timed out"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
     }
 }

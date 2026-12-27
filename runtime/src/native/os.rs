@@ -1,16 +1,22 @@
 //! Domain-agnostic Linux process, confinement and file primitives.
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
 use std::{
     ffi::OsString,
     fs::{self, OpenOptions},
     io::{BufRead, Read, Write},
-    os::unix::{
-        fs::{OpenOptionsExt, PermissionsExt},
-        process::CommandExt,
+    os::{
+        fd::AsFd,
+        unix::{
+            fs::{OpenOptionsExt, PermissionsExt},
+            process::CommandExt,
+        },
     },
     path::{Path, PathBuf},
     process::{Child, Command},
     sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
 };
 
 /// A `/usr/bin/setpriv --pdeathsig KILL --` command with a cleared
@@ -45,6 +51,29 @@ pub fn terminate_group(child: &mut Child) {
     signal_group(child, Signal::KILL);
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Wait until `fd` is readable (or hung up or failed) for at most `timeout`.
+/// `Ok(true)` means a read should not block; `Ok(false)` means it timed out.
+pub fn wait_readable<F: AsFd>(fd: &F, timeout: Duration) -> std::result::Result<bool, String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let timespec =
+            Timespec::try_from(remaining).map_err(|_| "timeout too large".to_owned())?;
+        let mut fds = [PollFd::new(fd, PollFlags::IN)];
+        match poll(&mut fds, Some(&timespec)) {
+            Ok(0) => return Ok(false),
+            Ok(_) => {
+                if fds[0].revents().contains(PollFlags::NVAL) {
+                    return Err("poll reported an invalid descriptor".into());
+                }
+                return Ok(true);
+            }
+            Err(Errno::INTR) => continue,
+            Err(error) => return Err(format!("poll failed: {error}")),
+        }
+    }
 }
 
 /// Read one line of at most `max_bytes` bytes, without its line ending.
@@ -115,7 +144,25 @@ pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> std::result::Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::Cursor, os::unix::fs::MetadataExt};
+    use std::{io::Cursor, os::unix::fs::MetadataExt, process::Stdio};
+
+    #[test]
+    fn wait_readable_times_out_on_silent_pipe() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "sleep 2"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        assert_eq!(
+            wait_readable(child.stdout.as_ref().unwrap(), Duration::from_millis(50)),
+            Ok(false)
+        );
+        assert!(started.elapsed() < Duration::from_millis(200));
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 
     #[test]
     fn read_bounded_line_reads_and_reports_eof() {
