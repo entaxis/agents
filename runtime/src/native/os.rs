@@ -1,0 +1,156 @@
+//! Domain-agnostic Linux process, confinement and file primitives.
+use rustix::process::{Pid, Signal, kill_process_group};
+use std::{
+    ffi::OsString,
+    fs::{self, OpenOptions},
+    io::{BufRead, Read, Write},
+    os::unix::{
+        fs::{OpenOptionsExt, PermissionsExt},
+        process::CommandExt,
+    },
+    path::{Path, PathBuf},
+    process::{Child, Command},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+/// A `/usr/bin/setpriv --pdeathsig KILL --` command with a cleared
+/// environment, the given variables, and a process group of its own.
+pub fn setpriv_command(program: &str, args: &[String], env: &[(OsString, OsString)]) -> Command {
+    let mut command = Command::new("/usr/bin/setpriv");
+    command
+        .args(["--pdeathsig", "KILL", "--"])
+        .arg(program)
+        .args(args)
+        .env_clear()
+        .envs(env.iter().cloned())
+        .process_group(0);
+    command
+}
+
+/// Mark every descriptor above stderr close-on-exec, so a child inherits only
+/// its own three handles.
+pub fn close_extra_fds() {
+    close_fds::set_fds_cloexec_threadsafe(3, &[]);
+}
+
+/// Send a signal to the process group of `child`, when it has a pid.
+pub fn signal_group(child: &Child, signal: Signal) {
+    if let Some(pgid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
+        let _ = kill_process_group(pgid, signal);
+    }
+}
+
+/// Kill the whole process group of `child`, then reap it.
+pub fn terminate_group(child: &mut Child) {
+    signal_group(child, Signal::KILL);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Read one line of at most `max_bytes` bytes, without its line ending.
+/// `Ok(None)` is the end of the stream.
+pub fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::result::Result<Option<String>, String> {
+    let mut bytes = Vec::new();
+    let read = reader
+        .by_ref()
+        .take(max_bytes as u64 + 1)
+        .read_until(b'\n', &mut bytes)
+        .map_err(|error| format!("read failed: {error}"))?;
+    if read == 0 {
+        return Ok(None);
+    }
+    if bytes.last() == Some(&b'\n') {
+        bytes.pop();
+    }
+    if bytes.last() == Some(&b'\r') {
+        bytes.pop();
+    }
+    if bytes.len() > max_bytes {
+        return Err("line exceeded limit".into());
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| "line was not utf-8".into())
+}
+
+/// Write `bytes` to `path` through a private temp file that is fsynced and
+/// renamed into place. A new parent folder is created `0700`, the file `0600`.
+pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> std::result::Result<(), String> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let existed = parent.exists();
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        if !existed {
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(format!(
+        ".tmp.{}.{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let temp = PathBuf::from(temp);
+    let result = (|| -> std::io::Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        fs::rename(&temp, path)
+    })();
+    result.map_err(|error| {
+        let _ = fs::remove_file(&temp);
+        error.to_string()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{io::Cursor, os::unix::fs::MetadataExt};
+
+    #[test]
+    fn read_bounded_line_reads_and_reports_eof() {
+        let mut empty = Cursor::new(Vec::new());
+        assert_eq!(read_bounded_line(&mut empty, 16), Ok(None));
+        let mut reader = Cursor::new(b"hello\r\nworld\n".to_vec());
+        assert_eq!(read_bounded_line(&mut reader, 16), Ok(Some("hello".into())));
+        assert_eq!(read_bounded_line(&mut reader, 16), Ok(Some("world".into())));
+        assert_eq!(read_bounded_line(&mut reader, 16), Ok(None));
+    }
+
+    #[test]
+    fn read_bounded_line_rejects_oversized_lines() {
+        let mut fits = Cursor::new(b"abcde\n".to_vec());
+        assert_eq!(read_bounded_line(&mut fits, 5), Ok(Some("abcde".into())));
+        let mut long = Cursor::new(b"abcdef\n".to_vec());
+        assert_eq!(
+            read_bounded_line(&mut long, 5),
+            Err("line exceeded limit".into())
+        );
+    }
+
+    #[test]
+    fn write_private_atomic_creates_private_files_and_replaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state/traces/t.json");
+        write_private_atomic(&path, b"first").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        let parent = path.parent().unwrap();
+        assert_eq!(fs::metadata(parent).unwrap().mode() & 0o777, 0o700);
+        write_private_atomic(&path, b"second").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        let entries: Vec<_> = fs::read_dir(parent).unwrap().collect();
+        assert_eq!(entries.len(), 1, "a temp file was left behind");
+    }
+}

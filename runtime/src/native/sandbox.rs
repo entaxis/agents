@@ -4,12 +4,13 @@
 use super::{
     Result,
     failure::ToolUse,
+    os,
     protocol::{Action, Observation, Task},
     work::{self, Walls},
 };
 use rustix::{
     fs::{Mode, OFlags, ResolveFlags, openat2},
-    process::{Pid, Signal, kill_process_group},
+    process::Signal,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -112,7 +113,6 @@ fn check_argv(words: &[String], in_slot: bool, slot: Option<&Path>) -> Vec<Strin
 /// Wait for a check child process, terminating its whole process group if
 /// `cancel` becomes true.
 fn wait_check(child: &mut Child, cancel: &AtomicBool) -> (bool, std::io::Result<ExitStatus>) {
-    let pgid = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return (false, Ok(status)),
@@ -120,11 +120,7 @@ fn wait_check(child: &mut Child, cancel: &AtomicBool) -> (bool, std::io::Result<
             Err(err) => return (false, Err(err)),
         }
         if cancel.load(Ordering::Acquire) {
-            if let Some(pgid) = pgid {
-                let _ = kill_process_group(pgid, Signal::TERM);
-            } else {
-                let _ = child.kill();
-            }
+            os::signal_group(child, Signal::TERM);
             let deadline = Instant::now() + Duration::from_secs(1);
             while Instant::now() < deadline {
                 if let Ok(Some(status)) = child.try_wait() {
@@ -132,9 +128,7 @@ fn wait_check(child: &mut Child, cancel: &AtomicBool) -> (bool, std::io::Result<
                 }
                 thread::sleep(Duration::from_millis(25));
             }
-            if let Some(pgid) = pgid {
-                let _ = kill_process_group(pgid, Signal::KILL);
-            }
+            os::signal_group(child, Signal::KILL);
             let _ = child.kill();
             return (true, child.wait());
         }
@@ -185,7 +179,7 @@ fn run_check(workspace: &Workspace, task: Task, cancel: &AtomicBool) -> Observat
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
-    close_fds::set_fds_cloexec_threadsafe(3, &[]);
+    os::close_extra_fds();
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(_) => {
@@ -417,7 +411,7 @@ pub(super) fn alone(command: &mut Command) -> Result<Child> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    close_fds::set_fds_cloexec_threadsafe(3, &[]);
+    os::close_extra_fds();
     command.spawn().map_err(|_| "sandbox-unavailable".into())
 }
 

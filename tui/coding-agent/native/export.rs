@@ -2,11 +2,8 @@
 use super::screen::Message;
 use agents_runtime::native::trace::{TraceRow, changes_summary as summarize_changes, summarize};
 use serde::{Deserialize, Serialize};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const SCHEMA: &str = "entaxis-chat-trace/v1";
 
@@ -79,34 +76,8 @@ pub(super) fn refusal_count(log: &[Message]) -> usize {
 }
 
 pub fn write_trace(path: &Path, trace: &Trace) -> Result<(), String> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        let existed = parent.exists();
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        if !existed {
-            fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
-                .map_err(|e| e.to_string())?;
-        }
-    }
-    let body = serde_json::to_vec_pretty(trace).map_err(|e| e.to_string())?;
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let mut temp = path.as_os_str().to_owned();
-    temp.push(format!(".tmp.{}.{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    let temp = PathBuf::from(temp);
-    let result = (|| -> std::io::Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temp)?;
-        file.write_all(&body)?;
-        file.sync_all()?;
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        fs::rename(&temp, path)
-    })();
-    result.map_err(|error| {
-        let _ = fs::remove_file(&temp);
-        error.to_string()
-    })
+    let bytes = serde_json::to_vec_pretty(trace).map_err(|e| e.to_string())?;
+    agents_runtime::native::os::write_private_atomic(path, &bytes)
 }
 
 /// Load traces from files or directories. A directory contributes its `*.json`
@@ -307,6 +278,7 @@ pub fn default_trace_path(session_id: &str) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
     use super::super::{Chat, Intent, asked, sample};
+    use std::os::unix::fs::PermissionsExt;
 
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

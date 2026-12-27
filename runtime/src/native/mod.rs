@@ -8,6 +8,7 @@ mod failure;
 pub mod limits;
 mod local;
 pub mod mcp;
+pub mod os;
 pub mod paths;
 pub mod policy;
 pub mod protocol;

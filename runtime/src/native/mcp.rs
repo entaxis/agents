@@ -1,16 +1,15 @@
 //! An env-isolated host-side MCP JSON-RPC 2.0 stdio client with explicit
 //! tool allowlists. Each server runs in its own process group under setpriv
 //! with an explicit environment and a bounded line reader.
-use super::policy;
-use rustix::process::{Pid, Signal, kill_process_group};
+use super::{os, policy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
-    io::{BufRead, BufReader, BufWriter, Read, Write},
-    os::unix::process::CommandExt,
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    ffi::OsString,
+    io::{BufReader, BufWriter, Write},
+    process::{Child, ChildStdin, ChildStdout, Stdio},
 };
 
 pub const MAX_MCP_LINE_BYTES: usize = 1024 * 1024;
@@ -45,22 +44,21 @@ impl McpClient {
         if config.command.is_empty() {
             return Err("mcp command is empty".into());
         }
-        let mut command = Command::new("/usr/bin/setpriv");
-        command.args(["--pdeathsig", "KILL", "--"]).arg(&config.command).args(&config.args).env_clear();
+        let mut envs: Vec<(OsString, OsString)> = Vec::new();
         for key in ["PATH", "HOME", "LANG", "TZ"] {
-            if let Some(value) = env::var_os(key) { command.env(key, value); }
+            if let Some(value) = env::var_os(key) {
+                envs.push((OsString::from(key), value));
+            }
         }
-        command.envs(&config.env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        // Own process group so Drop can end the whole server tree, not just the
-        // setpriv wrapper.
-        command.process_group(0);
-        close_fds::set_fds_cloexec_threadsafe(3, &[]);
+        envs.extend(
+            config.env.iter().map(|(key, value)| (OsString::from(key), OsString::from(value))),
+        );
+        let mut command = os::setpriv_command(&config.command, &config.args, &envs);
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        os::close_extra_fds();
         let mut child = command.spawn().map_err(|e| format!("mcp server failed to start: {e}"))?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            if let Some(pgid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
-                let _ = kill_process_group(pgid, Signal::KILL);
-            }
-            let _ = child.kill(); let _ = child.wait();
+            os::terminate_group(&mut child);
             return Err("mcp server pipes are unavailable".into());
         };
         let allowed: Vec<String> = config.allowed_tools.iter().cloned().collect::<BTreeSet<_>>().into_iter().collect();
@@ -101,17 +99,14 @@ impl McpClient {
         }
     }
     fn read_bounded_line(&mut self) -> Result<String, String> {
-        let limit = (MAX_MCP_LINE_BYTES + 1) as u64;
-        let mut bytes = Vec::new();
-        let read = self.stdout.by_ref().take(limit).read_until(b'\n', &mut bytes)
-            .map_err(|e| format!("mcp read failed: {e}"))?;
-        if read == 0 { return Err("mcp server closed its output".into()); }
-        let fits = bytes.len() <= MAX_MCP_LINE_BYTES
-            || (bytes.len() == MAX_MCP_LINE_BYTES + 1 && bytes.last() == Some(&b'\n'));
-        if !fits { return Err("mcp response exceeded line limit".into()); }
-        if bytes.last() == Some(&b'\n') { bytes.pop(); }
-        if bytes.last() == Some(&b'\r') { bytes.pop(); }
-        String::from_utf8(bytes).map_err(|_| "mcp response was not utf-8".into())
+        match os::read_bounded_line(&mut self.stdout, MAX_MCP_LINE_BYTES) {
+            Ok(Some(line)) => Ok(line),
+            Ok(None) => Err("mcp server closed its output".into()),
+            Err(error) if error == "line exceeded limit" => {
+                Err("mcp response exceeded line limit".into())
+            }
+            Err(error) => Err(format!("mcp read failed: {error}")),
+        }
     }
     pub fn list_tools(&mut self) -> Result<Vec<McpTool>, String> {
         let result = self.request("tools/list", json!({}))?;
@@ -155,11 +150,7 @@ impl Drop for McpClient {
     fn drop(&mut self) {
         let _ = self.stdin.flush();
         // End the whole server process group before reaping the wrapper.
-        if let Some(pgid) = i32::try_from(self.child.id()).ok().and_then(Pid::from_raw) {
-            let _ = kill_process_group(pgid, Signal::KILL);
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        os::terminate_group(&mut self.child);
     }
 }
 
