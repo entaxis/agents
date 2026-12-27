@@ -888,16 +888,6 @@ fn lines(
     }
     for line in source {
         let line = line.map_err(|_| "stdin")?;
-        if line.trim() == "/compact" {
-            let long = repl.screen()?.previous.len() > 2;
-            let note = compact(&mut repl)?;
-            println!("{note}");
-            if long {
-                log = condensed_log(log, note);
-            }
-            persist(&repl, &run, &mut record, &log, None);
-            continue;
-        }
         if !selected && !line.trim().is_empty() && !line.trim_start().starts_with('/') {
             let before = repl.screen()?;
             repl.select(&agent, &run.model, &routes(&run.gateway)?)?;
@@ -950,6 +940,15 @@ fn lines(
                 log.clear();
                 persist(&repl, &run, &mut record, &log, None);
             }
+            Intent::Compact => {
+                let note = compact(&mut repl)?;
+                println!("{note}");
+                if screen.previous.len() > 2 {
+                    log = condensed_log(log, note);
+                }
+                persist(&repl, &run, &mut record, &log, None);
+            }
+            Intent::Changes | Intent::Export => return Err("interactive-only".into()),
             Intent::Submit => {
                 let current = screen;
                 let mut next = run.clone();
@@ -1055,6 +1054,9 @@ fn describe(command: &str) -> [&str; 3] {
         "/settings" => ("Settings", "F5"),
         "/audio" => ("Recording and devices", ""),
         "/usage" => ("Spend and context", ""),
+        "/compact" => ("Summarize older turns", ""),
+        "/changes" => ("List workspace changes", ""),
+        "/export" => ("Export session trace", ""),
         "/reset" => ("Clear this chat", ""),
         "/help" => ("View shortcuts", ""),
         "/quit" => ("Exit", ""),
@@ -1813,33 +1815,6 @@ impl Chat {
         }
         self.selected = 0;
         let draft = self.ui.screen()?.draft;
-        if draft.trim() == "/compact" {
-            return self.compact();
-        }
-        if draft.trim() == "/changes" {
-            self.ui.key("clear")?;
-            let changes = export::workspace_changes(&self.log);
-            self.log
-                .push(Message::Note(export::changes_summary(&changes)));
-            return Ok(Intent::Idle);
-        }
-        if draft.trim() == "/export" {
-            self.ui.key("clear")?;
-            let screen = self.ui.screen()?;
-            let trace = trace_of(
-                &self.agent,
-                &self.run,
-                &screen,
-                export::workspace_changes(&self.log),
-                self.activity.tools,
-                export::refusal_count(&self.log),
-            );
-            let path = export::default_trace_path(&self.record.id)?;
-            export::write_trace(&path, &trace)?;
-            self.log
-                .push(Message::Note(format!("Exported trace to {}", path.display())));
-            return Ok(Intent::Idle);
-        }
         if !draft.trim().is_empty() && !draft.trim().starts_with('/') {
             // Validate before consuming the draft or sending the first byte.
             if self.catalog.is_empty() {
@@ -1885,6 +1860,26 @@ impl Chat {
             Intent::Usage => {
                 self.log
                     .push(Message::Note(usage(&state, &self.run, self.quote.as_ref())))
+            }
+            Intent::Compact => return self.compact(),
+            Intent::Changes => {
+                let changes = export::workspace_changes(&self.log);
+                self.log
+                    .push(Message::Note(export::changes_summary(&changes)));
+            }
+            Intent::Export => {
+                let trace = trace_of(
+                    &self.agent,
+                    &self.run,
+                    &state,
+                    export::workspace_changes(&self.log),
+                    self.activity.tools,
+                    export::refusal_count(&self.log),
+                );
+                let path = export::default_trace_path(&self.record.id)?;
+                export::write_trace(&path, &trace)?;
+                self.log
+                    .push(Message::Note(format!("Exported trace to {}", path.display())));
             }
             Intent::Clear => {
                 self.log.clear();
