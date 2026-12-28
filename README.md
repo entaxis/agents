@@ -146,8 +146,13 @@ command again to return to the same run.
 - Confined `run_check`: the agent runs one named project task (`check`, `test`,
   `build` or `validate`) itself, with a time limit and bounded output.
 - `/changes` lists the workspace edits from a chat and `/export` writes a JSON
-  trace; `--batch` runs parallel workers and reports their combined status,
-  trace and diff; MCP tools are reachable through `/mcp`.
+  trace; `--batch` runs parallel workers, reports their combined status, trace
+  and diff, and verifies each worker afterwards with `require_changes` and
+  `verify_check`; `--watch <DIR>` draws a live batch dashboard of worker
+  status files. MCP tools are reachable through `/mcp`.
+- The native Spec session bus sends JSON-line messages between peers:
+  `--bus-send <PEER> <MESSAGE>`, `--bus-listen <PEER>` and a batch worker's
+  `notify_peer` notify a peer when that worker finishes.
 - `/sh <cmd>` runs a confined `bwrap` shell in the workspace with secrets
   masked; `/context [kib|off]` and `--context-kib <KIB>` set a Spec-governed
   context cap (default `128 KiB` for `--batch` workers).

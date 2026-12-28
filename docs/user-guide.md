@@ -296,8 +296,10 @@ notifications:
   every worker has finished. On a terminal it redraws in place; otherwise it
   prints a frame only when it changes.
 - `entaxis-chat --bus-send <PEER> <MESSAGE>` notifies another peer on the
-  native Unix-socket session bus, with zero JS or Node involved. It bypasses
-  the default `--gpu` and `--workspace` flags.
+  native Unix-socket session bus, with zero JS or Node involved, and
+  `entaxis-chat --bus-listen <PEER>` binds a private mode-0600 Unix socket and
+  prints incoming JSON-line messages cleanly. Both bypass the default `--gpu`
+  and `--workspace` flags.
 - `--batch <MANIFEST.json>` runs a Spec-governed parallel batch and prints the
   combined status, trace and git diff reports. Pass `--batch-dry-run` alongside
   `--batch` to validate disjoint path ownership, safe worker names, shared budget
