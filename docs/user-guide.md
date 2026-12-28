@@ -308,7 +308,9 @@ For headless parallel workers, three flags orchestrate status and batches:
   status, trace and log. The manifest may also set an optional
   `max_concurrency` to bound how many workers run simultaneously, and each
   worker (or `--context-kib <KIB>` on the CLI, at least 16) may set an optional
-  `context_kib` cap to trigger earlier Spec-governed read pruning.
+  `context_kib` cap to trigger earlier Spec-governed read pruning. Workers
+  default to `context_kib: 128` (~32k tokens) via Spec
+  `batchDefaultContextKib()` unless overridden per worker in the manifest.
 
 A compact manifest:
 

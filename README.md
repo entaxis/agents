@@ -148,6 +148,10 @@ command again to return to the same run.
 - `/changes` lists the workspace edits from a chat and `/export` writes a JSON
   trace; `--batch` runs parallel workers and reports their combined status,
   trace and diff; MCP tools are reachable through `/mcp`.
+- `/sh <cmd>` runs a confined `bwrap` shell in the workspace with secrets
+  masked; `/context [kib|off]` and `--context-kib <KIB>` set a Spec-governed
+  context cap (default `128 KiB` for `--batch` workers).
+- `entaxis-window` renders Markdown images as their alt text and path.
 
 **Recorded or simulated**
 
