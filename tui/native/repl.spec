@@ -3,7 +3,7 @@ systems 2
 package live;
 
 /// Prompts are inert until Enter. No slash command may reach a model.
-enum Intent { idle, submit, help, usage, clear, quit, agent, model, agents, create, stats, settings, theme, audio, compact, changes, export, mcp, unknown }
+enum Intent { idle, submit, help, usage, clear, quit, agent, model, agents, create, stats, settings, theme, audio, compact, changes, export, mcp, shell, unknown }
 enum Key { left, right, home, end, backspace, delete, clear, older, newer }
 enum Engine { native, codex, claude }
 
@@ -51,6 +51,7 @@ fn interpret(text: String) -> Intent {
     else if text == "/changes" { Intent.changes }
     else if text == "/export" { Intent.export }
     else if text == "/mcp" || startswith(text, "/mcp ") { Intent.mcp }
+    else if text == "/sh" || startswith(text, "/sh ") { Intent.shell }
     else if text == "/chats" || text == "/agents" { Intent.agents }
     else if text == "/new" { Intent.create }
     else if text == "/activity" || text == "/stats" { Intent.stats }
@@ -71,7 +72,7 @@ fn completions(draft: String, models: List<String>, themes: List<String>) -> Lis
     let options: List<String> = if startswith(draft, "/model ") { map(models, |name| "/model " + name) }
         else if startswith(draft, "/theme ") { map(themes, |name| "/theme " + name) }
         else if startswith(draft, "/agent ") { ["/agent native", "/agent codex", "/agent claude"] }
-        else { ["/agent", "/model", "/chats", "/new", "/activity", "/settings", "/theme", "/audio", "/usage", "/compact", "/changes", "/export", "/mcp", "/reset", "/help", "/quit"] };
+        else { ["/agent", "/model", "/chats", "/new", "/activity", "/settings", "/theme", "/audio", "/usage", "/compact", "/changes", "/export", "/mcp", "/sh", "/reset", "/help", "/quit"] };
     let matches = filter(options, |item| startswith(item, draft));
     if !startswith(draft, "/") { [] }
     else if contains(matches, draft) { [draft] + filter(matches, |item| item != draft) }
@@ -289,7 +290,7 @@ system Repl {
         let command = interpret(text);
         update {
             draft: "", cursor: 0, recalled: 0, saved: null, intent: command,
-            argument: if command == Intent.mcp { trim(slice(text, 4, len(text))) } else if command == Intent.agent || command == Intent.model || command == Intent.theme { trim(slice(text, 6, len(text))) } else { "" },
+            argument: if command == Intent.mcp { trim(slice(text, 4, len(text))) } else if command == Intent.shell { trim(slice(text, 3, len(text))) } else if command == Intent.agent || command == Intent.model || command == Intent.theme { trim(slice(text, 6, len(text))) } else { "" },
             details: if command == Intent.stats { !state.details } else { state.details },
             pending: if command == Intent.submit { text } else { null },
             previous: if command == Intent.clear { [] } else { state.previous },
@@ -531,6 +532,10 @@ system Repl {
         step enter() expect { view.intent == Intent.mcp; view.pending == null; };
         step insert("/mcp alpha ping");
         step enter() expect { view.intent == Intent.mcp; view.argument == "alpha ping"; };
+        step insert("/sh");
+        step enter() expect { view.intent == Intent.shell; view.argument == ""; };
+        step insert("/sh git status");
+        step enter() expect { view.intent == Intent.shell; view.argument == "git status"; };
     }
 
     scenario routing {

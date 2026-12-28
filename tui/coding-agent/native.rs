@@ -1425,6 +1425,25 @@ fn lines(
                 }
                 persist(&repl, &run, &mut record, &log, None);
             }
+            Intent::Shell => {
+                let arg = screen.argument.trim();
+                if arg.is_empty() {
+                    println!("Usage: /sh <command> (runs inside bwrap with secrets masked)");
+                } else if let Some(root) = run.workspace.as_ref().map(Workspace::root) {
+                    let obs = agents_runtime::native::sandbox::run_shell_confined(
+                        root,
+                        arg,
+                        run.workspace.as_ref().is_some_and(Workspace::can_write),
+                        &AtomicBool::new(false),
+                    );
+                    println!("$ {arg}\n{}", obs.output);
+                    if !obs.ok {
+                        println!("(exit non-zero)");
+                    }
+                } else {
+                    println!("No workspace open for /sh.");
+                }
+            }
             Intent::Changes | Intent::Export | Intent::Mcp => {
                 return Err("interactive-only".into());
             }
@@ -2408,6 +2427,29 @@ impl Chat {
                 export::write_trace(&path, &trace)?;
                 self.log
                     .push(Message::Note(format!("Exported trace to {}", path.display())));
+            }
+            Intent::Shell => {
+                let argument = state.argument.trim();
+                if argument.is_empty() {
+                    self.log.push(Message::Note(
+                        "Usage: /sh <command> (runs inside bwrap with secrets masked)".into(),
+                    ));
+                } else if let Some(root) = self.run.workspace.as_ref().map(Workspace::root) {
+                    let obs = agents_runtime::native::sandbox::run_shell_confined(
+                        root,
+                        argument,
+                        self.run.workspace.as_ref().is_some_and(Workspace::can_write),
+                        &AtomicBool::new(false),
+                    );
+                    let mut text = format!("$ {argument}\n{}", obs.output);
+                    if !obs.ok {
+                        text.push_str("\n(exit non-zero)");
+                    }
+                    self.log.push(Message::Note(text));
+                } else {
+                    self.log
+                        .push(Message::Error("No workspace open for /sh.".into()));
+                }
             }
             Intent::Mcp if !state.argument.trim().is_empty() => {
                 let argument = state.argument.trim();

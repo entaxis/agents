@@ -21,6 +21,7 @@ pub enum Intent {
     Changes,
     Export,
     Mcp,
+    Shell,
     Clear,
     Quit,
     Unknown,

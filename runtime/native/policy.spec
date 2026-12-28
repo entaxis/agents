@@ -348,6 +348,7 @@ extend system ModelClient {
             else if command == "/changes" { "List workspace changes" }
             else if command == "/export" { "Export session trace" }
             else if command == "/mcp" { "List MCP servers" }
+            else if command == "/sh" { "Run confined shell command" }
             else if command == "/reset" { "Clear this chat" }
             else if command == "/help" { "View shortcuts" }
             else if command == "/quit" { "Exit" }
@@ -672,6 +673,7 @@ extend system ModelClient {
         step commandRow("/changes") expect { result == ["/changes", "List workspace changes", ""]; };
         step commandRow("/export") expect { result == ["/export", "Export session trace", ""]; };
         step commandRow("/mcp") expect { result == ["/mcp", "List MCP servers", ""]; };
+        step commandRow("/sh") expect { result == ["/sh", "Run confined shell command", ""]; };
         step commandRow("/reset") expect { result == ["/reset", "Clear this chat", ""]; };
         step commandRow("/help") expect { result == ["/help", "View shortcuts", ""]; };
         step commandRow("/quit") expect { result == ["/quit", "Exit", ""]; };
