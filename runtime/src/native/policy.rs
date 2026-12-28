@@ -241,6 +241,48 @@ pub fn problem_message(error: &str) -> Result<Option<String>> {
     query("problemMessage", &[("error", text(error))])
 }
 
+/// Whether a web link may open in the system browser: http(s) without
+/// credentials, a domain that is not localhost, or a public IP. Fails
+/// closed: a link is refused when the answer is missing.
+pub fn web_url_allowed(
+    scheme: &str,
+    has_userinfo: bool,
+    domain: Option<&str>,
+    ip_public: bool,
+) -> bool {
+    query(
+        "webUrlAllowed",
+        &[
+            ("scheme", text(scheme)),
+            ("hasUserinfo", ValBool(has_userinfo)),
+            ("domain", domain.map_or_else(none, text)),
+            ("ipPublic", ValBool(ip_public)),
+        ],
+    )
+    .unwrap_or(false)
+}
+
+/// Whether the user denied the tool action. Fails closed.
+pub fn tool_denied(ok: bool, output: &str) -> bool {
+    query("toolDenied", &[("ok", ValBool(ok)), ("output", text(output))]).unwrap_or(false)
+}
+
+/// Whether the tool refused the action. Fails closed.
+pub fn tool_refused(ok: bool, output: &str) -> bool {
+    query("toolRefused", &[("ok", ValBool(ok)), ("output", text(output))]).unwrap_or(false)
+}
+
+/// The command of a check that the session hands to the user.
+pub fn handed_check_command(ok: bool, output: &str) -> Result<Option<String>> {
+    query("handedCheckCommand", &[("ok", ValBool(ok)), ("output", text(output))])
+}
+
+/// A duration at a glance: `<1ms`, whole milliseconds, one decimal, then
+/// minutes and seconds.
+pub fn format_duration(millis: i64, non_zero: bool) -> Result<String> {
+    query("formatDuration", &[("millis", V2_Int(millis)), ("nonZero", ValBool(non_zero))])
+}
+
 /// The command, help text and key of a slash-command menu row. The rules are
 /// the query `commandRow`.
 pub fn command_row(command: &str) -> Result<[String; 3]> {

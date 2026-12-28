@@ -817,50 +817,44 @@ pub(in crate::native::screen::window) fn safe_web_url(raw: &str) -> Option<(Stri
         return None;
     }
     let parsed = url::Url::parse(raw).ok()?;
-    if !matches!(parsed.scheme(), "https" | "http") {
-        return None;
-    }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return None;
-    }
+    let has_userinfo = !parsed.username().is_empty() || parsed.password().is_some();
     let host = parsed.host()?;
-    let display = match host {
+    let (domain, ip_public, display) = match host {
         url::Host::Domain(domain) => {
             let lower = domain.to_ascii_lowercase();
-            let trimmed = lower.trim_end_matches('.');
-            if trimmed.is_empty() || trimmed == "localhost" || trimmed.ends_with(".localhost") {
-                return None;
-            }
-            domain.to_owned()
+            let trimmed = lower.trim_end_matches('.').to_owned();
+            (Some(trimmed), false, domain.to_owned())
         }
         url::Host::Ipv4(ip) => {
-            if ip.is_loopback()
+            let local = ip.is_loopback()
                 || ip.is_private()
                 || ip.is_link_local()
                 || ip.is_unspecified()
                 || ip.is_broadcast()
                 || ip.is_multicast()
-                || ip.is_documentation()
-            {
-                return None;
-            }
-            ip.to_string()
+                || ip.is_documentation();
+            (None, !local, ip.to_string())
         }
         url::Host::Ipv6(ip) => {
-            if ip.is_loopback()
+            let local = ip.is_loopback()
                 || ip.is_unspecified()
                 || ip.is_multicast()
                 || ip.is_unique_local()
                 || ip.is_unicast_link_local()
                 || ip.to_ipv4_mapped().is_some_and(|v4| {
                     v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
-                })
-            {
-                return None;
-            }
-            ip.to_string()
+                });
+            (None, !local, ip.to_string())
         }
     };
+    if !agents_runtime::native::policy::web_url_allowed(
+        parsed.scheme(),
+        has_userinfo,
+        domain.as_deref(),
+        ip_public,
+    ) {
+        return None;
+    }
     Some((parsed.into(), display))
 }
 

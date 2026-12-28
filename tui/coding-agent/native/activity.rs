@@ -4,7 +4,7 @@ use super::{
     Duration, FORGOTTEN, Instant, LIMIT, Message, Progress, Result, permission, price, visible,
 };
 use agents_runtime::native::{
-    Usage, delegate,
+    Usage, delegate, policy,
     protocol::{Tool, held, structure},
 };
 use std::collections::VecDeque;
@@ -14,9 +14,8 @@ pub(super) fn tool_label(tool: Tool, target: &str) -> String {
 }
 
 /// The command of a check. The session runs none and hands it to the user.
-pub(super) fn handed(ok: bool, output: &str) -> Option<&str> {
-    let command = output.strip_prefix("The app runs no checks. Run this yourself: ")?;
-    (!ok).then_some(command)
+pub(super) fn handed(ok: bool, output: &str) -> Option<String> {
+    policy::handed_check_command(ok, output).ok().flatten()
 }
 
 /// The end of the row of an action that the user denied.
@@ -24,12 +23,12 @@ pub(super) const DENIED: &str = "  denied by you";
 
 /// The user denied the action, so nothing ran and nothing failed.
 pub(super) fn denied(ok: bool, output: &str) -> bool {
-    !ok && output == "User denied this action. Do not retry it."
+    policy::tool_denied(ok, output)
 }
 
 /// The tool said no, so nothing ran and nothing failed. The text says why.
 pub(super) fn refused(ok: bool, output: &str) -> bool {
-    !ok && (output.starts_with("Not done: ") || output == "path-denied")
+    policy::tool_refused(ok, output)
 }
 
 /// The text of a tool result without the escape sequences of a program. A row
@@ -67,15 +66,7 @@ fn printed(text: &str) -> Option<String> {
 }
 
 pub(super) fn duration(t: Duration) -> String {
-    if t.as_secs() >= 60 {
-        format!("{}m {:02}s", t.as_secs() / 60, t.as_secs() % 60)
-    } else if !t.is_zero() && t.as_millis() == 0 {
-        "<1ms".into()
-    } else if t.as_secs() == 0 {
-        format!("{}ms", t.as_millis())
-    } else {
-        format!("{:.1}s", t.as_secs_f32())
-    }
+    policy::format_duration(t.as_millis() as i64, !t.is_zero()).unwrap_or_default()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -298,7 +289,7 @@ impl Activity {
                     step.failed = failed;
                     if let Some(command) = command {
                         call.text.push_str("  run it yourself");
-                        call.command = Some(visible(command));
+                        call.command = Some(visible(&command));
                         return;
                     }
                     if denied {

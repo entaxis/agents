@@ -394,6 +394,56 @@ extend system ModelClient {
         [command, help, key]
     }
 
+    /// Whether a web link is safe to open: only http(s) with no credentials,
+    /// and a domain that is not localhost or a public IP. The domain is
+    /// already lowercase without trailing dots.
+    query webUrlAllowed(scheme: String, hasUserinfo: Bool, domain: String?, ipPublic: Bool) -> Bool {
+        (scheme == "https" || scheme == "http") && !hasUserinfo
+            && (if domain != null {
+                len(domain) > 0 && domain != "localhost" && !endswith(domain, ".localhost")
+            } else {
+                ipPublic
+            })
+    }
+
+    /// Whether the user denied the action, so nothing ran and nothing failed.
+    query toolDenied(ok: Bool, output: String) -> Bool {
+        !ok && output == "User denied this action. Do not retry it."
+    }
+
+    /// Whether the tool said no, so nothing ran and nothing failed.
+    query toolRefused(ok: Bool, output: String) -> Bool {
+        !ok && (startswith(output, "Not done: ") || output == "path-denied")
+    }
+
+    /// The command of a check that the session hands to the user.
+    query handedCheckCommand(ok: Bool, output: String) -> String? {
+        let prefix = "The app runs no checks. Run this yourself: ";
+        if !ok && startswith(output, prefix) {
+            slice(output, len(prefix), len(output))
+        } else {
+            null
+        }
+    }
+
+    /// A duration at a glance: `<1ms` below a millisecond, whole milliseconds
+    /// below a second, one decimal below a minute, then minutes and seconds.
+    query formatDuration(millis: Int, nonZero: Bool) -> String {
+        let secs: Int = floor(millis / 1000);
+        if secs >= 60 {
+            str(floor(secs / 60)) + "m " + tracePadded(secs - floor(secs / 60) * 60, 2) + "s"
+        } else if nonZero && millis == 0 {
+            "<1ms"
+        } else if secs == 0 {
+            str(millis) + "ms"
+        } else {
+            let tenths: Int = floor((millis + 50) / 100);
+            let whole: Int = floor(tenths / 10);
+            let frac: Int = tenths - whole * 10;
+            str(whole) + "." + str(frac) + "s"
+        }
+    }
+
     scenario only-named-environment-variables-reach-a-check {
         step checkEnvAllowed("PATH") expect { result; };
         step checkEnvAllowed("HOME") expect { result; };
@@ -715,5 +765,48 @@ extend system ModelClient {
         step commandRow("/help") expect { result == ["/help", "View shortcuts", ""]; };
         step commandRow("/quit") expect { result == ["/quit", "Exit", ""]; };
         step commandRow("/unknown") expect { result == ["/unknown", "", ""]; };
+    }
+
+    scenario web-links-open-only-when-http-and-public {
+        step webUrlAllowed("https", false, "example.com", false) expect { result; };
+        step webUrlAllowed("http", false, "sub.example.com", false) expect { result; };
+        step webUrlAllowed("file", false, "example.com", false) expect { !result; };
+        step webUrlAllowed("https", true, "example.com", false) expect { !result; };
+        step webUrlAllowed("http", false, "localhost", false) expect { !result; };
+        step webUrlAllowed("http", false, "sub.localhost", false) expect { !result; };
+        step webUrlAllowed("http", false, "", false) expect { !result; };
+        step webUrlAllowed("https", false, null, true) expect { result; };
+        step webUrlAllowed("https", false, null, false) expect { !result; };
+        step webUrlAllowed("https", false, "example.com", true) expect { result; };
+    }
+
+    scenario denied-and-refused-tool-results {
+        step toolDenied(false, "User denied this action. Do not retry it.") expect { result; };
+        step toolDenied(true, "User denied this action. Do not retry it.") expect { !result; };
+        step toolDenied(false, "failed") expect { !result; };
+        step toolRefused(false, "Not done: read-only") expect { result; };
+        step toolRefused(false, "path-denied") expect { result; };
+        step toolRefused(true, "Not done: read-only") expect { !result; };
+        step toolRefused(false, "failed") expect { !result; };
+    }
+
+    scenario handed-check-commands-strip-their-prefix {
+        step handedCheckCommand(false, "The app runs no checks. Run this yourself: task build")
+            expect { result == "task build"; };
+        step handedCheckCommand(true, "The app runs no checks. Run this yourself: task build")
+            expect { result == null; };
+        step handedCheckCommand(false, "task build") expect { result == null; };
+    }
+
+    scenario durations-stay-short {
+        step formatDuration(0, false) expect { result == "0ms"; };
+        step formatDuration(0, true) expect { result == "<1ms"; };
+        step formatDuration(1, true) expect { result == "1ms"; };
+        step formatDuration(500, true) expect { result == "500ms"; };
+        step formatDuration(1500, true) expect { result == "1.5s"; };
+        step formatDuration(1250, true) expect { result == "1.3s"; };
+        step formatDuration(59900, true) expect { result == "59.9s"; };
+        step formatDuration(60000, true) expect { result == "1m 00s"; };
+        step formatDuration(125000, true) expect { result == "2m 05s"; };
     }
 }
