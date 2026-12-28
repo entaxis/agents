@@ -90,6 +90,17 @@ extend system ModelClient {
         ["target/spec-tool", "target/catalog"]
     }
 
+    /// The `spec check` argv of a workspace: the pinned spec tool with the
+    /// pinned catalog when present, otherwise bare `spec check`.
+    query checkValidateArgv(specBin: String, catalogDir: String) -> List<String> {
+        let bin = if specBin == "" { "spec" } else { specBin };
+        if catalogDir != "" {
+            ["env", "XDG_DATA_HOME=" + catalogDir, bin, "check"]
+        } else {
+            [bin, "check"]
+        }
+    }
+
     /// The `bwrap` argv that confines a check: the host read-only, an empty
     /// `/tmp`, the person's secrets masked, the copy bound writable over the
     /// workspace, the tools bound read-only, then the inner command.
@@ -223,6 +234,14 @@ extend system ModelClient {
                 "--bind", "/c", "/w", "--chdir", "/w", "--", "true",
             ];
         };
+    }
+
+    scenario check-validate-argv-pins-spec-tool-and-catalog {
+        step checkValidateArgv("target/spec-tool/v1/bin/spec", "target/catalog/v1")
+            expect { result == ["env", "XDG_DATA_HOME=target/catalog/v1", "target/spec-tool/v1/bin/spec", "check"]; };
+        step checkValidateArgv("", "") expect { result == ["spec", "check"]; };
+        step checkValidateArgv("target/spec-tool/v1/bin/spec", "")
+            expect { result == ["target/spec-tool/v1/bin/spec", "check"]; };
     }
 
     scenario check-timeout-argv-bounds-a-check {

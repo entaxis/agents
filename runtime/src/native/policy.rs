@@ -386,6 +386,18 @@ pub fn check_ro_bind_subpaths() -> Result<Vec<String>> {
     query("checkRoBindSubpaths", &[])
 }
 
+/// The `spec check` argv of a workspace: the pinned spec tool with the
+/// pinned catalog when present, otherwise bare `spec check`.
+pub fn check_validate_argv(spec_bin: &str, catalog_dir: &str) -> Result<Vec<String>> {
+    query(
+        "checkValidateArgv",
+        &[
+            ("specBin", text(spec_bin)),
+            ("catalogDir", text(catalog_dir)),
+        ],
+    )
+}
+
 /// The `bwrap` argv that confines a check, from the probe results.
 pub fn check_bwrap_argv(
     workspace: &str,

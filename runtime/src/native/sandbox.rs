@@ -87,6 +87,71 @@ fn has_taskfile(directory: &Path) -> bool {
     NAMES.iter().any(|name| directory.join(name).is_file())
 }
 
+/// One `KEY: value` revision line of a `Taskfile.yml`, unquoted.
+fn taskfile_rev(directory: &Path, key: &str) -> Option<String> {
+    let text = fs::read_to_string(directory.join("Taskfile.yml")).ok()?;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix(key) {
+            let value = rest.trim_start_matches(':').trim();
+            let value = value.trim_matches(|c| c == '\'' || c == '"');
+            if !value.is_empty() {
+                return Some(value.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// The first subfolder of `root` whose `marker` is a file or folder.
+fn first_subdir_with(root: &Path, marker: &str, want_dir: bool) -> Option<String> {
+    let mut names: Vec<String> = fs::read_dir(root)
+        .ok()?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names.into_iter().find(|name| {
+        let path = root.join(name).join(marker);
+        if want_dir { path.is_dir() } else { path.is_file() }
+    })
+}
+
+/// The pinned spec tool and catalog of a project, relative to it, or empty
+/// strings when it pins neither.
+fn pinned_spec_validate(directory: &Path) -> (String, String) {
+    let spec_bin = taskfile_rev(directory, "SPEC_REV")
+        .filter(|rev| {
+            directory
+                .join("target/spec-tool")
+                .join(rev)
+                .join("bin/spec")
+                .is_file()
+        })
+        .map(|rev| format!("target/spec-tool/{rev}/bin/spec"))
+        .or_else(|| {
+            first_subdir_with(&directory.join("target/spec-tool"), "bin/spec", false)
+                .map(|name| format!("target/spec-tool/{name}/bin/spec"))
+        })
+        .unwrap_or_default();
+    let catalog_dir = taskfile_rev(directory, "CATALOG_REV")
+        .filter(|rev| {
+            directory
+                .join("target/catalog")
+                .join(rev)
+                .join("spec/packages")
+                .is_dir()
+        })
+        .map(|rev| format!("target/catalog/{rev}"))
+        .or_else(|| {
+            first_subdir_with(&directory.join("target/catalog"), "spec/packages", true)
+                .map(|name| format!("target/catalog/{name}"))
+        })
+        .unwrap_or_default();
+    (spec_bin, catalog_dir)
+}
+
 fn slot_on_path() -> Option<PathBuf> {
     let paths = env::var_os("PATH")?;
     env::split_paths(&paths)
@@ -111,8 +176,14 @@ fn wait_check(child: &mut Child, cancel: &AtomicBool) -> (bool, std::io::Result<
 /// with a small environment of its own. Time and output are bounded. A check
 /// never asks a person.
 fn run_check(workspace: &Workspace, task: Task, cancel: &AtomicBool) -> Observation {
-    let words = check_command(task);
-    let label = words.join(" ");
+    let words = if task == Task::Validate {
+        let (spec_bin, catalog_dir) = pinned_spec_validate(&workspace.directory);
+        crate::native::policy::check_validate_argv(&spec_bin, &catalog_dir)
+            .unwrap_or_else(|_| check_command(task))
+    } else {
+        check_command(task)
+    };
+    let label = check_command(task).join(" ");
     if !workspace.directory.is_dir() {
         return refused(format!(
             "The check `{label}` did not run: the project folder is not available."
@@ -720,6 +791,39 @@ mod tests {
         Workspace::without_tools(root)
             .with_approval(Unasked)
             .unwrap()
+    }
+
+    #[test]
+    fn pinned_spec_validate_reads_taskfile_revs_and_falls_back_to_empty() {
+        let folder = tempfile::tempdir_in(env::current_dir().unwrap()).unwrap();
+        let project = folder.path();
+        assert_eq!(pinned_spec_validate(project), (String::new(), String::new()));
+        fs::write(
+            project.join("Taskfile.yml"),
+            "vars:\n  SPEC_REV: \"abc123\"\n  CATALOG_REV: 'def456'\n",
+        )
+        .unwrap();
+        // Pinned revs without their tool and catalog folders stay empty.
+        assert_eq!(pinned_spec_validate(project), (String::new(), String::new()));
+        fs::create_dir_all(project.join("target/spec-tool/abc123/bin")).unwrap();
+        fs::write(project.join("target/spec-tool/abc123/bin/spec"), "").unwrap();
+        fs::create_dir_all(project.join("target/catalog/def456/spec/packages")).unwrap();
+        assert_eq!(
+            pinned_spec_validate(project),
+            (
+                "target/spec-tool/abc123/bin/spec".to_owned(),
+                "target/catalog/def456".to_owned(),
+            )
+        );
+        // Missing pinned folders fall back to the first built revision.
+        fs::write(project.join("Taskfile.yml"), "SPEC_REV: \"unbuilt\"\n").unwrap();
+        assert_eq!(
+            pinned_spec_validate(project),
+            (
+                "target/spec-tool/abc123/bin/spec".to_owned(),
+                "target/catalog/def456".to_owned(),
+            )
+        );
     }
 
     #[test]
