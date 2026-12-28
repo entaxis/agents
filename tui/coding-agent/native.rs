@@ -88,6 +88,9 @@ pub(super) struct NativeOptions {
     /// Print the live status of one or more parallel workers and exit.
     #[arg(long, num_args = 1.., value_name = "PATHS")]
     pub(super) status_report: Vec<PathBuf>,
+    /// Show a live batch dashboard for the status files in this directory until all workers finish.
+    #[arg(long = "watch", value_name = "DIR")]
+    pub(super) watch: Option<PathBuf>,
     /// Run a JSON manifest of parallel workers and print their combined reports.
     #[arg(long, value_name = "MANIFEST.json")]
     pub(super) batch: Option<PathBuf>,
@@ -289,6 +292,31 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
         let workspace = Path::new(&worker.workspace);
         let summary = git_changes(workspace).unwrap_or_else(|| "git unavailable".into());
         let changed = worker_changed_paths(workspace);
+        if !agents_runtime::native::batch::changes_satisfied(
+            worker.require_changes,
+            changed.len(),
+        ) {
+            failed.push(format!("{} (no-changes)", worker.name));
+        }
+        if let Some(task) = worker
+            .verify_check
+            .as_deref()
+            .map(str::trim)
+            .filter(|task| !task.is_empty())
+        {
+            let obs = agents_runtime::native::sandbox::run_shell_confined(
+                workspace,
+                &format!("task {task}"),
+                false,
+                &AtomicBool::new(false),
+            );
+            if obs.ok {
+                println!("verify {task}: ok");
+            } else {
+                println!("verify {task}: failed");
+                failed.push(format!("{} (verify-failed: {task})", worker.name));
+            }
+        }
         let mut line = format!("{}: {summary}", worker.name);
         if !worker.paths.is_empty() {
             let outside =
@@ -343,8 +371,19 @@ fn format_batch_plan(manifest: &agents_runtime::native::batch::BatchManifest) ->
             .filter(|route| !route.is_empty())
             .map_or_else(|| "none".to_owned(), str::to_owned);
         let ctx = format!("  ctx={}KiB", worker.effective_context_kib());
+        let require_changes = if worker.require_changes {
+            "  require_changes=true"
+        } else {
+            ""
+        };
+        let verify = worker
+            .verify_check
+            .as_deref()
+            .map(str::trim)
+            .filter(|task| !task.is_empty())
+            .map_or_else(String::new, |task| format!("  verify={task}"));
         out.push_str(&format!(
-            "- {}  workspace={}  write={}  budget={}c  timeout={timeout}  route={route}{ctx}  paths={paths}\n",
+            "- {}  workspace={}  write={}  budget={}c  timeout={timeout}  route={route}{ctx}  paths={paths}{require_changes}{verify}\n",
             worker.name,
             worker.workspace.display(),
             worker.write,
@@ -3754,7 +3793,41 @@ fn instructions(reviewer: bool) -> String {
     format!("{INSTRUCTIONS}{OUTLINE}{changes}")
 }
 
+/// Draw the live batch dashboard for the status files in `dir` until every
+/// worker has finished. On a terminal the frame redraws in place; otherwise a
+/// frame is printed only when it changes.
+pub(super) fn run_watch(dir: &Path) -> std::result::Result<(), String> {
+    use std::io::Write;
+    let started = Instant::now();
+    let terminal = io::stdout().is_terminal();
+    let mut last: Option<String> = None;
+    loop {
+        let statuses = match export::load_statuses(std::slice::from_ref(&dir.to_path_buf())) {
+            Ok(statuses) => statuses,
+            Err(reason) if reason.contains("no status files") => Vec::new(),
+            Err(reason) => return Err(reason),
+        };
+        let elapsed_secs = started.elapsed().as_secs();
+        let frame = export::format_watch_frame(&statuses, elapsed_secs);
+        if terminal {
+            print!("\x1b[2J\x1b[H{frame}");
+            io::stdout().flush().map_err(|e| e.to_string())?;
+        } else if last.as_deref() != Some(frame.as_str()) {
+            print!("{frame}");
+        }
+        last = Some(frame);
+        let running = statuses.iter().filter(|s| s.phase == "running").count();
+        if agents_runtime::native::trace::watch_all_finished(running, statuses.len()) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
+    if let Some(dir) = options.watch {
+        return run_watch(&dir).map_err(|e| e.into());
+    }
     if let Some(kib) = options.context_kib {
         if !agents_runtime::native::batch::context_allowed(kib) {
             return Err("invalid --context-kib: must be at least 16".into());

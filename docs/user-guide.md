@@ -281,7 +281,7 @@ trace files or directories, then exits.
 
 ### Parallel workers
 
-For headless parallel workers, three flags orchestrate status and batches:
+For headless parallel workers, four flags orchestrate status and batches:
 
 - `--status <PATH>` keeps a live JSON status of one headless `-p` worker at
   that path while it runs. Each update is written atomically (temp file,
@@ -290,12 +290,22 @@ For headless parallel workers, three flags orchestrate status and batches:
   directory contributes its `*.status.json` files in name order), prints one
   Spec-formatted line per worker — phase, turn, tool and change counts, spend
   and active tool — then exits.
+- `entaxis-chat --watch <DIR>` draws a live batch dashboard for the
+  `*.status.json` files in a status directory, refreshing every 500 ms until
+  every worker has finished. On a terminal it redraws in place; otherwise it
+  prints a frame only when it changes.
 - `--batch <MANIFEST.json>` runs a Spec-governed parallel batch and prints the
   combined status, trace and git diff reports. Pass `--batch-dry-run` alongside
   `--batch` to validate disjoint path ownership, safe worker names, shared budget
   cap and timeouts and print the execution plan without spawning workers or
   spending tokens. Each worker entry may also set an optional `route` alias to
-  override the default gateway route for that worker only.
+  override the default gateway route for that worker only. A worker entry may
+  also set `require_changes: true` to fail the batch when that worker changes
+  no workspace paths (`(no-changes)`), and `verify_check` naming a project check
+  task such as `check` or `test` that runs confined in the worker's workspace
+  after it finishes; a failing check reports `verify <task>: failed` and fails
+  the batch (`verify-failed: <task>`). The dry-run plan shows both as
+  `require_changes=true` and `verify=<task>` when set.
   Before spawning any worker it validates
   disjoint path ownership (no two workers may own the same path or one inside
   the other) and the shared budget cap (every worker's budget must be
