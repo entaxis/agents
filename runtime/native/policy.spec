@@ -203,9 +203,20 @@ extend system ModelClient {
                 } else {
                     []
                 };
+            let positional: Bool = !hasCliFlag(words, "--workspace")
+                && len(words) > 0
+                && !startswith(words[0], "-");
             let workspace: List<String> =
-                if hasCliFlag(words, "--workspace") { [] } else { ["--workspace", "."] };
-            native + gpu + workspace + words
+                if hasCliFlag(words, "--workspace") {
+                    []
+                } else if positional {
+                    ["--workspace", words[0]]
+                } else {
+                    ["--workspace", "."]
+                };
+            let tail: List<String> =
+                if positional { slice(words, 1, len(words)) } else { words };
+            native + gpu + workspace + tail
         }
     }
 
@@ -518,6 +529,12 @@ extend system ModelClient {
             expect { result == ["--native", "--gpu", "--workspace", "/tmp/p"]; };
         step defaultCliArgs("entaxis-window", ["--workspace=/tmp/p"])
             expect { result == ["--native", "--gpu", "--workspace=/tmp/p"]; };
+        step defaultCliArgs("entaxis-chat", ["/tmp/p"])
+            expect { result == ["--native", "--workspace", "/tmp/p"]; };
+        step defaultCliArgs("entaxis-window", ["/tmp/p"])
+            expect { result == ["--native", "--gpu", "--workspace", "/tmp/p"]; };
+        step defaultCliArgs("entaxis-chat", ["/tmp/p", "--write"])
+            expect { result == ["--native", "--workspace", "/tmp/p", "--write"]; };
         step defaultCliArgs("entaxis-window", ["--native"])
             expect { result == ["--gpu", "--workspace", ".", "--native"]; };
         step defaultCliArgs("entaxis-window", ["--print", "hi"])

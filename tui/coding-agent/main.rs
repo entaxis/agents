@@ -686,6 +686,26 @@ mod entry_tests {
             1
         );
 
+        let positional_chat = strs(effective_args(vec![
+            "entaxis-chat".into(),
+            "/tmp/p".into(),
+        ]));
+        assert_eq!(
+            positional_chat,
+            vec!["entaxis-chat", "--native", "--workspace", "/tmp/p"]
+        );
+        #[cfg(feature = "gpu")]
+        {
+            let positional_window = strs(effective_args(vec![
+                "entaxis-window".into(),
+                "/tmp/p".into(),
+            ]));
+            assert_eq!(
+                positional_window,
+                vec!["entaxis-window", "--native", "--gpu", "--workspace", "/tmp/p"]
+            );
+        }
+
         let help = strs(effective_args(vec!["entaxis-window".into(), "--help".into()]));
         assert_eq!(help, vec!["entaxis-window", "--help"]);
 
