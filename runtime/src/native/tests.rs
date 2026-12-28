@@ -810,6 +810,7 @@ fn a_chat_larger_than_its_route_gives_up_its_oldest_results() {
         instructions: "Read".into(),
         prompt: "Go on".into(),
         tools: vec![Tool::ReadFile],
+        extra_tools: Vec::new(),
         history: (0..9).map(read).collect(),
     };
     let size = |request: &Request| serde_json::to_vec(request).unwrap().len();

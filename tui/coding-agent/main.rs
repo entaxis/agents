@@ -616,6 +616,16 @@ fn main() -> ExitCode {
         };
     }
     #[cfg(feature = "native")]
+    if let Some(ref peer) = options.native.bus_listen {
+        return match native::run_bus_listen(peer) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    #[cfg(feature = "native")]
     if let Some(path) = &options.native.batch {
         return match native::run_batch(path, options.native.batch_dry_run) {
             Ok(report) => {

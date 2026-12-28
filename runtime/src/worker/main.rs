@@ -272,6 +272,7 @@ fn serves(socket: &Path, role: &Role) -> Result<()> {
         instructions: work::instructions()?,
         prompt: "Probe".into(),
         tools: role.workspace_tools()?,
+        extra_tools: Vec::new(),
         history: vec![ToolRound::Single(Exchange {
             call: Call {
                 id: "c1".into(),

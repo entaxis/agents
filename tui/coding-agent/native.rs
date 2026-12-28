@@ -94,6 +94,9 @@ pub(super) struct NativeOptions {
     /// Send one bus message to a peer and exit.
     #[arg(long = "bus-send", num_args = 2, value_names = ["PEER", "MESSAGE"])]
     pub(super) bus_send: Vec<String>,
+    /// Receive bus messages from one peer and print them until stopped.
+    #[arg(long = "bus-listen", value_name = "PEER")]
+    pub(super) bus_listen: Option<String>,
     /// Run a JSON manifest of parallel workers and print their combined reports.
     #[arg(long, value_name = "MANIFEST.json")]
     pub(super) batch: Option<PathBuf>,
@@ -136,6 +139,19 @@ pub(super) fn run_bus_send(args: &[String]) -> std::result::Result<(), String> {
     agents_runtime::native::bus::send_to_peer(&dir, "entaxis-agents", peer, message)?;
     println!("Sent to {peer}.");
     Ok(())
+}
+
+/// Receive bus messages from one peer and print them until the process stops.
+pub(super) fn run_bus_listen(peer: &str) -> std::result::Result<(), String> {
+    use std::io::Write;
+    let dir = agents_runtime::native::bus::default_runtime_dir()?;
+    #[allow(unused_mut)]
+    let mut listener = agents_runtime::native::bus::bind_peer(&dir, peer)?;
+    loop {
+        let env = listener.accept_one(None)?;
+        println!("[{}] {}", env.from, env.message);
+        io::stdout().flush().map_err(|e| e.to_string())?;
+    }
 }
 
 /// One spawned batch worker: its name, process and optional deadline with its seconds.
@@ -3870,6 +3886,9 @@ pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
     }
     if !options.bus_send.is_empty() {
         return run_bus_send(&options.bus_send);
+    }
+    if let Some(ref peer) = options.bus_listen {
+        return run_bus_listen(peer);
     }
     if let Some(kib) = options.context_kib {
         if !agents_runtime::native::batch::context_allowed(kib) {

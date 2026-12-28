@@ -132,7 +132,7 @@ impl Drop for BusListener {
 
 /// Bind a peer's private bus socket (`mode 0o600`) in `runtime_dir`,
 /// replacing any stale socket file. Fails closed when the path is not safe.
-pub fn bind_peer(runtime_dir: &Path, peer: &str) -> Result<BusListener, String> {
+pub fn bind_peer(runtime_dir: &Path, peer: &str) -> std::result::Result<BusListener, String> {
     let dir = runtime_dir.to_str().ok_or("bus-runtime-dir-invalid")?;
     let socket = socket_path(dir, peer).ok_or("bus-socket-path-invalid")?;
     let path = PathBuf::from(socket);
@@ -151,7 +151,7 @@ impl BusListener {
     /// Accept one connection, read one bounded JSON line (at most 32 KiB) and
     /// return the envelope. Fails closed on oversized or invalid lines and on
     /// an unsafe sender name.
-    pub fn accept_one(&self, read_timeout: Option<Duration>) -> Result<BusEnvelope, String> {
+    pub fn accept_one(&self, read_timeout: Option<Duration>) -> std::result::Result<BusEnvelope, String> {
         let (stream, _) = self
             .listener
             .accept()

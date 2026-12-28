@@ -511,6 +511,7 @@ fn an_oversized_prompt_never_reaches_the_provider_or_holds_tokens() {
         instructions: "Answer".into(),
         prompt: "large prompt".repeat(500),
         tools: vec![],
+        extra_tools: Vec::new(),
         history: vec![],
     };
     let gateway = Gateway::new(cfg);
@@ -534,6 +535,7 @@ fn named_programs_match_the_grant_and_reject_arbitrary_arguments() {
         prompt: "Check".into(),
         fields: vec![],
         tools: vec![Tool::RunCheck],
+        extra_tools: Vec::new(),
         history: vec![],
     };
     let schema = |r: &Request| {
@@ -596,6 +598,7 @@ fn a_chat_reads_the_limits_of_its_tools_before_the_first_call() {
         prompt: "Undo it".into(),
         fields: vec![],
         tools: Tool::ALL.into(),
+        extra_tools: Vec::new(),
         history: vec![],
     };
     let data = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &request, false).unwrap();
@@ -669,6 +672,7 @@ fn a_note_stands_behind_the_tool_results() {
         prompt: "Read it.".into(),
         fields: vec![],
         tools: vec![Tool::ReadFile],
+        extra_tools: Vec::new(),
         history: vec![ToolRound::Single(Exchange {
             call: Call {
                 id: "c1".into(),
@@ -725,6 +729,7 @@ fn a_read_without_a_range_takes_the_whole_file_on_every_wire() {
         prompt: "What does it say?".into(),
         fields: vec![],
         tools: vec![Tool::ReadFile, Tool::Search],
+        extra_tools: Vec::new(),
         history: vec![],
     };
     // A chat and a worker get the same description.
@@ -796,6 +801,7 @@ fn final_worker_turn_only_offers_finish() {
             required: true,
         }],
         tools: vec![],
+        extra_tools: Vec::new(),
         history: vec![ToolRound::Single(Exchange {
             call: Call {
                 id: "c2".into(),
@@ -1539,6 +1545,7 @@ fn gateway_delivers_preview_before_terminal_receipt() {
         instructions: "Answer".into(),
         prompt: "Greet".into(),
         tools: vec![],
+        extra_tools: Vec::new(),
         history: vec![],
     };
     let gateway = Gateway::new(cfg);
@@ -1738,6 +1745,7 @@ fn plain(quote: Quote) -> Request {
         instructions: "Answer".into(),
         prompt: "Greet".into(),
         tools: vec![],
+        extra_tools: Vec::new(),
         history: vec![],
     }
 }
