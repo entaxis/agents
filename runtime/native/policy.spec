@@ -200,7 +200,8 @@ extend system ModelClient {
             words
         } else if any(
             ["-h", "--help", "-V", "--version", "--store", "--chat",
-                "--trace-report", "--status-report", "--mcp-list", "--mcp-call", "--batch"],
+                "--trace-report", "--status-report", "--mcp-list", "--mcp-call", "--batch",
+                "--watch"],
             |flag| hasCliFlag(words, flag),
         ) {
             words

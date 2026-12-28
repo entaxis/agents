@@ -771,6 +771,26 @@ mod entry_tests {
     }
 
     #[test]
+    fn watch_bypasses_default_gpu_and_workspace_flags() {
+        let args = strs(effective_args(vec![
+            "entaxis-window".into(),
+            "--watch".into(),
+            "/tmp/s".into(),
+        ]));
+        assert_eq!(args, vec!["entaxis-window", "--watch", "/tmp/s"]);
+        assert!(!args.iter().any(|arg| arg == "--native"));
+        assert!(!args.iter().any(|arg| arg == "--workspace"));
+        #[cfg(feature = "gpu")]
+        assert!(!args.iter().any(|arg| arg == "--gpu"));
+
+        let chat = strs(effective_args(vec![
+            "entaxis-chat".into(),
+            "--watch=/tmp/s".into(),
+        ]));
+        assert_eq!(chat, vec!["entaxis-chat", "--watch=/tmp/s"]);
+    }
+
+    #[test]
     fn mcp_list_bypasses_default_gpu_and_workspace_flags() {
         let args = strs(effective_args(vec![
             "entaxis-window".into(),
