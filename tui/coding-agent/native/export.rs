@@ -365,9 +365,9 @@ mod status_tests {
         assert_eq!(
             frame,
             "Batch watch  2 workers (1 running, 1 done, 0 failed)  spend USD 3.000000  elapsed 42s\n\
-             Worker  State    Turn  Tools  Changes  Spend          Last tool\n\
-             w1      running  2/16      3        1   USD 1.500000  edit_file\n\
-             w2      done     2/16      3        1   USD 1.500000  -\n"
+             Worker  State    Turn  Tools  Changes  Spend         Last tool\n\
+             w1      running  2/16      3        1  USD 1.500000  edit_file\n\
+             w2      done     2/16      3        1  USD 1.500000  -\n"
         );
         let mut failed = worker("w3", "error", None);
         failed.error = Some("boom".into());

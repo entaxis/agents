@@ -3826,7 +3826,7 @@ pub(super) fn run_watch(dir: &Path) -> std::result::Result<(), String> {
 
 pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
     if let Some(dir) = options.watch {
-        return run_watch(&dir).map_err(|e| e.into());
+        return run_watch(&dir);
     }
     if let Some(kib) = options.context_kib {
         if !agents_runtime::native::batch::context_allowed(kib) {
