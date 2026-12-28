@@ -353,6 +353,12 @@ tasks:
       - '{{.SPEC}} build --profile local --entry library'
       - '{{.SPEC}} build --profile interactive --entry library'
 
+  native:generate:interactive:
+    desc: Fast interactive-only rebuild when only runtime/native/*.spec or tui/native/*.spec changed
+    deps: [runtime:inputs]
+    cmds:
+      - '{{.SPEC}} build --profile interactive --entry library'
+
   native:generate:routing:
     desc: Generate the shared routing bindings from a Systems checkout
     requires:
