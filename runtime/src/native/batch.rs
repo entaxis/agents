@@ -95,6 +95,8 @@ pub struct BatchManifest {
     pub workers: Vec<BatchWorker>,
     #[serde(default)]
     pub max_concurrency: Option<usize>,
+    #[serde(default)]
+    pub notify_peer: Option<String>,
 }
 
 /// One worker of the batch: where it runs, what it asks and what it may touch.
@@ -141,6 +143,11 @@ pub fn validate_manifest(manifest: &BatchManifest) -> Result<()> {
         && !concurrency_allowed(limit)
     {
         return Err("batch-concurrency-invalid".into());
+    }
+    if let Some(ref peer) = manifest.notify_peer
+        && !worker_name_safe(peer.trim())
+    {
+        return Err("batch-notify-invalid".into());
     }
     for (i, worker) in manifest.workers.iter().enumerate() {
         if worker.name.trim().is_empty() {
@@ -258,6 +265,7 @@ mod tests {
             trace_dir: PathBuf::from("/tmp/traces"),
             workers,
             max_concurrency: None,
+            notify_peer: None,
         }
     }
 
@@ -341,6 +349,20 @@ mod tests {
         let mut limited = manifest(vec![worker("alpha", &["src/a.rs"], 100)], 100);
         limited.max_concurrency = Some(2);
         assert_eq!(validate_manifest(&limited), Ok(()));
+    }
+
+    #[test]
+    fn validate_manifest_rejects_unsafe_notify_peer() {
+        let mut bad = manifest(vec![worker("alpha", &["src/a.rs"], 100)], 100);
+        bad.notify_peer = Some("../escape".into());
+        assert_eq!(
+            validate_manifest(&bad).unwrap_err(),
+            "batch-notify-invalid"
+        );
+
+        let mut good = manifest(vec![worker("beta", &["src/b.rs"], 100)], 100);
+        good.notify_peer = Some("governor".into());
+        assert_eq!(validate_manifest(&good), Ok(()));
     }
 
     #[test]

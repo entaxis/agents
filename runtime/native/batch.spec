@@ -78,6 +78,7 @@ extend system ModelClient {
 
     /// Whether a worker name is safe as one file name in status_dir and
     /// trace_dir: non-empty ASCII letters, digits, '-' or '_'. Fails closed.
+    /// This same check also governs optional notify_peer names in the manifest.
     query batchWorkerNameSafe(name: String) -> Bool {
         let alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
         let allowed: List<String> = map(range(len(alphabet)), |i| slice(alphabet, i, i + 1));
