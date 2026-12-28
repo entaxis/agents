@@ -303,7 +303,8 @@ For headless parallel workers, three flags orchestrate status and batches:
   parts and folding `..` away, so `./src//a.rs` is `src/a.rs`; `.`, an empty
   path and a path that climbs out with `..` name the whole workspace and
   overlap every other path. Each worker runs in its own process with its own
-  status, trace and log.
+  status, trace and log. The manifest may also set an optional
+  `max_concurrency` to bound how many workers run simultaneously.
 
 A compact manifest:
 

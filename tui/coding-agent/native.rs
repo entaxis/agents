@@ -119,6 +119,55 @@ pub(super) fn status_report(paths: &[PathBuf]) -> std::result::Result<String, St
     export::format_status_report(&statuses)
 }
 
+/// One spawned batch worker: its name, process and optional deadline with its seconds.
+type BatchChild = (String, std::process::Child, Option<(Instant, u64)>);
+
+/// Spawn one batch worker in its own process group with its own status, trace and log.
+fn spawn_batch_worker(
+    exe: &Path,
+    manifest: &agents_runtime::native::batch::BatchManifest,
+    worker: &agents_runtime::native::batch::BatchWorker,
+) -> Result<BatchChild> {
+    let status_dir = agents_runtime::native::private_dir(&manifest.status_dir, true)?;
+    let trace_dir = agents_runtime::native::private_dir(&manifest.trace_dir, true)?;
+    let status_path = status_dir.join(format!("{}.status.json", worker.name));
+    let trace_path = trace_dir.join(format!("{}.trace.json", worker.name));
+    let log_path = status_dir.join(format!("{}.log", worker.name));
+    let log = std::fs::File::create(&log_path)
+        .map_err(|e| format!("{}: {e}", log_path.display()))?;
+    let err_log = log.try_clone().map_err(|e| e.to_string())?;
+    let mut command = std::process::Command::new(exe);
+    command.arg("--native").arg("--workspace").arg(&worker.workspace);
+    if worker.write {
+        command.arg("--write");
+    }
+    if let Some(route) = &worker.route {
+        let route = route.trim();
+        if !route.is_empty() {
+            command.arg("--route").arg(route);
+        }
+    }
+    command
+        .arg("--budget-cents")
+        .arg(worker.budget_cents.to_string())
+        .arg("--max-turns")
+        .arg(worker.max_turns.to_string())
+        .arg("--status")
+        .arg(&status_path)
+        .arg("--trace")
+        .arg(&trace_path)
+        .arg("-p")
+        .arg(&worker.prompt)
+        .stdout(std::process::Stdio::from(log))
+        .stderr(std::process::Stdio::from(err_log))
+        .process_group(0);
+    let child = command.spawn().map_err(|e| format!("batch-spawn: {e}"))?;
+    let timeout = worker
+        .timeout_secs
+        .map(|secs| (Instant::now() + Duration::from_secs(secs), secs));
+    Ok((worker.name.clone(), child, timeout))
+}
+
 /// Run the parallel workers of a batch manifest, each in its own process with
 /// its own live status, trace and log, then return the combined reports.
 pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
@@ -128,55 +177,34 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
     let manifest: BatchManifest = serde_json::from_slice(&bytes)
         .map_err(|e| format!("{}: invalid batch manifest JSON: {e}", manifest_path.display()))?;
     validate_manifest(&manifest)?;
+    let batch_started = Instant::now();
     if dry_run {
         return Ok(format_batch_plan(&manifest));
     }
     let status_dir = agents_runtime::native::private_dir(&manifest.status_dir, true)?;
     let trace_dir = agents_runtime::native::private_dir(&manifest.trace_dir, true)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut children = Vec::with_capacity(manifest.workers.len());
-    for worker in &manifest.workers {
-        let status_path = status_dir.join(format!("{}.status.json", worker.name));
-        let trace_path = trace_dir.join(format!("{}.trace.json", worker.name));
-        let log_path = status_dir.join(format!("{}.log", worker.name));
-        let log = std::fs::File::create(&log_path)
-            .map_err(|e| format!("{}: {e}", log_path.display()))?;
-        let err_log = log.try_clone().map_err(|e| e.to_string())?;
-        let mut command = std::process::Command::new(&exe);
-        command.arg("--native").arg("--workspace").arg(&worker.workspace);
-        if worker.write {
-            command.arg("--write");
-        }
-        if let Some(route) = &worker.route {
-            let route = route.trim();
-            if !route.is_empty() {
-                command.arg("--route").arg(route);
-            }
-        }
-        command
-            .arg("--budget-cents")
-            .arg(worker.budget_cents.to_string())
-            .arg("--max-turns")
-            .arg(worker.max_turns.to_string())
-            .arg("--status")
-            .arg(&status_path)
-            .arg("--trace")
-            .arg(&trace_path)
-            .arg("-p")
-            .arg(&worker.prompt)
-            .stdout(std::process::Stdio::from(log))
-            .stderr(std::process::Stdio::from(err_log))
-            .process_group(0);
-        let child = command.spawn().map_err(|e| format!("batch-spawn: {e}"))?;
-        let timeout = worker
-            .timeout_secs
-            .map(|secs| (Instant::now() + Duration::from_secs(secs), secs));
-        children.push((worker.name.clone(), child, timeout));
+    let limit = manifest
+        .max_concurrency
+        .unwrap_or(manifest.workers.len())
+        .max(1);
+    let mut pending: std::collections::VecDeque<usize> = (0..manifest.workers.len()).collect();
+    let mut children: Vec<BatchChild> = Vec::new();
+    while children.len() < limit {
+        let Some(index) = pending.pop_front() else {
+            break;
+        };
+        children.push(spawn_batch_worker(&exe, &manifest, &manifest.workers[index])?);
     }
     let mut failed: Vec<String> = Vec::new();
     let mut last_lines: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    let mut pending = children.len();
-    while pending > 0 {
+    while !children.is_empty() || !pending.is_empty() {
+        while children.len() < limit {
+            let Some(index) = pending.pop_front() else {
+                break;
+            };
+            children.push(spawn_batch_worker(&exe, &manifest, &manifest.workers[index])?);
+        }
         let mut index = 0;
         while index < children.len() {
             let (name, child, timeout) = &mut children[index];
@@ -186,14 +214,12 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
                         failed.push(format!("{name} ({status})"));
                     }
                     children.swap_remove(index);
-                    pending -= 1;
                     continue;
                 }
                 Ok(None) => {}
                 Err(error) => {
                     failed.push(format!("{name} ({error})"));
                     children.swap_remove(index);
-                    pending -= 1;
                     continue;
                 }
             }
@@ -203,13 +229,9 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
                 agents_runtime::native::os::terminate_group(child);
                 failed.push(format!("{name}: timed out after {secs}s"));
                 children.swap_remove(index);
-                pending -= 1;
                 continue;
             }
             index += 1;
-        }
-        if pending == 0 {
-            break;
         }
         if let Ok(statuses) = export::load_statuses(std::slice::from_ref(&status_dir)) {
             for status in &statuses {
@@ -256,6 +278,10 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
         }
         out.push_str(&format!("{line}\n"));
     }
+    out.push_str(&format!(
+        "Elapsed: {}s\n",
+        batch_started.elapsed().as_secs()
+    ));
     if failed.is_empty() {
         Ok(out)
     } else {
@@ -267,8 +293,11 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
 /// The execution plan that `--batch --batch-dry-run` prints for a valid manifest.
 fn format_batch_plan(manifest: &agents_runtime::native::batch::BatchManifest) -> String {
     let mut out = String::from("Batch dry run (valid)\n");
+    let concurrency = manifest
+        .max_concurrency
+        .map_or_else(|| "unlimited".to_owned(), |limit| limit.to_string());
     out.push_str(&format!(
-        "Workers: {}  Max budget: {}c\n",
+        "Workers: {}  Max budget: {}c  Max concurrency: {concurrency}\n",
         manifest.workers.len(),
         manifest.max_budget_cents
     ));
@@ -331,7 +360,9 @@ fn batch_dry_run_prints_plan_and_refuses_overlap() {
     std::fs::write(&path, manifest.to_string()).unwrap();
     let plan = run_batch(&path, true).unwrap();
     assert!(plan.contains("Batch dry run (valid)\n"));
-    assert!(plan.contains("Workers: 2  Max budget: 300c\n"));
+    assert!(plan.contains(
+        "Workers: 2  Max budget: 300c  Max concurrency: unlimited\n"
+    ));
     let alpha = plan.lines().find(|l| l.starts_with("- alpha")).unwrap();
     assert!(alpha.contains("write=true"));
     assert!(alpha.contains("budget=100c"));
@@ -1474,6 +1505,10 @@ fn lines(
                     .count()
                     + usize::from(turn.refused.is_some());
                 let final_cost = turn.cost().paid;
+                let final_turns = turn.replies.max(0) as usize;
+                let final_input_tokens = turn.input_tokens;
+                let final_output_tokens = turn.output_tokens;
+                let final_peak_input_tokens = turn.peak_input_tokens;
                 let settled = turn.finish(&mut repl, &run, result);
                 if let (Some(path), Some(name)) = (status_path, worker.as_deref()) {
                     let (phase, error) = match &settled {
@@ -1504,10 +1539,10 @@ fn lines(
                 if let Some(path) = trace_path {
                     let screen = repl.screen()?;
                     let mut trace = trace_of(&agent, &run, &screen, changes, tool_calls, refusals);
-                    trace.turns = turn.replies.max(0) as usize;
-                    trace.input_tokens = turn.input_tokens;
-                    trace.output_tokens = turn.output_tokens;
-                    trace.peak_input_tokens = turn.peak_input_tokens;
+                    trace.turns = final_turns;
+                    trace.input_tokens = final_input_tokens;
+                    trace.output_tokens = final_output_tokens;
+                    trace.peak_input_tokens = final_peak_input_tokens;
                     export::write_trace(path, &trace)?;
                 }
                 let answer = settled
