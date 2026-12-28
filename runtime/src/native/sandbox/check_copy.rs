@@ -143,63 +143,38 @@ pub(super) fn check_bwrap_argv(
     home: Option<&Path>,
     inner: &[String],
 ) -> Vec<String> {
-    let mut argv = vec!["/usr/bin/bwrap".to_owned()];
-    argv.extend(
-        [
-            "--ro-bind",
-            "/",
-            "/",
-            "--dev",
-            "/dev",
-            "--proc",
-            "/proc",
-            "--tmpfs",
-            "/tmp",
-            "--die-with-parent",
-            "--unshare-net",
-            "--unshare-pid",
-            "--cap-drop",
-            "ALL",
-        ]
-        .map(String::from),
-    );
+    let mut masked_dirs = Vec::new();
+    let mut masked_files = Vec::new();
     if let Some(home) = home {
         for sub in policy::masked_home_dirs().unwrap_or_default() {
             let hidden = home.join(&sub);
             if fs::symlink_metadata(&hidden).is_ok() {
-                argv.extend([
-                    "--tmpfs".to_owned(),
-                    hidden.to_string_lossy().into_owned(),
-                ]);
+                masked_dirs.push(hidden.to_string_lossy().into_owned());
             }
         }
         for sub in policy::masked_home_files().unwrap_or_default() {
             let hidden = home.join(&sub);
             if fs::symlink_metadata(&hidden).is_ok() {
-                argv.extend([
-                    "--ro-bind".to_owned(),
-                    "/dev/null".to_owned(),
-                    hidden.to_string_lossy().into_owned(),
-                ]);
+                masked_files.push(hidden.to_string_lossy().into_owned());
             }
         }
     }
-    let at = workspace.to_string_lossy().into_owned();
-    argv.extend([
-        "--bind".to_owned(),
-        copy.to_string_lossy().into_owned(),
-        at.clone(),
-    ]);
-    for tool in ["target/spec-tool", "target/catalog"] {
+    let mut ro_binds = Vec::new();
+    for tool in policy::check_ro_bind_subpaths().unwrap_or_default() {
         let path = workspace.join(tool);
         if fs::symlink_metadata(&path).is_ok() {
-            let path = path.to_string_lossy().into_owned();
-            argv.extend(["--ro-bind".to_owned(), path.clone(), path]);
+            ro_binds.push(path.to_string_lossy().into_owned());
         }
     }
-    argv.extend(["--chdir".to_owned(), at, "--".to_owned()]);
-    argv.extend(inner.iter().cloned());
-    argv
+    policy::check_bwrap_argv(
+        &workspace.to_string_lossy(),
+        &copy.to_string_lossy(),
+        &masked_dirs,
+        &masked_files,
+        &ro_binds,
+        inner,
+    )
+    .unwrap_or_default()
 }
 
 #[cfg(test)]

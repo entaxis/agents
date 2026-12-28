@@ -558,6 +558,38 @@ extend system ModelClient {
         }
     }
 
+    /// Subpaths of a workspace that a check reads read-only: the spec tool
+    /// and the catalog it uses.
+    query checkRoBindSubpaths() -> List<String> {
+        ["target/spec-tool", "target/catalog"]
+    }
+
+    /// The `bwrap` argv that confines a check: the host read-only, an empty
+    /// `/tmp`, the person's secrets masked, the copy bound writable over the
+    /// workspace, the tools bound read-only, then the inner command.
+    query checkBwrapArgv(
+        workspace: String,
+        copy: String,
+        maskedDirs: List<String>,
+        maskedFiles: List<String>,
+        roBinds: List<String>,
+        inner: List<String>,
+    ) -> List<String> {
+        let base: List<String> = [
+            "/usr/bin/bwrap", "--ro-bind", "/", "/", "--dev", "/dev",
+            "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent",
+            "--unshare-net", "--unshare-pid", "--cap-drop", "ALL",
+        ];
+        let dirs: List<String> = fold(maskedDirs, base, |acc, dir|
+            acc + ["--tmpfs", dir]);
+        let files: List<String> = fold(maskedFiles, dirs, |acc, file|
+            acc + ["--ro-bind", "/dev/null", file]);
+        let bound: List<String> = files + ["--bind", copy, workspace];
+        let tools: List<String> = fold(roBinds, bound, |acc, tool|
+            acc + ["--ro-bind", tool, tool]);
+        tools + ["--chdir", workspace, "--"] + inner
+    }
+
     scenario only-named-environment-variables-reach-a-check {
         step checkEnvAllowed("PATH") expect { result; };
         step checkEnvAllowed("HOME") expect { result; };
@@ -980,5 +1012,34 @@ extend system ModelClient {
         step languageKeyword("script", "typeof") expect { result; };
         step languageKeyword("other", "return") expect { result; };
         step languageKeyword("other", "esac") expect { !result; };
+    }
+
+    scenario check-bwrap-argv-builds-confined-command {
+        step checkRoBindSubpaths() expect {
+            result == ["target/spec-tool", "target/catalog"];
+        };
+        step checkBwrapArgv(
+            "/w", "/tmp/copy", ["/home/a/.ssh"], ["/home/a/.netrc"],
+            ["/w/target/spec-tool"], ["task", "check"],
+        ) expect {
+            result == [
+                "/usr/bin/bwrap", "--ro-bind", "/", "/", "--dev", "/dev",
+                "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent",
+                "--unshare-net", "--unshare-pid", "--cap-drop", "ALL",
+                "--tmpfs", "/home/a/.ssh",
+                "--ro-bind", "/dev/null", "/home/a/.netrc",
+                "--bind", "/tmp/copy", "/w",
+                "--ro-bind", "/w/target/spec-tool", "/w/target/spec-tool",
+                "--chdir", "/w", "--", "task", "check",
+            ];
+        };
+        step checkBwrapArgv("/w", "/c", [], [], [], ["true"]) expect {
+            result == [
+                "/usr/bin/bwrap", "--ro-bind", "/", "/", "--dev", "/dev",
+                "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent",
+                "--unshare-net", "--unshare-pid", "--cap-drop", "ALL",
+                "--bind", "/c", "/w", "--chdir", "/w", "--", "true",
+            ];
+        };
     }
 }

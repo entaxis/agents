@@ -319,3 +319,31 @@ pub fn language_keyword(family: &str, word: &str) -> bool {
     )
     .unwrap_or(false)
 }
+
+/// Subpaths of a workspace that a check reads read-only: the spec tool and
+/// the catalog it uses.
+pub fn check_ro_bind_subpaths() -> Result<Vec<String>> {
+    query("checkRoBindSubpaths", &[])
+}
+
+/// The `bwrap` argv that confines a check, from the probe results.
+pub fn check_bwrap_argv(
+    workspace: &str,
+    copy: &str,
+    masked_dirs: &[String],
+    masked_files: &[String],
+    ro_binds: &[String],
+    inner: &[String],
+) -> Result<Vec<String>> {
+    query(
+        "checkBwrapArgv",
+        &[
+            ("workspace", text(workspace)),
+            ("copy", text(copy)),
+            ("maskedDirs", strings(masked_dirs)),
+            ("maskedFiles", strings(masked_files)),
+            ("roBinds", strings(ro_binds)),
+            ("inner", strings(inner)),
+        ],
+    )
+}
