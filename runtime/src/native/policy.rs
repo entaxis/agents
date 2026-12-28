@@ -441,6 +441,27 @@ pub fn check_bwrap_argv(
     )
 }
 
+/// The `bwrap` argv that confines an opt-in shell command in a workspace,
+/// writable or read-only as asked. The rules are the query `shellBwrapArgv`.
+pub fn shell_bwrap_argv(
+    workspace: &str,
+    writable: bool,
+    masked_dirs: &[String],
+    masked_files: &[String],
+    command: &str,
+) -> Result<Vec<String>> {
+    query(
+        "shellBwrapArgv",
+        &[
+            ("workspace", text(workspace)),
+            ("writable", ValBool(writable)),
+            ("maskedDirs", strings(masked_dirs)),
+            ("maskedFiles", strings(masked_files)),
+            ("command", text(command)),
+        ],
+    )
+}
+
 /// The row of a sub-agent in its chat.
 pub fn subagent_row_text(
     title: &str,

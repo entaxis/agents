@@ -236,7 +236,83 @@ fn run_check(workspace: &Workspace, task: Task, cancel: &AtomicBool) -> Observat
     Observation { ok, output }
 }
 
-/// Asks the tool what a change would meet. The tool then changes nothing.
+/// Run an opt-in shell command in `workspace`, behind bwrap with the person's
+/// secrets masked. The workspace is writable only when `writable` is true.
+/// Time and output are bounded; nothing here asks a person.
+pub fn run_shell_confined(
+    workspace: &Path,
+    command: &str,
+    writable: bool,
+    cancel: &AtomicBool,
+) -> Observation {
+    if command.trim().is_empty() {
+        return refused("The confined shell command is empty.");
+    }
+    if !Path::new("/usr/bin/bwrap").is_file() {
+        return refused("The confined shell did not run: `/usr/bin/bwrap` is not available.");
+    }
+    if !workspace.is_dir() {
+        return refused("The confined shell did not run: the workspace folder is not available.");
+    }
+    let home = match home() {
+        Ok(home) => home,
+        Err(_) => return refused("The confined shell did not run: the home folder is not known."),
+    };
+    let existing = |sub: String| {
+        let hidden = home.join(&sub);
+        fs::symlink_metadata(&hidden)
+            .ok()
+            .map(|_| hidden.to_string_lossy().into_owned())
+    };
+    let dirs: Vec<String> = crate::native::policy::masked_home_dirs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(existing)
+        .collect();
+    let files: Vec<String> = crate::native::policy::masked_home_files()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(existing)
+        .collect();
+    let root = workspace.to_string_lossy();
+    let argv = match crate::native::policy::shell_bwrap_argv(
+        &root, writable, &dirs, &files, command,
+    ) {
+        Ok(argv) => argv,
+        Err(_) => return refused("The confined shell could not build its sandbox command."),
+    };
+    let timeout_args = crate::native::policy::check_timeout_argv(60, &argv).unwrap_or_else(|_| {
+        let mut args = vec!["--kill-after=5".to_owned(), "60".to_owned()];
+        args.extend(argv);
+        args
+    });
+    let env = check_copy::filter_env(env::vars_os());
+    let mut process = os::setpriv_command("/usr/bin/timeout", &timeout_args, &env);
+    process
+        .current_dir(workspace)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    os::close_extra_fds();
+    let mut child = match process.spawn() {
+        Ok(child) => child,
+        Err(_) => return refused("The confined shell could not start."),
+    };
+    let out = child.stdout.take();
+    let err = child.stderr.take();
+    let out = std::thread::spawn(move || {
+        out.map_or_else(Vec::new, |pipe| os::drain_tail(pipe, CHECK_OUTPUT))
+    });
+    let err = std::thread::spawn(move || {
+        err.map_or_else(Vec::new, |pipe| os::drain_tail(pipe, CHECK_OUTPUT))
+    });
+    let (cancelled, status) = wait_check(&mut child, cancel);
+    let mut bytes = err.join().unwrap_or_default();
+    bytes.extend_from_slice(&out.join().unwrap_or_default());
+    let tail = check_text(String::from_utf8_lossy(&bytes).into_owned());
+    let ok = !cancelled && matches!(status, Ok(status) if status.success());
+    Observation { ok, output: tail }
+}
 pub const LOOK: &str = "look";
 
 /// What a change would meet in the project. The approval shows it.
@@ -1495,5 +1571,16 @@ mod tests {
             "cancellation took {:?}",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn run_shell_confined_runs_echo_and_refuses_an_empty_command() {
+        let folder = tempfile::tempdir_in(env::current_dir().unwrap()).unwrap();
+        let cancel = AtomicBool::new(false);
+        let answer = run_shell_confined(folder.path(), "echo ok", true, &cancel);
+        assert!(answer.ok, "{answer:?}");
+        assert!(answer.output.contains("ok"), "{answer:?}");
+        let empty = run_shell_confined(folder.path(), "   ", true, &cancel);
+        assert!(!empty.ok, "{empty:?}");
     }
 }

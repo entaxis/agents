@@ -130,6 +130,33 @@ extend system ModelClient {
         tools + ["--chdir", workspace, "--"] + inner
     }
 
+    /// The `bwrap` argv that confines an opt-in shell command: the host
+    /// read-only, an empty `/tmp`, the person's secrets masked, the workspace
+    /// writable or read-only as asked, then the shell command.
+    query shellBwrapArgv(
+        workspace: String,
+        writable: Bool,
+        maskedDirs: List<String>,
+        maskedFiles: List<String>,
+        command: String,
+    ) -> List<String> {
+        let base: List<String> = [
+            "/usr/bin/bwrap", "--ro-bind", "/", "/", "--dev", "/dev",
+            "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent",
+            "--unshare-pid", "--unshare-net", "--cap-drop", "ALL",
+        ];
+        let dirs: List<String> = fold(maskedDirs, base, |acc, dir|
+            acc + ["--tmpfs", dir]);
+        let files: List<String> = fold(maskedFiles, dirs, |acc, file|
+            acc + ["--ro-bind", "/dev/null", file]);
+        let bound: List<String> = if writable {
+            files + ["--bind", workspace, workspace]
+        } else {
+            files + ["--ro-bind", workspace, workspace]
+        };
+        bound + ["--chdir", workspace, "--", "/bin/bash", "-lc", command]
+    }
+
     /// The task file names a project may use, in the order they are tried.
     query checkTaskfileNames() -> List<String> {
         ["Taskfile.yml", "Taskfile.yaml", "taskfile.yml", "taskfile.yaml"]
@@ -246,6 +273,31 @@ extend system ModelClient {
                 "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent",
                 "--unshare-net", "--unshare-pid", "--cap-drop", "ALL",
                 "--bind", "/c", "/w", "--chdir", "/w", "--", "true",
+            ];
+        };
+    }
+
+    scenario shell-bwrap-argv-confines-writable-and-readonly-shells {
+        step shellBwrapArgv(
+            "/w", true, ["/home/a/.ssh"], ["/home/a/.netrc"], "ls",
+        ) expect {
+            result == [
+                "/usr/bin/bwrap", "--ro-bind", "/", "/", "--dev", "/dev",
+                "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent",
+                "--unshare-pid", "--unshare-net", "--cap-drop", "ALL",
+                "--tmpfs", "/home/a/.ssh",
+                "--ro-bind", "/dev/null", "/home/a/.netrc",
+                "--bind", "/w", "/w",
+                "--chdir", "/w", "--", "/bin/bash", "-lc", "ls",
+            ];
+        };
+        step shellBwrapArgv("/w", false, [], [], "pwd") expect {
+            result == [
+                "/usr/bin/bwrap", "--ro-bind", "/", "/", "--dev", "/dev",
+                "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent",
+                "--unshare-pid", "--unshare-net", "--cap-drop", "ALL",
+                "--ro-bind", "/w", "/w",
+                "--chdir", "/w", "--", "/bin/bash", "-lc", "pwd",
             ];
         };
     }
