@@ -23,6 +23,9 @@ extend system ModelClient {
         name == ".git" || name == "node_modules" || relative == "runtime/target"
             || relative == "target/debug" || relative == "target/release"
             || relative == "target/spec-tool" || relative == "target/catalog"
+            || relative == "build/bin" || relative == "build/drive"
+            || relative == "build/catalog" || relative == "build/catalog.tar"
+            || relative == "build/website"
     }
 
     /// Folders of the person that a check never sees, also behind

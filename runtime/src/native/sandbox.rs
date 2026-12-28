@@ -118,36 +118,26 @@ fn first_subdir_with(root: &Path, marker: &str, want_dir: bool) -> Option<String
     })
 }
 
-/// The pinned spec tool and catalog of a project, relative to it, or empty
-/// strings when it pins neither.
+/// The pinned spec tool and catalog of a project, as absolute paths (required
+/// for `XDG_DATA_HOME` inside bwrap), or empty strings when it pins neither.
 fn pinned_spec_validate(directory: &Path) -> (String, String) {
     let spec_bin = taskfile_rev(directory, "SPEC_REV")
-        .filter(|rev| {
-            directory
-                .join("target/spec-tool")
-                .join(rev)
-                .join("bin/spec")
-                .is_file()
-        })
-        .map(|rev| format!("target/spec-tool/{rev}/bin/spec"))
+        .map(|rev| directory.join("target/spec-tool").join(rev).join("bin/spec"))
+        .filter(|path| path.is_file())
         .or_else(|| {
             first_subdir_with(&directory.join("target/spec-tool"), "bin/spec", false)
-                .map(|name| format!("target/spec-tool/{name}/bin/spec"))
+                .map(|name| directory.join("target/spec-tool").join(name).join("bin/spec"))
         })
+        .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
     let catalog_dir = taskfile_rev(directory, "CATALOG_REV")
-        .filter(|rev| {
-            directory
-                .join("target/catalog")
-                .join(rev)
-                .join("spec/packages")
-                .is_dir()
-        })
-        .map(|rev| format!("target/catalog/{rev}"))
+        .map(|rev| directory.join("target/catalog").join(rev))
+        .filter(|path| path.join("spec/packages").is_dir())
         .or_else(|| {
             first_subdir_with(&directory.join("target/catalog"), "spec/packages", true)
-                .map(|name| format!("target/catalog/{name}"))
+                .map(|name| directory.join("target/catalog").join(name))
         })
+        .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
     (spec_bin, catalog_dir)
 }
@@ -808,21 +798,23 @@ mod tests {
         fs::create_dir_all(project.join("target/spec-tool/abc123/bin")).unwrap();
         fs::write(project.join("target/spec-tool/abc123/bin/spec"), "").unwrap();
         fs::create_dir_all(project.join("target/catalog/def456/spec/packages")).unwrap();
+        let expected_spec = project
+            .join("target/spec-tool/abc123/bin/spec")
+            .to_string_lossy()
+            .into_owned();
+        let expected_catalog = project
+            .join("target/catalog/def456")
+            .to_string_lossy()
+            .into_owned();
         assert_eq!(
             pinned_spec_validate(project),
-            (
-                "target/spec-tool/abc123/bin/spec".to_owned(),
-                "target/catalog/def456".to_owned(),
-            )
+            (expected_spec.clone(), expected_catalog.clone())
         );
         // Missing pinned folders fall back to the first built revision.
         fs::write(project.join("Taskfile.yml"), "SPEC_REV: \"unbuilt\"\n").unwrap();
         assert_eq!(
             pinned_spec_validate(project),
-            (
-                "target/spec-tool/abc123/bin/spec".to_owned(),
-                "target/catalog/def456".to_owned(),
-            )
+            (expected_spec, expected_catalog)
         );
     }
 
