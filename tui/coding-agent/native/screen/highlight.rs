@@ -58,25 +58,21 @@ fn keyword(family: Family, word: &str) -> bool {
 }
 /// The start of a comment that runs to the end of the line.
 fn remark(family: Family, rest: &str) -> bool {
-    match family {
-        Python | Shell | Config => rest.starts_with('#'),
-        Sql => rest.starts_with("--"),
-        Markup => false,
-        Other => rest.starts_with("//") || rest.starts_with("# "),
-        _ => rest.starts_with("//"),
-    }
+    agents_runtime::native::policy::language_line_comment(family_name(family), rest)
 }
 
 /// A delimiter that can stay open across lines, with its end.
 fn opens(family: Family, rest: &str) -> Option<(&'static str, &'static str, Ink)> {
-    let pairs: &[(&str, &str, Ink)] = match family {
-        Python => &[("\"\"\"", "\"\"\"", Literal), ("'''", "'''", Literal)],
-        Markup => &[("<!--", "-->", Quiet)],
-        Script => &[("/*", "*/", Quiet), ("`", "`", Literal)],
-        Shell | Config | Data => &[],
-        _ => &[("/*", "*/", Quiet)],
+    let kind = agents_runtime::native::policy::language_block_open(family_name(family), rest)?;
+    let (start, end, ink) = match kind.as_str() {
+        "triple_double" => ("\"\"\"", "\"\"\"", Literal),
+        "triple_single" => ("'''", "'''", Literal),
+        "html_comment" => ("<!--", "-->", Quiet),
+        "block_comment" => ("/*", "*/", Quiet),
+        "backtick" => ("`", "`", Literal),
+        _ => return None,
     };
-    pairs.iter().find(|p| rest.starts_with(p.0)).copied()
+    Some((start, end, ink))
 }
 
 fn quoted(rest: &str, mark: char) -> usize {
@@ -92,16 +88,14 @@ fn quoted(rest: &str, mark: char) -> usize {
 
 /// The spans of each line. Their text joins back to the source line.
 pub(super) fn lines<'a>(code: &'a str, language: &str) -> Vec<Vec<(&'a str, Ink)>> {
-    if matches!(language, "diff" | "patch") {
+    let mode = agents_runtime::native::policy::language_mode(language);
+    if mode == "diff" {
         return code
             .split('\n')
             .map(|row| vec![(row, change(row))])
             .collect();
     }
-    if matches!(
-        language,
-        "" | "text" | "txt" | "plain" | "plaintext" | "output" | "log" | "md" | "markdown"
-    ) {
+    if mode == "plain" {
         return code.split('\n').map(|row| vec![(row, Body)]).collect();
     }
     let family = family(language);
@@ -142,10 +136,10 @@ pub(super) fn outline<'a>(call: &str, text: &'a str) -> Option<Vec<Vec<(&'a str,
 }
 
 fn change(row: &str) -> Ink {
-    match row.as_bytes().first() {
-        Some(b'+') => Literal,
-        Some(b'-') => Error,
-        Some(b'@') => Muted,
+    match agents_runtime::native::policy::diff_line_kind(row).as_str() {
+        "add" => Literal,
+        "del" => Error,
+        "hunk" => Muted,
         _ => Body,
     }
 }

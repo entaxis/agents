@@ -558,6 +558,75 @@ extend system ModelClient {
         }
     }
 
+    /// How a language tag is highlighted: unified diff rows, plain prose, or code.
+    query languageMode(language: String) -> String {
+        if language == "diff" || language == "patch" {
+            "diff"
+        } else if contains(
+            ["", "text", "txt", "plain", "plaintext", "output", "log", "md", "markdown"],
+            language,
+        ) {
+            "plain"
+        } else {
+            "code"
+        }
+    }
+
+    /// The start of a comment that runs to the end of a line.
+    query languageLineComment(family: String, rest: String) -> Bool {
+        if family == "python" || family == "shell" || family == "config" {
+            startswith(rest, "#")
+        } else if family == "sql" {
+            startswith(rest, "--")
+        } else if family == "markup" {
+            false
+        } else if family == "other" {
+            startswith(rest, "//") || startswith(rest, "# ")
+        } else {
+            startswith(rest, "//")
+        }
+    }
+
+    /// A delimiter that can stay open across lines, by its kind.
+    query languageBlockOpen(family: String, rest: String) -> String? {
+        if family == "python" {
+            if startswith(rest, "\"\"\"") {
+                "triple_double"
+            } else if startswith(rest, "'''") {
+                "triple_single"
+            } else {
+                null
+            }
+        } else if family == "markup" {
+            if startswith(rest, "<!--") { "html_comment" } else { null }
+        } else if family == "script" {
+            if startswith(rest, "/*") {
+                "block_comment"
+            } else if startswith(rest, "`") {
+                "backtick"
+            } else {
+                null
+            }
+        } else if family == "shell" || family == "config" || family == "data" {
+            null
+        } else {
+            if startswith(rest, "/*") { "block_comment" } else { null }
+        }
+    }
+
+    /// How a row of a unified diff is colored.
+    query diffLineKind(row: String) -> String {
+        if startswith(row, "+") {
+            "add"
+        } else if startswith(row, "-") {
+            "del"
+        } else if startswith(row, "@") {
+            "hunk"
+        } else {
+            "body"
+        }
+    }
+
     /// Subpaths of a workspace that a check reads read-only: the spec tool
     /// and the catalog it uses.
     query checkRoBindSubpaths() -> List<String> {
@@ -1012,6 +1081,34 @@ extend system ModelClient {
         step languageKeyword("script", "typeof") expect { result; };
         step languageKeyword("other", "return") expect { result; };
         step languageKeyword("other", "esac") expect { !result; };
+    }
+
+    scenario highlight-mode-comments-and-diff-lines-follow-rules {
+        step languageMode("diff") expect { result == "diff"; };
+        step languageMode("patch") expect { result == "diff"; };
+        step languageMode("") expect { result == "plain"; };
+        step languageMode("markdown") expect { result == "plain"; };
+        step languageMode("log") expect { result == "plain"; };
+        step languageMode("rust") expect { result == "code"; };
+        step languageLineComment("python", "# x") expect { result; };
+        step languageLineComment("sql", "-- x") expect { result; };
+        step languageLineComment("sql", "# x") expect { !result; };
+        step languageLineComment("markup", "// x") expect { !result; };
+        step languageLineComment("other", "# x") expect { result; };
+        step languageLineComment("other", "// x") expect { result; };
+        step languageLineComment("rust", "# x") expect { !result; };
+        step languageBlockOpen("python", "\"\"\"x") expect { result == "triple_double"; };
+        step languageBlockOpen("python", "'''x") expect { result == "triple_single"; };
+        step languageBlockOpen("python", "x") expect { result == null; };
+        step languageBlockOpen("markup", "<!--x") expect { result == "html_comment"; };
+        step languageBlockOpen("script", "/*x") expect { result == "block_comment"; };
+        step languageBlockOpen("script", "`x") expect { result == "backtick"; };
+        step languageBlockOpen("data", "/*x") expect { result == null; };
+        step languageBlockOpen("rust", "/*x") expect { result == "block_comment"; };
+        step diffLineKind("+x") expect { result == "add"; };
+        step diffLineKind("-x") expect { result == "del"; };
+        step diffLineKind("@@ -1 +1 @@") expect { result == "hunk"; };
+        step diffLineKind(" x") expect { result == "body"; };
     }
 
     scenario check-bwrap-argv-builds-confined-command {

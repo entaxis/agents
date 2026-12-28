@@ -320,6 +320,36 @@ pub fn language_keyword(family: &str, word: &str) -> bool {
     .unwrap_or(false)
 }
 
+/// How a language tag is highlighted: `diff`, `plain` prose, or `code`.
+pub fn language_mode(language: &str) -> String {
+    query("languageMode", &[("language", text(language))])
+        .unwrap_or_else(|_| "code".to_owned())
+}
+
+/// Whether `rest` starts a line comment of its syntax-highlighting family.
+pub fn language_line_comment(family: &str, rest: &str) -> bool {
+    query(
+        "languageLineComment",
+        &[("family", text(family)), ("rest", text(rest))],
+    )
+    .unwrap_or(false)
+}
+
+/// The delimiter that can stay open across lines, by its kind.
+pub fn language_block_open(family: &str, rest: &str) -> Option<String> {
+    query(
+        "languageBlockOpen",
+        &[("family", text(family)), ("rest", text(rest))],
+    )
+    .ok()
+    .flatten()
+}
+
+/// How a row of a unified diff is colored: `add`, `del`, `hunk`, or `body`.
+pub fn diff_line_kind(row: &str) -> String {
+    query("diffLineKind", &[("row", text(row))]).unwrap_or_else(|_| "body".to_owned())
+}
+
 /// Subpaths of a workspace that a check reads read-only: the spec tool and
 /// the catalog it uses.
 pub fn check_ro_bind_subpaths() -> Result<Vec<String>> {
