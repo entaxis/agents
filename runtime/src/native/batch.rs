@@ -37,6 +37,13 @@ pub fn context_allowed(context_kib: usize) -> bool {
     query("batchContextAllowed", &[("contextKib", V2_Int(context_kib as i64))]).unwrap_or(false)
 }
 
+/// The default context cap in KiB when a worker does not set one.
+pub fn default_context_kib() -> usize {
+    query::<i64>("batchDefaultContextKib", &[])
+        .map(|n| n as usize)
+        .unwrap_or(128)
+}
+
 /// Whether a worker name is safe as one file name in `status_dir` and
 /// `trace_dir`: non-empty ASCII letters, digits, '-' or '_'. Fails closed.
 pub fn worker_name_safe(name: &str) -> bool {
@@ -92,6 +99,13 @@ pub struct BatchWorker {
     /// Optional context cap in KiB for this worker only.
     #[serde(default)]
     pub context_kib: Option<usize>,
+}
+
+impl BatchWorker {
+    /// The context cap in KiB this worker runs with.
+    pub fn effective_context_kib(&self) -> usize {
+        self.context_kib.unwrap_or_else(default_context_kib)
+    }
 }
 
 /// Refuse a batch before any worker starts when its names, paths or shared
@@ -361,5 +375,18 @@ mod tests {
         );
         let in_scope: Vec<String> = vec!["src/a.rs".into(), "docs/guide.md".into()];
         assert!(audit_changed_paths(&in_scope, &owned).is_empty());
+    }
+
+    #[test]
+    fn default_and_effective_context_kib() {
+        assert_eq!(default_context_kib(), 128);
+
+        let mut unset = worker("alpha", &["src/a.rs"], 100);
+        unset.context_kib = None;
+        assert_eq!(unset.effective_context_kib(), 128);
+
+        let mut set = worker("beta", &["src/b.rs"], 100);
+        set.context_kib = Some(48);
+        assert_eq!(set.effective_context_kib(), 48);
     }
 }

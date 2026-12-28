@@ -57,6 +57,9 @@ extend system ModelClient {
     /// Whether a context cap in KiB is at least 16. Fails closed.
     query batchContextAllowed(contextKib: Int) -> Bool { contextKib >= 16 }
 
+    /// The default context cap in KiB when a worker does not set one.
+    query batchDefaultContextKib() -> Int { 128 }
+
     /// Whether a changed path of a worker stays inside the paths it owns.
     /// No owned paths means the worker is unrestricted. Fails closed otherwise.
     query batchPathAllowed(changed: String, owned: List<String>) -> Bool {
@@ -119,6 +122,10 @@ extend system ModelClient {
         step batchContextAllowed(64) expect { result; };
         step batchContextAllowed(15) expect { !result; };
         step batchContextAllowed(0) expect { !result; };
+    }
+
+    scenario batch-default-context-kib-is-allowed {
+        step batchContextAllowed(batchDefaultContextKib()) expect { result; };
     }
 
     scenario batch-worker-names-must-be-safe-file-names {
