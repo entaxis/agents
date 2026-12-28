@@ -32,6 +32,11 @@ pub fn concurrency_allowed(max_concurrency: usize) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether a context cap in KiB is at least 16. Fails closed.
+pub fn context_allowed(context_kib: usize) -> bool {
+    query("batchContextAllowed", &[("contextKib", V2_Int(context_kib as i64))]).unwrap_or(false)
+}
+
 /// Whether a worker name is safe as one file name in `status_dir` and
 /// `trace_dir`: non-empty ASCII letters, digits, '-' or '_'. Fails closed.
 pub fn worker_name_safe(name: &str) -> bool {
@@ -84,6 +89,9 @@ pub struct BatchWorker {
     /// Optional gateway route alias for this worker only.
     #[serde(default)]
     pub route: Option<String>,
+    /// Optional context cap in KiB for this worker only.
+    #[serde(default)]
+    pub context_kib: Option<usize>,
 }
 
 /// Refuse a batch before any worker starts when its names, paths or shared
@@ -109,6 +117,11 @@ pub fn validate_manifest(manifest: &BatchManifest) -> Result<()> {
         }
         if worker.timeout_secs == Some(0) {
             return Err("batch-timeout-invalid".into());
+        }
+        if let Some(kib) = worker.context_kib
+            && !context_allowed(kib)
+        {
+            return Err("batch-context-invalid".into());
         }
     }
     let worker_paths: Vec<Vec<String>> =
@@ -138,7 +151,24 @@ mod tests {
             timeout_secs: None,
             write: false,
             route: None,
+            context_kib: None,
         }
+    }
+
+    #[test]
+    fn validate_manifest_rejects_too_small_context_kib() {
+        let mut too_small = worker("alpha", &["src/a.rs"], 100);
+        too_small.context_kib = Some(8);
+        let bad = manifest(vec![too_small], 100);
+        assert_eq!(
+            validate_manifest(&bad).unwrap_err(),
+            "batch-context-invalid"
+        );
+
+        let mut ok = worker("beta", &["src/b.rs"], 100);
+        ok.context_kib = Some(48);
+        let good = manifest(vec![ok], 100);
+        assert_eq!(validate_manifest(&good), Ok(()));
     }
 
     fn manifest(workers: Vec<BatchWorker>, max_budget_cents: i64) -> BatchManifest {

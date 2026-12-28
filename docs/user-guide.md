@@ -305,7 +305,9 @@ For headless parallel workers, three flags orchestrate status and batches:
   path and a path that climbs out with `..` name the whole workspace and
   overlap every other path. Each worker runs in its own process with its own
   status, trace and log. The manifest may also set an optional
-  `max_concurrency` to bound how many workers run simultaneously.
+  `max_concurrency` to bound how many workers run simultaneously, and each
+  worker (or `--context-kib <KIB>` on the CLI, at least 16) may set an optional
+  `context_kib` cap to trigger earlier Spec-governed read pruning.
 
 A compact manifest:
 

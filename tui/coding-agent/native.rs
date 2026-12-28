@@ -100,6 +100,9 @@ pub(super) struct NativeOptions {
     /// Total model calls allowed per prompt, including tool rounds. Defaults to the settings of the app, or 64.
     #[arg(long,requires="native",value_parser=clap::value_parser!(i64).range(1..=128))]
     max_turns: Option<i64>,
+    /// Cap prompt context room in KiB (at least 16) to trigger earlier Spec read pruning.
+    #[arg(long, requires = "native")]
+    context_kib: Option<usize>,
     /// Restore live sessions saved for the attached workspace.
     #[arg(long, requires = "native")]
     resume: bool,
@@ -146,6 +149,9 @@ fn spawn_batch_worker(
         if !route.is_empty() {
             command.arg("--route").arg(route);
         }
+    }
+    if let Some(kib) = worker.context_kib {
+        command.arg("--context-kib").arg(kib.to_string());
     }
     command
         .arg("--budget-cents")
@@ -316,8 +322,11 @@ fn format_batch_plan(manifest: &agents_runtime::native::batch::BatchManifest) ->
             .map(str::trim)
             .filter(|route| !route.is_empty())
             .map_or_else(|| "none".to_owned(), str::to_owned);
+        let ctx = worker
+            .context_kib
+            .map_or_else(String::new, |kib| format!("  ctx={kib}KiB"));
         out.push_str(&format!(
-            "- {}  workspace={}  write={}  budget={}c  timeout={timeout}  route={route}  paths={paths}\n",
+            "- {}  workspace={}  write={}  budget={}c  timeout={timeout}  route={route}{ctx}  paths={paths}\n",
             worker.name,
             worker.workspace.display(),
             worker.write,
@@ -3721,6 +3730,12 @@ fn instructions(reviewer: bool) -> String {
 }
 
 pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
+    if let Some(kib) = options.context_kib {
+        if !agents_runtime::native::batch::context_allowed(kib) {
+            return Err("invalid --context-kib: must be at least 16".into());
+        }
+        agents_runtime::native::protocol::set_context_kib_cap(Some(kib));
+    }
     let person = io::stdin().is_terminal() && io::stdout().is_terminal();
     let terminal = person || options.drive.on();
     #[cfg(feature = "gpu")]
