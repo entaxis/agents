@@ -2,8 +2,9 @@
 //! limits and batch summaries. The rules are in `runtime/native/bus.spec`.
 use super::{Result, live::*, protocol::client};
 use serde::{Deserialize, Serialize};
-use std::io::Write;
-use std::os::unix::net::UnixStream;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -109,6 +110,70 @@ pub fn send_to_peer(runtime_dir: &Path, from: &str, to: &str, message: &str) -> 
         path = runtime_dir.join("pi-governor.sock");
     }
     send_to_socket(&path, from, message)
+}
+
+/// A bound peer bus socket that accepts messages one at a time. Dropping it
+/// removes the socket file.
+pub struct BusListener {
+    listener: UnixListener,
+    path: PathBuf,
+}
+
+impl Drop for BusListener {
+    fn drop(&mut self) {
+        // Ignore NotFound: the socket may already be gone.
+        match std::fs::remove_file(&self.path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {}
+        }
+    }
+}
+
+/// Bind a peer's private bus socket (`mode 0o600`) in `runtime_dir`,
+/// replacing any stale socket file. Fails closed when the path is not safe.
+pub fn bind_peer(runtime_dir: &Path, peer: &str) -> Result<BusListener, String> {
+    let dir = runtime_dir.to_str().ok_or("bus-runtime-dir-invalid")?;
+    let socket = socket_path(dir, peer).ok_or("bus-socket-path-invalid")?;
+    let path = PathBuf::from(socket);
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err("bus-socket-remove-failed".into()),
+    }
+    let listener = UnixListener::bind(&path).map_err(|_| "bus-bind-failed".to_string())?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|_| "bus-socket-permissions-failed".to_string())?;
+    Ok(BusListener { listener, path })
+}
+
+impl BusListener {
+    /// Accept one connection, read one bounded JSON line (at most 32 KiB) and
+    /// return the envelope. Fails closed on oversized or invalid lines and on
+    /// an unsafe sender name.
+    pub fn accept_one(&self, read_timeout: Option<Duration>) -> Result<BusEnvelope, String> {
+        let (stream, _) = self
+            .listener
+            .accept()
+            .map_err(|_| "bus-accept-failed".to_string())?;
+        stream
+            .set_read_timeout(read_timeout)
+            .map_err(|_| "bus-read-timeout-failed".to_string())?;
+        let mut reader = BufReader::new(stream.take(32_769));
+        let mut line = String::new();
+        reader
+            .read_line(&mut line)
+            .map_err(|_| "bus-read-failed".to_string())?;
+        if line.len() > 32_768 {
+            return Err("bus-line-too-long".into());
+        }
+        let envelope: BusEnvelope =
+            serde_json::from_str(&line).map_err(|_| "bus-envelope-invalid".to_string())?;
+        if !peer_name_safe(&envelope.from) {
+            return Err("bus-peer-unsafe".into());
+        }
+        Ok(envelope)
+    }
 }
 
 /// The runtime directory of the session, from `XDG_RUNTIME_DIR`.
@@ -236,5 +301,50 @@ mod tests {
                 message: "done".into(),
             }
         );
+    }
+
+    #[test]
+    fn bind_peer_and_send_to_peer_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = bind_peer(dir.path(), "beta").unwrap();
+        let socket = dir.path().join("entaxis-bus-beta.sock");
+        let mode = std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let sender = {
+            let runtime_dir = dir.path().to_path_buf();
+            thread::spawn(move || send_to_peer(&runtime_dir, "alpha", "beta", "ping"))
+        };
+        let envelope = listener.accept_one(Some(Duration::from_secs(2))).unwrap();
+        sender.join().unwrap().unwrap();
+        assert_eq!(
+            envelope,
+            BusEnvelope {
+                from: "alpha".into(),
+                message: "ping".into(),
+            }
+        );
+
+        drop(listener);
+        assert!(!socket.exists());
+    }
+
+    #[test]
+    fn accept_one_rejects_oversized_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = bind_peer(dir.path(), "beta").unwrap();
+        let socket = dir.path().join("entaxis-bus-beta.sock");
+        let writer = thread::spawn(move || {
+            let mut stream = UnixStream::connect(&socket).unwrap();
+            let big = "x".repeat(40_000);
+            let _ = stream.write_all(big.as_bytes());
+            let _ = stream.write_all(b"\n");
+            let _ = stream.flush();
+        });
+        let error = listener
+            .accept_one(Some(Duration::from_secs(2)))
+            .unwrap_err();
+        assert_eq!(error, "bus-line-too-long");
+        writer.join().unwrap();
     }
 }
