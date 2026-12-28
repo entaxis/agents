@@ -20,17 +20,19 @@ enum Family {
 use Family::*;
 
 fn family(language: &str) -> Family {
-    match language.to_ascii_lowercase().as_str() {
-        "rust" | "rs" => Rust,
+    let name = agents_runtime::native::policy::language_family(&language.to_ascii_lowercase())
+        .unwrap_or_else(|_| "other".to_string());
+    match name.as_str() {
+        "rust" => Rust,
         "spec" => Spec,
-        "go" | "golang" => Go,
-        "js" | "javascript" | "jsx" | "ts" | "typescript" | "tsx" | "vue" => Script,
-        "py" | "python" | "rb" | "ruby" => Python,
-        "sh" | "bash" | "zsh" | "fish" | "shell" | "console" | "dockerfile" => Shell,
-        "sql" | "lua" => Sql,
-        "json" | "jsonc" | "json5" => Data,
-        "yaml" | "yml" | "toml" | "ini" | "hcl" | "terraform" => Config,
-        "html" | "xml" | "svg" => Markup,
+        "go" => Go,
+        "script" => Script,
+        "python" => Python,
+        "shell" => Shell,
+        "sql" => Sql,
+        "data" => Data,
+        "config" => Config,
+        "markup" => Markup,
         _ => Other,
     }
 }

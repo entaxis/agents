@@ -25,6 +25,14 @@ fn compactTokenCount(tokens: Int) -> String {
     }
 }
 
+/// The longest shared start of two names, character by character.
+fn commonPrefixPair(a: String, b: String) -> String {
+    let limit: Int = min(len(a), len(b));
+    let shared: Int = fold(range(limit), 0, |n, i|
+        if i == n && slice(a, i, i + 1) == slice(b, i, i + 1) { n + 1 } else { n });
+    slice(a, 0, shared)
+}
+
 extend system ModelClient {
     /// The only variables a check may see: a short list by name, and the
     /// locale and Nix settings. Everything else, above all keys and tokens,
@@ -444,6 +452,55 @@ extend system ModelClient {
         }
     }
 
+    /// Whether an `@` mention partial stays inside the workspace.
+    query mentionSafe(partial: String) -> Bool {
+        !startswith(partial, "/") && !contains(partial, "..")
+    }
+
+    /// The tab-completion suffix of a set of matching mention names.
+    query mentionSuffix(stem: String, matches: List<String>) -> String? {
+        if len(matches) == 0 {
+            null
+        } else {
+            let lcp: String = fold(
+                slice(matches, 1, len(matches)),
+                matches[0],
+                |acc, item| commonPrefixPair(acc, item),
+            );
+            if len(lcp) <= len(stem) { null } else { slice(lcp, len(stem), len(lcp)) }
+        }
+    }
+
+    /// The syntax-highlighting family of a lowercase language tag.
+    query languageFamily(lower: String) -> String {
+        if contains(["rust", "rs"], lower) {
+            "rust"
+        } else if contains(["spec"], lower) {
+            "spec"
+        } else if contains(["go", "golang"], lower) {
+            "go"
+        } else if contains(["js", "javascript", "jsx", "ts", "typescript", "tsx", "vue"], lower) {
+            "script"
+        } else if contains(["py", "python", "rb", "ruby"], lower) {
+            "python"
+        } else if contains(
+            ["sh", "bash", "zsh", "fish", "shell", "console", "dockerfile"],
+            lower,
+        ) {
+            "shell"
+        } else if contains(["sql", "lua"], lower) {
+            "sql"
+        } else if contains(["json", "jsonc", "json5"], lower) {
+            "data"
+        } else if contains(["yaml", "yml", "toml", "ini", "hcl", "terraform"], lower) {
+            "config"
+        } else if contains(["html", "xml", "svg"], lower) {
+            "markup"
+        } else {
+            "other"
+        }
+    }
+
     scenario only-named-environment-variables-reach-a-check {
         step checkEnvAllowed("PATH") expect { result; };
         step checkEnvAllowed("HOME") expect { result; };
@@ -808,5 +865,33 @@ extend system ModelClient {
         step formatDuration(59900, true) expect { result == "59.9s"; };
         step formatDuration(60000, true) expect { result == "1m 00s"; };
         step formatDuration(125000, true) expect { result == "2m 05s"; };
+    }
+
+    scenario mentions-complete-only-safe-shared-prefixes {
+        step mentionSafe("src/a.rs") expect { result; };
+        step mentionSafe("") expect { result; };
+        step mentionSafe("/etc/passwd") expect { !result; };
+        step mentionSafe("src/../secret") expect { !result; };
+        step mentionSuffix("", []) expect { result == null; };
+        step mentionSuffix("src/a", ["src/a.rs"]) expect { result == ".rs"; };
+        step mentionSuffix("sr", ["src/"]) expect { result == "c/"; };
+        step mentionSuffix("s", ["src/a.rs", "src/b.rs"]) expect { result == "rc/"; };
+        step mentionSuffix("src/a", ["src/a.rs", "src/an.rs"]) expect { result == null; };
+    }
+
+    scenario language-families-follow-the-highlighter {
+        step languageFamily("rust") expect { result == "rust"; };
+        step languageFamily("rs") expect { result == "rust"; };
+        step languageFamily("spec") expect { result == "spec"; };
+        step languageFamily("golang") expect { result == "go"; };
+        step languageFamily("tsx") expect { result == "script"; };
+        step languageFamily("ruby") expect { result == "python"; };
+        step languageFamily("dockerfile") expect { result == "shell"; };
+        step languageFamily("lua") expect { result == "sql"; };
+        step languageFamily("json5") expect { result == "data"; };
+        step languageFamily("terraform") expect { result == "config"; };
+        step languageFamily("svg") expect { result == "markup"; };
+        step languageFamily("text") expect { result == "other"; };
+        step languageFamily("") expect { result == "other"; };
     }
 }

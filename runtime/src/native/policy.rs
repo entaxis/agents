@@ -292,3 +292,21 @@ pub fn command_row(command: &str) -> Result<[String; 3]> {
         .map_err(|_| "invalid-command-row".to_string())?;
     Ok([name, help, key])
 }
+
+/// Whether an `@` mention partial stays inside the workspace. Fails closed.
+pub fn mention_safe(partial: &str) -> bool {
+    query("mentionSafe", &[("partial", text(partial))]).unwrap_or(false)
+}
+
+/// The tab-completion suffix of a set of matching mention names.
+pub fn mention_suffix(stem: &str, matches: &[String]) -> Result<Option<String>> {
+    query(
+        "mentionSuffix",
+        &[("stem", text(stem)), ("matches", strings(matches))],
+    )
+}
+
+/// The syntax-highlighting family of a lowercase language tag.
+pub fn language_family(lower: &str) -> Result<String> {
+    query("languageFamily", &[("lower", text(lower))])
+}

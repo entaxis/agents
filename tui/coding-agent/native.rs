@@ -683,7 +683,7 @@ fn complete_mention_suffix(draft: &str, cursor: usize, root: &Path) -> Option<St
     });
     let token = &before[start..];
     let partial = token.strip_prefix('@')?;
-    if partial.starts_with('/') || partial.contains("..") {
+    if !agents_runtime::native::policy::mention_safe(partial) {
         return None;
     }
     let (dir, stem) = match partial.rfind('/') {
@@ -732,23 +732,9 @@ fn complete_mention_suffix(draft: &str, cursor: usize, root: &Path) -> Option<St
         }
         matches.push(candidate);
     }
-    if matches.is_empty() {
-        return None;
-    }
-    let mut common = matches[0].as_str();
-    for other in &matches[1..] {
-        let shared = common
-            .char_indices()
-            .zip(other.chars())
-            .take_while(|((_, a), b)| a == b)
-            .last()
-            .map_or(0, |((idx, ch), _)| idx + ch.len_utf8());
-        common = &common[..shared];
-    }
-    common
-        .strip_prefix(stem)
-        .filter(|suffix| !suffix.is_empty())
-        .map(str::to_owned)
+    agents_runtime::native::policy::mention_suffix(stem, &matches)
+        .ok()
+        .flatten()
 }
 
 const COMPACT_PROMPT: &str = "[Earlier exchanges compacted into this summary]";
