@@ -171,6 +171,7 @@ fn pinned_spec(directory: &Path, cache: Option<&Path>) -> PinnedSpec {
     }
 }
 
+#[cfg(test)]
 fn pinned_spec_validate(directory: &Path) -> (String, String) {
     let pinned = pinned_spec(directory, shared_cache_root().as_deref());
     (pinned.spec_bin, pinned.catalog_dir)
