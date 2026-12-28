@@ -45,6 +45,8 @@ pub struct BatchWorker {
     pub budget_cents: i64,
     pub max_turns: usize,
     #[serde(default)]
+    pub timeout_secs: Option<u64>,
+    #[serde(default)]
     pub write: bool,
 }
 
@@ -60,6 +62,9 @@ pub fn validate_manifest(manifest: &BatchManifest) -> Result<()> {
         }
         if manifest.workers[..i].iter().any(|w| w.name == worker.name) {
             return Err("batch-worker-name-duplicate".into());
+        }
+        if worker.timeout_secs == Some(0) {
+            return Err("batch-timeout-invalid".into());
         }
     }
     let worker_paths: Vec<Vec<String>> =
@@ -86,6 +91,7 @@ mod tests {
             paths: paths.iter().map(|p| (*p).to_owned()).collect(),
             budget_cents,
             max_turns: 8,
+            timeout_secs: None,
             write: false,
         }
     }
@@ -141,6 +147,14 @@ mod tests {
         assert_eq!(
             validate_manifest(&empty).unwrap_err(),
             "batch-workers-empty"
+        );
+
+        let mut timed_out = worker("gamma", &["src/c.rs"], 50);
+        timed_out.timeout_secs = Some(0);
+        let bad_timeout = manifest(vec![timed_out], 50);
+        assert_eq!(
+            validate_manifest(&bad_timeout).unwrap_err(),
+            "batch-timeout-invalid"
         );
     }
 }

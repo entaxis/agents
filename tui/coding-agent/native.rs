@@ -22,7 +22,10 @@ use crossterm::{
 };
 use std::{
     io::{self, BufRead, IsTerminal, Read},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::{
+        fs::{MetadataExt, OpenOptionsExt},
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -150,17 +153,64 @@ pub(super) fn run_batch(manifest_path: &Path) -> Result<String> {
             .arg("-p")
             .arg(&worker.prompt)
             .stdout(std::process::Stdio::from(log))
-            .stderr(std::process::Stdio::from(err_log));
+            .stderr(std::process::Stdio::from(err_log))
+            .process_group(0);
         let child = command.spawn().map_err(|e| format!("batch-spawn: {e}"))?;
-        children.push((worker.name.clone(), child));
+        let timeout = worker
+            .timeout_secs
+            .map(|secs| (Instant::now() + Duration::from_secs(secs), secs));
+        children.push((worker.name.clone(), child, timeout));
     }
     let mut failed: Vec<String> = Vec::new();
-    for (name, mut child) in children {
-        match child.wait() {
-            Ok(status) if status.success() => {}
-            Ok(status) => failed.push(format!("{name} ({status})")),
-            Err(error) => failed.push(format!("{name} ({error})")),
+    let mut last_lines: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut pending = children.len();
+    while pending > 0 {
+        let mut index = 0;
+        while index < children.len() {
+            let (name, child, timeout) = &mut children[index];
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if !status.success() {
+                        failed.push(format!("{name} ({status})"));
+                    }
+                    children.swap_remove(index);
+                    pending -= 1;
+                    continue;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    failed.push(format!("{name} ({error})"));
+                    children.swap_remove(index);
+                    pending -= 1;
+                    continue;
+                }
+            }
+            if let Some((deadline, secs)) = *timeout
+                && Instant::now() >= deadline
+            {
+                agents_runtime::native::os::terminate_group(child);
+                failed.push(format!("{name}: timed out after {secs}s"));
+                children.swap_remove(index);
+                pending -= 1;
+                continue;
+            }
+            index += 1;
         }
+        if pending == 0 {
+            break;
+        }
+        if let Ok(statuses) = export::load_statuses(std::slice::from_ref(&status_dir)) {
+            for status in &statuses {
+                if let Ok(row) = export::format_status_report(std::slice::from_ref(status)) {
+                    let row = row.trim_end_matches('\n').to_owned();
+                    if last_lines.get(&status.worker) != Some(&row) {
+                        eprintln!("{row}");
+                        last_lines.insert(status.worker.clone(), row);
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
     }
     let mut out = String::new();
     match export::load_statuses(&[status_dir]) {
