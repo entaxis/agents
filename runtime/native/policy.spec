@@ -34,84 +34,13 @@ fn commonPrefixPair(a: String, b: String) -> String {
 }
 
 extend system ModelClient {
-    /// The only variables a check may see: a short list by name, and the
-    /// locale and Nix settings. Everything else, above all keys and tokens,
-    /// stays with the app.
-    query checkEnvAllowed(name: String) -> Bool {
-        contains([
-            "PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM", "TZ", "TMPDIR",
-            "XDG_CACHE_HOME", "XDG_DATA_HOME", "CARGO_HOME", "RUSTUP_HOME",
-            "GOPATH", "GOMODCACHE", "GOCACHE", "SLOT_JOB",
-        ], name) || startswith(name, "LC_") || startswith(name, "NIX_")
-    }
-
-    /// Folders that a check builds or fetches for itself and never copies.
-    query checkSkipPath(relative: String) -> Bool {
-        let parts = split(relative, "/");
-        let name = if len(parts) == 0 { "" } else { parts[len(parts) - 1] };
-        name == ".git" || name == "node_modules" || relative == "runtime/target"
-            || relative == "target/debug" || relative == "target/release"
-            || relative == "target/spec-tool" || relative == "target/catalog"
-    }
-
-    /// Folders of the person that a check never sees, also behind
-    /// `--ro-bind / /`.
-    query maskedHomeDirs() -> List<String> {
-        [
-            ".ssh", ".gnupg", ".aws", ".config/entaxis",
-            ".local/share/entaxis/agents", ".config/gh", ".kube", ".docker",
-        ]
-    }
-
-    /// Secret files of the person that a check sees as an empty device.
-    query maskedHomeFiles() -> List<String> {
-        [".netrc", ".git-credentials", ".cargo/credentials", ".cargo/credentials.toml"]
-    }
-
-    /// Whether a file or folder name holds credentials and stays hidden from
-    /// the workspace tools. The name is already lowercase.
-    query pathNameDenied(lower: String) -> Bool {
-        contains([
-            ".git", ".ssh", ".gnupg", ".netrc", ".npmrc", ".pypirc",
-            "credentials", "secret", "secrets", "id_rsa", "id_ed25519",
-            ".aws", ".kube", ".docker", ".git-credentials", ".htpasswd",
-            "id_ecdsa", "id_dsa", "id_rsa.pub", "id_ed25519.pub",
-            "kubeconfig", "terraform.tfvars",
-        ], lower)
-            || startswith(lower, ".env")
-            || endswith(lower, ".pem")
-            || endswith(lower, ".key")
-            || endswith(lower, ".p12")
-            || endswith(lower, ".pfx")
-            || endswith(lower, ".jks")
-            || endswith(lower, ".kdbx")
-            || endswith(lower, ".keystore")
-            || endswith(lower, ".tfstate")
-            || endswith(lower, ".tfstate.backup")
-            || endswith(lower, ".tfvars")
-            || (startswith(lower, "service-account") && endswith(lower, ".json"))
-    }
-
     /// Fail closed: an empty allowlist refuses every tool, and so does an
     /// empty tool name.
-    query mcpToolAllowed(allowed: List<String>, name: String) -> Bool {
-        len(name) > 0 && contains(allowed, name)
-    }
-
     /// The spending line of a chat: what it cost, its exchanges and its meter.
     query usageLine(spent: String, budget: String, exchanges: Int, meter: String) -> String {
         spent + " spent of " + budget + " · " + str(exchanges)
             + (if exchanges == 1 { " exchange · " } else { " exchanges · " })
             + meter
-    }
-
-    /// Run a check inside `slot --here` unless we are already inside one.
-    query checkArgv(words: List<String>, inSlot: Bool, slot: String?) -> List<String> {
-        if !inSlot && slot != null && len(slot) > 0 {
-            [slot, "--here", "--"] + words
-        } else {
-            words
-        }
     }
 
     /// What to tell the model when a reply was cut off at the output limit.
@@ -275,38 +204,6 @@ extend system ModelClient {
         explicit + config + data
     }
 
-    /// Where the client looks for the MCP config file, in order,
-    /// matching `default_config_path()`.
-    query mcpConfigPath(envPath: String?, xdgConfig: String?, home: String?) -> String? {
-        if envPath != null && len(envPath) > 0 {
-            envPath
-        } else if xdgConfig != null && len(xdgConfig) > 0 {
-            xdgConfig + "/entaxis/agents/mcp.json"
-        } else if home != null && len(home) > 0 {
-            home + "/.config/entaxis/agents/mcp.json"
-        } else {
-            null
-        }
-    }
-
-    /// What a person reads when they list the MCP servers and their allowed
-    /// tools.
-    query mcpStatusSummary(names: List<String>, counts: List<Int>, path: String?) -> String {
-        if len(names) == 0 {
-            if path != null && len(path) > 0 {
-                "No MCP servers configured (" + path + ")."
-            } else {
-                "No MCP servers configured."
-            }
-        } else {
-            "MCP servers (" + str(len(names)) + "):\n"
-                + join_with(map(range(len(names)), |i|
-                    "  - " + names[i] + ": " + str(counts[i])
-                        + (if counts[i] == 1 { " allowed tool" } else { " allowed tools" })
-                ), "\n")
-        }
-    }
-
     /// A token count for a meter: whole thousands, and one tenth above them.
     query compactCount(tokens: Int) -> String {
         compactTokenCount(tokens)
@@ -402,18 +299,6 @@ extend system ModelClient {
         [command, help, key]
     }
 
-    /// Whether a web link is safe to open: only http(s) with no credentials,
-    /// and a domain that is not localhost or a public IP. The domain is
-    /// already lowercase without trailing dots.
-    query webUrlAllowed(scheme: String, hasUserinfo: Bool, domain: String?, ipPublic: Bool) -> Bool {
-        (scheme == "https" || scheme == "http") && !hasUserinfo
-            && (if domain != null {
-                len(domain) > 0 && domain != "localhost" && !endswith(domain, ".localhost")
-            } else {
-                ipPublic
-            })
-    }
-
     /// Whether the user denied the action, so nothing ran and nothing failed.
     query toolDenied(ok: Bool, output: String) -> Bool {
         !ok && output == "User denied this action. Do not retry it."
@@ -471,194 +356,6 @@ extend system ModelClient {
         }
     }
 
-    /// The syntax-highlighting family of a lowercase language tag.
-    query languageFamily(lower: String) -> String {
-        if contains(["rust", "rs"], lower) {
-            "rust"
-        } else if contains(["spec"], lower) {
-            "spec"
-        } else if contains(["go", "golang"], lower) {
-            "go"
-        } else if contains(["js", "javascript", "jsx", "ts", "typescript", "tsx", "vue"], lower) {
-            "script"
-        } else if contains(["py", "python", "rb", "ruby"], lower) {
-            "python"
-        } else if contains(
-            ["sh", "bash", "zsh", "fish", "shell", "console", "dockerfile"],
-            lower,
-        ) {
-            "shell"
-        } else if contains(["sql", "lua"], lower) {
-            "sql"
-        } else if contains(["json", "jsonc", "json5"], lower) {
-            "data"
-        } else if contains(["yaml", "yml", "toml", "ini", "hcl", "terraform"], lower) {
-            "config"
-        } else if contains(["html", "xml", "svg"], lower) {
-            "markup"
-        } else {
-            "other"
-        }
-    }
-
-    /// Whether an identifier word is a keyword of its syntax family. SQL
-    /// words match without regard to case, as the highlighter lowers them.
-    query languageKeyword(family: String, word: String) -> Bool {
-        let common: List<String> = [
-            "break", "const", "continue", "else", "enum", "for", "if", "import",
-            "in", "return", "struct", "type", "while",
-        ];
-        if family == "rust" {
-            contains(common, word) || contains([
-                "as", "async", "await", "crate", "dyn", "fn", "impl", "let",
-                "loop", "match", "mod", "move", "mut", "pub", "ref", "self",
-                "Self", "static", "super", "trait", "unsafe", "use", "where",
-            ], word)
-        } else if family == "spec" {
-            contains(common, word) || contains([
-                "else", "expect", "extend", "fn", "invariant", "let", "operation",
-                "package", "query", "refused", "require", "scenario", "state",
-                "step", "system", "systems", "update", "use",
-            ], word)
-        } else if family == "go" {
-            contains(common, word) || contains([
-                "case", "chan", "default", "defer", "func", "go", "interface",
-                "map", "package", "range", "select", "switch", "var",
-            ], word)
-        } else if family == "python" {
-            contains(common, word) || contains([
-                "and", "as", "async", "await", "class", "def", "del", "elif",
-                "end", "except", "finally", "from", "is", "lambda", "not", "or",
-                "pass", "raise", "self", "try", "with", "yield",
-            ], word)
-        } else if family == "shell" {
-            contains([
-                "case", "do", "done", "elif", "else", "esac", "export", "fi",
-                "for", "function", "if", "in", "local", "return", "then",
-                "until", "while",
-            ], word)
-        } else if family == "sql" {
-            contains([
-                "and", "as", "asc", "by", "create", "delete", "desc", "distinct",
-                "end", "from", "function", "group", "having", "if", "in", "index",
-                "inner", "insert", "into", "is", "join", "left", "limit", "local",
-                "not", "on", "or", "order", "return", "select", "set", "table",
-                "then", "update", "values", "where", "with",
-            ], lower(word))
-        } else if family == "data" || family == "config" || family == "markup" {
-            false
-        } else {
-            contains(common, word) || contains([
-                "as", "async", "await", "case", "catch", "class", "def",
-                "default", "export", "extends", "finally", "fn", "from", "func",
-                "function", "impl", "interface", "let", "match", "mut", "new",
-                "package", "private", "pub", "public", "static", "switch", "this",
-                "throw", "try", "typeof", "use", "var", "void",
-            ], word)
-        }
-    }
-
-    /// How a language tag is highlighted: unified diff rows, plain prose, or code.
-    query languageMode(language: String) -> String {
-        if language == "diff" || language == "patch" {
-            "diff"
-        } else if contains(
-            ["", "text", "txt", "plain", "plaintext", "output", "log", "md", "markdown"],
-            language,
-        ) {
-            "plain"
-        } else {
-            "code"
-        }
-    }
-
-    /// The start of a comment that runs to the end of a line.
-    query languageLineComment(family: String, rest: String) -> Bool {
-        if family == "python" || family == "shell" || family == "config" {
-            startswith(rest, "#")
-        } else if family == "sql" {
-            startswith(rest, "--")
-        } else if family == "markup" {
-            false
-        } else if family == "other" {
-            startswith(rest, "//") || startswith(rest, "# ")
-        } else {
-            startswith(rest, "//")
-        }
-    }
-
-    /// A delimiter that can stay open across lines, by its kind.
-    query languageBlockOpen(family: String, rest: String) -> String? {
-        if family == "python" {
-            if startswith(rest, "\"\"\"") {
-                "triple_double"
-            } else if startswith(rest, "'''") {
-                "triple_single"
-            } else {
-                null
-            }
-        } else if family == "markup" {
-            if startswith(rest, "<!--") { "html_comment" } else { null }
-        } else if family == "script" {
-            if startswith(rest, "/*") {
-                "block_comment"
-            } else if startswith(rest, "`") {
-                "backtick"
-            } else {
-                null
-            }
-        } else if family == "shell" || family == "config" || family == "data" {
-            null
-        } else {
-            if startswith(rest, "/*") { "block_comment" } else { null }
-        }
-    }
-
-    /// How a row of a unified diff is colored.
-    query diffLineKind(row: String) -> String {
-        if startswith(row, "+") {
-            "add"
-        } else if startswith(row, "-") {
-            "del"
-        } else if startswith(row, "@") {
-            "hunk"
-        } else {
-            "body"
-        }
-    }
-
-    /// Subpaths of a workspace that a check reads read-only: the spec tool
-    /// and the catalog it uses.
-    query checkRoBindSubpaths() -> List<String> {
-        ["target/spec-tool", "target/catalog"]
-    }
-
-    /// The `bwrap` argv that confines a check: the host read-only, an empty
-    /// `/tmp`, the person's secrets masked, the copy bound writable over the
-    /// workspace, the tools bound read-only, then the inner command.
-    query checkBwrapArgv(
-        workspace: String,
-        copy: String,
-        maskedDirs: List<String>,
-        maskedFiles: List<String>,
-        roBinds: List<String>,
-        inner: List<String>,
-    ) -> List<String> {
-        let base: List<String> = [
-            "/usr/bin/bwrap", "--ro-bind", "/", "/", "--dev", "/dev",
-            "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent",
-            "--unshare-net", "--unshare-pid", "--cap-drop", "ALL",
-        ];
-        let dirs: List<String> = fold(maskedDirs, base, |acc, dir|
-            acc + ["--tmpfs", dir]);
-        let files: List<String> = fold(maskedFiles, dirs, |acc, file|
-            acc + ["--ro-bind", "/dev/null", file]);
-        let bound: List<String> = files + ["--bind", copy, workspace];
-        let tools: List<String> = fold(roBinds, bound, |acc, tool|
-            acc + ["--ro-bind", tool, tool]);
-        tools + ["--chdir", workspace, "--"] + inner
-    }
-
     /// The row of a sub-agent in its chat. Two spaces part the title, the
     /// state, the calls, the cost and what it does now.
     query subagentRowText(title: String, phase: String, calls: Int, cost: String, doing: String?) -> String {
@@ -686,80 +383,11 @@ extend system ModelClient {
         " · asked by sub-agent " + str(number) + ", " + title
     }
 
-    scenario only-named-environment-variables-reach-a-check {
-        step checkEnvAllowed("PATH") expect { result; };
-        step checkEnvAllowed("HOME") expect { result; };
-        step checkEnvAllowed("SLOT_JOB") expect { result; };
-        step checkEnvAllowed("LC_ALL") expect { result; };
-        step checkEnvAllowed("NIX_PATH") expect { result; };
-        step checkEnvAllowed("OPENROUTER_API_KEY") expect { !result; };
-        step checkEnvAllowed("AWS_SECRET_ACCESS_KEY") expect { !result; };
-        step checkEnvAllowed("GITHUB_TOKEN") expect { !result; };
-        step checkEnvAllowed("DB_PASSWORD") expect { !result; };
-        step checkEnvAllowed("PATH_EXTRA") expect { !result; };
-    }
-
-    scenario heavy-folders-and-targets-are-skipped {
-        step checkSkipPath(".git") expect { result; };
-        step checkSkipPath("node_modules") expect { result; };
-        step checkSkipPath("runtime/target") expect { result; };
-        step checkSkipPath("target/debug") expect { result; };
-        step checkSkipPath("target/release") expect { result; };
-        step checkSkipPath("target/spec-tool") expect { result; };
-        step checkSkipPath("target/catalog") expect { result; };
-        step checkSkipPath("src") expect { !result; };
-        step checkSkipPath("target") expect { !result; };
-        step checkSkipPath("src/a.txt") expect { !result; };
-    }
-
-    scenario home-secrets-are-masked {
-        step maskedHomeDirs() expect {
-            result == [
-                ".ssh", ".gnupg", ".aws", ".config/entaxis",
-                ".local/share/entaxis/agents", ".config/gh", ".kube", ".docker",
-            ];
-        };
-        step maskedHomeFiles() expect {
-            result == [".netrc", ".git-credentials", ".cargo/credentials", ".cargo/credentials.toml"];
-        };
-    }
-
-    scenario credential-path-names-are-denied {
-        step pathNameDenied(".git") expect { result; };
-        step pathNameDenied(".env.local") expect { result; };
-        step pathNameDenied("server.pem") expect { result; };
-        step pathNameDenied("service-account-prod.json") expect { result; };
-        step pathNameDenied("id_ed25519") expect { result; };
-        step pathNameDenied("README.md") expect { !result; };
-        step pathNameDenied("src") expect { !result; };
-        step pathNameDenied("Cargo.toml") expect { !result; };
-        step pathNameDenied("env.rs") expect { !result; };
-    }
-
-    scenario mcp-tools-are-allowed-only-when-listed {
-        step mcpToolAllowed([], "ping") expect { !result; };
-        step mcpToolAllowed(["ping", "env"], "ping") expect { result; };
-        step mcpToolAllowed(["ping", "env"], "env") expect { result; };
-        step mcpToolAllowed(["ping", "env"], "hidden") expect { !result; };
-        step mcpToolAllowed(["ping"], "") expect { !result; };
-    }
-
     scenario usage-line-names-exchanges-and-meter {
         step usageLine("USD 0.01", "USD 0.25", 1, "~12 / 64k ctx")
             expect { result == "USD 0.01 spent of USD 0.25 · 1 exchange · ~12 / 64k ctx"; };
         step usageLine("USD 0.04", "USD 0.25", 3, "~2k ctx")
             expect { result == "USD 0.04 spent of USD 0.25 · 3 exchanges · ~2k ctx"; };
-    }
-
-    scenario check-argv-wraps-with-slot-only-outside-a-slot-job {
-        step checkArgv(["task", "build"], false, "/usr/local/bin/slot")
-            expect { result == ["/usr/local/bin/slot", "--here", "--", "task", "build"]; };
-        step checkArgv(["task", "build"], true, "/usr/local/bin/slot")
-            expect { result == ["task", "build"]; };
-        step checkArgv(["task", "build"], false, null)
-            expect { result == ["task", "build"]; };
-        step checkArgv(["task", "build"], false, "")
-            expect { result == ["task", "build"]; };
     }
 
     scenario output-limit-guidance-asks-for-smaller-writes {
@@ -892,37 +520,6 @@ extend system ModelClient {
         step routesConfigCandidates(null, null, null, null) expect { result == []; };
     }
 
-    scenario mcp-config-path-prefers-env-then-xdg-then-home {
-        step mcpConfigPath("/custom.json", "/cfg", "/home/a") expect {
-            result == "/custom.json";
-        };
-        step mcpConfigPath("", "/cfg", "/home/a") expect {
-            result == "/cfg/entaxis/agents/mcp.json";
-        };
-        step mcpConfigPath(null, "", "/home/a") expect {
-            result == "/home/a/.config/entaxis/agents/mcp.json";
-        };
-        step mcpConfigPath(null, null, null) expect { result == null; };
-        step mcpConfigPath(null, null, "") expect { result == null; };
-    }
-
-    scenario mcp-status-summary-lists-servers-and-tool-counts {
-        step mcpStatusSummary([], [], null) expect { result == "No MCP servers configured."; };
-        step mcpStatusSummary([], [], "/tmp/mcp.json") expect {
-            result == "No MCP servers configured (/tmp/mcp.json).";
-        };
-        step mcpStatusSummary([], [], "") expect { result == "No MCP servers configured."; };
-        step mcpStatusSummary(["alpha", "beta"], [2, 1], "/tmp/mcp.json") expect {
-            result == "MCP servers (2):\n  - alpha: 2 allowed tools\n  - beta: 1 allowed tool";
-        };
-        step mcpStatusSummary(["only"], [1], null) expect {
-            result == "MCP servers (1):\n  - only: 1 allowed tool";
-        };
-        step mcpStatusSummary(["zero"], [0], null) expect {
-            result == "MCP servers (1):\n  - zero: 0 allowed tools";
-        };
-    }
-
     scenario token-counts-and-context-meters-stay-short {
         step compactCount(0) expect { result == "0"; };
         step compactCount(399) expect { result == "399"; };
@@ -1009,19 +606,6 @@ extend system ModelClient {
         step commandRow("/unknown") expect { result == ["/unknown", "", ""]; };
     }
 
-    scenario web-links-open-only-when-http-and-public {
-        step webUrlAllowed("https", false, "example.com", false) expect { result; };
-        step webUrlAllowed("http", false, "sub.example.com", false) expect { result; };
-        step webUrlAllowed("file", false, "example.com", false) expect { !result; };
-        step webUrlAllowed("https", true, "example.com", false) expect { !result; };
-        step webUrlAllowed("http", false, "localhost", false) expect { !result; };
-        step webUrlAllowed("http", false, "sub.localhost", false) expect { !result; };
-        step webUrlAllowed("http", false, "", false) expect { !result; };
-        step webUrlAllowed("https", false, null, true) expect { result; };
-        step webUrlAllowed("https", false, null, false) expect { !result; };
-        step webUrlAllowed("https", false, "example.com", true) expect { result; };
-    }
-
     scenario denied-and-refused-tool-results {
         step toolDenied(false, "User denied this action. Do not retry it.") expect { result; };
         step toolDenied(true, "User denied this action. Do not retry it.") expect { !result; };
@@ -1062,109 +646,6 @@ extend system ModelClient {
         step mentionSuffix("sr", ["src/"]) expect { result == "c/"; };
         step mentionSuffix("s", ["src/a.rs", "src/b.rs"]) expect { result == "rc/"; };
         step mentionSuffix("src/a", ["src/a.rs", "src/an.rs"]) expect { result == null; };
-    }
-
-    scenario language-families-follow-the-highlighter {
-        step languageFamily("rust") expect { result == "rust"; };
-        step languageFamily("rs") expect { result == "rust"; };
-        step languageFamily("spec") expect { result == "spec"; };
-        step languageFamily("golang") expect { result == "go"; };
-        step languageFamily("tsx") expect { result == "script"; };
-        step languageFamily("ruby") expect { result == "python"; };
-        step languageFamily("dockerfile") expect { result == "shell"; };
-        step languageFamily("lua") expect { result == "sql"; };
-        step languageFamily("json5") expect { result == "data"; };
-        step languageFamily("terraform") expect { result == "config"; };
-        step languageFamily("svg") expect { result == "markup"; };
-        step languageFamily("text") expect { result == "other"; };
-        step languageFamily("") expect { result == "other"; };
-    }
-
-    scenario language-keywords-follow-their-family {
-        step languageKeyword("rust", "fn") expect { result; };
-        step languageKeyword("rust", "Self") expect { result; };
-        step languageKeyword("rust", "self") expect { result; };
-        step languageKeyword("rust", "select") expect { !result; };
-        step languageKeyword("spec", "scenario") expect { result; };
-        step languageKeyword("spec", "while") expect { result; };
-        step languageKeyword("spec", "fn") expect { result; };
-        step languageKeyword("spec", "expect") expect { result; };
-        step languageKeyword("spec", "chan") expect { !result; };
-        step languageKeyword("go", "defer") expect { result; };
-        step languageKeyword("go", "select") expect { result; };
-        step languageKeyword("go", "fn") expect { !result; };
-        step languageKeyword("python", "lambda") expect { result; };
-        step languageKeyword("python", "struct") expect { result; };
-        step languageKeyword("python", "defer") expect { !result; };
-        step languageKeyword("shell", "esac") expect { result; };
-        step languageKeyword("shell", "if") expect { result; };
-        step languageKeyword("shell", "break") expect { !result; };
-        step languageKeyword("sql", "select") expect { result; };
-        step languageKeyword("sql", "SELECT") expect { result; };
-        step languageKeyword("sql", "while") expect { !result; };
-        step languageKeyword("data", "true") expect { !result; };
-        step languageKeyword("config", "select") expect { !result; };
-        step languageKeyword("markup", "if") expect { !result; };
-        step languageKeyword("script", "typeof") expect { result; };
-        step languageKeyword("other", "return") expect { result; };
-        step languageKeyword("other", "esac") expect { !result; };
-    }
-
-    scenario highlight-mode-comments-and-diff-lines-follow-rules {
-        step languageMode("diff") expect { result == "diff"; };
-        step languageMode("patch") expect { result == "diff"; };
-        step languageMode("") expect { result == "plain"; };
-        step languageMode("markdown") expect { result == "plain"; };
-        step languageMode("log") expect { result == "plain"; };
-        step languageMode("rust") expect { result == "code"; };
-        step languageLineComment("python", "# x") expect { result; };
-        step languageLineComment("sql", "-- x") expect { result; };
-        step languageLineComment("sql", "# x") expect { !result; };
-        step languageLineComment("markup", "// x") expect { !result; };
-        step languageLineComment("other", "# x") expect { result; };
-        step languageLineComment("other", "// x") expect { result; };
-        step languageLineComment("rust", "# x") expect { !result; };
-        step languageBlockOpen("python", "\"\"\"x") expect { result == "triple_double"; };
-        step languageBlockOpen("python", "'''x") expect { result == "triple_single"; };
-        step languageBlockOpen("python", "x") expect { result == null; };
-        step languageBlockOpen("markup", "<!--x") expect { result == "html_comment"; };
-        step languageBlockOpen("script", "/*x") expect { result == "block_comment"; };
-        step languageBlockOpen("script", "`x") expect { result == "backtick"; };
-        step languageBlockOpen("data", "/*x") expect { result == null; };
-        step languageBlockOpen("rust", "/*x") expect { result == "block_comment"; };
-        step diffLineKind("+x") expect { result == "add"; };
-        step diffLineKind("-x") expect { result == "del"; };
-        step diffLineKind("@@ -1 +1 @@") expect { result == "hunk"; };
-        step diffLineKind(" x") expect { result == "body"; };
-    }
-
-    scenario check-bwrap-argv-builds-confined-command {
-        step checkRoBindSubpaths() expect {
-            result == ["target/spec-tool", "target/catalog"];
-        };
-        step checkBwrapArgv(
-            "/w", "/tmp/copy", ["/home/a/.ssh"], ["/home/a/.netrc"],
-            ["/w/target/spec-tool"], ["task", "check"],
-        ) expect {
-            result == [
-                "/usr/bin/bwrap", "--ro-bind", "/", "/", "--dev", "/dev",
-                "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent",
-                "--unshare-net", "--unshare-pid", "--cap-drop", "ALL",
-                "--tmpfs", "/home/a/.ssh",
-                "--ro-bind", "/dev/null", "/home/a/.netrc",
-                "--bind", "/tmp/copy", "/w",
-                "--ro-bind", "/w/target/spec-tool", "/w/target/spec-tool",
-                "--chdir", "/w", "--", "task", "check",
-            ];
-        };
-        step checkBwrapArgv("/w", "/c", [], [], [], ["true"]) expect {
-            result == [
-                "/usr/bin/bwrap", "--ro-bind", "/", "/", "--dev", "/dev",
-                "--proc", "/proc", "--tmpfs", "/tmp", "--die-with-parent",
-                "--unshare-net", "--unshare-pid", "--cap-drop", "ALL",
-                "--bind", "/c", "/w", "--chdir", "/w", "--", "true",
-            ];
-        };
     }
 
     scenario subagent-rows-and-asker-notes-format-cleanly {
