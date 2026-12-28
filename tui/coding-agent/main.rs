@@ -606,6 +606,16 @@ fn main() -> ExitCode {
         };
     }
     #[cfg(feature = "native")]
+    if !options.native.bus_send.is_empty() {
+        return match native::run_bus_send(&options.native.bus_send) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    #[cfg(feature = "native")]
     if let Some(path) = &options.native.batch {
         return match native::run_batch(path, options.native.batch_dry_run) {
             Ok(report) => {

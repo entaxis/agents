@@ -289,7 +289,7 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
         std::thread::sleep(Duration::from_millis(500));
     }
     let mut out = String::new();
-    match export::load_statuses(&[status_dir]) {
+    match export::load_statuses(std::slice::from_ref(&status_dir)) {
         Ok(statuses) => match export::format_status_report(&statuses) {
             Ok(report) => out.push_str(&report),
             Err(reason) => out.push_str(&format!("status report unavailable: {reason}\n")),
@@ -345,10 +345,37 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
         }
         out.push_str(&format!("{line}\n"));
     }
-    out.push_str(&format!(
-        "Elapsed: {}s\n",
-        batch_started.elapsed().as_secs()
-    ));
+    let elapsed = batch_started.elapsed().as_secs();
+    out.push_str(&format!("Elapsed: {elapsed}s\n"));
+    if let Some(peer) = manifest
+        .notify_peer
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        let total = manifest.workers.len();
+        let failed_count = failed.len();
+        let done_count = total.saturating_sub(failed_count);
+        let spent_micros: i64 = export::load_statuses(std::slice::from_ref(&status_dir))
+            .unwrap_or_default()
+            .iter()
+            .map(|s| s.spent_micros)
+            .sum();
+        let spent_text = format!("USD {:.6}", spent_micros as f64 / 1_000_000.0);
+        let summary = agents_runtime::native::bus::batch_summary(
+            total,
+            done_count,
+            failed_count,
+            &spent_text,
+            elapsed,
+        );
+        match agents_runtime::native::bus::default_runtime_dir().and_then(|dir| {
+            agents_runtime::native::bus::send_to_peer(&dir, "entaxis-agents", peer, &summary)
+        }) {
+            Ok(()) => println!("Notified {peer}."),
+            Err(err) => eprintln!("notify {peer} failed: {err}"),
+        }
+    }
     if failed.is_empty() {
         Ok(out)
     } else {
