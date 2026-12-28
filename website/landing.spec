@@ -223,7 +223,7 @@ fn listings() -> Listings {
             changed",
         source: trim(lookup_source()),
         steps: join_with(map(lookup_trace(), |line| step_line(line)), "\n"),
-        start: "task demo\ntask tui:preview\ntask gpu:preview\ntask install\nentaxis-window",
+        start: "task demo\ntask tui:preview\ntask gpu:preview\ntask install\nentaxis-chat [path]\nentaxis-window [path]",
     }
 }
 
@@ -403,7 +403,7 @@ component Status() {
           <Subheading id="runs-title">Runs today</Subheading>
           <Collection id="runs-list" label="Runs today">
             <Paragraph id="runs-sdk">The session SDK, generated for Go and Rust.</Paragraph>
-            <Paragraph id="runs-clients">Native Linux terminal (entaxis-chat) and wgpu/Vulkan GPU (entaxis-window) clients with reviewed edits, @path Tab-completion, Ctrl+F search, /changes, /export, sub-agents and cancellable project checks. --trace writes a JSON trace of a headless run, and --trace-report prints KPI summaries across trace files per model.</Paragraph>
+            <Paragraph id="runs-clients">Native Linux terminal (entaxis-chat) and wgpu/Vulkan GPU (entaxis-window) clients with reviewed edits, @path Tab-completion, Ctrl+F search, /changes, /export, sub-agents and cancellable project checks. --batch runs parallel workers with --batch-dry-run and live --status. --trace writes a JSON trace of a headless run, and --trace-report prints KPI summaries across trace files per model. MCP tools are reachable through /mcp, --mcp-list and --mcp-call.</Paragraph>
             <Paragraph id="runs-sandbox">A Bubblewrap workspace sandbox for file tools and vendor agents, plus a local host (agentsd) that keeps runs going while clients attach and detach. run_check also runs inside a bwrap-confined writable copy of the project with scrubbed env, no network, PID isolation and masked home credentials. An env-isolated MCP stdio client with explicit tool allowlists starts each server under setpriv with an explicit environment, piped stdio, bounded response lines and poll(2)-guarded request timeouts; /mcp, --mcp-list and --mcp-call expose configured servers.</Paragraph>
           </Collection>
         </Card>
@@ -441,7 +441,7 @@ component Start(commands: String) {
         <Stack id="start-text">
           <Paragraph id="start-access">The source repository is private today. You need Task, jq, Go, Rust with Cargo and access to the private Entaxis repositories: the systems and work checkouts beside this one, or ROOT, SYSTEMS_REPO and WORK_REPO for another location. Run the commands from the repository root. The first task you run installs the pinned Spec compiler, so the recorded examples work on a fresh checkout.</Paragraph>
           <Paragraph id="start-note">The first command builds and runs the order example without a gateway or account. The two previews open a temporary sample workspace with a scripted model; the GPU preview needs a graphical session and a wgpu adapter.</Paragraph>
-          <Paragraph id="start-live">For live chat on Linux, run task install to place entaxis-window and entaxis-chat in ~/.local/bin, then run entaxis-window in any project folder. It defaults to native GPU mode on the current folder and auto-starts agents-gateway when your routes file is present. Use /agent to choose Native, Codex or Claude Code, and /model to choose a route.</Paragraph>
+          <Paragraph id="start-live">For live chat on Linux, run task install to place entaxis-chat and entaxis-window in ~/.local/bin. Then run entaxis-chat [path] for the terminal UI or entaxis-window [path] for the GPU desktop window: both need zero flags, default to the current folder, and auto-start agents-gateway when your routes file is present. Use /agent to choose Native, Codex or Claude Code, and /model to choose a route.</Paragraph>
         </Stack>
         <Code id="commands" filename="Terminal" language="Shell">{commands}</Code>
       </Grid>

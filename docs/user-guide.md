@@ -43,37 +43,36 @@ Contents:
 
 ## Open the app
 
-```sh
-task tui
-```
-
-opens the terminal client. On first launch the task reads the routing and
-sandbox contracts from sibling checkouts (`systems` and `work`). It reads their
-Git objects directly and does not change either checkout. A managed worktree
-uses the siblings of its primary checkout. To point at another location, pass
-`ROOT=/path/to/collection`, or name the checkouts explicitly with
-`SYSTEMS_REPO` and `WORK_REPO`.
-
-To open the native window instead:
+Install once with `task install`, which places `entaxis-chat` and
+`entaxis-window` in `~/.local/bin`. Then start the terminal UI or the GPU
+desktop window with zero flags; an optional positional path picks the project
+folder (the current folder by default):
 
 ```sh
-task gpu
+task install
+entaxis-chat                # terminal UI, current folder
+entaxis-chat /path/to/project
+entaxis-window              # GPU desktop window, current folder
+entaxis-window /path/to/project
 ```
 
-The GPU build adds the Cargo feature `gpu`. `task agents:gpu` starts on the
-agent overview. The terminal and the window share the same generated screen,
+On first launch the client reads the routing and sandbox contracts from sibling
+checkouts (`systems` and `work`). It reads their Git objects directly and does
+not change either checkout. A managed worktree uses the siblings of its primary
+checkout. To point at another location, pass `ROOT=/path/to/collection`, or
+name the checkouts explicitly with `SYSTEMS_REPO` and `WORK_REPO`.
+
+From a checkout, `task tui` and `task gpu` open the same clients without
+installing (`task tui WORKSPACE=/path/to/project` and
+`task gpu WORKSPACE=/path/to/agent-worktree` choose a project). The GPU build
+adds the Cargo feature `gpu`, and `task agents:gpu` starts on the agent
+overview. The terminal and the window share the same generated screen,
 conversation and session navigation, so menus, labels, layout, Markdown
 rendering and controls match.
 
-A prebuilt copy started outside a checkout opens without workspace tools. To
-choose a project:
-
-```sh
-task gpu WORKSPACE=/path/to/agent-worktree
-```
-
-or use `task tui WORKSPACE=/path/to/project`. From a checkout, the workspace
-defaults to that checkout.
+A prebuilt copy started outside a checkout opens without workspace tools; pass
+it a path to choose a project. From a checkout, the workspace defaults to that
+checkout.
 
 Useful extras:
 
