@@ -436,6 +436,19 @@ tasks:
         ln -sfn "$REV" "$DATA/current" &&
         ln -sfn "$DATA/current/build/bin/entaxis-window" "$HOME/.local/bin/entaxis-window" &&
         ln -sfn "$DATA/current/build/bin/entaxis-chat" "$HOME/.local/bin/entaxis-chat" &&
+        PREV=$(ls -1t "$DATA" | grep -E '^[0-9a-f]{7,}$' | grep -vxF "$REV" | head -n 1 || true) &&
+        PRUNED=0 &&
+        for dir in "$DATA"/*; do
+          [ -d "$dir" ] || continue;
+          name=${dir##*/};
+          case $name in
+            "$REV"|"$PREV") continue ;;
+            *[!0-9a-f]*) continue ;;
+          esac;
+          [ "${#name}" -ge 7 ] || continue;
+          rm -rf -- "$dir" && PRUNED=$((PRUNED + 1));
+        done &&
+        if [ "$PRUNED" -gt 0 ]; then echo "pruned $PRUNED old revision directories from $DATA"; fi &&
         echo "installed $REV to $DATA/current and $HOME/.local/bin"
 
   gpu:test:
