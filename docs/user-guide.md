@@ -278,6 +278,47 @@ run to that path, and `--trace-report <PATHS...>` prints run, exchange, tool
 call, refusal, workspace change and spend totals per model for one or more
 trace files or directories, then exits.
 
+### Parallel workers
+
+For headless parallel workers, three flags orchestrate status and batches:
+
+- `--status <PATH>` keeps a live JSON status of one headless `-p` worker at
+  that path while it runs. Each update is written atomically (temp file,
+  fsync, rename) with mode `0600`, so a poller never reads a partial file.
+- `--status-report <PATHS...>` accepts status files or directories (each
+  directory contributes its `*.status.json` files in name order), prints one
+  Spec-formatted line per worker — phase, turn, tool and change counts, spend
+  and active tool — then exits.
+- `--batch <MANIFEST.json>` runs a Spec-governed parallel batch and prints the
+  combined status and trace reports. Before spawning any worker it validates
+  disjoint path ownership (no two workers may own the same path or one inside
+  the other) and the shared budget cap (every worker's budget must be
+  positive and their sum must fit `max_budget_cents`); an overlap is refused
+  as `batch-paths-overlap` and an over-budget batch as
+  `batch-budget-exceeded`. Each worker runs in its own process with its own
+  status, trace and log.
+
+A compact manifest:
+
+```json
+{
+  "max_budget_cents": 300,
+  "status_dir": "/tmp/workers/status",
+  "trace_dir": "/tmp/workers/traces",
+  "workers": [
+    {"name": "alpha", "workspace": "/tmp/a", "prompt": "Fix the parser",
+     "paths": ["src/a.rs"], "budget_cents": 100, "max_turns": 16},
+    {"name": "beta", "workspace": "/tmp/b", "prompt": "Update the docs",
+     "paths": ["docs"], "budget_cents": 200, "max_turns": 16, "write": true}
+  ]
+}
+```
+
+`write` is optional and defaults to `false` (read-only). Duplicate or blank
+worker names, empty worker lists and budget or path violations are refused
+before anything starts; a failing worker ends the command with
+`batch-worker-failed`.
+
 ## Read several files at once
 
 On a compatible Chat Completions route, ask Native to read several files in
