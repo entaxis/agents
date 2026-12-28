@@ -2,9 +2,19 @@ systems 2
 
 package live;
 
+/// The path without trailing slashes, so `src/` and `src` compare equal.
+fn batchPathTrimmed(path: String) -> String {
+    let parts: List<String> = split(path, "/");
+    let last: Int = fold(range(len(parts)), -1, |found, i|
+        if parts[i] != "" { i } else { found });
+    join_with(slice(parts, 0, last + 1), "/")
+}
+
 /// Whether two relative paths overlap: the same path, or one inside the other.
 fn pathOverlaps(a: String, b: String) -> Bool {
-    a == b || startswith(a, b + "/") || startswith(b, a + "/")
+    let x: String = batchPathTrimmed(a);
+    let y: String = batchPathTrimmed(b);
+    x == y || startswith(x, y + "/") || startswith(y, x + "/")
 }
 
 /// The sum of the cents of the workers.
@@ -25,15 +35,37 @@ extend system ModelClient {
         maxCents > 0 && all(workerCents, |c| c > 0) && batchSumInt(workerCents) <= maxCents
     }
 
+    /// Whether a worker name is safe as one file name in status_dir and
+    /// trace_dir: non-empty ASCII letters, digits, '-' or '_'. Fails closed.
+    query batchWorkerNameSafe(name: String) -> Bool {
+        let alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+        let allowed: List<String> = map(range(len(alphabet)), |i| slice(alphabet, i, i + 1));
+        len(name) > 0 && all(range(len(name)), |i| contains(allowed, slice(name, i, i + 1)))
+    }
+
     scenario batch-policy-enforces-disjoint-paths-and-budget {
         step batchPathsDisjoint([["src/a.rs"], ["docs"]]) expect { result; };
         step batchPathsDisjoint([["src/a.rs", "docs"], ["src/a/rs"]]) expect { result; };
         step batchPathsDisjoint([["src/a.rs"], ["src/a.rs"]]) expect { !result; };
         step batchPathsDisjoint([["src"], ["src/a.rs"]]) expect { !result; };
         step batchPathsDisjoint([["src/a.rs"], ["src"]]) expect { !result; };
+        step batchPathsDisjoint([["src/"], ["src/a.rs"]]) expect { !result; };
+        step batchPathsDisjoint([["src/"], ["src"]]) expect { !result; };
+        step batchPathsDisjoint([["docs/"], ["src/a.rs"]]) expect { result; };
         step batchBudgetAllowed([100, 200], 300) expect { result; };
         step batchBudgetAllowed([100, 200], 299) expect { !result; };
         step batchBudgetAllowed([0, 100], 200) expect { !result; };
         step batchBudgetAllowed([100], 0) expect { !result; };
+    }
+
+    scenario batch-worker-names-must-be-safe-file-names {
+        step batchWorkerNameSafe("alpha") expect { result; };
+        step batchWorkerNameSafe("alpha-2_ok") expect { result; };
+        step batchWorkerNameSafe("") expect { !result; };
+        step batchWorkerNameSafe("../escape") expect { !result; };
+        step batchWorkerNameSafe("a/b") expect { !result; };
+        step batchWorkerNameSafe("a b") expect { !result; };
+        step batchWorkerNameSafe("a\\b") expect { !result; };
+        step batchWorkerNameSafe("a\tb") expect { !result; };
     }
 }

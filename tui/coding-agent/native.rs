@@ -147,6 +147,12 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
         if worker.write {
             command.arg("--write");
         }
+        if let Some(route) = &worker.route {
+            let route = route.trim();
+            if !route.is_empty() {
+                command.arg("--route").arg(route);
+            }
+        }
         command
             .arg("--budget-cents")
             .arg(worker.budget_cents.to_string())
@@ -261,8 +267,14 @@ fn format_batch_plan(manifest: &agents_runtime::native::batch::BatchManifest) ->
         let timeout = worker
             .timeout_secs
             .map_or_else(|| "none".to_owned(), |secs| secs.to_string());
+        let route = worker
+            .route
+            .as_deref()
+            .map(str::trim)
+            .filter(|route| !route.is_empty())
+            .map_or_else(|| "none".to_owned(), str::to_owned);
         out.push_str(&format!(
-            "- {}  workspace={}  write={}  budget={}c  timeout={timeout}  paths={paths}\n",
+            "- {}  workspace={}  write={}  budget={}c  timeout={timeout}  route={route}  paths={paths}\n",
             worker.name,
             worker.workspace.display(),
             worker.write,

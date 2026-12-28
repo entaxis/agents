@@ -26,6 +26,12 @@ pub fn budget_allowed(worker_cents: &[i64], max_cents: i64) -> bool {
     .unwrap_or(false)
 }
 
+/// Whether a worker name is safe as one file name in `status_dir` and
+/// `trace_dir`: non-empty ASCII letters, digits, '-' or '_'. Fails closed.
+pub fn worker_name_safe(name: &str) -> bool {
+    query("batchWorkerNameSafe", &[("name", text(name))]).unwrap_or(false)
+}
+
 /// One parallel batch of workers, as its manifest file describes it.
 #[derive(Debug, Clone, Deserialize)]
 pub struct BatchManifest {
@@ -48,6 +54,9 @@ pub struct BatchWorker {
     pub timeout_secs: Option<u64>,
     #[serde(default)]
     pub write: bool,
+    /// Optional gateway route alias for this worker only.
+    #[serde(default)]
+    pub route: Option<String>,
 }
 
 /// Refuse a batch before any worker starts when its names, paths or shared
@@ -62,6 +71,9 @@ pub fn validate_manifest(manifest: &BatchManifest) -> Result<()> {
         }
         if manifest.workers[..i].iter().any(|w| w.name == worker.name) {
             return Err("batch-worker-name-duplicate".into());
+        }
+        if !worker_name_safe(&worker.name) {
+            return Err("batch-worker-name-unsafe".into());
         }
         if worker.timeout_secs == Some(0) {
             return Err("batch-timeout-invalid".into());
@@ -93,6 +105,7 @@ mod tests {
             max_turns: 8,
             timeout_secs: None,
             write: false,
+            route: None,
         }
     }
 
@@ -156,5 +169,99 @@ mod tests {
             validate_manifest(&bad_timeout).unwrap_err(),
             "batch-timeout-invalid"
         );
+    }
+
+    #[test]
+    fn validate_manifest_rejects_zero_timeout() {
+        let mut timed = worker("alpha", &["src/a.rs"], 100);
+        timed.timeout_secs = Some(0);
+        let batch = manifest(vec![timed], 100);
+        assert_eq!(
+            validate_manifest(&batch).unwrap_err(),
+            "batch-timeout-invalid"
+        );
+    }
+
+    #[test]
+    fn validate_manifest_rejects_empty_duplicate_and_unsafe_names() {
+        let blank = manifest(vec![worker("  ", &["src/a.rs"], 100)], 100);
+        assert_eq!(
+            validate_manifest(&blank).unwrap_err(),
+            "batch-worker-name-empty"
+        );
+
+        let duplicate = manifest(
+            vec![
+                worker("alpha", &["src/a.rs"], 100),
+                worker("alpha", &["src/b.rs"], 100),
+            ],
+            200,
+        );
+        assert_eq!(
+            validate_manifest(&duplicate).unwrap_err(),
+            "batch-worker-name-duplicate"
+        );
+
+        let escape = manifest(vec![worker("../escape", &["src/a.rs"], 100)], 100);
+        assert_eq!(
+            validate_manifest(&escape).unwrap_err(),
+            "batch-worker-name-unsafe"
+        );
+
+        let slash = manifest(vec![worker("a/b", &["src/a.rs"], 100)], 100);
+        assert_eq!(
+            validate_manifest(&slash).unwrap_err(),
+            "batch-worker-name-unsafe"
+        );
+    }
+
+    #[test]
+    fn validate_manifest_rejects_trailing_slash_path_overlap() {
+        let overlap = manifest(
+            vec![
+                worker("alpha", &["src/"], 100),
+                worker("beta", &["src/a.rs"], 100),
+            ],
+            200,
+        );
+        assert_eq!(
+            validate_manifest(&overlap).unwrap_err(),
+            "batch-paths-overlap"
+        );
+
+        let same = manifest(
+            vec![
+                worker("alpha", &["src/"], 100),
+                worker("beta", &["src"], 100),
+            ],
+            200,
+        );
+        assert_eq!(validate_manifest(&same).unwrap_err(), "batch-paths-overlap");
+    }
+
+    #[test]
+    fn batch_worker_route_is_optional_in_json() {
+        let without = serde_json::json!({
+            "name": "alpha",
+            "workspace": "/tmp/alpha",
+            "prompt": "do alpha",
+            "paths": ["src/a.rs"],
+            "budget_cents": 100,
+            "max_turns": 8
+        });
+        let parsed: BatchWorker = serde_json::from_value(without).unwrap();
+        assert_eq!(parsed.route, None);
+
+        let with = serde_json::json!({
+            "name": "beta",
+            "workspace": "/tmp/beta",
+            "prompt": "do beta",
+            "paths": [],
+            "budget_cents": 100,
+            "max_turns": 4,
+            "route": "code"
+        });
+        let parsed: BatchWorker = serde_json::from_value(with).unwrap();
+        assert_eq!(parsed.route.as_deref(), Some("code"));
     }
 }
