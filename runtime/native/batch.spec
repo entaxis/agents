@@ -125,7 +125,8 @@ extend system ModelClient {
     }
 
     scenario batch-default-context-kib-is-allowed {
-        step batchContextAllowed(batchDefaultContextKib()) expect { result; };
+        step batchDefaultContextKib() expect { result == 128; };
+        step batchContextAllowed(128) expect { result; };
     }
 
     scenario batch-worker-names-must-be-safe-file-names {

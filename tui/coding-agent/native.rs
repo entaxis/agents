@@ -126,6 +126,26 @@ pub(super) fn status_report(paths: &[PathBuf]) -> std::result::Result<String, St
 type BatchChild = (String, std::process::Child, Option<(Instant, u64)>);
 
 /// Spawn one batch worker in its own process group with its own status, trace and log.
+fn handle_context_command(arg: &str) -> String {
+    if arg.is_empty() {
+        return match agents_runtime::native::protocol::context_kib_cap() {
+            Some(kib) => format!("Context cap: {kib} KiB (use `/context off` to clear)"),
+            None => "Context cap: route default (use `/context <KiB>` to set, >= 16)".into(),
+        };
+    }
+    if matches!(arg.to_ascii_lowercase().as_str(), "off" | "none" | "default") {
+        agents_runtime::native::protocol::set_context_kib_cap(None);
+        return "Context cap cleared (route default).".into();
+    }
+    match arg.parse::<usize>() {
+        Ok(kib) if agents_runtime::native::batch::context_allowed(kib) => {
+            agents_runtime::native::protocol::set_context_kib_cap(Some(kib));
+            format!("Context cap set to {kib} KiB.")
+        }
+        _ => "Invalid context cap: use `/context <KiB>` (>= 16) or `/context off`.".into(),
+    }
+}
+
 fn spawn_batch_worker(
     exe: &Path,
     manifest: &agents_runtime::native::batch::BatchManifest,
@@ -150,9 +170,9 @@ fn spawn_batch_worker(
             command.arg("--route").arg(route);
         }
     }
-    if let Some(kib) = worker.context_kib {
-        command.arg("--context-kib").arg(kib.to_string());
-    }
+    command
+        .arg("--context-kib")
+        .arg(worker.effective_context_kib().to_string());
     command
         .arg("--budget-cents")
         .arg(worker.budget_cents.to_string())
@@ -322,9 +342,7 @@ fn format_batch_plan(manifest: &agents_runtime::native::batch::BatchManifest) ->
             .map(str::trim)
             .filter(|route| !route.is_empty())
             .map_or_else(|| "none".to_owned(), str::to_owned);
-        let ctx = worker
-            .context_kib
-            .map_or_else(String::new, |kib| format!("  ctx={kib}KiB"));
+        let ctx = format!("  ctx={}KiB", worker.effective_context_kib());
         out.push_str(&format!(
             "- {}  workspace={}  write={}  budget={}c  timeout={timeout}  route={route}{ctx}  paths={paths}\n",
             worker.name,
@@ -1453,6 +1471,9 @@ fn lines(
                     println!("No workspace open for /sh.");
                 }
             }
+            Intent::Context => {
+                println!("{}", handle_context_command(screen.argument.trim()));
+            }
             Intent::Changes | Intent::Export | Intent::Mcp => {
                 return Err("interactive-only".into());
             }
@@ -2459,6 +2480,10 @@ impl Chat {
                     self.log
                         .push(Message::Error("No workspace open for /sh.".into()));
                 }
+            }
+            Intent::Context => {
+                self.log
+                    .push(Message::Note(handle_context_command(state.argument.trim())));
             }
             Intent::Mcp if !state.argument.trim().is_empty() => {
                 let argument = state.argument.trim();

@@ -17,6 +17,12 @@ pub fn set_context_kib_cap(kib: Option<usize>) {
     CONTEXT_CAP_BYTES.store(kib.unwrap_or(0).saturating_mul(1024), Ordering::Relaxed);
 }
 
+/// The host's context cap in KiB, or `None` when no cap is set.
+pub fn context_kib_cap() -> Option<usize> {
+    let bytes = CONTEXT_CAP_BYTES.load(Ordering::Relaxed);
+    if bytes == 0 { None } else { Some(bytes / 1024) }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Quote {

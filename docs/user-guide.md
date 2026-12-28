@@ -162,6 +162,7 @@ These commands are available while idle:
 | `/stats` | Same as the activity panel (Ctrl+T) |
 | `/mcp` | List MCP servers and their allowed tools |
 | `/sh <cmd>` | Run a confined shell command in the workspace (`bwrap`, secrets masked) |
+| `/context [kib\|off]` | Show, set (`>= 16` KiB), or clear the Spec-governed context cap |
 
 MCP servers are configured in `~/.config/entaxis/agents/mcp.json`; `--mcp-list` prints each server's status and allowlisted tools, and `--mcp-call <SERVER> <TOOL> [JSON]` invokes one tool.
 
