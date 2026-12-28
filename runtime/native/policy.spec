@@ -349,6 +349,7 @@ extend system ModelClient {
             else if command == "/export" { "Export session trace" }
             else if command == "/mcp" { "List MCP servers" }
             else if command == "/sh" { "Run confined shell command" }
+            else if command == "/context" { "Set or clear the context cap in KiB (e.g. /context 80 or /context off)" }
             else if command == "/reset" { "Clear this chat" }
             else if command == "/help" { "View shortcuts" }
             else if command == "/quit" { "Exit" }
@@ -360,6 +361,63 @@ extend system ModelClient {
             else if command == "/settings" { "F5" }
             else { "" };
         [command, help, key]
+    }
+
+    /// The namespaced name of an MCP tool: `mcp__<server>__<tool>`.
+    query mcpToolName(server: String, tool: String) -> String {
+        "mcp__" + server + "__" + tool
+    }
+
+    /// The server segment of a well-formed MCP tool name, else null.
+    query mcpToolServer(name: String) -> String? {
+        if len(name) <= 5 || slice(name, 0, 5) != "mcp__" {
+            null
+        } else {
+            let rest: String = slice(name, 5, len(name));
+            let parts: List<String> = split(rest, "__");
+            if len(parts) == 2 && len(parts[0]) > 0 && len(parts[1]) > 0 {
+                parts[0]
+            } else {
+                null
+            }
+        }
+    }
+
+    /// The tool segment of a well-formed MCP tool name, else null.
+    query mcpToolMember(name: String) -> String? {
+        if len(name) <= 5 || slice(name, 0, 5) != "mcp__" {
+            null
+        } else {
+            let rest: String = slice(name, 5, len(name));
+            let parts: List<String> = split(rest, "__");
+            if len(parts) == 2 && len(parts[0]) > 0 && len(parts[1]) > 0 {
+                parts[1]
+            } else {
+                null
+            }
+        }
+    }
+
+    scenario mcp-tool-names-route-between-server-and-tool {
+        step commandRow("/context") expect {
+            result == ["/context", "Set or clear the context cap in KiB (e.g. /context 80 or /context off)", ""];
+        };
+        step mcpToolName("github", "create_issue") expect {
+            result == "mcp__github__create_issue";
+        };
+        step mcpToolServer("mcp__github__create_issue") expect { result == "github"; };
+        step mcpToolMember("mcp__github__create_issue") expect { result == "create_issue"; };
+        step mcpToolName("fs", "read") expect { result == "mcp__fs__read"; };
+        step mcpToolServer("mcp__fs__read") expect { result == "fs"; };
+        step mcpToolMember("mcp__fs__read") expect { result == "read"; };
+        step mcpToolServer("mcp__github") expect { result == null; };
+        step mcpToolMember("mcp__github") expect { result == null; };
+        step mcpToolServer("mcp____tool") expect { result == null; };
+        step mcpToolMember("mcp__server__") expect { result == null; };
+        step mcpToolServer("mcp__server__tool__extra") expect { result == null; };
+        step mcpToolMember("mcp__server__tool__extra") expect { result == null; };
+        step mcpToolServer("github__create_issue") expect { result == null; };
+        step mcpToolMember("github__create_issue") expect { result == null; };
     }
 
     /// Whether the user denied the action, so nothing ran and nothing failed.

@@ -34,6 +34,32 @@ pub fn path_name_denied(lower: &str) -> bool {
     query("pathNameDenied", &[("lower", text(lower))]).unwrap_or(true)
 }
 
+/// Build the namespaced name of an MCP tool: `mcp__<server>__<tool>`.
+/// The rules are the query `mcpToolName`.
+pub fn mcp_tool_name(server: &str, tool: &str) -> String {
+    query::<String>(
+        "mcpToolName",
+        &[("server", text(server)), ("tool", text(tool))],
+    )
+    .unwrap_or_else(|_| format!("mcp__{server}__{tool}"))
+}
+
+/// The server segment of a well-formed MCP tool name, else null.
+/// The rules are the query `mcpToolServer`.
+pub fn mcp_tool_server(name: &str) -> Option<String> {
+    query::<Option<String>>("mcpToolServer", &[("name", text(name))])
+        .ok()
+        .flatten()
+}
+
+/// The tool segment of a well-formed MCP tool name, else null.
+/// The rules are the query `mcpToolMember`.
+pub fn mcp_tool_member(name: &str) -> Option<String> {
+    query::<Option<String>>("mcpToolMember", &[("name", text(name))])
+        .ok()
+        .flatten()
+}
+
 /// Whether an MCP tool is in its server's allowlist. Fails closed.
 pub fn mcp_tool_allowed(allowed: &[String], name: &str) -> bool {
     query(

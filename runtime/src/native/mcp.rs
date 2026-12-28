@@ -5,6 +5,7 @@ use super::{os, policy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     env,
     ffi::OsString,
@@ -59,7 +60,7 @@ pub fn load_config(path: &Path) -> Result<McpConfig, String> {
 }
 
 pub struct McpBroker {
-    servers: BTreeMap<String, McpClient>,
+    servers: BTreeMap<String, RefCell<McpClient>>,
     allowed_counts: BTreeMap<String, usize>,
 }
 
@@ -71,19 +72,49 @@ impl McpBroker {
             let client = McpClient::connect(server)
                 .map_err(|e| format!("MCP server {name}: {e}"))?;
             allowed_counts.insert(name.clone(), server.allowed_tools.iter().collect::<BTreeSet<_>>().len());
-            servers.insert(name.clone(), client);
+            servers.insert(name.clone(), RefCell::new(client));
         }
         Ok(Self { servers, allowed_counts })
+    }
+
+    /// The configured server names, in map order.
+    pub fn server_names(&self) -> Vec<String> {
+        self.servers.keys().cloned().collect()
     }
 
     pub fn list_tools(&mut self) -> Result<Vec<(String, McpTool)>, String> {
         let mut listed = Vec::new();
         for (name, client) in &mut self.servers {
-            for tool in client.list_tools().map_err(|e| format!("MCP server {name}: {e}"))? {
+            for tool in client.get_mut().list_tools().map_err(|e| format!("MCP server {name}: {e}"))? {
                 listed.push((name.clone(), tool));
             }
         }
         Ok(listed)
+    }
+
+    fn list_tools_for(&self, server: &str) -> Result<Vec<McpTool>, String> {
+        let client = self
+            .servers
+            .get(server)
+            .ok_or_else(|| format!("unknown MCP server: {server}"))?;
+        client
+            .borrow_mut()
+            .list_tools()
+            .map_err(|e| format!("MCP server {server}: {e}"))
+    }
+
+    /// All allowlisted tools of every configured server, skipping servers
+    /// that fail to answer.
+    pub fn list_all_allowlisted_tools(&self) -> Vec<(String, McpToolInfo)> {
+        let mut listed = Vec::new();
+        for server in self.server_names() {
+            if let Ok(tools) = self.list_tools_for(&server) {
+                for tool in tools {
+                    listed.push((server.clone(), tool));
+                }
+            }
+        }
+        listed
     }
 
     pub fn call(&mut self, server: &str, tool: &str, arguments: Value) -> Result<String, String> {
@@ -94,7 +125,7 @@ impl McpBroker {
             .servers
             .get_mut(server)
             .ok_or_else(|| format!("unknown MCP server: {server}"))?;
-        client.call_tool(tool, arguments)
+        client.get_mut().call_tool(tool, arguments)
     }
 
     pub fn format_status(config: &McpConfig, path: Option<&Path>) -> String {
@@ -116,6 +147,8 @@ pub struct McpTool {
     #[serde(default)] pub description: String,
     #[serde(default, rename = "inputSchema")] pub input_schema: Value,
 }
+
+pub type McpToolInfo = McpTool;
 
 pub struct McpClient {
     child: Child,
@@ -409,5 +442,15 @@ done"#;
         let error = McpClient::connect(&config).err().expect("connect should time out");
         assert!(error.contains("timed out"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn policy_mcp_tool_names_round_trip() {
+        let name = policy::mcp_tool_name("alpha", "ping");
+        assert_eq!(name, "mcp__alpha__ping");
+        assert_eq!(policy::mcp_tool_server(&name).as_deref(), Some("alpha"));
+        assert_eq!(policy::mcp_tool_member(&name).as_deref(), Some("ping"));
+        assert_eq!(policy::mcp_tool_server("not-a-tool"), None);
+        assert_eq!(policy::mcp_tool_member("not-a-tool"), None);
     }
 }
