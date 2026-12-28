@@ -596,6 +596,19 @@ fn main() -> ExitCode {
         };
     }
     #[cfg(feature = "native")]
+    if let Some(path) = &options.native.batch {
+        return match native::run_batch(path) {
+            Ok(report) => {
+                print!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                eprintln!("{why}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    #[cfg(feature = "native")]
     if options.mcp_list {
         return match native::mcp_list(None) {
             Ok(listing) => {
@@ -787,5 +800,28 @@ mod entry_tests {
 
         let options = Options::parse_from(args);
         assert_eq!(options.mcp_call, vec!["alpha", "ping", "{}"]);
+    }
+
+    #[test]
+    fn batch_bypasses_default_gpu_and_workspace_flags() {
+        let args = strs(effective_args(vec![
+            "entaxis-window".into(),
+            "--batch".into(),
+            "b.json".into(),
+        ]));
+        assert_eq!(args, vec!["entaxis-window", "--batch", "b.json"]);
+        assert!(!args.iter().any(|arg| arg == "--native"));
+        assert!(!args.iter().any(|arg| arg == "--workspace"));
+        #[cfg(feature = "gpu")]
+        assert!(!args.iter().any(|arg| arg == "--gpu"));
+
+        let chat = strs(effective_args(vec![
+            "entaxis-chat".into(),
+            "--batch=b.json".into(),
+        ]));
+        assert_eq!(chat, vec!["entaxis-chat", "--batch=b.json"]);
+
+        let options = Options::parse_from(args);
+        assert_eq!(options.native.batch, Some(PathBuf::from("b.json")));
     }
 }

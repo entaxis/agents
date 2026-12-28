@@ -85,6 +85,9 @@ pub(super) struct NativeOptions {
     /// Print the live status of one or more parallel workers and exit.
     #[arg(long, num_args = 1.., value_name = "PATHS")]
     pub(super) status_report: Vec<PathBuf>,
+    /// Run a JSON manifest of parallel workers and print their combined reports.
+    #[arg(long, value_name = "MANIFEST.json")]
+    pub(super) batch: Option<PathBuf>,
     /// Spend limit for this conversation, in US cents. Defaults to the settings of the app, or 25.
     #[arg(long,requires="native",value_parser=clap::value_parser!(i64).range(1..=1000000))]
     budget_cents: Option<i64>,
@@ -108,6 +111,75 @@ pub(super) fn trace_report(paths: &[PathBuf]) -> std::result::Result<String, Str
 pub(super) fn status_report(paths: &[PathBuf]) -> std::result::Result<String, String> {
     let statuses = export::load_statuses(paths)?;
     export::format_status_report(&statuses)
+}
+
+/// Run the parallel workers of a batch manifest, each in its own process with
+/// its own live status, trace and log, then return the combined reports.
+pub(super) fn run_batch(manifest_path: &Path) -> Result<String> {
+    use agents_runtime::native::batch::{BatchManifest, validate_manifest};
+    let bytes = std::fs::read(manifest_path)
+        .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
+    let manifest: BatchManifest = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("{}: invalid batch manifest JSON: {e}", manifest_path.display()))?;
+    validate_manifest(&manifest)?;
+    let status_dir = agents_runtime::native::private_dir(&manifest.status_dir, true)?;
+    let trace_dir = agents_runtime::native::private_dir(&manifest.trace_dir, true)?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut children = Vec::with_capacity(manifest.workers.len());
+    for worker in &manifest.workers {
+        let status_path = status_dir.join(format!("{}.status.json", worker.name));
+        let trace_path = trace_dir.join(format!("{}.trace.json", worker.name));
+        let log_path = status_dir.join(format!("{}.log", worker.name));
+        let log = std::fs::File::create(&log_path)
+            .map_err(|e| format!("{}: {e}", log_path.display()))?;
+        let err_log = log.try_clone().map_err(|e| e.to_string())?;
+        let mut command = std::process::Command::new(&exe);
+        command.arg("--native").arg("--workspace").arg(&worker.workspace);
+        if worker.write {
+            command.arg("--write");
+        }
+        command
+            .arg("--budget-cents")
+            .arg(worker.budget_cents.to_string())
+            .arg("--max-turns")
+            .arg(worker.max_turns.to_string())
+            .arg("--status")
+            .arg(&status_path)
+            .arg("--trace")
+            .arg(&trace_path)
+            .arg("-p")
+            .arg(&worker.prompt)
+            .stdout(std::process::Stdio::from(log))
+            .stderr(std::process::Stdio::from(err_log));
+        let child = command.spawn().map_err(|e| format!("batch-spawn: {e}"))?;
+        children.push((worker.name.clone(), child));
+    }
+    let mut failed: Vec<String> = Vec::new();
+    for (name, mut child) in children {
+        match child.wait() {
+            Ok(status) if status.success() => {}
+            Ok(status) => failed.push(format!("{name} ({status})")),
+            Err(error) => failed.push(format!("{name} ({error})")),
+        }
+    }
+    let mut out = String::new();
+    match export::load_statuses(&[status_dir]) {
+        Ok(statuses) => match export::format_status_report(&statuses) {
+            Ok(report) => out.push_str(&report),
+            Err(reason) => out.push_str(&format!("status report unavailable: {reason}\n")),
+        },
+        Err(reason) => out.push_str(&format!("status report unavailable: {reason}\n")),
+    }
+    match export::load_traces(&[trace_dir]) {
+        Ok(traces) => out.push_str(&export::format_report(&traces)),
+        Err(reason) => out.push_str(&format!("trace report unavailable: {reason}\n")),
+    }
+    if failed.is_empty() {
+        Ok(out)
+    } else {
+        print!("{out}");
+        Err(format!("batch-worker-failed: {}", failed.join(", ")))
+    }
 }
 
 /// The status and allowlisted tools that `--mcp-list` prints.

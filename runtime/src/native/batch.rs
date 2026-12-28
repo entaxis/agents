@@ -1,0 +1,146 @@
+//! Parallel batch policy: upfront disjoint-path and shared-budget rules as the
+//! manifest loader reads them. The rules are in `runtime/native/batch.spec`.
+use super::{Result, live::*, protocol::client};
+use serde::Deserialize;
+use std::path::PathBuf;
+
+fn query<T: serde::de::DeserializeOwned>(op: &str, values: &[(&str, Val)]) -> Result<T> {
+    let mut answer = client(op, values)?;
+    decode(&answer.remove(b"returns".as_slice()).ok_or("missing-answer")?)
+}
+
+/// Whether no two workers of the batch own overlapping paths. Fails closed.
+pub fn paths_disjoint(worker_paths: &[Vec<String>]) -> bool {
+    let rows = V2_ListOf(&worker_paths.iter().map(|paths| strings(paths)).collect());
+    query("batchPathsDisjoint", &[("workerPaths", rows)]).unwrap_or(false)
+}
+
+/// Whether every worker has a positive budget and their sum fits the cap.
+/// Fails closed.
+pub fn budget_allowed(worker_cents: &[i64], max_cents: i64) -> bool {
+    let cents = V2_ListOf(&worker_cents.iter().map(|c| V2_Int(*c)).collect());
+    query(
+        "batchBudgetAllowed",
+        &[("workerCents", cents), ("maxCents", V2_Int(max_cents))],
+    )
+    .unwrap_or(false)
+}
+
+/// One parallel batch of workers, as its manifest file describes it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct BatchManifest {
+    pub max_budget_cents: i64,
+    pub status_dir: PathBuf,
+    pub trace_dir: PathBuf,
+    pub workers: Vec<BatchWorker>,
+}
+
+/// One worker of the batch: where it runs, what it asks and what it may touch.
+#[derive(Debug, Clone, Deserialize)]
+pub struct BatchWorker {
+    pub name: String,
+    pub workspace: PathBuf,
+    pub prompt: String,
+    pub paths: Vec<String>,
+    pub budget_cents: i64,
+    pub max_turns: usize,
+    #[serde(default)]
+    pub write: bool,
+}
+
+/// Refuse a batch before any worker starts when its names, paths or shared
+/// budget break the policy.
+pub fn validate_manifest(manifest: &BatchManifest) -> Result<()> {
+    if manifest.workers.is_empty() {
+        return Err("batch-workers-empty".into());
+    }
+    for (i, worker) in manifest.workers.iter().enumerate() {
+        if worker.name.trim().is_empty() {
+            return Err("batch-worker-name-empty".into());
+        }
+        if manifest.workers[..i].iter().any(|w| w.name == worker.name) {
+            return Err("batch-worker-name-duplicate".into());
+        }
+    }
+    let worker_paths: Vec<Vec<String>> =
+        manifest.workers.iter().map(|w| w.paths.clone()).collect();
+    if !paths_disjoint(&worker_paths) {
+        return Err("batch-paths-overlap".into());
+    }
+    let worker_cents: Vec<i64> = manifest.workers.iter().map(|w| w.budget_cents).collect();
+    if !budget_allowed(&worker_cents, manifest.max_budget_cents) {
+        return Err("batch-budget-exceeded".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn worker(name: &str, paths: &[&str], budget_cents: i64) -> BatchWorker {
+        BatchWorker {
+            name: name.into(),
+            workspace: PathBuf::from(format!("/tmp/{name}")),
+            prompt: "do the task".into(),
+            paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+            budget_cents,
+            max_turns: 8,
+            write: false,
+        }
+    }
+
+    fn manifest(workers: Vec<BatchWorker>, max_budget_cents: i64) -> BatchManifest {
+        BatchManifest {
+            max_budget_cents,
+            status_dir: PathBuf::from("/tmp/status"),
+            trace_dir: PathBuf::from("/tmp/traces"),
+            workers,
+        }
+    }
+
+    #[test]
+    fn validate_manifest_accepts_disjoint_workers_within_budget() {
+        let batch = manifest(
+            vec![
+                worker("alpha", &["src/a.rs", "docs"], 100),
+                worker("beta", &["src/b.rs"], 200),
+            ],
+            300,
+        );
+        assert_eq!(validate_manifest(&batch), Ok(()));
+    }
+
+    #[test]
+    fn validate_manifest_rejects_overlap_and_over_budget() {
+        let overlap = manifest(
+            vec![
+                worker("alpha", &["src"], 100),
+                worker("beta", &["src/a.rs"], 100),
+            ],
+            200,
+        );
+        assert_eq!(
+            validate_manifest(&overlap).unwrap_err(),
+            "batch-paths-overlap"
+        );
+
+        let over = manifest(
+            vec![
+                worker("alpha", &["src/a.rs"], 100),
+                worker("beta", &["src/b.rs"], 200),
+            ],
+            299,
+        );
+        assert_eq!(
+            validate_manifest(&over).unwrap_err(),
+            "batch-budget-exceeded"
+        );
+
+        let empty = manifest(vec![], 100);
+        assert_eq!(
+            validate_manifest(&empty).unwrap_err(),
+            "batch-workers-empty"
+        );
+    }
+}

@@ -1,5 +1,6 @@
 //! Linux I/O for the native SDK. Only the gateway binary has an upstream client.
 pub mod audio;
+pub mod batch;
 pub mod context;
 pub mod delegate;
 pub mod drive;
@@ -34,14 +35,27 @@ pub type Result<T> = std::result::Result<T, String>;
 // Each generated library owns its value type. Bind all three through the
 // same stable value constructors. No provider JSON enters the model.
 macro_rules! binding {
-    ($module:ident, $model:ident) => {
+    ($module:ident, $model:ident, $val:ident) => {
         pub mod $module {
             pub use $model::*;
+            pub type Val = $model::$val;
             pub fn key(s: &str) -> Str_ {
                 s.as_bytes().to_vec().into()
             }
+            #[allow(non_snake_case)]
+            pub fn ValBool(b: bool) -> Val {
+                Val {
+                    kind: key("bool"),
+                    b,
+                    ..Val::default()
+                }
+            }
             pub fn text(s: &str) -> Val {
-                ValText(&key(s))
+                Val {
+                    kind: key("text"),
+                    s: key(s),
+                    ..Val::default()
+                }
             }
             pub fn member(ty: &str, name: &str) -> Val {
                 Val {
@@ -88,10 +102,10 @@ macro_rules! binding {
         }
     };
 }
-binding!(live, live_model);
-binding!(worker, work_model);
+binding!(live, live_model, V2_Val);
+binding!(worker, work_model, Val);
 #[cfg(feature = "gateway")]
-binding!(routing, routing_model);
+binding!(routing, routing_model, Val);
 
 pub fn private_dir(path: &std::path::Path, create: bool) -> Result<std::path::PathBuf> {
     crate::storage::private_directory(path, create).map_err(|_| "private-directory-required".into())

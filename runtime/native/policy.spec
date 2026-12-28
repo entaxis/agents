@@ -149,7 +149,7 @@ extend system ModelClient {
             words
         } else if any(
             ["-h", "--help", "-V", "--version", "--store", "--chat",
-                "--trace-report", "--status-report", "--mcp-list", "--mcp-call"],
+                "--trace-report", "--status-report", "--mcp-list", "--mcp-call", "--batch"],
             |flag| hasCliFlag(words, flag),
         ) {
             words
@@ -496,6 +496,8 @@ extend system ModelClient {
             expect { result == ["--status-report", "w1.status.json"]; };
         step defaultCliArgs("entaxis-window", ["--mcp-list"])
             expect { result == ["--mcp-list"]; };
+        step defaultCliArgs("entaxis-window", ["--batch", "b.json"])
+            expect { result == ["--batch", "b.json"]; };
         step defaultCliArgs("entaxis-chat", ["-V"]) expect { result == ["-V"]; };
     }
 
