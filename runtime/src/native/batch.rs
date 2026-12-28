@@ -26,6 +26,12 @@ pub fn budget_allowed(worker_cents: &[i64], max_cents: i64) -> bool {
     .unwrap_or(false)
 }
 
+/// Whether a batch concurrency limit is positive. Fails closed.
+pub fn concurrency_allowed(max_concurrency: usize) -> bool {
+    query("batchConcurrencyAllowed", &[("maxConcurrency", V2_Int(max_concurrency as i64))])
+        .unwrap_or(false)
+}
+
 /// Whether a worker name is safe as one file name in `status_dir` and
 /// `trace_dir`: non-empty ASCII letters, digits, '-' or '_'. Fails closed.
 pub fn worker_name_safe(name: &str) -> bool {
@@ -58,6 +64,8 @@ pub struct BatchManifest {
     pub status_dir: PathBuf,
     pub trace_dir: PathBuf,
     pub workers: Vec<BatchWorker>,
+    #[serde(default)]
+    pub max_concurrency: Option<usize>,
 }
 
 /// One worker of the batch: where it runs, what it asks and what it may touch.
@@ -83,6 +91,11 @@ pub struct BatchWorker {
 pub fn validate_manifest(manifest: &BatchManifest) -> Result<()> {
     if manifest.workers.is_empty() {
         return Err("batch-workers-empty".into());
+    }
+    if let Some(limit) = manifest.max_concurrency
+        && !concurrency_allowed(limit)
+    {
+        return Err("batch-concurrency-invalid".into());
     }
     for (i, worker) in manifest.workers.iter().enumerate() {
         if worker.name.trim().is_empty() {
@@ -134,6 +147,7 @@ mod tests {
             status_dir: PathBuf::from("/tmp/status"),
             trace_dir: PathBuf::from("/tmp/traces"),
             workers,
+            max_concurrency: None,
         }
     }
 
@@ -199,6 +213,24 @@ mod tests {
             validate_manifest(&batch).unwrap_err(),
             "batch-timeout-invalid"
         );
+    }
+
+    #[test]
+    fn validate_manifest_rejects_zero_concurrency() {
+        let mut batch = manifest(vec![worker("alpha", &["src/a.rs"], 100)], 100);
+        batch.max_concurrency = Some(0);
+        assert_eq!(
+            validate_manifest(&batch).unwrap_err(),
+            "batch-concurrency-invalid"
+        );
+
+        let mut unset = manifest(vec![worker("alpha", &["src/a.rs"], 100)], 100);
+        unset.max_concurrency = None;
+        assert_eq!(validate_manifest(&unset), Ok(()));
+
+        let mut limited = manifest(vec![worker("alpha", &["src/a.rs"], 100)], 100);
+        limited.max_concurrency = Some(2);
+        assert_eq!(validate_manifest(&limited), Ok(()));
     }
 
     #[test]

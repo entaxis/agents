@@ -51,6 +51,9 @@ extend system ModelClient {
         maxCents > 0 && all(workerCents, |c| c > 0) && batchSumInt(workerCents) <= maxCents
     }
 
+    /// Whether a batch concurrency limit is positive. Fails closed.
+    query batchConcurrencyAllowed(maxConcurrency: Int) -> Bool { maxConcurrency > 0 }
+
     /// Whether a changed path of a worker stays inside the paths it owns.
     /// No owned paths means the worker is unrestricted. Fails closed otherwise.
     query batchPathAllowed(changed: String, owned: List<String>) -> Bool {
@@ -99,6 +102,13 @@ extend system ModelClient {
         step batchBudgetAllowed([100, 200], 299) expect { !result; };
         step batchBudgetAllowed([0, 100], 200) expect { !result; };
         step batchBudgetAllowed([100], 0) expect { !result; };
+    }
+
+    scenario batch-concurrency-must-be-positive {
+        step batchConcurrencyAllowed(1) expect { result; };
+        step batchConcurrencyAllowed(4) expect { result; };
+        step batchConcurrencyAllowed(0) expect { !result; };
+        step batchConcurrencyAllowed(-1) expect { !result; };
     }
 
     scenario batch-worker-names-must-be-safe-file-names {
