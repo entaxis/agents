@@ -95,26 +95,100 @@ fn first_subdir_with(root: &Path, marker: &str, want_dir: bool) -> Option<String
 
 /// The pinned spec tool and catalog of a project, as absolute paths (required
 /// for `XDG_DATA_HOME` inside bwrap), or empty strings when it pins neither.
-fn pinned_spec_validate(directory: &Path) -> (String, String) {
-    let spec_bin = taskfile_rev(directory, "SPEC_REV")
-        .map(|rev| directory.join("target/spec-tool").join(rev).join("bin/spec"))
+struct PinnedSpec {
+    spec_bin: String,
+    catalog_dir: String,
+    /// The shared cache root the tool or catalog came from, to bind read-only.
+    shared_cache: Option<PathBuf>,
+}
+
+/// The shared cache of the pinned tools: `$XDG_CACHE_HOME/entaxis/agents`, or
+/// `$HOME/.cache/entaxis/agents`.
+fn shared_cache_root() -> Option<PathBuf> {
+    let base = env::var_os("XDG_CACHE_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("HOME")
+                .filter(|value| !value.is_empty())
+                .map(|home| PathBuf::from(home).join(".cache"))
+        })?;
+    Some(base.join("entaxis").join("agents"))
+}
+
+fn find_spec_bin(directory: &Path, root: &Path, first_any: bool) -> String {
+    taskfile_rev(directory, "SPEC_REV")
+        .map(|rev| root.join(rev).join("bin/spec"))
         .filter(|path| path.is_file())
         .or_else(|| {
-            first_subdir_with(&directory.join("target/spec-tool"), "bin/spec", false)
-                .map(|name| directory.join("target/spec-tool").join(name).join("bin/spec"))
+            first_any
+                .then(|| first_subdir_with(root, "bin/spec", false))
+                .flatten()
+                .map(|name| root.join(name).join("bin/spec"))
         })
         .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let catalog_dir = taskfile_rev(directory, "CATALOG_REV")
-        .map(|rev| directory.join("target/catalog").join(rev))
+        .unwrap_or_default()
+}
+
+fn find_catalog_dir(directory: &Path, root: &Path, first_any: bool) -> String {
+    taskfile_rev(directory, "CATALOG_REV")
+        .map(|rev| root.join(rev))
         .filter(|path| path.join("spec/packages").is_dir())
         .or_else(|| {
-            first_subdir_with(&directory.join("target/catalog"), "spec/packages", true)
-                .map(|name| directory.join("target/catalog").join(name))
+            first_any
+                .then(|| first_subdir_with(root, "spec/packages", true))
+                .flatten()
+                .map(|name| root.join(name))
         })
         .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    (spec_bin, catalog_dir)
+        .unwrap_or_default()
+}
+
+/// The pinned spec tool and catalog, from the workspace's `target` first and
+/// the shared cache by pinned rev when a tool or catalog is missing there.
+fn pinned_spec(directory: &Path, cache: Option<&Path>) -> PinnedSpec {
+    let mut spec_bin = find_spec_bin(directory, &directory.join("target/spec-tool"), true);
+    let mut catalog_dir = find_catalog_dir(directory, &directory.join("target/catalog"), true);
+    let mut shared_cache = None;
+    if let Some(cache) = cache {
+        let mut used = false;
+        if spec_bin.is_empty() {
+            spec_bin = find_spec_bin(directory, &cache.join("spec-tool"), false);
+            used |= !spec_bin.is_empty();
+        }
+        if catalog_dir.is_empty() {
+            catalog_dir = find_catalog_dir(directory, &cache.join("catalog"), false);
+            used |= !catalog_dir.is_empty();
+        }
+        if used {
+            shared_cache = Some(cache.to_path_buf());
+        }
+    }
+    PinnedSpec {
+        spec_bin,
+        catalog_dir,
+        shared_cache,
+    }
+}
+
+fn pinned_spec_validate(directory: &Path) -> (String, String) {
+    let pinned = pinned_spec(directory, shared_cache_root().as_deref());
+    (pinned.spec_bin, pinned.catalog_dir)
+}
+
+fn pinned_spec_validate_full(directory: &Path) -> PinnedSpec {
+    pinned_spec(directory, shared_cache_root().as_deref())
+}
+
+/// Bind a shared folder read-only inside the sandbox, before `--chdir`.
+fn add_ro_bind(argv: &mut Vec<String>, path: &Path) {
+    let shown = path.to_string_lossy().into_owned();
+    let words = ["--ro-bind", shown.as_str(), shown.as_str()];
+    let at = argv
+        .iter()
+        .position(|word| word == "--chdir")
+        .unwrap_or(argv.len());
+    argv.splice(at..at, words.into_iter().map(str::to_owned));
 }
 
 fn slot_on_path() -> Option<PathBuf> {
@@ -141,12 +215,14 @@ fn wait_check(child: &mut Child, cancel: &AtomicBool) -> (bool, std::io::Result<
 /// with a small environment of its own. Time and output are bounded. A check
 /// never asks a person.
 fn run_check(workspace: &Workspace, task: Task, cancel: &AtomicBool) -> Observation {
-    let words = if task == Task::Validate {
-        let (spec_bin, catalog_dir) = pinned_spec_validate(&workspace.directory);
-        crate::native::policy::check_validate_argv(&spec_bin, &catalog_dir)
-            .unwrap_or_else(|_| check_command(task))
+    let (words, shared_cache) = if task == Task::Validate {
+        let pinned = pinned_spec_validate_full(&workspace.directory);
+        let words =
+            crate::native::policy::check_validate_argv(&pinned.spec_bin, &pinned.catalog_dir)
+                .unwrap_or_else(|_| check_command(task));
+        (words, pinned.shared_cache)
     } else {
-        check_command(task)
+        (check_command(task), None)
     };
     let label = check_command(task).join(" ");
     if !workspace.directory.is_dir() {
@@ -166,12 +242,15 @@ fn run_check(workspace: &Workspace, task: Task, cancel: &AtomicBool) -> Observat
         Ok(copy) => copy,
         Err(msg) => return refused(format!("The check `{label}` did not run: {msg}.")),
     };
-    let bwrap = check_copy::check_bwrap_argv(
+    let mut bwrap = check_copy::check_bwrap_argv(
         &workspace.directory,
         copy.path(),
         home().ok().as_deref(),
         &words,
     );
+    if let Some(shared) = shared_cache.as_deref().filter(|path| path.is_dir()) {
+        add_ro_bind(&mut bwrap, shared);
+    }
     // `slot --here` stays on the trusted side; bwrap confines what it starts.
     let argv = check_argv(&bwrap, in_slot, slot.as_deref());
     let timeout_secs = CHECK_SECONDS.parse().unwrap_or(600);

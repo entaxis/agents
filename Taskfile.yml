@@ -1,15 +1,16 @@
 version: '3'
 
 vars:
+  CACHE_ROOT: '{{.XDG_CACHE_HOME | default (joinPath .HOME ".cache")}}/entaxis/agents'
   SPEC_REV: '3bf4276c76ea41854f7e3a4f4bef437b142f8358'
-  SPEC_ROOT: '{{.TASKFILE_DIR}}/target/spec-tool/{{.SPEC_REV}}'
+  SPEC_ROOT: '{{.CACHE_ROOT}}/spec-tool/{{.SPEC_REV}}'
   CATALOG_REV: 'd4a3fa6dbbfb4791331d6d1e3804c1391a6c7935'
-  CATALOG: '{{.TASKFILE_DIR}}/target/catalog/{{.CATALOG_REV}}'
+  CATALOG: '{{.CACHE_ROOT}}/catalog/{{.CATALOG_REV}}'
   SPEC: 'env XDG_DATA_HOME={{.CATALOG | shellQuote}} {{.SPEC_ROOT | shellQuote}}/bin/spec'
   OWN: '(.types, .functions) |= map(select(.name | startswith("agentic-sdk::") | not))'
   ENTAXIS_UI: 'entaxis-ui'
   UI_REV: '3ad176163e5bb24fab4cd5d9d4f7d1569d4f56aa'
-  UI: '{{.TASKFILE_DIR}}/target/ui-source/{{.UI_REV}}'
+  UI: '{{.CACHE_ROOT}}/ui-source/{{.UI_REV}}'
 
   PROFILE: 'evals examples design/preview runtime/model runtime/control runtime/authority runtime/workforce runtime/native tui/native tui/coding-agent tui/recording sdk cases'
   PROVIDER: 'cases/nativeFixtures.spec cases/authorizations.spec'
