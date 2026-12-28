@@ -37,226 +37,25 @@ fn family(language: &str) -> Family {
     }
 }
 
-fn keyword(family: Family, word: &str) -> bool {
-    let common = matches!(
-        word,
-        "break"
-            | "const"
-            | "continue"
-            | "else"
-            | "enum"
-            | "for"
-            | "if"
-            | "import"
-            | "in"
-            | "return"
-            | "struct"
-            | "type"
-            | "while"
-    );
+fn family_name(family: Family) -> &'static str {
     match family {
-        Rust => {
-            common
-                || matches!(
-                    word,
-                    "as" | "async"
-                        | "await"
-                        | "crate"
-                        | "dyn"
-                        | "fn"
-                        | "impl"
-                        | "let"
-                        | "loop"
-                        | "match"
-                        | "mod"
-                        | "move"
-                        | "mut"
-                        | "pub"
-                        | "ref"
-                        | "self"
-                        | "Self"
-                        | "static"
-                        | "super"
-                        | "trait"
-                        | "unsafe"
-                        | "use"
-                        | "where"
-                )
-        }
-        Spec => {
-            common
-                || matches!(
-                    word,
-                    "else"
-                        | "expect"
-                        | "extend"
-                        | "fn"
-                        | "invariant"
-                        | "let"
-                        | "operation"
-                        | "package"
-                        | "query"
-                        | "refused"
-                        | "require"
-                        | "scenario"
-                        | "state"
-                        | "step"
-                        | "system"
-                        | "systems"
-                        | "update"
-                        | "use"
-                )
-        }
-        Go => {
-            common
-                || matches!(
-                    word,
-                    "case"
-                        | "chan"
-                        | "default"
-                        | "defer"
-                        | "func"
-                        | "go"
-                        | "interface"
-                        | "map"
-                        | "package"
-                        | "range"
-                        | "select"
-                        | "switch"
-                        | "var"
-                )
-        }
-        Python => {
-            common
-                || matches!(
-                    word,
-                    "and"
-                        | "as"
-                        | "async"
-                        | "await"
-                        | "class"
-                        | "def"
-                        | "del"
-                        | "elif"
-                        | "end"
-                        | "except"
-                        | "finally"
-                        | "from"
-                        | "is"
-                        | "lambda"
-                        | "not"
-                        | "or"
-                        | "pass"
-                        | "raise"
-                        | "self"
-                        | "try"
-                        | "with"
-                        | "yield"
-                )
-        }
-        Shell => matches!(
-            word,
-            "case"
-                | "do"
-                | "done"
-                | "elif"
-                | "else"
-                | "esac"
-                | "export"
-                | "fi"
-                | "for"
-                | "function"
-                | "if"
-                | "in"
-                | "local"
-                | "return"
-                | "then"
-                | "until"
-                | "while"
-        ),
-        Sql => matches!(
-            word.to_ascii_lowercase().as_str(),
-            "and"
-                | "as"
-                | "asc"
-                | "by"
-                | "create"
-                | "delete"
-                | "desc"
-                | "distinct"
-                | "end"
-                | "from"
-                | "function"
-                | "group"
-                | "having"
-                | "if"
-                | "in"
-                | "index"
-                | "inner"
-                | "insert"
-                | "into"
-                | "is"
-                | "join"
-                | "left"
-                | "limit"
-                | "local"
-                | "not"
-                | "on"
-                | "or"
-                | "order"
-                | "return"
-                | "select"
-                | "set"
-                | "table"
-                | "then"
-                | "update"
-                | "values"
-                | "where"
-                | "with"
-        ),
-        Data | Config | Markup => false,
-        Script | Other => {
-            common
-                || matches!(
-                    word,
-                    "as" | "async"
-                        | "await"
-                        | "case"
-                        | "catch"
-                        | "class"
-                        | "def"
-                        | "default"
-                        | "export"
-                        | "extends"
-                        | "finally"
-                        | "fn"
-                        | "from"
-                        | "func"
-                        | "function"
-                        | "impl"
-                        | "interface"
-                        | "let"
-                        | "match"
-                        | "mut"
-                        | "new"
-                        | "package"
-                        | "private"
-                        | "pub"
-                        | "public"
-                        | "static"
-                        | "switch"
-                        | "this"
-                        | "throw"
-                        | "try"
-                        | "typeof"
-                        | "use"
-                        | "var"
-                        | "void"
-                )
-        }
+        Rust => "rust",
+        Spec => "spec",
+        Go => "go",
+        Script => "script",
+        Python => "python",
+        Shell => "shell",
+        Sql => "sql",
+        Data => "data",
+        Config => "config",
+        Markup => "markup",
+        Other => "other",
     }
 }
 
+fn keyword(family: Family, word: &str) -> bool {
+    agents_runtime::native::policy::language_keyword(family_name(family), word)
+}
 /// The start of a comment that runs to the end of the line.
 fn remark(family: Family, rest: &str) -> bool {
     match family {

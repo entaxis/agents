@@ -310,3 +310,12 @@ pub fn mention_suffix(stem: &str, matches: &[String]) -> Result<Option<String>> 
 pub fn language_family(lower: &str) -> Result<String> {
     query("languageFamily", &[("lower", text(lower))])
 }
+
+/// Whether an identifier word is a keyword of its syntax-highlighting family.
+pub fn language_keyword(family: &str, word: &str) -> bool {
+    query(
+        "languageKeyword",
+        &[("family", text(family)), ("word", text(word))],
+    )
+    .unwrap_or(false)
+}

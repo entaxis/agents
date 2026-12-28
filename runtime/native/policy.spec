@@ -501,6 +501,63 @@ extend system ModelClient {
         }
     }
 
+    /// Whether an identifier word is a keyword of its syntax family. SQL
+    /// words match without regard to case, as the highlighter lowers them.
+    query languageKeyword(family: String, word: String) -> Bool {
+        let common: List<String> = [
+            "break", "const", "continue", "else", "enum", "for", "if", "import",
+            "in", "return", "struct", "type", "while",
+        ];
+        if family == "rust" {
+            contains(common, word) || contains([
+                "as", "async", "await", "crate", "dyn", "fn", "impl", "let",
+                "loop", "match", "mod", "move", "mut", "pub", "ref", "self",
+                "Self", "static", "super", "trait", "unsafe", "use", "where",
+            ], word)
+        } else if family == "spec" {
+            contains(common, word) || contains([
+                "else", "expect", "extend", "fn", "invariant", "let", "operation",
+                "package", "query", "refused", "require", "scenario", "state",
+                "step", "system", "systems", "update", "use",
+            ], word)
+        } else if family == "go" {
+            contains(common, word) || contains([
+                "case", "chan", "default", "defer", "func", "go", "interface",
+                "map", "package", "range", "select", "switch", "var",
+            ], word)
+        } else if family == "python" {
+            contains(common, word) || contains([
+                "and", "as", "async", "await", "class", "def", "del", "elif",
+                "end", "except", "finally", "from", "is", "lambda", "not", "or",
+                "pass", "raise", "self", "try", "with", "yield",
+            ], word)
+        } else if family == "shell" {
+            contains([
+                "case", "do", "done", "elif", "else", "esac", "export", "fi",
+                "for", "function", "if", "in", "local", "return", "then",
+                "until", "while",
+            ], word)
+        } else if family == "sql" {
+            contains([
+                "and", "as", "asc", "by", "create", "delete", "desc", "distinct",
+                "end", "from", "function", "group", "having", "if", "in", "index",
+                "inner", "insert", "into", "is", "join", "left", "limit", "local",
+                "not", "on", "or", "order", "return", "select", "set", "table",
+                "then", "update", "values", "where", "with",
+            ], lower(word))
+        } else if family == "data" || family == "config" || family == "markup" {
+            false
+        } else {
+            contains(common, word) || contains([
+                "as", "async", "await", "case", "catch", "class", "def",
+                "default", "export", "extends", "finally", "fn", "from", "func",
+                "function", "impl", "interface", "let", "match", "mut", "new",
+                "package", "private", "pub", "public", "static", "switch", "this",
+                "throw", "try", "typeof", "use", "var", "void",
+            ], word)
+        }
+    }
+
     scenario only-named-environment-variables-reach-a-check {
         step checkEnvAllowed("PATH") expect { result; };
         step checkEnvAllowed("HOME") expect { result; };
@@ -893,5 +950,35 @@ extend system ModelClient {
         step languageFamily("svg") expect { result == "markup"; };
         step languageFamily("text") expect { result == "other"; };
         step languageFamily("") expect { result == "other"; };
+    }
+
+    scenario language-keywords-follow-their-family {
+        step languageKeyword("rust", "fn") expect { result; };
+        step languageKeyword("rust", "Self") expect { result; };
+        step languageKeyword("rust", "self") expect { result; };
+        step languageKeyword("rust", "select") expect { !result; };
+        step languageKeyword("spec", "scenario") expect { result; };
+        step languageKeyword("spec", "while") expect { result; };
+        step languageKeyword("spec", "fn") expect { result; };
+        step languageKeyword("spec", "expect") expect { result; };
+        step languageKeyword("spec", "chan") expect { !result; };
+        step languageKeyword("go", "defer") expect { result; };
+        step languageKeyword("go", "select") expect { result; };
+        step languageKeyword("go", "fn") expect { !result; };
+        step languageKeyword("python", "lambda") expect { result; };
+        step languageKeyword("python", "struct") expect { result; };
+        step languageKeyword("python", "defer") expect { !result; };
+        step languageKeyword("shell", "esac") expect { result; };
+        step languageKeyword("shell", "if") expect { result; };
+        step languageKeyword("shell", "break") expect { !result; };
+        step languageKeyword("sql", "select") expect { result; };
+        step languageKeyword("sql", "SELECT") expect { result; };
+        step languageKeyword("sql", "while") expect { !result; };
+        step languageKeyword("data", "true") expect { !result; };
+        step languageKeyword("config", "select") expect { !result; };
+        step languageKeyword("markup", "if") expect { !result; };
+        step languageKeyword("script", "typeof") expect { result; };
+        step languageKeyword("other", "return") expect { result; };
+        step languageKeyword("other", "esac") expect { !result; };
     }
 }
