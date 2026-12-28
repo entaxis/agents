@@ -69,6 +69,18 @@ pub fn check_argv(words: &[String], in_slot: bool, slot: Option<&str>) -> Result
     )
 }
 
+/// The `timeout` argv that bounds a check: the hard kill grace, the limit in
+/// seconds, and the inner command. Rules are the query `checkTimeoutArgv`.
+pub fn check_timeout_argv(timeout_secs: i64, inner: &[String]) -> Result<Vec<String>> {
+    query(
+        "checkTimeoutArgv",
+        &[
+            ("timeoutSecs", V2_Int(timeout_secs)),
+            ("inner", strings(inner)),
+        ],
+    )
+}
+
 /// What to tell the model when a reply was cut off at the output limit.
 pub fn output_limit_guidance(limit: i64, has_tools: bool) -> Result<String> {
     query(

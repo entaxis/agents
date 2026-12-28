@@ -10,7 +10,6 @@ use super::{
 };
 use rustix::{
     fs::{Mode, OFlags, ResolveFlags, openat2},
-    process::Signal,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -22,10 +21,9 @@ use std::{
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::AtomicBool,
     },
-    thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 #[cfg(test)]
@@ -106,27 +104,7 @@ fn check_argv(words: &[String], in_slot: bool, slot: Option<&Path>) -> Vec<Strin
 /// Wait for a check child process, terminating its whole process group if
 /// `cancel` becomes true.
 fn wait_check(child: &mut Child, cancel: &AtomicBool) -> (bool, std::io::Result<ExitStatus>) {
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return (false, Ok(status)),
-            Ok(None) => {}
-            Err(err) => return (false, Err(err)),
-        }
-        if cancel.load(Ordering::Acquire) {
-            os::signal_group(child, Signal::TERM);
-            let deadline = Instant::now() + Duration::from_secs(1);
-            while Instant::now() < deadline {
-                if let Ok(Some(status)) = child.try_wait() {
-                    return (true, Ok(status));
-                }
-                thread::sleep(Duration::from_millis(25));
-            }
-            os::signal_group(child, Signal::KILL);
-            let _ = child.kill();
-            return (true, child.wait());
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
+    os::wait_cancellable(child, cancel)
 }
 
 /// Run one named check of the project in a copy of its folder, behind bwrap,
@@ -160,8 +138,13 @@ fn run_check(workspace: &Workspace, task: Task, cancel: &AtomicBool) -> Observat
     );
     // `slot --here` stays on the trusted side; bwrap confines what it starts.
     let argv = check_argv(&bwrap, in_slot, slot.as_deref());
-    let mut timeout_args = vec!["--kill-after=5".to_owned(), CHECK_SECONDS.to_owned()];
-    timeout_args.extend(argv);
+    let timeout_secs = CHECK_SECONDS.parse().unwrap_or(600);
+    let timeout_args = crate::native::policy::check_timeout_argv(timeout_secs, &argv)
+        .unwrap_or_else(|_| {
+            let mut args = vec!["--kill-after=5".to_owned(), CHECK_SECONDS.to_owned()];
+            args.extend(argv);
+            args
+        });
     let mut command =
         os::setpriv_command("/usr/bin/timeout", &timeout_args, &check_copy::check_env());
     command
@@ -723,7 +706,7 @@ mod tests {
         event::{PollFd, PollFlags, Timespec, poll},
         fs::{CWD, mkfifoat, openat},
     };
-    use std::thread;
+    use std::{thread, time::Duration};
 
     #[derive(Debug)]
     struct Unasked;
@@ -1429,7 +1412,7 @@ mod tests {
         let flag = Arc::clone(&cancel);
         let trigger = thread::spawn(move || {
             thread::sleep(Duration::from_millis(80));
-            flag.store(true, Ordering::Release);
+            flag.store(true, std::sync::atomic::Ordering::Release);
         });
         let started = Instant::now();
         let (cancelled, status) = wait_check(&mut child, &cancel);

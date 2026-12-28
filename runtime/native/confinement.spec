@@ -116,6 +116,12 @@ extend system ModelClient {
         tools + ["--chdir", workspace, "--"] + inner
     }
 
+    /// The `timeout` argv that bounds a check: the hard kill grace, the limit
+    /// in seconds, then the inner command.
+    query checkTimeoutArgv(timeoutSecs: Int, inner: List<String>) -> List<String> {
+        ["--kill-after=5", str(timeoutSecs)] + inner
+    }
+
     scenario only-named-environment-variables-reach-a-check {
         step checkEnvAllowed("PATH") expect { result; };
         step checkEnvAllowed("HOME") expect { result; };
@@ -216,6 +222,15 @@ extend system ModelClient {
                 "--unshare-net", "--unshare-pid", "--cap-drop", "ALL",
                 "--bind", "/c", "/w", "--chdir", "/w", "--", "true",
             ];
+        };
+    }
+
+    scenario check-timeout-argv-bounds-a-check {
+        step checkTimeoutArgv(600, ["task", "check"]) expect {
+            result == ["--kill-after=5", "600", "task", "check"];
+        };
+        step checkTimeoutArgv(5, []) expect {
+            result == ["--kill-after=5", "5"];
         };
     }
 }

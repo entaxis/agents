@@ -14,8 +14,9 @@ use std::{
         },
     },
     path::{Path, PathBuf},
-    process::{Child, Command},
-    sync::atomic::{AtomicU64, Ordering},
+    process::{Child, Command, ExitStatus},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -51,6 +52,36 @@ pub fn terminate_group(child: &mut Child) {
     signal_group(child, Signal::KILL);
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Wait for `child` to end, or cancel it when `cancel` becomes true: send
+/// TERM to its process group, wait up to one second, then KILL and reap. The
+/// bool says whether it was cancelled.
+pub fn wait_cancellable(
+    child: &mut Child,
+    cancel: &AtomicBool,
+) -> (bool, std::io::Result<ExitStatus>) {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return (false, Ok(status)),
+            Ok(None) => {}
+            Err(err) => return (false, Err(err)),
+        }
+        if cancel.load(Ordering::Acquire) {
+            signal_group(child, Signal::TERM);
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < deadline {
+                if let Ok(Some(status)) = child.try_wait() {
+                    return (true, Ok(status));
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            signal_group(child, Signal::KILL);
+            let _ = child.kill();
+            return (true, child.wait());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// Wait until `fd` is readable (or hung up or failed) for at most `timeout`.
