@@ -1,8 +1,8 @@
 //! JSON traces of a chat or a headless prompt run.
 use super::screen::Message;
 use agents_runtime::native::trace::{
-    TraceRow, changes_summary as summarize_changes, count_refusals, format_usd, status_row,
-    summarize, trace_file_path, workspace_changes as trace_workspace_changes,
+    TraceRow, changes_summary as summarize_changes, context_line, count_refusals, format_usd,
+    status_row, summarize, trace_file_path, workspace_changes as trace_workspace_changes,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -368,9 +368,30 @@ pub fn format_report(traces: &[Trace]) -> String {
             .map(|trace| trace.peak_input_tokens)
             .max()
             .unwrap_or(0);
-        out.push_str(&format!(
-            "Context: {total_turns} turns · {total_in} in / {total_out} out · peak {max_peak} in\n"
-        ));
+        let line = context_line(
+            total_turns,
+            total_in,
+            total_out,
+            max_peak,
+            summary.changes as usize,
+        )
+        .unwrap_or_else(|_| {
+            let mut text = format!(
+                "Context: {total_turns} turns · {total_in} in / {total_out} out · peak {max_peak} in"
+            );
+            if total_turns > 0 {
+                text.push_str(&format!(" · avg {} in/turn", total_in / total_turns as u64));
+            }
+            if summary.changes > 0 {
+                text.push_str(&format!(
+                    " · {} in/change",
+                    total_in / summary.changes as u64
+                ));
+            }
+            text
+        });
+        out.push_str(&line);
+        out.push('\n');
     }
     if summary.models.is_empty() {
         return out;
@@ -603,7 +624,9 @@ mod tests {
         measured.output_tokens = 1_200;
         measured.peak_input_tokens = 9_500;
         let report = format_report(&[measured]);
-        assert!(report.contains("Context: 4 turns · 24000 in / 1200 out · peak 9500 in"));
+        assert!(report.contains(
+            "Context: 4 turns · 24000 in / 1200 out · peak 9500 in · avg 6000 in/turn · 24000 in/change"
+        ));
     }
 
     #[test]

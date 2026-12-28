@@ -142,6 +142,32 @@ pub fn status_row(
     )
 }
 
+/// One crisp line of the context KPIs of a chat, with its efficiency ratios.
+/// The rules are the query `traceContextLine`.
+pub fn context_line(
+    turns: usize,
+    input_tokens: u64,
+    output_tokens: u64,
+    peak_input_tokens: u64,
+    changes: usize,
+) -> Result<String> {
+    let mut answer = client(
+        "traceContextLine",
+        &[
+            ("turns", V2_Int(turns as i64)),
+            ("inputTokens", V2_Int(input_tokens as i64)),
+            ("outputTokens", V2_Int(output_tokens as i64)),
+            ("peakInputTokens", V2_Int(peak_input_tokens as i64)),
+            ("changes", V2_Int(changes as i64)),
+        ],
+    )?;
+    decode(
+        &answer
+            .remove(b"returns".as_slice())
+            .ok_or("missing-answer")?,
+    )
+}
+
 /// Where the trace of one session is written, or `None` when neither
 /// `XDG_STATE_HOME` nor `HOME` is set. The rules are the query
 /// `traceFilePath`.

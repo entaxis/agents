@@ -137,6 +137,14 @@ extend system ModelClient {
         worker + "  " + phase + "  turn " + str(turn) + "/" + str(maxTurns) + "  " + str(toolCalls) + " tools  " + str(changes) + " changes  " + usd + tool
     }
 
+    /// One crisp line of the context KPIs of a chat, with the efficiency
+    /// ratios `avg in/turn` and `in/change` when their divisor is positive.
+    query traceContextLine(turns: Int, inputTokens: Int, outputTokens: Int, peakInputTokens: Int, changes: Int) -> String {
+        let base = "Context: " + str(turns) + " turns · " + str(inputTokens) + " in / " + str(outputTokens) + " out · peak " + str(peakInputTokens) + " in";
+        let withAvg: String = if turns > 0 { base + " · avg " + str(floor(inputTokens / turns)) + " in/turn" } else { base };
+        if changes > 0 { withAvg + " · " + str(floor(inputTokens / changes)) + " in/change" } else { withAvg }
+    }
+
     /// Where the trace of one session is written:
     /// `${XDG_STATE_HOME:-~/.local/state}/entaxis/agents/traces/<id>.json`.
     query traceFilePath(sanitizedId: String, xdgState: String?, home: String?) -> String? {
@@ -210,6 +218,18 @@ extend system ModelClient {
                 ModelTotals {model: "a", runs: 1, toolCalls: 3, refusals: 1, changes: 1, spentMicros: 1000000},
                 ModelTotals {model: "b", runs: 2, toolCalls: 1, refusals: 0, changes: 0, spentMicros: 5000000},
             ];
+        };
+    }
+
+    scenario trace-context-line-formats-efficiency-ratios {
+        step traceContextLine(4, 24000, 1200, 9500, 2) expect {
+            result == "Context: 4 turns · 24000 in / 1200 out · peak 9500 in · avg 6000 in/turn · 12000 in/change";
+        };
+        step traceContextLine(4, 24000, 1200, 9500, 0) expect {
+            result == "Context: 4 turns · 24000 in / 1200 out · peak 9500 in · avg 6000 in/turn";
+        };
+        step traceContextLine(0, 0, 0, 0, 0) expect {
+            result == "Context: 0 turns · 0 in / 0 out · peak 0 in";
         };
     }
 
