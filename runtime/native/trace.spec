@@ -128,6 +128,15 @@ extend system ModelClient {
         "USD " + str(whole) + "." + tracePadded(frac, 6)
     }
 
+    /// One crisp line of a parallel worker's live status.
+    query statusRow(worker: String, phase: String, turn: Int, maxTurns: Int, toolCalls: Int, changes: Int, spendMicros: Int, activeTool: String?) -> String {
+        let whole: Int = floor(spendMicros / 1000000);
+        let frac = spendMicros - whole * 1000000;
+        let usd = "USD " + str(whole) + "." + tracePadded(frac, 6);
+        let tool: String = if activeTool != null { "  [" + activeTool + "]" } else { "" };
+        worker + "  " + phase + "  turn " + str(turn) + "/" + str(maxTurns) + "  " + str(toolCalls) + " tools  " + str(changes) + " changes  " + usd + tool
+    }
+
     /// Where the trace of one session is written:
     /// `${XDG_STATE_HOME:-~/.local/state}/entaxis/agents/traces/<id>.json`.
     query traceFilePath(sanitizedId: String, xdgState: String?, home: String?) -> String? {
@@ -171,6 +180,15 @@ extend system ModelClient {
         step formatUsd(109) expect { result == "USD 0.000109"; };
         step formatUsd(6000000) expect { result == "USD 6.000000"; };
         step formatUsd(1500000) expect { result == "USD 1.500000"; };
+    }
+
+    scenario status-row-formats-running-and-finished-workers {
+        step statusRow("w1", "running", 2, 16, 3, 1, 1500000, "edit_file") expect {
+            result == "w1  running  turn 2/16  3 tools  1 changes  USD 1.500000  [edit_file]";
+        };
+        step statusRow("w2", "done", 4, 8, 5, 2, 6000000, null) expect {
+            result == "w2  done  turn 4/8  5 tools  2 changes  USD 6.000000";
+        };
     }
 
     scenario a-trace-summary-adds-up-its-models-in-order {

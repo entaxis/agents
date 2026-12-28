@@ -108,6 +108,40 @@ pub fn format_usd(micros: i64) -> Result<String> {
     )
 }
 
+/// One crisp line of a parallel worker's live status. The rules are the
+/// query `statusRow`.
+#[allow(clippy::too_many_arguments)]
+pub fn status_row(
+    worker: &str,
+    phase: &str,
+    turn: i64,
+    max_turns: i64,
+    tool_calls: i64,
+    changes: i64,
+    spend_micros: i64,
+    active_tool: Option<&str>,
+) -> Result<String> {
+    let opt = active_tool.map_or_else(none, text);
+    let mut answer = client(
+        "statusRow",
+        &[
+            ("worker", text(worker)),
+            ("phase", text(phase)),
+            ("turn", V2_Int(turn)),
+            ("maxTurns", V2_Int(max_turns)),
+            ("toolCalls", V2_Int(tool_calls)),
+            ("changes", V2_Int(changes)),
+            ("spendMicros", V2_Int(spend_micros)),
+            ("activeTool", opt),
+        ],
+    )?;
+    decode(
+        &answer
+            .remove(b"returns".as_slice())
+            .ok_or("missing-answer")?,
+    )
+}
+
 /// Where the trace of one session is written, or `None` when neither
 /// `XDG_STATE_HOME` nor `HOME` is set. The rules are the query
 /// `traceFilePath`.

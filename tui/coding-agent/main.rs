@@ -583,6 +583,19 @@ fn main() -> ExitCode {
         };
     }
     #[cfg(feature = "native")]
+    if !options.native.status_report.is_empty() {
+        return match native::status_report(&options.native.status_report) {
+            Ok(report) => {
+                print!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(reason) => {
+                eprintln!("{reason}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    #[cfg(feature = "native")]
     if options.mcp_list {
         return match native::mcp_list(None) {
             Ok(listing) => {
@@ -691,6 +704,36 @@ mod entry_tests {
         assert_eq!(
             options.trace_report,
             vec![PathBuf::from("a.json"), PathBuf::from("traces")]
+        );
+    }
+
+    #[test]
+    fn status_report_bypasses_default_gpu_and_workspace_flags() {
+        let args = strs(effective_args(vec![
+            "entaxis-window".into(),
+            "--status-report".into(),
+            "w1.status.json".into(),
+            "workers".into(),
+        ]));
+        assert_eq!(
+            args,
+            vec!["entaxis-window", "--status-report", "w1.status.json", "workers"]
+        );
+        assert!(!args.iter().any(|arg| arg == "--native"));
+        assert!(!args.iter().any(|arg| arg == "--workspace"));
+        #[cfg(feature = "gpu")]
+        assert!(!args.iter().any(|arg| arg == "--gpu"));
+
+        let chat = strs(effective_args(vec![
+            "entaxis-chat".into(),
+            "--status-report=w1.status.json".into(),
+        ]));
+        assert_eq!(chat, vec!["entaxis-chat", "--status-report=w1.status.json"]);
+
+        let options = Options::parse_from(args);
+        assert_eq!(
+            options.native.status_report,
+            vec![PathBuf::from("w1.status.json"), PathBuf::from("workers")]
         );
     }
 

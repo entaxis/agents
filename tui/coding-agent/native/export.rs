@@ -1,14 +1,15 @@
 //! JSON traces of a chat or a headless prompt run.
 use super::screen::Message;
 use agents_runtime::native::trace::{
-    TraceRow, changes_summary as summarize_changes, count_refusals, format_usd, summarize,
-    trace_file_path, workspace_changes as trace_workspace_changes,
+    TraceRow, changes_summary as summarize_changes, count_refusals, format_usd, status_row,
+    summarize, trace_file_path, workspace_changes as trace_workspace_changes,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const SCHEMA: &str = "entaxis-chat-trace/v1";
+pub const STATUS_SCHEMA: &str = "entaxis-chat-status/v1";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TraceExchange {
@@ -29,6 +30,23 @@ pub struct Trace {
     pub changes: Vec<String>,
     pub tool_calls: usize,
     pub refusals: usize,
+}
+
+/// The live status of one parallel worker, rewritten atomically as it runs.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkerStatus {
+    pub schema: String,
+    pub worker: String,
+    /// `"running"`, `"done"` or `"error"`.
+    pub phase: String,
+    pub turn: usize,
+    pub max_turns: usize,
+    pub tool_calls: usize,
+    pub refusals: usize,
+    pub changes: usize,
+    pub spent_micros: i64,
+    pub active_tool: Option<String>,
+    pub error: Option<String>,
 }
 
 pub fn changes_summary(changes: &[String]) -> String {
@@ -126,6 +144,127 @@ pub fn load_traces(paths: &[PathBuf]) -> Result<Vec<Trace>, String> {
 fn usd(micros: i64) -> String {
     format_usd(micros)
         .unwrap_or_else(|_| format!("USD {}.{:06}", micros / 1_000_000, micros % 1_000_000))
+}
+
+/// Write one worker status atomically with mode 0600, so a poller never sees a
+/// half-written file.
+pub fn write_status(path: &Path, status: &WorkerStatus) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(status).map_err(|e| e.to_string())?;
+    agents_runtime::native::os::write_private_atomic(path, &bytes)
+}
+
+/// Load worker statuses from files or directories. A directory contributes its
+/// `*.status.json` files in file-name order.
+pub fn load_statuses(paths: &[PathBuf]) -> Result<Vec<WorkerStatus>, String> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        let meta = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if meta.is_dir() {
+            let mut entries: Vec<PathBuf> = Vec::new();
+            for entry in fs::read_dir(path).map_err(|e| format!("{}: {e}", path.display()))? {
+                let entry = entry.map_err(|e| format!("{}: {e}", path.display()))?;
+                let entry = entry.path();
+                if entry.is_file()
+                    && entry
+                        .file_name()
+                        .is_some_and(|name| name.to_string_lossy().ends_with(".status.json"))
+                {
+                    entries.push(entry);
+                }
+            }
+            entries.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+            files.extend(entries);
+        } else {
+            files.push(path.clone());
+        }
+    }
+    if files.is_empty() {
+        return Err("no status files found".into());
+    }
+    let mut statuses = Vec::with_capacity(files.len());
+    for file in &files {
+        let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let status: WorkerStatus = serde_json::from_slice(&bytes)
+            .map_err(|e| format!("{}: invalid status JSON: {e}", file.display()))?;
+        if status.schema != STATUS_SCHEMA {
+            return Err(format!(
+                "{}: unsupported schema {:?}, expected {STATUS_SCHEMA:?}",
+                file.display(),
+                status.schema
+            ));
+        }
+        statuses.push(status);
+    }
+    Ok(statuses)
+}
+
+/// A plain-text report of parallel workers, one row per worker. Each row comes
+/// from the Spec query `statusRow`.
+pub fn format_status_report(statuses: &[WorkerStatus]) -> Result<String, String> {
+    let mut out = String::new();
+    for status in statuses {
+        let active = status.active_tool.as_deref().map(model_label);
+        let row = status_row(
+            &model_label(&status.worker),
+            &model_label(&status.phase),
+            status.turn as i64,
+            status.max_turns as i64,
+            status.tool_calls as i64,
+            status.changes as i64,
+            status.spent_micros,
+            active.as_deref(),
+        )?;
+        out.push_str(&row);
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn worker(worker: &str, phase: &str, active: Option<&str>) -> WorkerStatus {
+        WorkerStatus {
+            schema: STATUS_SCHEMA.into(),
+            worker: worker.into(),
+            phase: phase.into(),
+            turn: 2,
+            max_turns: 16,
+            tool_calls: 3,
+            refusals: 0,
+            changes: 1,
+            spent_micros: 1_500_000,
+            active_tool: active.map(str::to_owned),
+            error: None,
+        }
+    }
+
+    #[test]
+    fn write_status_round_trips_atomically() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state/workers/w1.status.json");
+        let status = worker("w1", "running", Some("edit_file"));
+        write_status(&path, &status).unwrap();
+        assert_eq!(load_statuses(std::slice::from_ref(&path)).unwrap(), vec![status.clone()]);
+        let dir_statuses = load_statuses(std::slice::from_ref(&dir.path().join("state/workers"))).unwrap();
+        assert_eq!(dir_statuses, vec![status]);
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn format_status_report_formats_parallel_workers() {
+        let running = worker("\x1b[31mw1\x1b[0m", "running", Some("edit_file"));
+        let done = worker("w2", "done", None);
+        let report = format_status_report(&[running, done]).unwrap();
+        assert!(!report.contains('\x1b'), "report has ANSI escapes: {report:?}");
+        assert_eq!(
+            report,
+            "w1  running  turn 2/16  3 tools  1 changes  USD 1.500000  [edit_file]\n\
+             w2  done  turn 2/16  3 tools  1 changes  USD 1.500000\n"
+        );
+    }
 }
 
 /// A model name that is safe to print on a terminal and in a table cell.

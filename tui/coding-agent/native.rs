@@ -79,6 +79,12 @@ pub(super) struct NativeOptions {
     /// Write a JSON trace of a headless prompt run to this path.
     #[arg(long, requires = "native")]
     trace: Option<PathBuf>,
+    /// Keep a live JSON status of this headless parallel worker at this path.
+    #[arg(long, requires = "native")]
+    status: Option<PathBuf>,
+    /// Print the live status of one or more parallel workers and exit.
+    #[arg(long, num_args = 1.., value_name = "PATHS")]
+    pub(super) status_report: Vec<PathBuf>,
     /// Spend limit for this conversation, in US cents. Defaults to the settings of the app, or 25.
     #[arg(long,requires="native",value_parser=clap::value_parser!(i64).range(1..=1000000))]
     budget_cents: Option<i64>,
@@ -96,6 +102,12 @@ pub(super) struct NativeOptions {
 pub(super) fn trace_report(paths: &[PathBuf]) -> std::result::Result<String, String> {
     let traces = export::load_traces(paths)?;
     Ok(export::format_report(&traces))
+}
+
+/// The live rows that `--status-report` prints for the given files or directories.
+pub(super) fn status_report(paths: &[PathBuf]) -> std::result::Result<String, String> {
+    let statuses = export::load_statuses(paths)?;
+    export::format_status_report(&statuses)
 }
 
 /// The status and allowlisted tools that `--mcp-list` prints.
@@ -904,12 +916,60 @@ fn persist(
     }
 }
 
+fn worker_name(path: &Path) -> String {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("worker");
+    stem.strip_suffix(".status").unwrap_or(stem).to_owned()
+}
+
+fn live_status(
+    worker: &str,
+    phase: &str,
+    turn_num: usize,
+    max_turns: usize,
+    turn: &Turn,
+    active_tool: Option<String>,
+    error: Option<String>,
+) -> export::WorkerStatus {
+    let mut changes: Vec<String> = Vec::new();
+    for deed in &turn.tools {
+        if deed.end == "done" && export::is_change_tool(&deed.tool) {
+            let label = format!("{} {}", deed.tool, deed.target);
+            if !changes.contains(&label) {
+                changes.push(label);
+            }
+        }
+    }
+    let refusals = turn
+        .tools
+        .iter()
+        .filter(|deed| deed.end == "refused")
+        .count()
+        + usize::from(turn.refused.is_some());
+    export::WorkerStatus {
+        schema: export::STATUS_SCHEMA.to_owned(),
+        worker: worker.to_owned(),
+        phase: phase.to_owned(),
+        turn: turn_num,
+        max_turns,
+        tool_calls: turn.tools.len(),
+        refusals,
+        changes: changes.len(),
+        spent_micros: turn.cost().paid,
+        active_tool,
+        error,
+    }
+}
+
 fn lines(
     mut run: Run,
     mut agent: String,
     resume: bool,
     source: impl Iterator<Item = io::Result<String>>,
     trace_path: Option<&Path>,
+    status_path: Option<&Path>,
 ) -> Result<()> {
     let mut repl = Repl::default();
     let mut selected = false;
@@ -1012,6 +1072,14 @@ fn lines(
                 let mut next = run.clone();
                 next.budget -= current.spent;
                 let mut turn = Turn::default();
+                let mut turn_num: usize = 0;
+                let max_turns = run.max_turns.max(0) as usize;
+                let mut active_tool: Option<String> = None;
+                let worker = status_path.map(worker_name);
+                if let (Some(path), Some(name)) = (status_path, worker.as_deref()) {
+                    let snap = live_status(name, "running", 0, max_turns, &turn, None, None);
+                    let _ = export::write_status(path, &snap);
+                }
                 let typed = current.pending.as_deref().ok_or("no-prompt")?;
                 let prompt = expand_mentions(typed, run.workspace.as_ref().map(Workspace::root));
                 log.push(Message::User(typed.into()));
@@ -1025,9 +1093,33 @@ fn lines(
                     false,
                     |e| {
                         if !matches!(e, Progress::Delta(_)) {
+                            match &e {
+                                Progress::Reserved { turn: n, .. } => {
+                                    turn_num = (*n).max(0) as usize;
+                                }
+                                Progress::Tool { tool, target, .. } => {
+                                    active_tool = Some(format!("{} {}", tool.name(), target));
+                                }
+                                Progress::Observed { .. } | Progress::Refused { .. } => {
+                                    active_tool = None;
+                                }
+                                _ => {}
+                            }
                             eprintln!("{}", turn.update(e));
                             if let Err(why) = record.step(&[], &turn.tools, turn.cost()) {
                                 eprintln!("{UNSAVED} · {why}");
+                            }
+                            if let (Some(path), Some(name)) = (status_path, worker.as_deref()) {
+                                let snap = live_status(
+                                    name,
+                                    "running",
+                                    turn_num,
+                                    max_turns,
+                                    &turn,
+                                    active_tool.clone(),
+                                    None,
+                                );
+                                let _ = export::write_status(path, &snap);
                             }
                         }
                         Ok(())
@@ -1051,7 +1143,28 @@ fn lines(
                     .filter(|deed| deed.end == "refused")
                     .count()
                     + usize::from(turn.refused.is_some());
+                let final_cost = turn.cost().paid;
                 let settled = turn.finish(&mut repl, &run, result);
+                if let (Some(path), Some(name)) = (status_path, worker.as_deref()) {
+                    let (phase, error) = match &settled {
+                        Ok(_) => ("done", None),
+                        Err(err) => ("error", Some(err.clone())),
+                    };
+                    let snap = export::WorkerStatus {
+                        schema: export::STATUS_SCHEMA.to_owned(),
+                        worker: name.to_owned(),
+                        phase: phase.to_owned(),
+                        turn: turn_num,
+                        max_turns,
+                        tool_calls,
+                        refusals,
+                        changes: changes.len(),
+                        spent_micros: final_cost,
+                        active_tool: None,
+                        error,
+                    };
+                    let _ = export::write_status(path, &snap);
+                }
                 log.push(match &settled {
                     Ok(text) => Message::Agent(text.clone()),
                     Err(error) => ending(error),
@@ -3274,12 +3387,20 @@ pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
             options.resume,
             std::iter::once(Ok(prompt)),
             options.trace.as_deref(),
+            options.status.as_deref(),
         );
     }
     if terminal {
         let remote = options.drive.terminal(person)?;
         interactive(run, &given, false, options.agents, options.resume, remote)
     } else {
-        lines(run, agent, options.resume, io::stdin().lock().lines(), None)
+        lines(
+            run,
+            agent,
+            options.resume,
+            io::stdin().lock().lines(),
+            None,
+            None,
+        )
     }
 }
