@@ -128,6 +128,28 @@ impl McpBroker {
         client.get_mut().call_tool(tool, arguments)
     }
 
+    /// Call a tool addressed by its `mcp__server__tool` namespaced name.
+    pub fn call_namespaced(&mut self, namespaced: &str, arguments: Value) -> Result<String, String> {
+        let Some(server) = policy::mcp_tool_server(namespaced) else {
+            return Err(format!("unknown MCP tool: {namespaced}"));
+        };
+        let Some(tool) = policy::mcp_tool_member(namespaced) else {
+            return Err(format!("unknown MCP tool: {namespaced}"));
+        };
+        self.call(&server, &tool, arguments)
+    }
+
+    /// Every allowlisted tool of every configured server, as agent-facing
+    /// tool definitions under its `mcp__server__tool` namespaced name.
+    pub fn tool_definitions(&self) -> Vec<(String, String, Value)> {
+        self.list_all_allowlisted_tools()
+            .into_iter()
+            .map(|(server, tool)| {
+                (policy::mcp_tool_name(&server, &tool.name), tool.description, tool.input_schema)
+            })
+            .collect()
+    }
+
     pub fn format_status(config: &McpConfig, path: Option<&Path>) -> String {
         let names: Vec<String> = config.servers.keys().cloned().collect();
         let counts: Vec<usize> = config
@@ -411,6 +433,34 @@ done"#;
         assert_eq!(
             McpBroker::format_status(&empty, None),
             "No MCP servers configured."
+        );
+    }
+
+    #[test]
+    fn mcp_broker_tool_definitions_and_namespaced_calls() {
+        let config = McpConfig {
+            servers: BTreeMap::from([("alpha".into(), mock_config())]),
+        };
+        let mut broker = McpBroker::from_config(&config).unwrap();
+        let definitions = broker.tool_definitions();
+        let names: Vec<&str> = definitions.iter().map(|(name, _, _)| name.as_str()).collect();
+        assert_eq!(names, ["mcp__alpha__ping", "mcp__alpha__env"]);
+        assert_eq!(definitions[0].1, "Ping");
+        assert_eq!(definitions[0].2, json!({}));
+        assert_eq!(definitions[1].1, "Env");
+        assert_eq!(
+            broker.call_namespaced("mcp__alpha__ping", json!({})).unwrap(),
+            "pong"
+        );
+        let env_text = broker.call_namespaced("mcp__alpha__env", json!({})).unwrap();
+        assert!(env_text.contains("token=secret-token"), "{env_text}");
+        assert_eq!(
+            broker.call_namespaced("not-a-tool", json!({})).unwrap_err(),
+            "unknown MCP tool: not-a-tool"
+        );
+        assert_eq!(
+            broker.call_namespaced("mcp__alpha__hidden", json!({})).unwrap_err(),
+            "tool not allowed: hidden"
         );
     }
 
