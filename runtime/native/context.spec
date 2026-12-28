@@ -129,6 +129,20 @@ extend system ModelClient {
         max(0, min(2 * 1024 * 1024, quote.context - quote.output - 1024) - 1024 - 512 * tools)
     }
 
+    /// The room that `room` gives, narrowed to `maxBytes` when the route sets a
+    /// cap above 0. A null or 0 cap leaves the room of `room`.
+    query roomCapped(quote: Quote, tools: Int, maxBytes: Int?) -> Int {
+        let base: Int = max(0, min(2 * 1024 * 1024, quote.context - quote.output - 1024) - 1024 - 512 * tools);
+        if maxBytes != null && maxBytes > 0 { min(base, maxBytes) } else { base }
+    }
+
+    scenario a-context-cap-narrows-the-room-without-exceeding-the-route {
+        step roomCapped(Quote {alias: "code", context: 262144, output: 8192, ceiling: 50, revision: 1}, 7, null) expect { result == 248320; };
+        step roomCapped(Quote {alias: "code", context: 262144, output: 8192, ceiling: 50, revision: 1}, 7, 49152) expect { result == 49152; };
+        step roomCapped(Quote {alias: "code", context: 262144, output: 8192, ceiling: 50, revision: 1}, 7, 500000) expect { result == 248320; };
+        step roomCapped(Quote {alias: "code", context: 262144, output: 8192, ceiling: 50, revision: 1}, 7, 0) expect { result == 248320; };
+    }
+
     scenario a-chat-stays-below-the-bound-of-its-route {
         step room(Quote {alias: "code", context: 262144, output: 8192, ceiling: 50, revision: 1}, 7) expect { result == 248320; };
         step room(Quote {alias: "code", context: 4000000, output: 8192, ceiling: 50, revision: 1}, 7) expect { result == 2092544; };

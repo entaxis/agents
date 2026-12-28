@@ -8,6 +8,14 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use std::mem::take;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// The byte cap that the host sets for every route, 0 when none is set.
+static CONTEXT_CAP_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+pub fn set_context_kib_cap(kib: Option<usize>) {
+    CONTEXT_CAP_BYTES.store(kib.unwrap_or(0).saturating_mul(1024), Ordering::Relaxed);
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -959,13 +967,15 @@ impl Request {
             .iter()
             .filter(|tool| self.tools.contains(tool) || called(tool))
             .count();
-        let mut answer = client(
-            "room",
-            &[
-                ("quote", self.quote.value()),
-                ("tools", V2_Int(tools as i64)),
-            ],
-        )?;
+        let cap = CONTEXT_CAP_BYTES.load(Ordering::Relaxed);
+        let mut values = vec![
+            ("quote", self.quote.value()),
+            ("tools", V2_Int(tools as i64)),
+        ];
+        if cap > 0 {
+            values.push(("maxBytes", V2_Int(cap as i64)));
+        }
+        let mut answer = client("roomCapped", &values)?;
         let size: i64 = decode(&answer.remove(b"returns".as_slice()).ok_or("missing-room")?)?;
         usize::try_from(size).map_err(|_| "invalid-room".into())
     }
