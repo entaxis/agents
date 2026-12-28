@@ -238,9 +238,23 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
     }
     out.push_str("\nChanges\n");
     for worker in &manifest.workers {
-        let summary = git_changes(Path::new(&worker.workspace))
-            .unwrap_or_else(|| "git unavailable".into());
-        out.push_str(&format!("{}: {summary}\n", worker.name));
+        let workspace = Path::new(&worker.workspace);
+        let summary = git_changes(workspace).unwrap_or_else(|| "git unavailable".into());
+        let changed = worker_changed_paths(workspace);
+        let mut line = format!("{}: {summary}", worker.name);
+        if !worker.paths.is_empty() {
+            let outside =
+                agents_runtime::native::batch::audit_changed_paths(&changed, &worker.paths);
+            if !outside.is_empty() {
+                line.push_str(&format!("  [out-of-scope: {}]", outside.join(", ")));
+                failed.push(format!(
+                    "{} (out-of-scope: {})",
+                    worker.name,
+                    outside.join(", ")
+                ));
+            }
+        }
+        out.push_str(&format!("{line}\n"));
     }
     if failed.is_empty() {
         Ok(out)
@@ -348,6 +362,33 @@ fn batch_dry_run_prints_plan_and_refuses_overlap() {
         "batch-paths-overlap"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The changed and untracked paths of one batch workspace, relative to it.
+fn worker_changed_paths(workspace: &Path) -> Vec<String> {
+    let output = match std::process::Command::new("git")
+        .arg("-C")
+        .arg(workspace)
+        .args(["status", "--porcelain"])
+        .output()
+    {
+        Ok(output) if output.status.success() => output,
+        _ => return Vec::new(),
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut paths: Vec<String> = Vec::new();
+    for line in text.lines() {
+        if line.len() < 4 {
+            continue;
+        }
+        let raw = &line[3..];
+        let path = raw.rsplit_once(" -> ").map_or(raw, |(_, target)| target);
+        let path = path.trim().trim_matches('"');
+        if !path.is_empty() {
+            paths.push(path.to_owned());
+        }
+    }
+    paths
 }
 
 /// Best-effort summary of the uncommitted changes of one batch workspace.

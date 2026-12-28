@@ -32,6 +32,25 @@ pub fn worker_name_safe(name: &str) -> bool {
     query("batchWorkerNameSafe", &[("name", text(name))]).unwrap_or(false)
 }
 
+/// Whether a changed path stays inside the paths a worker owns. Fails closed.
+pub fn path_allowed(changed: &str, owned: &[String]) -> bool {
+    let rows = V2_ListOf(&owned.iter().map(|p| text(p)).collect());
+    query(
+        "batchPathAllowed",
+        &[("changed", text(changed)), ("owned", rows)],
+    )
+    .unwrap_or(false)
+}
+
+/// Every changed path that the owned paths of the worker do not allow.
+pub fn audit_changed_paths(changed: &[String], owned: &[String]) -> Vec<String> {
+    changed
+        .iter()
+        .filter(|path| !path_allowed(path, owned))
+        .cloned()
+        .collect()
+}
+
 /// One parallel batch of workers, as its manifest file describes it.
 #[derive(Debug, Clone, Deserialize)]
 pub struct BatchManifest {
@@ -263,5 +282,22 @@ mod tests {
         });
         let parsed: BatchWorker = serde_json::from_value(with).unwrap();
         assert_eq!(parsed.route.as_deref(), Some("code"));
+    }
+
+    #[test]
+    fn audit_changed_paths_reports_only_out_of_scope_paths() {
+        let owned: Vec<String> = vec!["src/a.rs".into(), "docs/".into()];
+        let changed: Vec<String> = vec![
+            "src/a.rs".into(),
+            "docs/guide.md".into(),
+            "src/ab.rs".into(),
+            "notes.txt".into(),
+        ];
+        assert_eq!(
+            audit_changed_paths(&changed, &owned),
+            vec!["src/ab.rs".to_owned(), "notes.txt".to_owned()]
+        );
+        let in_scope: Vec<String> = vec!["src/a.rs".into(), "docs/guide.md".into()];
+        assert!(audit_changed_paths(&in_scope, &owned).is_empty());
     }
 }

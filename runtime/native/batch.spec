@@ -35,6 +35,15 @@ extend system ModelClient {
         maxCents > 0 && all(workerCents, |c| c > 0) && batchSumInt(workerCents) <= maxCents
     }
 
+    /// Whether a changed path of a worker stays inside the paths it owns.
+    /// No owned paths means the worker is unrestricted. Fails closed otherwise.
+    query batchPathAllowed(changed: String, owned: List<String>) -> Bool {
+        len(owned) == 0
+            || any(owned, |p|
+                batchPathTrimmed(changed) == batchPathTrimmed(p)
+                    || startswith(batchPathTrimmed(changed), batchPathTrimmed(p) + "/"))
+    }
+
     /// Whether a worker name is safe as one file name in status_dir and
     /// trace_dir: non-empty ASCII letters, digits, '-' or '_'. Fails closed.
     query batchWorkerNameSafe(name: String) -> Bool {
@@ -67,5 +76,14 @@ extend system ModelClient {
         step batchWorkerNameSafe("a b") expect { !result; };
         step batchWorkerNameSafe("a\\b") expect { !result; };
         step batchWorkerNameSafe("a\tb") expect { !result; };
+    }
+
+    scenario batch-path-allowed-checks-worker-ownership {
+        step batchPathAllowed("src/a.rs", ["src/a.rs"]) expect { result; };
+        step batchPathAllowed("src/a.rs", ["src"]) expect { result; };
+        step batchPathAllowed("src/a.rs", ["src/"]) expect { result; };
+        step batchPathAllowed("src/a.rs", ["src/ab.rs"]) expect { !result; };
+        step batchPathAllowed("src/a.rs", ["docs"]) expect { !result; };
+        step batchPathAllowed("src/a.rs", []) expect { result; };
     }
 }
