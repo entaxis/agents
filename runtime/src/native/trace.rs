@@ -191,3 +191,56 @@ pub fn trace_file_path(
             .ok_or("missing-answer")?,
     )
 }
+
+/// The header line of the live batch-watch dashboard. The rules are the
+/// query `watchHeader`.
+pub fn watch_header(
+    total: usize,
+    running: usize,
+    done: usize,
+    failed: usize,
+    spent_text: &str,
+    elapsed_secs: u64,
+) -> String {
+    let fallback = || {
+        format!(
+            "Batch watch  {total} workers ({running} running, {done} done, {failed} failed)  spend {spent_text}  elapsed {elapsed_secs}s"
+        )
+    };
+    let Ok(mut answer) = client(
+        "watchHeader",
+        &[
+            ("total", V2_Int(total as i64)),
+            ("running", V2_Int(running as i64)),
+            ("done", V2_Int(done as i64)),
+            ("failed", V2_Int(failed as i64)),
+            ("spentText", text(spent_text)),
+            ("elapsedSecs", V2_Int(elapsed_secs as i64)),
+        ],
+    ) else {
+        return fallback();
+    };
+    let Some(returns) = answer.remove(b"returns".as_slice()) else {
+        return fallback();
+    };
+    decode(&returns).unwrap_or_else(|_| fallback())
+}
+
+/// Whether every worker of a non-empty batch has finished. The rules are the
+/// query `watchAllFinished`.
+pub fn watch_all_finished(running: usize, total: usize) -> bool {
+    let fallback = total > 0 && running == 0;
+    let Ok(mut answer) = client(
+        "watchAllFinished",
+        &[
+            ("running", V2_Int(running as i64)),
+            ("total", V2_Int(total as i64)),
+        ],
+    ) else {
+        return fallback;
+    };
+    let Some(returns) = answer.remove(b"returns".as_slice()) else {
+        return fallback;
+    };
+    decode(&returns).unwrap_or(fallback)
+}

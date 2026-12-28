@@ -230,6 +230,86 @@ pub fn format_status_report(statuses: &[WorkerStatus]) -> Result<String, String>
     Ok(out)
 }
 
+/// The live batch-watch dashboard: a Spec-backed header line, then an aligned
+/// table of every worker's state, turn, tools, changes, spend and last tool.
+pub fn format_watch_frame(statuses: &[WorkerStatus], elapsed_secs: u64) -> String {
+    let total = statuses.len();
+    let running = statuses.iter().filter(|status| status.phase == "running").count();
+    let done = statuses.iter().filter(|status| status.phase == "done").count();
+    let failed = statuses
+        .iter()
+        .filter(|status| status.phase == "error" || status.error.is_some())
+        .count();
+    let total_micros: i64 = statuses.iter().map(|status| status.spent_micros).sum();
+    let spent_text = format_usd(total_micros).unwrap_or_else(|_| {
+        format!(
+            "USD {}.{:06}",
+            total_micros / 1_000_000,
+            total_micros % 1_000_000
+        )
+    });
+    let mut out = agents_runtime::native::trace::watch_header(
+        total,
+        running,
+        done,
+        failed,
+        &spent_text,
+        elapsed_secs,
+    );
+    out.push('\n');
+    if statuses.is_empty() {
+        return out;
+    }
+    let columns = ["Worker", "State", "Turn", "Tools", "Changes", "Spend", "Last tool"];
+    let rows: Vec<[String; 7]> = statuses
+        .iter()
+        .map(|status| {
+            [
+                model_label(&status.worker),
+                model_label(&status.phase),
+                format!("{}/{}", status.turn, status.max_turns),
+                status.tool_calls.to_string(),
+                status.changes.to_string(),
+                usd(status.spent_micros),
+                status
+                    .active_tool
+                    .as_deref()
+                    .map(model_label)
+                    .unwrap_or_else(|| "-".into()),
+            ]
+        })
+        .collect();
+    let mut widths = columns.map(|cell| cell.chars().count());
+    for row in &rows {
+        for (i, cell) in row.iter().enumerate() {
+            widths[i] = widths[i].max(cell.chars().count());
+        }
+    }
+    let line = |cells: [&str; 7]| -> String {
+        let mut text = String::new();
+        for (i, cell) in cells.iter().enumerate() {
+            if i > 0 {
+                text.push_str("  ");
+            }
+            let width = widths[i];
+            if matches!(i, 2..=4) {
+                text.push_str(&format!("{cell:>width$}"));
+            } else {
+                text.push_str(&format!("{cell:<width$}"));
+            }
+        }
+        text.trim_end().to_string()
+    };
+    out.push_str(&line(columns));
+    out.push('\n');
+    for row in &rows {
+        let cells = row.each_ref().map(String::as_str);
+        out.push_str(&line(cells));
+        out.push('\n');
+    }
+    out
+}
+
 #[cfg(test)]
 mod status_tests {
     use super::*;
@@ -273,6 +353,31 @@ mod status_tests {
             report,
             "w1  running  turn 2/16  3 tools  1 changes  USD 1.500000  [edit_file]\n\
              w2  done  turn 2/16  3 tools  1 changes  USD 1.500000\n"
+        );
+    }
+
+    #[test]
+    fn format_watch_frame_shows_spec_header_and_aligned_workers() {
+        let running = worker("\x1b[31mw1\x1b[0m", "running", Some("edit_file"));
+        let done = worker("w2", "done", None);
+        let frame = format_watch_frame(&[running, done], 42);
+        assert!(!frame.contains('\x1b'), "frame has ANSI escapes: {frame:?}");
+        assert_eq!(
+            frame,
+            "Batch watch  2 workers (1 running, 1 done, 0 failed)  spend USD 3.000000  elapsed 42s\n\
+             Worker  State    Turn  Tools  Changes  Spend          Last tool\n\
+             w1      running  2/16      3        1   USD 1.500000  edit_file\n\
+             w2      done     2/16      3        1   USD 1.500000  -\n"
+        );
+        let mut failed = worker("w3", "error", None);
+        failed.error = Some("boom".into());
+        let failed_frame = format_watch_frame(&[failed], 7);
+        assert!(failed_frame.starts_with(
+            "Batch watch  1 workers (0 running, 0 done, 1 failed)  spend USD 1.500000  elapsed 7s\n"
+        ), "{failed_frame}");
+        assert_eq!(
+            format_watch_frame(&[], 0),
+            "Batch watch  0 workers (0 running, 0 done, 0 failed)  spend USD 0.000000  elapsed 0s\n"
         );
     }
 }

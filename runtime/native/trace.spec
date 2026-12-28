@@ -137,6 +137,15 @@ extend system ModelClient {
         worker + "  " + phase + "  turn " + str(turn) + "/" + str(maxTurns) + "  " + str(toolCalls) + " tools  " + str(changes) + " changes  " + usd + tool
     }
 
+    /// The header line of the live batch-watch dashboard, with the counts of
+    /// the workers and the elapsed time.
+    query watchHeader(total: Int, running: Int, done: Int, failed: Int, spentText: String, elapsedSecs: Int) -> String {
+        "Batch watch  " + str(total) + " workers (" + str(running) + " running, " + str(done) + " done, " + str(failed) + " failed)  spend " + spentText + "  elapsed " + str(elapsedSecs) + "s"
+    }
+
+    /// Whether every worker of a non-empty batch has finished.
+    query watchAllFinished(running: Int, total: Int) -> Bool { total > 0 && running == 0 }
+
     /// One crisp line of the context KPIs of a chat, with the efficiency
     /// ratios `avg in/turn` and `in/change` when their divisor is positive.
     query traceContextLine(turns: Int, inputTokens: Int, outputTokens: Int, peakInputTokens: Int, changes: Int) -> String {
@@ -245,5 +254,17 @@ extend system ModelClient {
         };
         step traceFilePath("chat1", null, null) expect { result == null; };
         step traceFilePath("chat1", null, "") expect { result == null; };
+    }
+
+    scenario watch-header-and-all-finished-describe-a-batch {
+        step watchHeader(2, 1, 1, 0, "USD 3.000000", 42) expect {
+            result == "Batch watch  2 workers (1 running, 1 done, 0 failed)  spend USD 3.000000  elapsed 42s";
+        };
+        step watchHeader(0, 0, 0, 0, "USD 0.000000", 0) expect {
+            result == "Batch watch  0 workers (0 running, 0 done, 0 failed)  spend USD 0.000000  elapsed 0s";
+        };
+        step watchAllFinished(0, 2) expect { result == true; };
+        step watchAllFinished(1, 2) expect { result == false; };
+        step watchAllFinished(0, 0) expect { result == false; };
     }
 }
