@@ -434,3 +434,25 @@ pub fn approval_asker_note(number: i64, title: &str) -> Result<String> {
         &[("number", V2_Int(number)), ("title", text(title))],
     )
 }
+
+/// The title word of a markdown callout. The rules are the query
+/// `markdownNoticeLabel`.
+pub fn markdown_notice_label(kind: &str) -> String {
+    query("markdownNoticeLabel", &[("kind", text(kind))]).unwrap_or_else(|_| "Note".to_owned())
+}
+
+/// The ink name of a markdown callout. The rules are the query
+/// `markdownNoticeInk`.
+pub fn markdown_notice_ink(kind: &str) -> String {
+    query("markdownNoticeInk", &[("kind", text(kind))]).unwrap_or_else(|_| "muted".to_owned())
+}
+
+/// Whether a streaming markdown tail has not settled yet. The rules are the
+/// query `markdownTailUnsettled`.
+pub fn markdown_tail_unsettled(trimmed_tail: &str) -> bool {
+    query(
+        "markdownTailUnsettled",
+        &[("trimmedTail", text(trimmed_tail))],
+    )
+    .unwrap_or(false)
+}

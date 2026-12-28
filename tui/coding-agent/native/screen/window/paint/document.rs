@@ -669,7 +669,7 @@ impl Page<'_> {
                         if let Some(kind) = kind.filter(|_| !shared) {
                             let name =
                                 self.p
-                                    .layout_no_wrap(notice(kind).0.into(), self.strong(15.), ink);
+                                    .layout_no_wrap(notice(kind).0, self.strong(15.), ink);
                             leads.push(plain(vec2(x, top + 8.), name));
                             top += 31.;
                         } else if kind.is_none() {

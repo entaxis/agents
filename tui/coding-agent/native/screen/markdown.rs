@@ -54,14 +54,25 @@ pub(super) struct Block {
     pub kind: Kind,
 }
 
-pub(super) fn notice(kind: BlockQuoteKind) -> (&'static str, Ink) {
-    match kind {
-        BlockQuoteKind::Note => ("Note", Muted),
-        BlockQuoteKind::Tip => ("Tip", Accent),
-        BlockQuoteKind::Important => ("Important", Keyword),
-        BlockQuoteKind::Warning => ("Warning", Warning),
-        BlockQuoteKind::Caution => ("Caution", Error),
-    }
+pub(super) fn notice(kind: BlockQuoteKind) -> (String, Ink) {
+    let name = match kind {
+        BlockQuoteKind::Note => "note",
+        BlockQuoteKind::Tip => "tip",
+        BlockQuoteKind::Important => "important",
+        BlockQuoteKind::Warning => "warning",
+        BlockQuoteKind::Caution => "caution",
+    };
+    let ink = match agents_runtime::native::policy::markdown_notice_ink(name).as_str() {
+        "accent" => Accent,
+        "keyword" => Keyword,
+        "warning" => Warning,
+        "error" => Error,
+        _ => Muted,
+    };
+    (
+        agents_runtime::native::policy::markdown_notice_label(name),
+        ink,
+    )
 }
 
 /// A dash or equals sign that starts the next line of a streaming reply would
@@ -69,7 +80,8 @@ pub(super) fn notice(kind: BlockQuoteKind) -> (&'static str, Ink) {
 fn settled(text: &str) -> &str {
     match text.rsplit_once('\n') {
         Some((head, tail))
-            if matches!(tail.trim(), "-" | "--" | "=" | "==") && !head.trim().is_empty() =>
+            if agents_runtime::native::policy::markdown_tail_unsettled(tail.trim())
+                && !head.trim().is_empty() =>
         {
             head
         }
@@ -514,7 +526,7 @@ pub(super) fn render(text: &str, width: usize, out: &mut Vec<Line>) {
         }
         if let Some(((name, tone), mut row)) = title {
             row.add("│ ", tone);
-            row.add(name, tone);
+            row.add(&name, tone);
             out.push(row.clipped(width));
         }
         let room = width.saturating_sub(first.width());
