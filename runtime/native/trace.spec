@@ -143,6 +143,12 @@ extend system ModelClient {
         "Batch watch  " + str(total) + " workers (" + str(running) + " running, " + str(done) + " done, " + str(failed) + " failed)  spend " + spentText + "  elapsed " + str(elapsedSecs) + "s"
     }
 
+    /// One compact summary line of total wave spend and the ETA.
+    query watchSummaryLine(done: Int, total: Int, elapsedSecs: Int, spentText: String) -> String {
+        let etaText: String = if total == 0 || done <= 0 { "--" } else if done >= total { "0s" } else { str(floor((elapsedSecs * (total - done)) / done)) + "s" };
+        "Summary: " + str(done) + "/" + str(total) + " done · spend " + spentText + " · elapsed " + str(elapsedSecs) + "s · ETA " + etaText
+    }
+
     /// Whether every worker of a non-empty batch has finished.
     query watchAllFinished(running: Int, total: Int) -> Bool { total > 0 && running == 0 }
 
@@ -266,5 +272,17 @@ extend system ModelClient {
         step watchAllFinished(0, 2) expect { result == true; };
         step watchAllFinished(1, 2) expect { result == false; };
         step watchAllFinished(0, 0) expect { result == false; };
+        step watchSummaryLine(0, 0, 0, "USD 0.000000") expect {
+            result == "Summary: 0/0 done · spend USD 0.000000 · elapsed 0s · ETA --";
+        };
+        step watchSummaryLine(0, 3, 42, "USD 1.000000") expect {
+            result == "Summary: 0/3 done · spend USD 1.000000 · elapsed 42s · ETA --";
+        };
+        step watchSummaryLine(1, 3, 42, "USD 2.000000") expect {
+            result == "Summary: 1/3 done · spend USD 2.000000 · elapsed 42s · ETA 84s";
+        };
+        step watchSummaryLine(3, 3, 42, "USD 3.000000") expect {
+            result == "Summary: 3/3 done · spend USD 3.000000 · elapsed 42s · ETA 0s";
+        };
     }
 }

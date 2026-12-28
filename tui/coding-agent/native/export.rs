@@ -257,7 +257,15 @@ pub fn format_watch_frame(statuses: &[WorkerStatus], elapsed_secs: u64) -> Strin
         elapsed_secs,
     );
     out.push('\n');
+    let summary = agents_runtime::native::trace::watch_summary_line(
+        done + failed,
+        total,
+        elapsed_secs,
+        &spent_text,
+    );
     if statuses.is_empty() {
+        out.push_str(&summary);
+        out.push('\n');
         return out;
     }
     let columns = ["Worker", "State", "Turn", "Tools", "Changes", "Spend", "Last tool"];
@@ -307,6 +315,8 @@ pub fn format_watch_frame(statuses: &[WorkerStatus], elapsed_secs: u64) -> Strin
         out.push_str(&line(cells));
         out.push('\n');
     }
+    out.push_str(&summary);
+    out.push('\n');
     out
 }
 
@@ -367,7 +377,8 @@ mod status_tests {
             "Batch watch  2 workers (1 running, 1 done, 0 failed)  spend USD 3.000000  elapsed 42s\n\
              Worker  State    Turn  Tools  Changes  Spend         Last tool\n\
              w1      running  2/16      3        1  USD 1.500000  edit_file\n\
-             w2      done     2/16      3        1  USD 1.500000  -\n"
+             w2      done     2/16      3        1  USD 1.500000  -\n\
+             Summary: 1/2 done · spend USD 3.000000 · elapsed 42s · ETA 42s\n"
         );
         let mut failed = worker("w3", "error", None);
         failed.error = Some("boom".into());
@@ -377,7 +388,8 @@ mod status_tests {
         ), "{failed_frame}");
         assert_eq!(
             format_watch_frame(&[], 0),
-            "Batch watch  0 workers (0 running, 0 done, 0 failed)  spend USD 0.000000  elapsed 0s\n"
+            "Batch watch  0 workers (0 running, 0 done, 0 failed)  spend USD 0.000000  elapsed 0s\n\
+             Summary: 0/0 done · spend USD 0.000000 · elapsed 0s · ETA --\n"
         );
     }
 }

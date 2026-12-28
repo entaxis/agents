@@ -226,6 +226,43 @@ pub fn watch_header(
     decode(&returns).unwrap_or_else(|_| fallback())
 }
 
+/// One compact summary line of total wave spend and the ETA. The rules are
+/// the query `watchSummaryLine`.
+pub fn watch_summary_line(
+    done: usize,
+    total: usize,
+    elapsed_secs: u64,
+    spent_text: &str,
+) -> String {
+    let fallback = || {
+        let eta = if total == 0 || done == 0 {
+            "--".to_string()
+        } else if done >= total {
+            "0s".to_string()
+        } else {
+            format!("{}s", elapsed_secs * (total - done) as u64 / done as u64)
+        };
+        format!(
+            "Summary: {done}/{total} done · spend {spent_text} · elapsed {elapsed_secs}s · ETA {eta}"
+        )
+    };
+    let Ok(mut answer) = client(
+        "watchSummaryLine",
+        &[
+            ("done", V2_Int(done as i64)),
+            ("total", V2_Int(total as i64)),
+            ("elapsedSecs", V2_Int(elapsed_secs as i64)),
+            ("spentText", text(spent_text)),
+        ],
+    ) else {
+        return fallback();
+    };
+    let Some(returns) = answer.remove(b"returns".as_slice()) else {
+        return fallback();
+    };
+    decode(&returns).unwrap_or_else(|_| fallback())
+}
+
 /// Whether every worker of a non-empty batch has finished. The rules are the
 /// query `watchAllFinished`.
 pub fn watch_all_finished(running: usize, total: usize) -> bool {
