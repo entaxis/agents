@@ -138,6 +138,8 @@ limits. The client sees one task tree.
 - [Protocol adapters](protocols.md) let another application use a
   published skill or tool and let a local agent consume one. Publication
   is a separate choice from consumption.
+- [Images in the native window](images.md) show raster pictures and SVG in a
+  reply or on request; the terminal keeps the text alternative.
 - [Cloudbase](https://github.com/entaxis/systems/blob/4aa6a05474d25062aafb386c33315ab476914438/specs/domains/cloudbase/cloudbase.spec#L1-L11) owns the shared
   `model_gateway` contract. Agents asks for a model by role and
   constraints. The gateway resolves the provider and books usage.

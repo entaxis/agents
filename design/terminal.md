@@ -172,5 +172,5 @@ are `scenario` blocks in Spec.
 
 ## Outside this plan
 
-Mouse input, images in the terminal, Windows, and a terminal version of the
-website.
+Mouse input, images in the terminal ([the images proposal](images.md)),
+Windows, and a terminal version of the website.

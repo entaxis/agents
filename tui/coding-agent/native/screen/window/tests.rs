@@ -829,3 +829,25 @@ fn repeated_draws_reuse_laid_out_sections() {
     after.sort_unstable();
     assert_eq!(first, after);
 }
+
+/// A picture in a reply shows its alt text and path in the window.
+#[test]
+fn a_picture_shows_its_alt_text_and_path_in_the_window() {
+    let messages = [Message::Agent(
+        "Text before the picture.\n\n![Retry chart](docs/chart.png)\n\nThe chart comes from the workspace.".into(),
+    )];
+    let view = View {
+        messages: &messages,
+        activity: None,
+        ..sample()
+    };
+    let (window, _) = paint(&view, 900., 700.);
+    for part in [
+        "Text before the picture.",
+        "Retry chart",
+        "docs/chart.png",
+        "The chart comes from the workspace.",
+    ] {
+        assert!(window.contains(part), "{part} is missing from:\n{window}");
+    }
+}

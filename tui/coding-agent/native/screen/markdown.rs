@@ -42,6 +42,12 @@ pub(super) enum Kind {
         align: Vec<Alignment>,
         rows: Vec<Vec<Rich>>,
     },
+    /// A picture that stands on its own. The terminal shows the text
+    /// alternative and the path; the window draws the image when it can.
+    Image {
+        src: String,
+        alt: String,
+    },
     Rule,
 }
 
@@ -107,6 +113,8 @@ struct Builder<'a> {
     start: usize,
     inks: Vec<Ink>,
     link: Option<String>,
+    /// The source and the text of an image whose tag is still open.
+    image: Option<(String, String)>,
     quotes: usize,
 }
 
@@ -148,6 +156,18 @@ impl Builder<'_> {
             });
         }
     }
+
+    /// Text of an image's alternative while its tag is still open. Says
+    /// whether the text went there.
+    fn alternative(&mut self, text: &str) -> bool {
+        match &mut self.image {
+            Some((_, alt)) => {
+                alt.push_str(text);
+                true
+            }
+            None => false,
+        }
+    }
 }
 
 pub(super) fn blocks(text: &str) -> Vec<Block> {
@@ -162,11 +182,13 @@ pub(super) fn blocks(text: &str) -> Vec<Block> {
         start: 0,
         inks: Vec::new(),
         link: None,
+        image: None,
         quotes: 0,
     };
     let mut code: Option<(String, String)> = None;
     let mut table: Option<Vec<Vec<Rich>>> = None;
     let mut align = Vec::new();
+    let mut heading = false;
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
@@ -174,22 +196,27 @@ pub(super) fn blocks(text: &str) -> Vec<Block> {
     for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
         match event {
             Event::Start(tag) => {
-                let inline = matches!(
-                    tag,
-                    Tag::Emphasis
-                        | Tag::Strong
-                        | Tag::Strikethrough
-                        | Tag::Link { .. }
-                        | Tag::Image { .. }
-                        | Tag::TableCell
-                        | Tag::TableRow
-                        | Tag::TableHead
-                );
+                // A picture on its own becomes a block. In a table or a
+                // heading it stays the text of its alternative.
+                let picture = matches!(tag, Tag::Image { .. }) && table.is_none() && !heading;
+                let inline = !picture
+                    && matches!(
+                        tag,
+                        Tag::Emphasis
+                            | Tag::Strong
+                            | Tag::Strikethrough
+                            | Tag::Link { .. }
+                            | Tag::Image { .. }
+                            | Tag::TableCell
+                            | Tag::TableRow
+                            | Tag::TableHead
+                    );
                 if !inline {
                     b.flush();
                     b.start = range.start;
                 }
                 match tag {
+                    Tag::Heading { .. } => heading = true,
                     Tag::BlockQuote(kind) => {
                         b.quotes += 1;
                         b.leads.push(Lead::Quote(b.quotes, kind));
@@ -232,8 +259,13 @@ pub(super) fn blocks(text: &str) -> Vec<Block> {
                     Tag::Emphasis => b.inks.push(Emphasis),
                     Tag::Strong => b.inks.push(Strong),
                     Tag::Strikethrough => b.inks.push(Struck),
-                    Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
-                        b.link = Some(dest_url.into_string());
+                    Tag::Link { dest_url, .. } => b.link = Some(dest_url.into_string()),
+                    Tag::Image { dest_url, .. } => {
+                        if picture {
+                            b.image = Some((dest_url.into_string(), String::new()));
+                        } else {
+                            b.link = Some(dest_url.into_string());
+                        }
                     }
                     _ => {}
                 }
@@ -241,6 +273,7 @@ pub(super) fn blocks(text: &str) -> Vec<Block> {
             Event::End(tag) => match tag {
                 TagEnd::Paragraph | TagEnd::HtmlBlock => b.flush(),
                 TagEnd::Heading(level) => {
+                    heading = false;
                     let rich = std::mem::take(&mut b.rich);
                     b.push(Kind::Heading(level as usize, rich));
                 }
@@ -283,21 +316,34 @@ pub(super) fn blocks(text: &str) -> Vec<Block> {
                 TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough => {
                     b.inks.pop();
                 }
-                TagEnd::Link | TagEnd::Image => b.link = None,
+                TagEnd::Link => b.link = None,
+                TagEnd::Image => {
+                    if let Some((src, alt)) = b.image.take() {
+                        b.push(Kind::Image { src, alt });
+                    } else {
+                        b.link = None;
+                    }
+                }
                 _ => {}
             },
             Event::Text(text) => {
-                if let Some((_, body)) = &mut code {
-                    body.push_str(&text);
-                } else {
-                    if b.rich.is_empty() && table.is_none() {
-                        b.start = b.start.max(range.start);
+                if !b.alternative(&text) {
+                    if let Some((_, body)) = &mut code {
+                        body.push_str(&text);
+                    } else {
+                        if b.rich.is_empty() && table.is_none() {
+                            b.start = b.start.max(range.start);
+                        }
+                        let ink = b.ink();
+                        b.add(&text, ink);
                     }
-                    let ink = b.ink();
-                    b.add(&text, ink);
                 }
             }
-            Event::Code(text) => b.add(&text, Muted),
+            Event::Code(text) => {
+                if !b.alternative(&text) {
+                    b.add(&text, Muted);
+                }
+            }
             Event::Html(text) | Event::InlineHtml(text) => {
                 // Cells hold line breaks only as HTML.
                 let mark = text.trim().to_ascii_lowercase();
@@ -306,11 +352,15 @@ pub(super) fn blocks(text: &str) -> Vec<Block> {
                 } else {
                     &text
                 };
-                b.add(body, Body);
+                if !b.alternative(body) {
+                    b.add(body, Body);
+                }
             }
             Event::SoftBreak | Event::HardBreak => {
-                let ink = b.ink();
-                b.add("\n", ink);
+                if !b.alternative(" ") {
+                    let ink = b.ink();
+                    b.add("\n", ink);
+                }
             }
             Event::TaskListMarker(done) => b.marker = Some(Marker::Task(done)),
             Event::Rule => {
@@ -537,6 +587,16 @@ pub(super) fn render(text: &str, width: usize, out: &mut Vec<Line>) {
                 first.add(&"─".repeat(room), Quiet);
                 out.push(first.clipped(width));
             }
+            Kind::Image { src, alt } => {
+                if !alt.is_empty() {
+                    let mut row = Line::default();
+                    row.add(&alt, Link);
+                    if src != alt {
+                        row.add(&format!(" ({src})"), Quiet);
+                    }
+                    put(vec![row], out, width, first, next, true);
+                }
+            }
             Kind::Code { language, text } => {
                 first.add("╭─ ", Quiet);
                 first.add(
@@ -698,6 +758,27 @@ mod tests {
                 "{part}\n{rows:#?}"
             );
         }
+    }
+
+    #[test]
+    fn an_image_shows_its_alt_and_path_in_a_terminal() {
+        let rows = show("![chart](docs/chart.png)", 60);
+        assert_eq!(rows.len(), 1, "{rows:#?}");
+        assert!(rows[0].contains("chart (docs/chart.png)"), "{rows:#?}");
+        assert!(show("![](docs/chart.png)", 60).is_empty());
+        let parsed = blocks("Before\n\n![chart](docs/chart.png)");
+        assert!(
+            parsed.iter().any(|block| matches!(
+                &block.kind,
+                Kind::Image { src, alt } if src == "docs/chart.png" && alt == "chart"
+            )),
+            "{parsed:?}"
+        );
+        let table = show("| Pic | N |\n|--|--|\n| ![chart](docs/chart.png) | 1 |", 60);
+        assert!(
+            table.iter().any(|row| row.contains("chart (docs/chart.png)")),
+            "{table:#?}"
+        );
     }
 
     #[test]

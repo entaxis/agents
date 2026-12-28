@@ -50,6 +50,14 @@ pub(in crate::native::screen::window) enum Piece {
         fill: Color,
         edge: Color,
     },
+    /// A picture from a file of the workspace. Without its pixels it is a
+    /// labelled box of the same size.
+    Picture {
+        rect: Rect,
+        texture: Option<egui::TextureHandle>,
+        title: String,
+        detail: String,
+    },
     Task {
         at: Pos2,
         done: bool,
@@ -717,7 +725,10 @@ impl Page<'_> {
                 }
             }
             let listed = matches!(block.leads.last(), Some(Lead::List(_)));
-            let card = matches!(block.kind, Kind::Code { .. } | Kind::Table { .. });
+            let card = matches!(
+                block.kind,
+                Kind::Code { .. } | Kind::Table { .. } | Kind::Image { .. }
+            );
             let share = |piece: &mut Piece| {
                 if let Piece::Text { galley, chips, .. } = piece
                     && n == 0
@@ -749,6 +760,7 @@ impl Page<'_> {
                     self.code(x, title, &text, highlight::lines(&text, &language), width)
                 }
                 Kind::Table { align, rows } => self.table(x, &align, &rows, width),
+                Kind::Image { src, alt } => self.picture(x, &src, &alt, width),
                 Kind::Rule => Section {
                     gap: 16.,
                     height: 1.,
@@ -815,6 +827,29 @@ impl Page<'_> {
             first.height = first.height.max(button.bottom());
         }
         out
+    }
+
+    /// The place of a picture. Until its pixels are read it is a box that
+    /// names the file and shows its text alternative.
+    fn picture(&self, x: f32, src: &str, alt: &str, width: f32) -> Section {
+        let room = (width - x).max(120.);
+        let w = room.min(520.);
+        let h = 160.;
+        let name = src.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(src);
+        let title = match alt.trim() {
+            "" => name,
+            alt => alt,
+        };
+        Section {
+            gap: 11.,
+            height: h,
+            pieces: vec![Piece::Picture {
+                rect: area(x, 0., w, h),
+                texture: None,
+                title: clean(title),
+                detail: clean(src),
+            }],
+        }
     }
 
     fn text(&self, mut piece: Piece, x: f32, gap: f32) -> Section {
@@ -1076,6 +1111,7 @@ impl Piece {
                 })
             }
             Self::Fill { rect, .. } => card && rect.intersects(button),
+            Self::Picture { rect, .. } => card && rect.intersects(button),
             _ => false,
         }
     }
@@ -1084,6 +1120,7 @@ impl Piece {
         match self {
             Self::Text { at, .. } => at.y += by,
             Self::Fill { rect, .. }
+            | Self::Picture { rect, .. }
             | Self::Copy { rect, .. }
             | Self::Toggle { rect, .. }
             | Self::RawToggle { rect, .. } => {

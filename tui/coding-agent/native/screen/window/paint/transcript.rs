@@ -546,6 +546,41 @@ impl Page<'_> {
                         StrokeKind::Inside,
                     );
                 }
+                Piece::Picture {
+                    rect,
+                    texture,
+                    title,
+                    detail,
+                } => {
+                    let rect = rect.translate(origin);
+                    if rect.intersect(p.clip_rect()).is_positive() {
+                        shell(p, rect, 10, c.panel, c.edge);
+                        match texture {
+                            Some(texture) => {
+                                p.image(
+                                    texture.id(),
+                                    rect.shrink(1.),
+                                    Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
+                                    Color::WHITE,
+                                );
+                            }
+                            None => {
+                                let inner = rect.shrink2(vec2(16., 12.));
+                                let mid = inner.center().y;
+                                let title_at = Rect::from_min_size(
+                                    pos2(inner.left(), mid - 22.),
+                                    vec2(inner.width(), 22.),
+                                );
+                                let detail_at = Rect::from_min_size(
+                                    pos2(inner.left(), mid + 4.),
+                                    vec2(inner.width(), 16.),
+                                );
+                                fit(p, title_at, &title, FontId::proportional(15.), c.text);
+                                fit(p, detail_at, &detail, FontId::proportional(13.), c.muted);
+                            }
+                        }
+                    }
+                }
                 Piece::Text {
                     at: offset,
                     galley,

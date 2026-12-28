@@ -567,6 +567,19 @@ fn pages_as_pictures() {
         },
     );
 
+    // A picture the reply names is a labelled box with its alt text and path.
+    let picture = [Message::Agent(
+        "The retry budget over time:\n\n![Retry budget over time](docs/retry-budget.png)\n\nThe chart comes from `docs/retry-budget.png`.\nThe boxes above and below stay where they are.\n"
+            .into(),
+    )];
+    studio.take(
+        shot("picture"),
+        &View {
+            messages: &picture,
+            ..sample()
+        },
+    );
+
     for (name, theme, size, details, opened) in [
         ("output", Theme::Terminal, Vec2::new(1140., 780.), true, 0),
         (
