@@ -1750,6 +1750,25 @@ fn plain(quote: Quote) -> Request {
     }
 }
 
+#[test]
+fn extra_tools_render_on_openai_and_anthropic_wires() {
+    let mut cfg = example();
+    let mut request = plain(cfg.quote("code").unwrap());
+    request.extra_tools = vec![ExtraTool {
+        name: "mcp__alpha__ping".into(),
+        description: "Ping alpha".into(),
+        input_schema: json!({"type": "object", "properties": {}}),
+    }];
+    for wire in [Wire::ChatCompletions, Wire::Messages] {
+        cfg.upstreams[0].wire = wire;
+        let data = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &request, false).unwrap();
+        let body: Value = serde_json::from_slice(&data).unwrap();
+        let text = body.to_string();
+        assert!(text.contains("mcp__alpha__ping"), "{wire:?}: {text}");
+        assert!(text.contains("Ping alpha"), "{wire:?}: {text}");
+    }
+}
+
 /// A request that never comes fails the test and does not hold it for ever.
 fn accept(http: &TcpListener) -> std::net::TcpStream {
     use rustix::net::sockopt::{Timeout, set_socket_timeout};
