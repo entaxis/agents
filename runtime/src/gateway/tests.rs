@@ -163,6 +163,7 @@ fn context_fits_the_encoded_packet_without_changing_the_request() {
         prompt: "Read all eight files.".into(),
         fields: vec![],
         tools: vec![Tool::ReadFile],
+        extra_tools: Vec::new(),
         history: vec![ToolRound::Batch(
             (0..8)
                 .map(|i| Exchange {
@@ -283,6 +284,7 @@ fn begun(cfg: &mut Config) -> Request {
         prompt: "Read all the files.".into(),
         fields: vec![],
         tools: vec![Tool::ReadFile, Tool::EditFile],
+        extra_tools: Vec::new(),
         history: vec![],
     }
 }

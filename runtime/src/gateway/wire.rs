@@ -344,12 +344,20 @@ fn render(
         .iter()
         .map(|t| schema(u.wire, *t, request))
         .collect::<Vec<_>>();
+    schemas.extend(request.extra_tools.iter().map(|tool| {
+        function_schema(
+            u.wire,
+            &tool.name,
+            &tool.description,
+            tool.input_schema.clone(),
+        )
+    }));
     if work {
         schemas.push(finish_schema(u.wire, &request.fields));
     }
     let choice = if work {
         "required"
-    } else if request.tools.is_empty() {
+    } else if request.tools.is_empty() && request.extra_tools.is_empty() {
         "none"
     } else {
         "auto"

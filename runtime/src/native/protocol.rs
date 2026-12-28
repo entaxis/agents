@@ -516,6 +516,14 @@ impl Thoughts {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtraTool {
+    pub name: String,
+    pub description: String,
+    pub input_schema: serde_json::Value,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
@@ -527,6 +535,9 @@ pub struct Request {
     pub prompt: String,
     pub tools: Vec<Tool>,
     pub history: Vec<ToolRound>,
+    /// Dynamic tool definitions, for example allowlisted MCP tools.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_tools: Vec<ExtraTool>,
     /// Asks for the thinking tokens in the bill. A client from before them
     /// cannot read such a bill, and an older gateway cannot read this field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
