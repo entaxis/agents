@@ -8,7 +8,10 @@ use super::{
     screen::Call,
     stream, visible,
 };
-use agents_runtime::native::delegate::{Row, Rows};
+use agents_runtime::native::{
+    delegate::{Row, Rows},
+    policy,
+};
 
 struct Member {
     row: Row,
@@ -40,27 +43,22 @@ fn doing(row: &Row) -> Option<String> {
 fn call(place: usize, row: &Row) -> Call {
     let title = visible(&row.title);
     let title: Vec<_> = title.split_whitespace().collect();
-    let plural = if row.calls == 1 { "" } else { "s" };
-    let mut text = format!(
-        "{}  {}  {} call{plural}  {}",
-        title.join(" "),
-        row.state,
+    let text = policy::subagent_row_text(
+        &title.join(" "),
+        &row.state,
         row.calls,
-        price(row.units)
-    );
-    if let Some(doing) = doing(row) {
-        text.push_str(&format!("  {doing}"));
-    }
-    let mut below = Vec::new();
-    if !row.note.is_empty() {
-        below.push(problem(&row.note));
-    }
-    if !row.changed.is_empty() {
-        below.push(format!("changed {}", visible(&row.changed.join(", "))));
-    }
+        &price(row.units),
+        doing(row).as_deref(),
+    )
+    .unwrap_or_default();
+    let note = (!row.note.is_empty()).then(|| problem(&row.note));
+    let changed = (!row.changed.is_empty())
+        .then(|| visible(&row.changed.join(", ")));
     Call {
         text,
-        reason: (!below.is_empty()).then(|| below.join(" · ")),
+        reason: policy::subagent_row_reason(note.as_deref(), changed.as_deref())
+            .ok()
+            .flatten(),
         subagent: Some(place),
         ..Call::default()
     }

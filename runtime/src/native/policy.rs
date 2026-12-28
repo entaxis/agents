@@ -377,3 +377,42 @@ pub fn check_bwrap_argv(
         ],
     )
 }
+
+/// The row of a sub-agent in its chat.
+pub fn subagent_row_text(
+    title: &str,
+    phase: &str,
+    calls: i64,
+    cost: &str,
+    doing: Option<&str>,
+) -> Result<String> {
+    query(
+        "subagentRowText",
+        &[
+            ("title", text(title)),
+            ("phase", text(phase)),
+            ("calls", V2_Int(calls)),
+            ("cost", text(cost)),
+            ("doing", doing.map_or_else(none, text)),
+        ],
+    )
+}
+
+/// The line below a sub-agent's row: its problem and what it changed.
+pub fn subagent_row_reason(note: Option<&str>, changed: Option<&str>) -> Result<Option<String>> {
+    query(
+        "subagentRowReason",
+        &[
+            ("note", note.map_or_else(none, text)),
+            ("changed", changed.map_or_else(none, text)),
+        ],
+    )
+}
+
+/// The suffix of an approval question asked by a sub-agent.
+pub fn approval_asker_note(number: i64, title: &str) -> Result<String> {
+    query(
+        "approvalAskerNote",
+        &[("number", V2_Int(number)), ("title", text(title))],
+    )
+}

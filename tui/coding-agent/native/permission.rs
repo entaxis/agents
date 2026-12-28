@@ -262,7 +262,7 @@ impl Approval for Prompt {
         let mut deadline = self.deadline;
         if let Some(asker) = asker {
             let title = visible(&asker.title);
-            text.push_str(&format!(" · asked by sub-agent {}, {title}", asker.number));
+            text.push_str(&policy::approval_asker_note(asker.number as i64, &title)?);
             deadline = deadline.min(asker.until);
         }
         let update = Update::Approval {

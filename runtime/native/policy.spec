@@ -659,6 +659,33 @@ extend system ModelClient {
         tools + ["--chdir", workspace, "--"] + inner
     }
 
+    /// The row of a sub-agent in its chat. Two spaces part the title, the
+    /// state, the calls, the cost and what it does now.
+    query subagentRowText(title: String, phase: String, calls: Int, cost: String, doing: String?) -> String {
+        let plural = if calls == 1 { "" } else { "s" };
+        let base = title + "  " + phase + "  " + str(calls) + " call" + plural + "  " + cost;
+        if doing != null { base + "  " + doing } else { base }
+    }
+
+    /// The line below a sub-agent's row: its problem and what it changed.
+    /// The note and the comma-joined changed files are already sanitized.
+    query subagentRowReason(note: String?, changed: String?) -> String? {
+        if note != null && changed != null {
+            note + " · changed " + changed
+        } else if note != null {
+            note
+        } else if changed != null {
+            "changed " + changed
+        } else {
+            null
+        }
+    }
+
+    /// The suffix of an approval question asked by a sub-agent.
+    query approvalAskerNote(number: Int, title: String) -> String {
+        " · asked by sub-agent " + str(number) + ", " + title
+    }
+
     scenario only-named-environment-variables-reach-a-check {
         step checkEnvAllowed("PATH") expect { result; };
         step checkEnvAllowed("HOME") expect { result; };
@@ -1137,6 +1164,26 @@ extend system ModelClient {
                 "--unshare-net", "--unshare-pid", "--cap-drop", "ALL",
                 "--bind", "/c", "/w", "--chdir", "/w", "--", "true",
             ];
+        };
+    }
+
+    scenario subagent-rows-and-asker-notes-format-cleanly {
+        step subagentRowText("Reviewer", "running", 1, "USD 0.01", "read src/a.rs") expect {
+            result == "Reviewer  running  1 call  USD 0.01  read src/a.rs";
+        };
+        step subagentRowText("Reviewer", "done", 3, "USD 0.20", null) expect {
+            result == "Reviewer  done  3 calls  USD 0.20";
+        };
+        step subagentRowReason(null, null) expect { result == null; };
+        step subagentRowReason("no reply", null) expect { result == "no reply"; };
+        step subagentRowReason(null, "a.rs, b.rs") expect {
+            result == "changed a.rs, b.rs";
+        };
+        step subagentRowReason("no reply", "a.rs, b.rs") expect {
+            result == "no reply · changed a.rs, b.rs";
+        };
+        step approvalAskerNote(2, "Reviewer") expect {
+            result == " · asked by sub-agent 2, Reviewer";
         };
     }
 }
