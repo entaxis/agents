@@ -91,6 +91,9 @@ pub(super) struct NativeOptions {
     /// Run a JSON manifest of parallel workers and print their combined reports.
     #[arg(long, value_name = "MANIFEST.json")]
     pub(super) batch: Option<PathBuf>,
+    /// Validate a batch manifest and print its execution plan without running workers.
+    #[arg(long, requires = "batch")]
+    pub(super) batch_dry_run: bool,
     /// Spend limit for this conversation, in US cents. Defaults to the settings of the app, or 25.
     #[arg(long,requires="native",value_parser=clap::value_parser!(i64).range(1..=1000000))]
     budget_cents: Option<i64>,
@@ -118,13 +121,16 @@ pub(super) fn status_report(paths: &[PathBuf]) -> std::result::Result<String, St
 
 /// Run the parallel workers of a batch manifest, each in its own process with
 /// its own live status, trace and log, then return the combined reports.
-pub(super) fn run_batch(manifest_path: &Path) -> Result<String> {
+pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
     use agents_runtime::native::batch::{BatchManifest, validate_manifest};
     let bytes = std::fs::read(manifest_path)
         .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
     let manifest: BatchManifest = serde_json::from_slice(&bytes)
         .map_err(|e| format!("{}: invalid batch manifest JSON: {e}", manifest_path.display()))?;
     validate_manifest(&manifest)?;
+    if dry_run {
+        return Ok(format_batch_plan(&manifest));
+    }
     let status_dir = agents_runtime::native::private_dir(&manifest.status_dir, true)?;
     let trace_dir = agents_runtime::native::private_dir(&manifest.trace_dir, true)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -236,6 +242,100 @@ pub(super) fn run_batch(manifest_path: &Path) -> Result<String> {
         print!("{out}");
         Err(format!("batch-worker-failed: {}", failed.join(", ")))
     }
+}
+
+/// The execution plan that `--batch --batch-dry-run` prints for a valid manifest.
+fn format_batch_plan(manifest: &agents_runtime::native::batch::BatchManifest) -> String {
+    let mut out = String::from("Batch dry run (valid)\n");
+    out.push_str(&format!(
+        "Workers: {}  Max budget: {}c\n",
+        manifest.workers.len(),
+        manifest.max_budget_cents
+    ));
+    for worker in &manifest.workers {
+        let paths = if worker.paths.is_empty() {
+            "none".to_owned()
+        } else {
+            worker.paths.join(",")
+        };
+        let timeout = worker
+            .timeout_secs
+            .map_or_else(|| "none".to_owned(), |secs| secs.to_string());
+        out.push_str(&format!(
+            "- {}  workspace={}  write={}  budget={}c  timeout={timeout}  paths={paths}\n",
+            worker.name,
+            worker.workspace.display(),
+            worker.write,
+            worker.budget_cents
+        ));
+    }
+    out
+}
+
+#[test]
+fn batch_dry_run_prints_plan_and_refuses_overlap() {
+    let dir = std::env::temp_dir().join(format!("entaxis-batch-dry-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("ok.json");
+    let manifest = serde_json::json!({
+        "max_budget_cents": 300,
+        "status_dir": dir.join("status"),
+        "trace_dir": dir.join("traces"),
+        "workers": [
+            {
+                "name": "alpha",
+                "workspace": dir.join("alpha"),
+                "prompt": "do alpha",
+                "paths": ["src/a.rs", "docs"],
+                "budget_cents": 100,
+                "max_turns": 8,
+                "timeout_secs": 30,
+                "write": true
+            },
+            {
+                "name": "beta",
+                "workspace": dir.join("beta"),
+                "prompt": "do beta",
+                "paths": [],
+                "budget_cents": 200,
+                "max_turns": 4
+            }
+        ]
+    });
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let plan = run_batch(&path, true).unwrap();
+    assert!(plan.contains("Batch dry run (valid)\n"));
+    assert!(plan.contains("Workers: 2  Max budget: 300c\n"));
+    let alpha = plan.lines().find(|l| l.starts_with("- alpha")).unwrap();
+    assert!(alpha.contains("write=true"));
+    assert!(alpha.contains("budget=100c"));
+    assert!(alpha.contains("timeout=30"));
+    assert!(alpha.contains("paths=src/a.rs,docs"));
+    let beta = plan.lines().find(|l| l.starts_with("- beta")).unwrap();
+    assert!(beta.contains("write=false"));
+    assert!(beta.contains("timeout=none"));
+    assert!(beta.contains("paths=none"));
+    assert!(!dir.join("status").exists());
+    assert!(!dir.join("traces").exists());
+
+    let overlap = dir.join("overlap.json");
+    let bad = serde_json::json!({
+        "max_budget_cents": 200,
+        "status_dir": dir.join("status"),
+        "trace_dir": dir.join("traces"),
+        "workers": [
+            {"name": "alpha", "workspace": dir.join("alpha"), "prompt": "a",
+             "paths": ["src"], "budget_cents": 100, "max_turns": 4},
+            {"name": "beta", "workspace": dir.join("beta"), "prompt": "b",
+             "paths": ["src/a.rs"], "budget_cents": 100, "max_turns": 4}
+        ]
+    });
+    std::fs::write(&overlap, bad.to_string()).unwrap();
+    assert_eq!(
+        run_batch(&overlap, true).unwrap_err(),
+        "batch-paths-overlap"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Best-effort summary of the uncommitted changes of one batch workspace.

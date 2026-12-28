@@ -290,7 +290,10 @@ For headless parallel workers, three flags orchestrate status and batches:
   Spec-formatted line per worker — phase, turn, tool and change counts, spend
   and active tool — then exits.
 - `--batch <MANIFEST.json>` runs a Spec-governed parallel batch and prints the
-  combined status and trace reports. Before spawning any worker it validates
+  combined status, trace and git diff reports. Pass `--batch-dry-run` alongside
+  `--batch` to validate disjoint path ownership, shared budget cap and timeouts
+  and print the execution plan without spawning workers or spending tokens.
+  Before spawning any worker it validates
   disjoint path ownership (no two workers may own the same path or one inside
   the other) and the shared budget cap (every worker's budget must be
   positive and their sum must fit `max_budget_cents`); an overlap is refused

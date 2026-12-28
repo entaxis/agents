@@ -597,7 +597,7 @@ fn main() -> ExitCode {
     }
     #[cfg(feature = "native")]
     if let Some(path) = &options.native.batch {
-        return match native::run_batch(path) {
+        return match native::run_batch(path, options.native.batch_dry_run) {
             Ok(report) => {
                 print!("{report}");
                 ExitCode::SUCCESS
@@ -823,5 +823,14 @@ mod entry_tests {
 
         let options = Options::parse_from(args);
         assert_eq!(options.native.batch, Some(PathBuf::from("b.json")));
+
+        let options = Options::parse_from([
+            "entaxis-chat",
+            "--batch",
+            "b.json",
+            "--batch-dry-run",
+        ]);
+        assert_eq!(options.native.batch, Some(PathBuf::from("b.json")));
+        assert!(options.native.batch_dry_run);
     }
 }
