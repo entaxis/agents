@@ -299,7 +299,10 @@ For headless parallel workers, three flags orchestrate status and batches:
   the other) and the shared budget cap (every worker's budget must be
   positive and their sum must fit `max_budget_cents`); an overlap is refused
   as `batch-paths-overlap` and an over-budget batch as
-  `batch-budget-exceeded`. Each worker runs in its own process with its own
+  `batch-budget-exceeded`. Paths are compared after dropping empty and `.`
+  parts and folding `..` away, so `./src//a.rs` is `src/a.rs`; `.`, an empty
+  path and a path that climbs out with `..` name the whole workspace and
+  overlap every other path. Each worker runs in its own process with its own
   status, trace and log.
 
 A compact manifest:
@@ -459,7 +462,7 @@ only the public aliases.
 | `task runtime:build` | Build the recorded coding agent (Linux) |
 | `task runtime:test` | Recovery tests for the local host |
 | `task demo` | Run the recorded order example |
-| `task build` | Compile the session and the SDK from `spec/` and `sdk/` |
+| `task build` | Compile the session and the SDK from the pinned `entaxis-agent-sdk` package and `sdk/` |
 | `task check` / `task test` | Checking and conformance suites |
 
 ### Keyboard shortcuts
@@ -510,7 +513,7 @@ only the public aliases.
 
 ## For developers
 
-`task build` compiles the session and the SDK from `spec/` and `sdk/`:
+`task build` compiles the session and the SDK from the pinned `entaxis-agent-sdk` package and `sdk/`:
 
 | | Go | Rust |
 | --- | --- | --- |

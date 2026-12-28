@@ -10,8 +10,11 @@ CLI (`entaxis/agents`).
 
 | Path | What |
 |---|---|
-| `spec/` | `systems 2` session model, scenarios and temporal properties |
-| `examples/` | Configured agent and offline tool lookup inputs |
+| `sdk/` | `systems 2` session, delegation, teams, fleet, support and peers specs and docs |
+| `runtime/` | Rust runtime: native specs in `runtime/native/`, local host, workforce specs |
+| `tui/` | Terminal UI: coding agent, native parts, recording and screen specs |
+| `cases/`, `examples/`, `evals/` | Conformance cases, recorded demos and evaluations |
+| `design/`, `docs/`, `website/` | Product design notes, the user guide and the landing specs |
 
 ## Commands
 

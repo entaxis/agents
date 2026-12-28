@@ -33,6 +33,23 @@ fn commonPrefixPair(a: String, b: String) -> String {
     slice(a, 0, shared)
 }
 
+/// How many backslashes stand directly before `end` in `s`.
+fn countBackslashesBefore(s: String, end: Int) -> Int {
+    fold(range(end), 0, |run, k|
+        if run == k && slice(s, end - 1 - k, end - k) == "\\" { run + 1 } else { run })
+}
+
+/// The index of the first unescaped `"` in `s`, or -1 when there is none.
+fn closingQuoteIndex(s: String) -> Int {
+    fold(range(len(s)), -1, |found, i|
+        if found < 0 && slice(s, i, i + 1) == "\""
+            && countBackslashesBefore(s, i) == 2 * floor(countBackslashesBefore(s, i) / 2) {
+            i
+        } else {
+            found
+        })
+}
+
 extend system ModelClient {
     /// Fail closed: an empty allowlist refuses every tool, and so does an
     /// empty tool name.
@@ -160,8 +177,9 @@ extend system ModelClient {
     }
 
     /// The raw quoted path of a footer line, matching `parse_footer`: the
-    /// first quoted substring after ` "`, up to `" ` or the end of the line,
-    /// wrapped in quotes and left for the caller to unquote.
+    /// first quoted substring after ` "`, up to its closing quote (or the end
+    /// of the line when the quote is not closed), wrapped in quotes and left
+    /// for the caller to unquote. Escaped quotes do not close it.
     query proposalFooterRawPath(line: String) -> String? {
         let from: Int = fold(range(max(0, len(line) - 1)), -1, |found, i|
             if found < 0 && slice(line, i, i + 2) == " \"" { i } else { found });
@@ -169,8 +187,7 @@ extend system ModelClient {
             null
         } else {
             let rest: String = slice(line, from + 2, len(line));
-            let end: Int = fold(range(max(0, len(rest) - 1)), -1, |found, i|
-                if found < 0 && slice(rest, i, i + 2) == "\" " { i } else { found });
+            let end: Int = closingQuoteIndex(rest);
             let stop: Int = if end < 0 { len(rest) } else { end };
             "\"" + slice(rest, 0, stop) + "\""
         }
@@ -735,6 +752,8 @@ extend system ModelClient {
             result == "\"a b/c.rs\"";
         };
         step proposalFooterRawPath("write_file \"a.b\"") expect { result == "\"a.b\""; };
+        step proposalFooterRawPath("write_file \"\"") expect { result == "\"\""; };
+        step proposalFooterRawPath("write_file \"a\\\" b\"") expect { result == "\"a\\\" b\""; };
         step proposalFooterRawPath("no footer here") expect { result == null; };
     }
 }

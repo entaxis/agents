@@ -2,19 +2,35 @@ systems 2
 
 package live;
 
-/// The path without trailing slashes, so `src/` and `src` compare equal.
-fn batchPathTrimmed(path: String) -> String {
-    let parts: List<String> = split(path, "/");
-    let last: Int = fold(range(len(parts)), -1, |found, i|
-        if parts[i] != "" { i } else { found });
-    join_with(slice(parts, 0, last + 1), "/")
+/// The parts of a path that name a file or folder, with empty and `.` parts
+/// dropped and `..` folding away the part before it, so `./src//a.rs` and
+/// `src/a.rs` compare equal and `src/../docs` is `docs`. A `..` that climbs
+/// out of the project stays.
+fn batchPathParts(path: String) -> List<String> {
+    let init: List<String> = [];
+    fold(split(path, "/"), init, |kept, part|
+        if part == "" || part == "." { kept }
+        else if part == ".." {
+            if len(kept) > 0 && kept[len(kept) - 1] != ".." { slice(kept, 0, len(kept) - 1) }
+            else { append(kept, "..") }
+        }
+        else { append(kept, part) })
+}
+
+/// Whether a path climbs out of the project. Such a path names the parent
+/// folder of the whole project, so it contains every path of the project.
+fn batchPathOutside(parts: List<String>) -> Bool {
+    len(parts) > 0 && parts[0] == ".."
 }
 
 /// Whether two relative paths overlap: the same path, or one inside the other.
+/// An empty path or `.` is the whole project, and so overlaps every path; the
+/// same holds for a path that climbs out of the project.
 fn pathOverlaps(a: String, b: String) -> Bool {
-    let x: String = batchPathTrimmed(a);
-    let y: String = batchPathTrimmed(b);
-    x == y || startswith(x, y + "/") || startswith(y, x + "/")
+    let x: List<String> = batchPathParts(a);
+    let y: List<String> = batchPathParts(b);
+    let shared: Int = min(len(x), len(y));
+    batchPathOutside(x) || batchPathOutside(y) || all(range(shared), |i| x[i] == y[i])
 }
 
 /// The sum of the cents of the workers.
@@ -38,10 +54,17 @@ extend system ModelClient {
     /// Whether a changed path of a worker stays inside the paths it owns.
     /// No owned paths means the worker is unrestricted. Fails closed otherwise.
     query batchPathAllowed(changed: String, owned: List<String>) -> Bool {
-        len(owned) == 0
-            || any(owned, |p|
-                batchPathTrimmed(changed) == batchPathTrimmed(p)
-                    || startswith(batchPathTrimmed(changed), batchPathTrimmed(p) + "/"))
+        let c: List<String> = batchPathParts(changed);
+        if batchPathOutside(c) {
+            false
+        } else {
+            len(owned) == 0
+                || any(owned, |p| {
+                    let o: List<String> = batchPathParts(p);
+                    !batchPathOutside(o) && len(o) <= len(c)
+                        && all(range(len(o)), |i| c[i] == o[i])
+                })
+        }
     }
 
     /// Whether a worker name is safe as one file name in status_dir and
@@ -61,6 +84,17 @@ extend system ModelClient {
         step batchPathsDisjoint([["src/"], ["src/a.rs"]]) expect { !result; };
         step batchPathsDisjoint([["src/"], ["src"]]) expect { !result; };
         step batchPathsDisjoint([["docs/"], ["src/a.rs"]]) expect { result; };
+        step batchPathsDisjoint([["."], ["src/a.rs"]]) expect { !result; };
+        step batchPathsDisjoint([[""], ["src/a.rs"]]) expect { !result; };
+        step batchPathsDisjoint([["./src"], ["src/a.rs"]]) expect { !result; };
+        step batchPathsDisjoint([["src/./a.rs"], ["src/a.rs"]]) expect { !result; };
+        step batchPathsDisjoint([["src//a.rs"], ["src/a.rs"]]) expect { !result; };
+        step batchPathsDisjoint([["src/x/../a.rs"], ["src/a.rs"]]) expect { !result; };
+        step batchPathsDisjoint([["src/../a.rs"], ["a.rs"]]) expect { !result; };
+        step batchPathsDisjoint([["src/../docs"], ["docs"]]) expect { !result; };
+        step batchPathsDisjoint([[".."], ["src/a.rs"]]) expect { !result; };
+        step batchPathsDisjoint([["../a"], ["../b"]]) expect { !result; };
+        step batchPathsDisjoint([["src"], ["src2/a.rs"]]) expect { result; };
         step batchBudgetAllowed([100, 200], 300) expect { result; };
         step batchBudgetAllowed([100, 200], 299) expect { !result; };
         step batchBudgetAllowed([0, 100], 200) expect { !result; };
