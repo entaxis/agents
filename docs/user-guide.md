@@ -281,7 +281,8 @@ trace files or directories, then exits.
 
 ### Parallel workers
 
-For headless parallel workers, four flags orchestrate status and batches:
+For headless parallel workers, five flags orchestrate status, batches and
+notifications:
 
 - `--status <PATH>` keeps a live JSON status of one headless `-p` worker at
   that path while it runs. Each update is written atomically (temp file,
@@ -294,12 +295,16 @@ For headless parallel workers, four flags orchestrate status and batches:
   `*.status.json` files in a status directory, refreshing every 500 ms until
   every worker has finished. On a terminal it redraws in place; otherwise it
   prints a frame only when it changes.
+- `entaxis-chat --bus-send <PEER> <MESSAGE>` notifies another peer on the
+  native Unix-socket session bus, with zero JS or Node involved. It bypasses
+  the default `--gpu` and `--workspace` flags.
 - `--batch <MANIFEST.json>` runs a Spec-governed parallel batch and prints the
   combined status, trace and git diff reports. Pass `--batch-dry-run` alongside
   `--batch` to validate disjoint path ownership, safe worker names, shared budget
   cap and timeouts and print the execution plan without spawning workers or
   spending tokens. Each worker entry may also set an optional `route` alias to
-  override the default gateway route for that worker only. A worker entry may
+  override the default gateway route for that worker only, and an optional
+  `notify_peer` naming a session-bus peer to notify when that worker finishes. A worker entry may
   also set `require_changes: true` to fail the batch when that worker changes
   no workspace paths (`(no-changes)`), and `verify_check` naming a project check
   task such as `check` or `test` that runs confined in the worker's workspace

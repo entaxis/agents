@@ -801,6 +801,31 @@ mod entry_tests {
     }
 
     #[test]
+    fn bus_send_bypasses_default_gpu_and_workspace_flags() {
+        let args = strs(effective_args(vec![
+            "entaxis-window".into(),
+            "--bus-send".into(),
+            "beta".into(),
+            "all done".into(),
+        ]));
+        assert_eq!(
+            args,
+            vec!["entaxis-window", "--bus-send", "beta", "all done"]
+        );
+        assert!(!args.iter().any(|arg| arg == "--native"));
+        assert!(!args.iter().any(|arg| arg == "--workspace"));
+        #[cfg(feature = "gpu")]
+        assert!(!args.iter().any(|arg| arg == "--gpu"));
+
+        let chat = strs(effective_args(vec![
+            "entaxis-chat".into(),
+            "--bus-send=beta".into(),
+            "all done".into(),
+        ]));
+        assert_eq!(chat, vec!["entaxis-chat", "--bus-send=beta", "all done"]);
+    }
+
+    #[test]
     fn mcp_list_bypasses_default_gpu_and_workspace_flags() {
         let args = strs(effective_args(vec![
             "entaxis-window".into(),
