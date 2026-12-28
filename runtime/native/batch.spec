@@ -84,6 +84,17 @@ extend system ModelClient {
         len(name) > 0 && all(range(len(name)), |i| contains(allowed, slice(name, i, i + 1)))
     }
 
+    /// Whether a post-worker verification task is allowed. Fails closed.
+    query batchVerifyTaskAllowed(task: String) -> Bool {
+        let tasks: List<String> = ["", "validate", "test", "build", "lint", "check"];
+        contains(tasks, task)
+    }
+
+    /// Whether the changes requirement of a worker is met.
+    query batchChangesSatisfied(requireChanges: Bool, changedCount: Int) -> Bool {
+        !requireChanges || changedCount > 0
+    }
+
     scenario batch-policy-enforces-disjoint-paths-and-budget {
         step batchPathsDisjoint([["src/a.rs"], ["docs"]]) expect { result; };
         step batchPathsDisjoint([["src/a.rs", "docs"], ["src/a/rs"]]) expect { result; };
@@ -147,5 +158,20 @@ extend system ModelClient {
         step batchPathAllowed("src/a.rs", ["src/ab.rs"]) expect { !result; };
         step batchPathAllowed("src/a.rs", ["docs"]) expect { !result; };
         step batchPathAllowed("src/a.rs", []) expect { result; };
+    }
+
+    scenario batch-verify-rules-allow-only-known-tasks-and-track-changes {
+        step batchVerifyTaskAllowed("") expect { result; };
+        step batchVerifyTaskAllowed("validate") expect { result; };
+        step batchVerifyTaskAllowed("test") expect { result; };
+        step batchVerifyTaskAllowed("build") expect { result; };
+        step batchVerifyTaskAllowed("lint") expect { result; };
+        step batchVerifyTaskAllowed("check") expect { result; };
+        step batchVerifyTaskAllowed("rm -rf /") expect { !result; };
+        step batchVerifyTaskAllowed("unknown") expect { !result; };
+        step batchChangesSatisfied(false, 0) expect { result; };
+        step batchChangesSatisfied(false, 2) expect { result; };
+        step batchChangesSatisfied(true, 0) expect { !result; };
+        step batchChangesSatisfied(true, 2) expect { result; };
     }
 }

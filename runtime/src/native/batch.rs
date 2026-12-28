@@ -60,6 +60,23 @@ pub fn path_allowed(changed: &str, owned: &[String]) -> bool {
     .unwrap_or(false)
 }
 
+/// Whether a post-worker verification task is allowed. Fails closed.
+pub fn verify_task_allowed(task: &str) -> bool {
+    query("batchVerifyTaskAllowed", &[("task", text(task))]).unwrap_or(false)
+}
+
+/// Whether the changes requirement of a worker is met. Fails closed.
+pub fn changes_satisfied(require_changes: bool, changed_count: usize) -> bool {
+    query(
+        "batchChangesSatisfied",
+        &[
+            ("requireChanges", ValBool(require_changes)),
+            ("changedCount", V2_Int(changed_count as i64)),
+        ],
+    )
+    .unwrap_or(false)
+}
+
 /// Every changed path that the owned paths of the worker do not allow.
 pub fn audit_changed_paths(changed: &[String], owned: &[String]) -> Vec<String> {
     changed
@@ -99,6 +116,12 @@ pub struct BatchWorker {
     /// Optional context cap in KiB for this worker only.
     #[serde(default)]
     pub context_kib: Option<usize>,
+    /// Whether this worker must change at least one path.
+    #[serde(default)]
+    pub require_changes: bool,
+    /// Optional post-worker verification task to run.
+    #[serde(default)]
+    pub verify_check: Option<String>,
 }
 
 impl BatchWorker {
@@ -137,6 +160,11 @@ pub fn validate_manifest(manifest: &BatchManifest) -> Result<()> {
         {
             return Err("batch-context-invalid".into());
         }
+        if let Some(ref task) = worker.verify_check
+            && !verify_task_allowed(task.trim())
+        {
+            return Err("batch-verify-invalid".into());
+        }
     }
     let worker_paths: Vec<Vec<String>> =
         manifest.workers.iter().map(|w| w.paths.clone()).collect();
@@ -166,7 +194,45 @@ mod tests {
             write: false,
             route: None,
             context_kib: None,
+            require_changes: false,
+            verify_check: None,
         }
+    }
+
+    #[test]
+    fn verify_task_allowed_accepts_only_known_tasks() {
+        assert!(verify_task_allowed(""));
+        assert!(verify_task_allowed("validate"));
+        assert!(verify_task_allowed("test"));
+        assert!(verify_task_allowed("build"));
+        assert!(verify_task_allowed("lint"));
+        assert!(verify_task_allowed("check"));
+        assert!(!verify_task_allowed("rm -rf /"));
+        assert!(!verify_task_allowed("unknown"));
+    }
+
+    #[test]
+    fn changes_satisfied_respects_requirement_and_count() {
+        assert!(changes_satisfied(false, 0));
+        assert!(changes_satisfied(false, 2));
+        assert!(!changes_satisfied(true, 0));
+        assert!(changes_satisfied(true, 2));
+    }
+
+    #[test]
+    fn validate_manifest_rejects_invalid_verify_check() {
+        let mut bad = worker("alpha", &["src/a.rs"], 100);
+        bad.verify_check = Some("rm -rf /".into());
+        let batch = manifest(vec![bad], 100);
+        assert_eq!(
+            validate_manifest(&batch).unwrap_err(),
+            "batch-verify-invalid"
+        );
+
+        let mut ok = worker("beta", &["src/b.rs"], 100);
+        ok.verify_check = Some(" test ".into());
+        let good = manifest(vec![ok], 100);
+        assert_eq!(validate_manifest(&good), Ok(()));
     }
 
     #[test]
