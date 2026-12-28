@@ -91,6 +91,9 @@ pub(super) struct NativeOptions {
     /// Show a live batch dashboard for the status files in this directory until all workers finish.
     #[arg(long = "watch", value_name = "DIR")]
     pub(super) watch: Option<PathBuf>,
+    /// Send one bus message to a peer and exit.
+    #[arg(long = "bus-send", num_args = 2, value_names = ["PEER", "MESSAGE"])]
+    pub(super) bus_send: Vec<String>,
     /// Run a JSON manifest of parallel workers and print their combined reports.
     #[arg(long, value_name = "MANIFEST.json")]
     pub(super) batch: Option<PathBuf>,
@@ -123,6 +126,16 @@ pub(super) fn trace_report(paths: &[PathBuf]) -> std::result::Result<String, Str
 pub(super) fn status_report(paths: &[PathBuf]) -> std::result::Result<String, String> {
     let statuses = export::load_statuses(paths)?;
     export::format_status_report(&statuses)
+}
+
+/// Send one bus message to a peer and report the result.
+pub(super) fn run_bus_send(args: &[String]) -> std::result::Result<(), String> {
+    let peer = &args[0];
+    let message = &args[1];
+    let dir = agents_runtime::native::bus::default_runtime_dir()?;
+    agents_runtime::native::bus::send_to_peer(&dir, "entaxis-agents", peer, message)?;
+    println!("Sent to {peer}.");
+    Ok(())
 }
 
 /// One spawned batch worker: its name, process and optional deadline with its seconds.
@@ -3827,6 +3840,9 @@ pub(super) fn run_watch(dir: &Path) -> std::result::Result<(), String> {
 pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
     if let Some(dir) = options.watch {
         return run_watch(&dir);
+    }
+    if !options.bus_send.is_empty() {
+        return run_bus_send(&options.bus_send);
     }
     if let Some(kib) = options.context_kib {
         if !agents_runtime::native::batch::context_allowed(kib) {
