@@ -627,6 +627,10 @@ struct Turn {
     crew: Rows,
     /// The line below an answer that was cut off.
     cut: Option<String>,
+    /// Cumulative token totals and largest single-turn input window observed.
+    input_tokens: u64,
+    output_tokens: u64,
+    peak_input_tokens: u64,
 }
 
 impl Turn {
@@ -661,6 +665,11 @@ impl Turn {
                 self.crew = Rows::default();
                 self.units = u.units;
                 self.replies = u.turns;
+                let total_in = u.input.max(0) as u64;
+                let turn_in = total_in.saturating_sub(self.input_tokens);
+                self.input_tokens = total_in;
+                self.output_tokens = u.output.max(0) as u64;
+                self.peak_input_tokens = self.peak_input_tokens.max(turn_in);
                 format!("{} in · {} out · {}", u.input, u.output, price(u.units))
             }
             Progress::Tool { tool, target, .. } => {
@@ -1494,7 +1503,11 @@ fn lines(
                 persist(&repl, &run, &mut record, &log, None);
                 if let Some(path) = trace_path {
                     let screen = repl.screen()?;
-                    let trace = trace_of(&agent, &run, &screen, changes, tool_calls, refusals);
+                    let mut trace = trace_of(&agent, &run, &screen, changes, tool_calls, refusals);
+                    trace.turns = turn.replies.max(0) as usize;
+                    trace.input_tokens = turn.input_tokens;
+                    trace.output_tokens = turn.output_tokens;
+                    trace.peak_input_tokens = turn.peak_input_tokens;
                     export::write_trace(path, &trace)?;
                 }
                 let answer = settled
@@ -1574,6 +1587,10 @@ fn trace_of(
         changes,
         tool_calls,
         refusals,
+        turns: 0,
+        input_tokens: 0,
+        output_tokens: 0,
+        peak_input_tokens: 0,
     }
 }
 

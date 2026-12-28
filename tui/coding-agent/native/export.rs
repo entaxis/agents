@@ -30,6 +30,16 @@ pub struct Trace {
     pub changes: Vec<String>,
     pub tool_calls: usize,
     pub refusals: usize,
+    /// Model replies and token totals from `Progress::Charged`. Older trace
+    /// files lack these fields and load with zeroes.
+    #[serde(default)]
+    pub turns: usize,
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub peak_input_tokens: u64,
 }
 
 /// The live status of one parallel worker, rewritten atomically as it runs.
@@ -346,6 +356,22 @@ pub fn format_report(traces: &[Trace]) -> String {
         usd(summary.spent_micros),
         usd(summary.average_micros)
     ));
+    if traces
+        .iter()
+        .any(|trace| trace.input_tokens > 0 || trace.output_tokens > 0 || trace.turns > 0)
+    {
+        let total_turns: usize = traces.iter().map(|trace| trace.turns).sum();
+        let total_in: u64 = traces.iter().map(|trace| trace.input_tokens).sum();
+        let total_out: u64 = traces.iter().map(|trace| trace.output_tokens).sum();
+        let max_peak: u64 = traces
+            .iter()
+            .map(|trace| trace.peak_input_tokens)
+            .max()
+            .unwrap_or(0);
+        out.push_str(&format!(
+            "Context: {total_turns} turns · {total_in} in / {total_out} out · peak {max_peak} in\n"
+        ));
+    }
     if summary.models.is_empty() {
         return out;
     }
@@ -447,6 +473,10 @@ mod tests {
             changes: vec!["edit_file a.rs".into()],
             tool_calls: 3,
             refusals: 1,
+            turns: 2,
+            input_tokens: 4500,
+            output_tokens: 320,
+            peak_input_tokens: 3000,
         };
         write_trace(&path, &trace).unwrap();
         let read = fs::read(&path).unwrap();
@@ -539,7 +569,41 @@ mod tests {
             changes: (0..changes).map(|i| format!("edit_file f{i}.rs")).collect(),
             tool_calls,
             refusals,
+            turns: 0,
+            input_tokens: 0,
+            output_tokens: 0,
+            peak_input_tokens: 0,
         }
+    }
+
+    #[test]
+    fn old_trace_json_without_context_fields_deserializes_and_report_shows_context() {
+        let old_json = serde_json::json!({
+            "schema": SCHEMA,
+            "agent": "native",
+            "model": "code",
+            "workspace": "proj",
+            "spent_micros": 1000,
+            "budget_micros": 250000,
+            "exchanges": [],
+            "changes": [],
+            "tool_calls": 2,
+            "refusals": 0
+        });
+        let legacy: Trace = serde_json::from_value(old_json).unwrap();
+        assert_eq!(legacy.turns, 0);
+        assert_eq!(legacy.input_tokens, 0);
+        assert_eq!(legacy.output_tokens, 0);
+        assert_eq!(legacy.peak_input_tokens, 0);
+        assert!(!format_report(&[legacy]).contains("Context:"));
+
+        let mut measured = fixture("code", 2500, 1, 5, 0, 1);
+        measured.turns = 4;
+        measured.input_tokens = 24_000;
+        measured.output_tokens = 1_200;
+        measured.peak_input_tokens = 9_500;
+        let report = format_report(&[measured]);
+        assert!(report.contains("Context: 4 turns · 24000 in / 1200 out · peak 9500 in"));
     }
 
     #[test]
