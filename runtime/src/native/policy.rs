@@ -151,6 +151,24 @@ pub fn proposal_label(
     )
 }
 
+/// A new-folder note line. The folder is already debug-quoted.
+pub fn proposal_folder_line(quoted_folder: &str) -> Result<String> {
+    query(
+        "proposalFolderLine",
+        &[("quotedFolder", text(quoted_folder))],
+    )
+}
+
+/// Which kind of proposal line this is: `del`, `add` or `other`.
+pub fn proposal_line_kind(line: &str) -> Result<String> {
+    query("proposalLineKind", &[("line", text(line))])
+}
+
+/// The raw quoted path of a footer line, matching `parse_footer`.
+pub fn proposal_footer_raw_path(line: &str) -> Result<Option<String>> {
+    query("proposalFooterRawPath", &[("line", text(line))])
+}
+
 /// The default flags that `entaxis-window` and `entaxis-chat` add to `args`.
 pub fn default_cli_args(binary: &str, args: &[String]) -> Result<Vec<String>> {
     query(

@@ -54,10 +54,12 @@ fn lines(text: &mut String, sign: char, value: &str) {
     }
 }
 
-fn folders(text: &mut String, look: &Look) {
+fn folders(text: &mut String, look: &Look) -> Result<()> {
     for folder in &look.folders {
-        writeln!(text, "new folder {folder:?}").unwrap();
+        let quoted = format!("{folder:?}");
+        writeln!(text, "{}", policy::proposal_folder_line(&quoted)?).unwrap();
     }
+    Ok(())
 }
 
 /// Nobody decides about a delete without the facts.
@@ -91,11 +93,11 @@ fn proposal(action: &Action, look: &Look) -> Result<String> {
             {
                 writeln!(text, "{note}").unwrap();
             }
-            folders(&mut text, look);
+            folders(&mut text, look)?;
             label("write_file", path, None, false)?
         }
         Action::CreateFolder { path } => {
-            folders(&mut text, look);
+            folders(&mut text, look)?;
             label("create_folder", path, None, true)?
         }
         Action::DeleteFile { path } => {
@@ -107,7 +109,7 @@ fn proposal(action: &Action, look: &Look) -> Result<String> {
             label("delete_folder", path, None, true)?
         }
         Action::MoveFile { path, to } => {
-            folders(&mut text, look);
+            folders(&mut text, look)?;
             let found = look.found.as_ref().ok_or("missing-facts")?;
             label("move_file", path, Some(to), found.folder)?
         }
@@ -207,10 +209,10 @@ fn decode_line(rest: &str) -> String {
 
 #[cfg(any(feature = "gpu", test))]
 fn parse_footer(line: &str) -> ProposalFooter {
-    let path = line.split_once(" \"").and_then(|(_, rest)| {
-        let end = rest.find("\" ").unwrap_or(rest.len());
-        unquote(&format!("\"{}\"", &rest[..end]))
-    });
+    let path = policy::proposal_footer_raw_path(line)
+        .ok()
+        .flatten()
+        .and_then(|raw| unquote(&raw));
     ProposalFooter {
         path,
         raw: line.to_owned(),
@@ -227,18 +229,19 @@ pub(super) fn parse_proposal(text: &str) -> ProposalParts {
     let mut added = 0;
     let mut footer = None;
     for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("- ") {
+        let kind = policy::proposal_line_kind(line).unwrap_or_else(|_| "other".to_owned());
+        if kind == "del" {
             removed += 1;
             entries.push(DiffLine {
                 sign: '-',
-                text: decode_line(rest),
+                text: decode_line(&line[2..]),
                 number: removed,
             });
-        } else if let Some(rest) = line.strip_prefix("+ ") {
+        } else if kind == "add" {
             added += 1;
             entries.push(DiffLine {
                 sign: '+',
-                text: decode_line(rest),
+                text: decode_line(&line[2..]),
                 number: added,
             });
         } else if let Some(note) = footer.replace(line) {

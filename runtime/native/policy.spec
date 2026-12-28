@@ -142,6 +142,40 @@ extend system ModelClient {
         }
     }
 
+    /// A new-folder note line. The folder is already debug-quoted.
+    query proposalFolderLine(quotedFolder: String) -> String {
+        "new folder " + quotedFolder
+    }
+
+    /// Which kind of proposal line this is: a removed line, an added line or
+    /// anything else.
+    query proposalLineKind(line: String) -> String {
+        if startswith(line, "- ") {
+            "del"
+        } else if startswith(line, "+ ") {
+            "add"
+        } else {
+            "other"
+        }
+    }
+
+    /// The raw quoted path of a footer line, matching `parse_footer`: the
+    /// first quoted substring after ` "`, up to `" ` or the end of the line,
+    /// wrapped in quotes and left for the caller to unquote.
+    query proposalFooterRawPath(line: String) -> String? {
+        let from: Int = fold(range(max(0, len(line) - 1)), -1, |found, i|
+            if found < 0 && slice(line, i, i + 2) == " \"" { i } else { found });
+        if from < 0 {
+            null
+        } else {
+            let rest: String = slice(line, from + 2, len(line));
+            let end: Int = fold(range(max(0, len(rest) - 1)), -1, |found, i|
+                if found < 0 && slice(rest, i, i + 2) == "\" " { i } else { found });
+            let stop: Int = if end < 0 { len(rest) } else { end };
+            "\"" + slice(rest, 0, stop) + "\""
+        }
+    }
+
     /// The default flags added to `entaxis-window` and `entaxis-chat` args,
     /// matching `effective_args()`. `words` is `argv[1..]`.
     query defaultCliArgs(binary: String, words: List<String>) -> List<String> {
@@ -670,5 +704,20 @@ extend system ModelClient {
         step approvalAskerNote(2, "Reviewer") expect {
             result == " · asked by sub-agent 2, Reviewer";
         };
+    }
+
+    scenario proposal-format-and-footer-helpers {
+        step proposalFolderLine("\"a b\"") expect { result == "new folder \"a b\""; };
+        step proposalLineKind("- \"a\"") expect { result == "del"; };
+        step proposalLineKind("+ \"b\"") expect { result == "add"; };
+        step proposalLineKind("note") expect { result == "other"; };
+        step proposalFooterRawPath("edit_file \"a.txt\" · replace one match") expect {
+            result == "\"a.txt\"";
+        };
+        step proposalFooterRawPath("write_file \"a b/c.rs\" · create file") expect {
+            result == "\"a b/c.rs\"";
+        };
+        step proposalFooterRawPath("write_file \"a.b\"") expect { result == "\"a.b\""; };
+        step proposalFooterRawPath("no footer here") expect { result == null; };
     }
 }
