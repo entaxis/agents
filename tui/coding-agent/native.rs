@@ -224,11 +224,57 @@ pub(super) fn run_batch(manifest_path: &Path) -> Result<String> {
         Ok(traces) => out.push_str(&export::format_report(&traces)),
         Err(reason) => out.push_str(&format!("trace report unavailable: {reason}\n")),
     }
+    out.push_str("\nChanges\n");
+    for worker in &manifest.workers {
+        let summary = git_changes(Path::new(&worker.workspace))
+            .unwrap_or_else(|| "git unavailable".into());
+        out.push_str(&format!("{}: {summary}\n", worker.name));
+    }
     if failed.is_empty() {
         Ok(out)
     } else {
         print!("{out}");
         Err(format!("batch-worker-failed: {}", failed.join(", ")))
+    }
+}
+
+/// Best-effort summary of the uncommitted changes of one batch workspace.
+fn git_changes(workspace: &Path) -> Option<String> {
+    let diff = std::process::Command::new("git")
+        .arg("-C")
+        .arg(workspace)
+        .args(["diff", "--shortstat"])
+        .output()
+        .ok()?;
+    if !diff.status.success() {
+        return None;
+    }
+    let untracked = std::process::Command::new("git")
+        .arg("-C")
+        .arg(workspace)
+        .args(["ls-files", "--others", "--exclude-standard"])
+        .output()
+        .ok()?;
+    let diff_text = String::from_utf8_lossy(&diff.stdout).trim().to_owned();
+    let count = if untracked.status.success() {
+        String::from_utf8_lossy(&untracked.stdout)
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .count()
+    } else {
+        0
+    };
+    let mut parts: Vec<String> = Vec::new();
+    if !diff_text.is_empty() {
+        parts.push(diff_text);
+    }
+    if count > 0 {
+        parts.push(format!("{count} untracked"));
+    }
+    if parts.is_empty() {
+        Some("clean".into())
+    } else {
+        Some(parts.join("; "))
     }
 }
 

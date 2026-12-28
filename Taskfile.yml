@@ -388,6 +388,14 @@ tasks:
       - cp runtime/target/release/agents-gateway runtime/target/release/agents-tool runtime/target/release/agents-worker runtime/target/release/agents-vendor-bridge runtime/target/release/coding-agent runtime/target/release/examples/native_check runtime/target/release/examples/vendor_check runtime/target/release/examples/drive_check runtime/target/release/examples/place_check runtime/target/release/examples/confinement_check build/bin/
       - cp build/bin/coding-agent build/bin/entaxis-chat
 
+  native:compile:chat:
+    desc: Compile only the coding-agent binary, keeping sibling binaries in build/bin
+    cmds:
+      - cargo build --locked --manifest-path runtime/Cargo.toml --release --features gateway,worker --bin coding-agent
+      - mkdir -p build/bin
+      - cp runtime/target/release/coding-agent build/bin/coding-agent
+      - cp runtime/target/release/coding-agent build/bin/entaxis-chat
+
   agents:
     desc: Browse and switch between concurrent terminal conversations
     interactive: true
@@ -433,6 +441,34 @@ tasks:
     cmds:
       - task: native:compile
       - task: gpu:compile
+      - >-
+        REV=$(git rev-parse --short HEAD) &&
+        DATA="${XDG_DATA_HOME:-$HOME/.local/share}/entaxis/agents" &&
+        mkdir -p "$DATA/$REV/build" "$HOME/.local/bin" &&
+        rm -rf "$DATA/$REV/build/bin" &&
+        cp -a build/bin "$DATA/$REV/build/bin" &&
+        ln -sfn "$REV" "$DATA/current" &&
+        ln -sfn "$DATA/current/build/bin/entaxis-window" "$HOME/.local/bin/entaxis-window" &&
+        ln -sfn "$DATA/current/build/bin/entaxis-chat" "$HOME/.local/bin/entaxis-chat" &&
+        PREV=$(ls -1t "$DATA" | grep -E '^[0-9a-f]{7,}$' | grep -vxF "$REV" | head -n 1 || true) &&
+        PRUNED=0 &&
+        for dir in "$DATA"/*; do
+          [ -d "$dir" ] || continue;
+          name=${dir##*/};
+          case $name in
+            "$REV"|"$PREV") continue ;;
+            *[!0-9a-f]*) continue ;;
+          esac;
+          [ "${#name}" -ge 7 ] || continue;
+          rm -rf -- "$dir" && PRUNED=$((PRUNED + 1));
+        done &&
+        if [ "$PRUNED" -gt 0 ]; then echo "pruned $PRUNED old revision directories from $DATA"; fi &&
+        echo "installed $REV to $DATA/current and $HOME/.local/bin"
+
+  install:fast:
+    desc: Rebuild only coding-agent and the GPU client, then install like install
+    deps: [native:compile:chat, gpu:compile]
+    cmds:
       - >-
         REV=$(git rev-parse --short HEAD) &&
         DATA="${XDG_DATA_HOME:-$HOME/.local/share}/entaxis/agents" &&
