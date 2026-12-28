@@ -36,35 +36,13 @@ mod git;
 const CHECK_SECONDS: &str = "600";
 const CHECK_OUTPUT: usize = 16 * 1024;
 
-/// The command of a check, word by word.
+/// The command of a check, word by word. The rules are the query
+/// `checkDefaultCommand`.
 fn check_command(task: Task) -> Vec<String> {
-    match task {
-        Task::Validate => vec!["spec".into(), "check".into()],
-        _ => vec!["task".into(), task.name().into()],
-    }
+    crate::native::policy::check_default_command(task.name())
 }
 
-/// Keep only the end of a pipe, draining the rest so the child never waits.
-fn keep_end(mut pipe: impl Read, keep: usize) -> Vec<u8> {
-    let mut kept = Vec::new();
-    let mut chunk = [0u8; 8192];
-    loop {
-        match pipe.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
-            Ok(read) => {
-                kept.extend_from_slice(&chunk[..read]);
-                if kept.len() > 2 * keep {
-                    kept.drain(..kept.len() - keep);
-                }
-            }
-        }
-    }
-    if kept.len() > keep {
-        kept.drain(..kept.len() - keep);
-    }
-    kept
-}
-
+/// Keep the last `CHECK_OUTPUT` bytes of a check's text at a character boundary.
 fn check_text(mut text: String) -> String {
     if text.len() <= CHECK_OUTPUT {
         return text;
@@ -77,14 +55,11 @@ fn check_text(mut text: String) -> String {
     format!("[earlier output cut; the last {CHECK_OUTPUT} bytes follow]\n{text}")
 }
 
+/// Whether the folder has one of the task file names of the policy.
 fn has_taskfile(directory: &Path) -> bool {
-    const NAMES: [&str; 4] = [
-        "Taskfile.yml",
-        "Taskfile.yaml",
-        "taskfile.yml",
-        "taskfile.yaml",
-    ];
-    NAMES.iter().any(|name| directory.join(name).is_file())
+    crate::native::policy::check_taskfile_names()
+        .iter()
+        .any(|name| directory.join(name).is_file())
 }
 
 /// One `KEY: value` revision line of a `Taskfile.yml`, unquoted.
@@ -226,10 +201,10 @@ fn run_check(workspace: &Workspace, task: Task, cancel: &AtomicBool) -> Observat
     let out = child.stdout.take();
     let err = child.stderr.take();
     let out = std::thread::spawn(move || {
-        out.map_or_else(Vec::new, |pipe| keep_end(pipe, CHECK_OUTPUT))
+        out.map_or_else(Vec::new, |pipe| os::drain_tail(pipe, CHECK_OUTPUT))
     });
     let err = std::thread::spawn(move || {
-        err.map_or_else(Vec::new, |pipe| keep_end(pipe, CHECK_OUTPUT))
+        err.map_or_else(Vec::new, |pipe| os::drain_tail(pipe, CHECK_OUTPUT))
     });
     let (cancelled, status) = wait_check(&mut child, cancel);
     // The copy only has to outlast the check that writes in it.

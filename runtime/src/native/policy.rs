@@ -81,6 +81,27 @@ pub fn check_timeout_argv(timeout_secs: i64, inner: &[String]) -> Result<Vec<Str
     )
 }
 
+/// The task file names a project may use, in the order they are tried.
+pub fn check_taskfile_names() -> Vec<String> {
+    query("checkTaskfileNames", &[]).unwrap_or_else(|_| {
+        ["Taskfile.yml", "Taskfile.yaml", "taskfile.yml", "taskfile.yaml"]
+            .map(str::to_owned)
+            .to_vec()
+    })
+}
+
+/// The command of a check by the name of its task: `spec check` for
+/// `validate`, `task <task>` otherwise.
+pub fn check_default_command(task: &str) -> Vec<String> {
+    query("checkDefaultCommand", &[("task", text(task))]).unwrap_or_else(|_| {
+        if task == "validate" {
+            vec!["spec".into(), "check".into()]
+        } else {
+            vec!["task".into(), task.into()]
+        }
+    })
+}
+
 /// What to tell the model when a reply was cut off at the output limit.
 pub fn output_limit_guidance(limit: i64, has_tools: bool) -> Result<String> {
     query(

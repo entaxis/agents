@@ -130,6 +130,17 @@ extend system ModelClient {
         tools + ["--chdir", workspace, "--"] + inner
     }
 
+    /// The task file names a project may use, in the order they are tried.
+    query checkTaskfileNames() -> List<String> {
+        ["Taskfile.yml", "Taskfile.yaml", "taskfile.yml", "taskfile.yaml"]
+    }
+
+    /// The command of a check by the name of its task: `spec check` for
+    /// `validate`, `task <task>` otherwise.
+    query checkDefaultCommand(task: String) -> List<String> {
+        if task == "validate" { ["spec", "check"] } else { ["task", task] }
+    }
+
     /// The `timeout` argv that bounds a check: the hard kill grace, the limit
     /// in seconds, then the inner command.
     query checkTimeoutArgv(timeoutSecs: Int, inner: List<String>) -> List<String> {
@@ -254,5 +265,13 @@ extend system ModelClient {
         step checkTimeoutArgv(5, []) expect {
             result == ["--kill-after=5", "5"];
         };
+    }
+
+    scenario check-taskfile-names-and-default-command {
+        step checkTaskfileNames()
+            expect { result == ["Taskfile.yml", "Taskfile.yaml", "taskfile.yml", "taskfile.yaml"]; };
+        step checkDefaultCommand("validate") expect { result == ["spec", "check"]; };
+        step checkDefaultCommand("check") expect { result == ["task", "check"]; };
+        step checkDefaultCommand("test") expect { result == ["task", "test"]; };
     }
 }

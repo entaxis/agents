@@ -136,6 +136,27 @@ pub fn read_bounded_line<R: BufRead>(
         .map_err(|_| "line was not utf-8".into())
 }
 
+/// Keep only the end of a pipe, draining the rest so the child never waits.
+pub fn drain_tail(mut pipe: impl Read, keep: usize) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        match pipe.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => {
+                kept.extend_from_slice(&chunk[..read]);
+                if kept.len() > 2 * keep {
+                    kept.drain(..kept.len() - keep);
+                }
+            }
+        }
+    }
+    if kept.len() > keep {
+        kept.drain(..kept.len() - keep);
+    }
+    kept
+}
+
 /// Write `bytes` to `path` through a private temp file that is fsynced and
 /// renamed into place. A new parent folder is created `0700`, the file `0600`.
 pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> std::result::Result<(), String> {
@@ -214,6 +235,16 @@ mod tests {
             read_bounded_line(&mut long, 5),
             Err("line exceeded limit".into())
         );
+    }
+
+    #[test]
+    fn drain_tail_keeps_the_last_bytes() {
+        let mut longer = Cursor::new(b"hello world".to_vec());
+        assert_eq!(drain_tail(&mut longer, 5), b"world");
+        let mut shorter = Cursor::new(b"abc".to_vec());
+        assert_eq!(drain_tail(&mut shorter, 8), b"abc");
+        let mut exact = Cursor::new(b"abc".to_vec());
+        assert_eq!(drain_tail(&mut exact, 3), b"abc");
     }
 
     #[test]
