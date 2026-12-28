@@ -12,7 +12,7 @@ in Entaxis Spec. The Spec compiler checks the model, simulates it and
 generates the Go and Rust SDKs. The project is in development; this
 repository is private and its demos use recorded model replies.
 
-[Example](#example-where-is-order-42) · [Try it](#try-it) · [What works today](#what-works-today) · [Use the SDK](#use-the-sdk-from-go-and-rust) · [Documents](#documents)
+[Example](#example-where-is-order-42) · [Try it](#try-it) · [Launch](#install-and-launch) · [What works today](#what-works-today) · [Use the SDK](#use-the-sdk-from-go-and-rust) · [Documents](#documents)
 
 ## Example: where is order 42?
 
@@ -64,15 +64,46 @@ order status.
 
 ## Try it
 
-You need [Task](https://taskfile.dev), `jq`, Go, Rust with Cargo and access
-to the private Entaxis repositories: the `systems` and `work` checkouts beside
-this one, or `ROOT`, `SYSTEMS_REPO` and `WORK_REPO` for another location. Run
-the commands from the repository root. The first task you run also installs
-the [pinned Spec compiler](Taskfile.yml) in the checkout's build cache, so the
-recorded examples work on a fresh checkout; they need no provider
-credentials.
+### Install and launch
 
-Start with the recorded order example. It needs no gateway or account:
+Install once. This puts `entaxis-chat` and `entaxis-window` in
+`~/.local/bin`, and keeps the previous installed version as a fallback:
+
+```sh
+task install
+```
+
+`task install:fast` skips the helper binaries and rebuilds just the chat and
+window clients.
+
+Open the terminal UI in the current directory, or name a project:
+
+```sh
+entaxis-chat
+entaxis-chat /path/to/project
+```
+
+Open the desktop GPU window the same way:
+
+```sh
+entaxis-window
+entaxis-window /path/to/project
+```
+
+Both start in Native mode on that folder, start the local gateway themselves
+if it is not running (see [Terminal chat](runtime/chat.md) for provider
+setup), and ask before making any edit (Ctrl+Y allows, Ctrl+X denies).
+
+Building needs [Task](https://taskfile.dev), `jq`, Go, Rust with Cargo and
+access to the private Entaxis repositories: the `systems` and `work` checkouts
+beside this one, or `ROOT`, `SYSTEMS_REPO` and `WORK_REPO` for another
+location. Run the task commands below from the repository root; the first one
+also installs the pinned Spec compiler in the checkout's build cache.
+
+### Offline previews and recorded demo
+
+Start with the recorded order example. It needs no gateway, account or
+provider credentials:
 
 ```sh
 task demo
@@ -83,19 +114,11 @@ opens a temporary sample workspace with a scripted model. The
 [user guide](docs/user-guide.md) covers chat basics, shortcuts, the command
 reference and troubleshooting.
 
-For live chat on Linux, [connect the gateway](runtime/chat.md), then open the
-terminal or the native window. Point the client at a project with `WORKSPACE`
-to let Native propose edits and run project checks. The window needs a
-graphical session and a wgpu adapter; the terminal works without display
-libraries.
-
-```sh
-task tui WORKSPACE=/path/to/project
-task gpu WORKSPACE=/path/to/project
-```
-
-Use `/agent` to choose Native, Codex or Claude Code, and `/model` to choose a
-model route. The gateway owns the provider configuration.
+The window needs a graphical session and a wgpu adapter; the terminal works
+without display libraries. Use `/agent` to choose Native, Codex or Claude
+Code, and `/model` to choose a model route. The gateway owns the provider
+configuration. From a checkout, `task tui` and `task gpu` open the same
+clients without installing.
 
 On Linux, build and open the recorded coding agent:
 
@@ -116,10 +139,15 @@ command again to return to the same run.
 **Runs today**
 
 - The [session SDK](https://github.com/entaxis/systems/blob/d4a3fa6dbbfb4791331d6d1e3804c1391a6c7935/specs/domains/agentic-sdk/session.spec), generated for Go and Rust.
-- The [coding agent](runtime/README.md) in a Linux terminal. It works on one
-  recorded task and saves its run on disk.
-- A [local host](runtime/README.md#start-and-reattach) that keeps a run
-  going while terminals attach and detach.
+- The installed `entaxis-chat` terminal UI and `entaxis-window` desktop GPU
+  window (the [coding agent](runtime/README.md)). A run saves on disk, and a
+  [local host](runtime/README.md#start-and-reattach) keeps it going while
+  terminals attach and detach.
+- Confined `run_check`: the agent runs one named project task (`check`, `test`,
+  `build` or `validate`) itself, with a time limit and bounded output.
+- `/changes` lists the workspace edits from a chat and `/export` writes a JSON
+  trace; `--batch` runs parallel workers and reports their combined status,
+  trace and diff; MCP tools are reachable through `/mcp`.
 
 **Recorded or simulated**
 
