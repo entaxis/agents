@@ -1109,16 +1109,9 @@ tasks:
       - build/demo/go/agents
 
   website:
-    desc: Build the website into build/website with Entaxis UI
-    deps: [catalog]
+    desc: Build the website into build/website
     cmds:
-      - mkdir -p build/listings build/pages
-      - cp website/brand.spec website/picture.spec website/landing.spec build/pages/
-      - printf '{"system":"agents-website/Site"}' > build/pages/entaxis.ui.json
-      - cp examples/lookup.spec build/listings/lookup.txt
-      - '{{.SPEC}} sim --v2 --scenario examples/lookup.json examples > build/listings/lookup.jsonl'
-      - '{{.ENTAXIS_UI | shellQuote}} build build/pages --system agents-website/Site --out build/website'
-      - cp website/fonts/inter.woff2 website/fonts/OFL.txt build/website/
+      - cargo run --locked --manifest-path runtime/Cargo.toml --features native --example build_website
 
   step:
     desc: Apply one EVENT to optional STATE in the lookup example
