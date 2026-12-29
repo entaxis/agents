@@ -2,7 +2,7 @@ version: '3'
 
 vars:
   CACHE_ROOT: '{{.XDG_CACHE_HOME | default (joinPath .HOME ".cache")}}/entaxis/agents'
-  SPEC_REV: 'ea2b72396af0553f5fb3eb61474b7215f3458542'
+  SPEC_REV: '3cbeaf502033ca3f41476ec8d722ba6204867fed'
   SPEC_ROOT: '{{.CACHE_ROOT}}/spec-tool/{{.SPEC_REV}}'
   CATALOG_REV: '688b93c9edd260442d1e0ee1fcd897ee384c5794'
   CATALOG: '{{.CACHE_ROOT}}/catalog/{{.CATALOG_REV}}'
