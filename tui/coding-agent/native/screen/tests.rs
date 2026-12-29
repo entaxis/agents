@@ -308,7 +308,7 @@ fn a_narrow_footer_leaves_out_whole_hints_from_the_right() {
 }
 
 #[test]
-fn a_card_follows_a_running_turn_and_shows_the_start_of_a_finished_one() {
+fn card_tracks_running_and_finished_turn() {
     let text = (1..=40).map(|n| format!("line {n}\n")).collect();
     let log = [Message::User("Count".into()), Message::Agent(text)];
     let page = |activity: &Activity, count| {

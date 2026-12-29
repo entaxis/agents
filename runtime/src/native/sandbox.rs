@@ -1554,7 +1554,7 @@ mod tests {
     }
 
     #[test]
-    fn a_check_without_a_project_folder_runs_nothing_and_asks_nobody() {
+    fn check_without_project_runs_nothing() {
         // Without its folder this workspace could start no check and asks no
         // person. The output names the check and carries no old refusal.
         let folder = tempfile::tempdir().unwrap();
@@ -1652,7 +1652,7 @@ mod tests {
     }
 
     #[test]
-    fn a_path_that_the_tool_refuses_is_not_opened_before_the_question() {
+    fn refused_path_stays_unopened_before_approval() {
         let folder = tempfile::tempdir().unwrap();
         let project = folder.path().join("project");
         let outside = folder.path().join("outside");

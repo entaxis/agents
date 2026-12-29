@@ -411,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_types_of_a_stored_record_get_the_names_of_the_package() {
+    fn stored_record_types_get_package_names() {
         let record = |search: &str, call: &str| {
             format!(
                 "{{\"kind\":\"record\",\"type\":\"{search}\",\"fields\":[{{\"field\":\"type\",\"value\":\

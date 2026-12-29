@@ -2,7 +2,7 @@ version: '3'
 
 vars:
   CACHE_ROOT: '{{.XDG_CACHE_HOME | default (joinPath .HOME ".cache")}}/entaxis/agents'
-  SPEC_REV: 'f7965f473c687e8808dae4117b7cc4e39dd95f5d'
+  SPEC_REV: 'f29e2b9f40628d29a129004ac2a10e776866b1a2'
   SPEC_ROOT: '{{.CACHE_ROOT}}/spec-tool/{{.SPEC_REV}}'
   CATALOG_REV: '688b93c9edd260442d1e0ee1fcd897ee384c5794'
   CATALOG: '{{.CACHE_ROOT}}/catalog/{{.CATALOG_REV}}'
@@ -1112,6 +1112,16 @@ tasks:
     desc: Build the website into build/website
     cmds:
       - cargo run --locked --manifest-path runtime/Cargo.toml --features native --example build_website
+
+  lint:names:
+    desc: Enforce test-naming hygiene ratchet via entaxis-work slop-names
+    cmds:
+      - >-
+        if command -v entaxis-work >/dev/null 2>&1; then
+          entaxis-work slop-names --path . --kind test --max 391
+        else
+          echo "entaxis-work not installed; skipping slop-names ratchet"
+        fi
 
   step:
     desc: Apply one EVENT to optional STATE in the lookup example

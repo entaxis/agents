@@ -492,7 +492,7 @@ fn timing_and_usage_follow_worker_events_across_turns() {
 }
 
 #[test]
-fn the_wait_for_a_decision_is_no_time_of_the_tool() {
+fn approval_wait_excluded_from_tool_time() {
     let mut activity = Activity::default();
     let mut log = Vec::new();
     activity.start("Change the file");

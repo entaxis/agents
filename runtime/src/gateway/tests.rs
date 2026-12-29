@@ -434,7 +434,7 @@ fn parallel_reads_keep_the_newest_round_whole_and_name_each_older_file() {
 /// `room` in `runtime/native/context.spec` leaves this for what the gateway
 /// adds to a request.
 #[test]
-fn the_definitions_of_the_tools_take_no_more_than_a_client_leaves() {
+fn tool_definitions_fit_client_budget() {
     for wire in WIRES {
         let mut cfg = example();
         cfg.upstreams[0].wire = wire;
@@ -882,7 +882,7 @@ fn provider_refusals_are_classified_without_echoing_provider_text() {
 /// route asks more than its price cap. It can go on with the names of hosts and
 /// of a setting.
 #[test]
-fn a_route_without_a_host_is_no_missing_model() {
+fn hostless_route_not_missing_model() {
     let http = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut cfg = routes();
     cfg.upstreams[1].wire = Wire::ChatCompletions;
@@ -1200,7 +1200,7 @@ fn decode_all_reads_or_none_in_both_chat_formats() {
 
 /// Each of these replies breaks another rule, so each has a reason of its own.
 #[test]
-fn a_reply_that_runs_nothing_says_which_rule_it_breaks() {
+fn empty_reply_names_broken_rule() {
     let mut cfg = routes();
     let route = &cfg.routes[0];
     let upstream = &mut cfg.upstreams[0];

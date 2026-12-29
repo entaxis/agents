@@ -661,7 +661,7 @@ mod tests {
     }
 
     #[test]
-    fn a_gateway_that_reads_the_request_of_a_worker_is_ready() {
+    fn worker_gateway_reads_request_ready() {
         let (ready, asked) = probed("code", "code", false);
         assert_eq!(ready, Ok(()));
         assert_eq!(asked, ["quote", "request", "quote", "request"]);

@@ -228,7 +228,7 @@ fn only_a_client_that_asks_gets_a_text_that_was_cut_off() {
 
 /// The limit can come in the middle of the credential.
 #[test]
-fn a_text_that_was_cut_off_ends_before_a_part_of_the_key() {
+fn cut_text_ends_before_key_prefix() {
     let mut cfg = routes();
     let route = &cfg.routes[0];
     let upstream = &mut cfg.upstreams[0];
