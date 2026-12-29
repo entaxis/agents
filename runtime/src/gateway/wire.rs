@@ -220,6 +220,52 @@ fn history(
     Ok(())
 }
 
+fn extra_history(items: &mut Vec<Value>, wire: Wire, entries: &[ExtraExchange]) -> Result<()> {
+    for entry in entries {
+        let result = observation(&entry.observation)?;
+        match wire {
+            Wire::ChatCompletions => {
+                items.push(json!({
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [{
+                        "id": entry.id,
+                        "type": "function",
+                        "function": {"name": entry.name, "arguments": entry.arguments}
+                    }]
+                }));
+                items.push(json!({"role": "tool", "tool_call_id": entry.id, "content": result}));
+            }
+            Wire::Responses => {
+                items.push(json!({
+                    "type": "function_call",
+                    "call_id": entry.id,
+                    "name": entry.name,
+                    "arguments": entry.arguments
+                }));
+                items.push(json!({
+                    "type": "function_call_output",
+                    "call_id": entry.id,
+                    "output": result
+                }));
+            }
+            Wire::Messages => {
+                let input: Value =
+                    serde_json::from_str(&entry.arguments).map_err(|_| "invalid-action")?;
+                items.push(json!({
+                    "role": "assistant",
+                    "content": [{"type": "tool_use", "id": entry.id, "name": entry.name, "input": input}]
+                }));
+                items.push(json!({
+                    "role": "user",
+                    "content": [{"type": "tool_result", "tool_use_id": entry.id, "content": result, "is_error": !entry.observation.ok}]
+                }));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn user(content: String) -> Value {
     json!({"role":"user","content":content})
 }
@@ -330,6 +376,7 @@ fn render(
     for round in &request.history[fit.rounds..] {
         history(&mut items, u.wire, round, own, &mut shown)?;
     }
+    extra_history(&mut items, u.wire, &request.extra_history)?;
     items.extend(said.map(user));
     let work = !request.fields.is_empty();
     let mut tools = request.tools.clone();
@@ -565,8 +612,18 @@ pub(super) fn function(
     name: String,
     args: &str,
 ) -> std::result::Result<Content, Reading> {
+    function_with_extras(id, name, args, &[])
+}
+
+pub(super) fn function_with_extras(
+    id: String,
+    name: String,
+    args: &str,
+    extras: &[ExtraTool],
+) -> std::result::Result<Content, Reading> {
     let tool = Tool::ALL.into_iter().find(|tool| tool.name() == name);
-    if tool.is_none() && name != "finish" {
+    let is_extra = tool.is_none() && name != "finish" && extras.iter().any(|t| t.name == name);
+    if tool.is_none() && name != "finish" && !is_extra {
         return Err(Reading::Unknown);
     }
     if !args.trim_start().starts_with('{') {
@@ -576,9 +633,16 @@ pub(super) fn function(
         true => Reading::Unfit,
         false => Reading::Broken,
     };
-    // The arguments are one JSON object. A literal name from our closed
-    // enum is the only discriminator. Parse once, preserving duplicate keys.
     let mut decoder = serde_json::Deserializer::from_str(args);
+    if is_extra {
+        let obj = Box::<serde_json::value::RawValue>::deserialize(&mut decoder).map_err(broken)?;
+        decoder.end().map_err(broken)?;
+        return Ok(Content::ExtraCall {
+            id,
+            name,
+            arguments: obj.get().to_owned(),
+        });
+    }
     let Some(tool) = tool else {
         let fields = serde::Deserializer::deserialize_map(&mut decoder, UniqueFields);
         let fields = fields.map_err(broken)?;
@@ -600,11 +664,23 @@ pub(super) const MAX_CALLS: usize = 64;
 /// One call, or a group of reads, or the rule that they break. Text beside
 /// them is a remark of the model. It never becomes a part of the action or the
 /// approval. The model gets it back with its thoughts.
+#[allow(dead_code)]
 pub(super) fn functions(calls: Vec<(String, String, String)>, parallel: bool) -> Option<Content> {
+    functions_with_extras(calls, parallel, &[])
+}
+
+pub(super) fn functions_with_extras(
+    calls: Vec<(String, String, String)>,
+    parallel: bool,
+    extras: &[ExtraTool],
+) -> Option<Content> {
     let calls: Vec<_> = calls
         .into_iter()
-        .map(|(id, name, args)| (name.clone(), function(id, name, &args)))
+        .map(|(id, name, args)| (name.clone(), function_with_extras(id, name, &args, extras)))
         .collect();
+    if calls.len() == 1 && matches!(calls[0].1, Ok(Content::ExtraCall { .. })) {
+        return calls.into_iter().next().and_then(|(_, call)| call.ok());
+    }
     if let Some(why) = misfit(&calls, parallel).ok()? {
         return Some(Content::Unfit(why));
     }
@@ -629,7 +705,12 @@ pub(super) fn cut(mut text: String, u: &Upstream) -> Content {
     Content::Cut(text)
 }
 
-fn chat(bytes: &[u8], parallel: bool, remark: &mut String) -> Option<Content> {
+fn chat(
+    bytes: &[u8],
+    parallel: bool,
+    extras: &[ExtraTool],
+    remark: &mut String,
+) -> Option<Content> {
     let response: Chat = serde_json::from_slice(bytes).ok()?;
     let [choice]: [Choice; 1] = response.choices.try_into().ok()?;
     let m = choice.message;
@@ -652,7 +733,7 @@ fn chat(bytes: &[u8], parallel: bool, remark: &mut String) -> Option<Content> {
                 list.push((call.id, call.function.name, call.function.arguments));
             }
             *remark = m.content.unwrap_or_default();
-            functions(list, parallel)
+            functions_with_extras(list, parallel, extras)
         }
         _ => None,
     }
@@ -689,7 +770,7 @@ struct Text {
     text: String,
 }
 
-fn responses(bytes: &[u8], remark: &mut String) -> Option<Content> {
+fn responses(bytes: &[u8], extras: &[ExtraTool], remark: &mut String) -> Option<Content> {
     let response: Responses = serde_json::from_slice(bytes).ok()?;
     let end = response.incomplete_details.map(|why| why.reason);
     let cut = match (response.status.as_str(), end.as_deref()) {
@@ -723,7 +804,7 @@ fn responses(bytes: &[u8], remark: &mut String) -> Option<Content> {
         return Some(Content::Answer(text));
     }
     *remark = texts.concat();
-    functions(calls, false)
+    functions_with_extras(calls, false, extras)
 }
 
 #[derive(Deserialize)]
@@ -741,7 +822,7 @@ struct Block {
     input: Option<Box<serde_json::value::RawValue>>,
     text: Option<String>,
 }
-fn messages(bytes: &[u8], remark: &mut String) -> Option<Content> {
+fn messages(bytes: &[u8], extras: &[ExtraTool], remark: &mut String) -> Option<Content> {
     let mut response: Messages = serde_json::from_slice(bytes).ok()?;
     if response.role != "assistant" {
         return None;
@@ -765,7 +846,7 @@ fn messages(bytes: &[u8], remark: &mut String) -> Option<Content> {
                     _ => return None,
                 }
             }
-            functions(calls, false)
+            functions_with_extras(calls, false, extras)
         }
         _ => None,
     }
@@ -880,8 +961,18 @@ pub(super) fn matches_route(
 
 /// The settled reply, and the text that the model wrote beside its call.
 pub fn decode(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool) -> (Response, String) {
+    decode_with_extras(r, u, bytes, parallel, &[])
+}
+
+pub fn decode_with_extras(
+    r: &Route,
+    u: &Upstream,
+    bytes: &[u8],
+    parallel: bool,
+    extras: &[ExtraTool],
+) -> (Response, String) {
     let mut remark = String::new();
-    let response = settled(r, u, bytes, parallel, &mut remark);
+    let response = settled(r, u, bytes, parallel, extras, &mut remark);
     if remark.trim().is_empty()
         || matches!(
             response,
@@ -897,7 +988,14 @@ pub fn decode(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool) -> (Respons
     (response, remark)
 }
 
-fn settled(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool, remark: &mut String) -> Response {
+fn settled(
+    r: &Route,
+    u: &Upstream,
+    bytes: &[u8],
+    parallel: bool,
+    extras: &[ExtraTool],
+    remark: &mut String,
+) -> Response {
     let Ok(report) = serde_json::from_slice::<Report>(bytes) else {
         return Response::Uncertain("missing-usage".into());
     };
@@ -906,9 +1004,9 @@ fn settled(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool, remark: &mut S
     };
     let content = if matches_route(r, u, report.model.as_deref(), report.provider.as_deref()) {
         match u.wire {
-            Wire::ChatCompletions => chat(bytes, parallel, remark),
-            Wire::Messages => messages(bytes, remark),
-            Wire::Responses => responses(bytes, remark),
+            Wire::ChatCompletions => chat(bytes, parallel, extras, remark),
+            Wire::Messages => messages(bytes, extras, remark),
+            Wire::Responses => responses(bytes, extras, remark),
         }
     } else {
         None
@@ -917,6 +1015,15 @@ fn settled(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool, remark: &mut S
         Some(Content::Answer(answer)) if !answer.trim().is_empty() => Content::Answer(answer),
         Some(Content::Call(c)) => Content::Call(c),
         Some(Content::Reads(calls)) => Content::Reads(calls),
+        Some(Content::ExtraCall {
+            id,
+            name,
+            arguments,
+        }) => Content::ExtraCall {
+            id,
+            name,
+            arguments,
+        },
         Some(Content::Finish { id, fields }) => Content::Finish { id, fields },
         Some(Content::Unfit(why)) => Content::Unfit(why),
         Some(Content::Cut(text)) => cut(text, u),

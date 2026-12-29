@@ -257,11 +257,23 @@ impl Answer {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn chat(
     route: &Route,
     upstream: &Upstream,
     reader: impl Read,
     parallel: bool,
+    send: impl FnMut(String) -> Result<()>,
+) -> Response {
+    chat_with_extras(route, upstream, reader, parallel, &[], send)
+}
+
+pub(super) fn chat_with_extras(
+    route: &Route,
+    upstream: &Upstream,
+    reader: impl Read,
+    parallel: bool,
+    extras: &[ExtraTool],
     mut send: impl FnMut(String) -> Result<()>,
 ) -> Response {
     let mut answer = Answer::default();
@@ -339,11 +351,12 @@ pub(super) fn chat(
                     .as_ref()
                     .is_some_and(|said| wire::leaks(upstream, said)) =>
         {
-            let content = wire::functions(answer.calls.into_values().collect(), parallel)
-                .filter(|content| {
-                    !upstream.private_in(&serde_json::to_string(content).unwrap_or_default())
-                })
-                .unwrap_or(Content::Invalid);
+            let content =
+                wire::functions_with_extras(answer.calls.into_values().collect(), parallel, extras)
+                    .filter(|content| {
+                        !upstream.private_in(&serde_json::to_string(content).unwrap_or_default())
+                    })
+                    .unwrap_or(Content::Invalid);
             if !matches!(content, Content::Invalid | Content::Unfit(_)) {
                 let _ = answer.preview.finish(send);
             }

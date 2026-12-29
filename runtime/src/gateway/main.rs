@@ -168,6 +168,7 @@ fn unsent(error: &ureq::Error) -> bool {
     }
 }
 
+#[allow(clippy::large_enum_variant)]
 enum Inquiry {
     Native(Request),
     Supervised(RelayRequest),
@@ -362,14 +363,23 @@ impl Gateway {
             });
             return Attempt::Done(response.unwrap_or_else(Response::Uncertain));
         }
+        let extras = match request {
+            Inquiry::Native(n) => n.extra_tools.as_slice(),
+            Inquiry::Supervised(_) => &[],
+        };
         if sse
             && upstream.wire == Wire::ChatCompletions
             && let Some(client) = client
         {
             let reader = reply.body_mut().with_config().limit(STREAM).reader();
-            return Attempt::Done(stream::chat(route, upstream, reader, parallel, |delta| {
-                write_frame(client, &Response::Delta(delta))
-            }));
+            return Attempt::Done(stream::chat_with_extras(
+                route,
+                upstream,
+                reader,
+                parallel,
+                extras,
+                |delta| write_frame(client, &Response::Delta(delta)),
+            ));
         }
         let bytes = match reply.body_mut().with_config().limit(BODY).read_to_vec() {
             Ok(bytes) => bytes,
@@ -382,7 +392,8 @@ impl Gateway {
         if upstream.private_in(&String::from_utf8_lossy(&bytes)) {
             return Attempt::Done(Response::Uncertain("private-provider-reply".into()));
         }
-        let (response, remark) = wire::decode(route, upstream, &bytes, parallel);
+        let (response, remark) =
+            wire::decode_with_extras(route, upstream, &bytes, parallel, extras);
         if let Response::Billed {
             content, thoughts, ..
         } = &response

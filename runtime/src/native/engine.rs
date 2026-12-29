@@ -485,7 +485,11 @@ impl Engine {
                     ],
                 ),
             ),
-            Content::Invalid | Content::Unfit(_) | Content::Cut(_) | Content::Finish { .. } => {
+            Content::Invalid
+            | Content::Unfit(_)
+            | Content::Cut(_)
+            | Content::Finish { .. }
+            | Content::ExtraCall { .. } => {
                 return Err("invalid-provider-result".into());
             }
         };

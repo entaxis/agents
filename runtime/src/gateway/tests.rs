@@ -164,6 +164,7 @@ fn context_fits_packet_unchanged() {
         fields: vec![],
         tools: vec![Tool::ReadFile],
         extra_tools: Vec::new(),
+        extra_history: Vec::new(),
         history: vec![ToolRound::Batch(
             (0..8)
                 .map(|i| Exchange {
@@ -285,6 +286,7 @@ fn begun(cfg: &mut Config) -> Request {
         fields: vec![],
         tools: vec![Tool::ReadFile, Tool::EditFile],
         extra_tools: Vec::new(),
+        extra_history: Vec::new(),
         history: vec![],
     }
 }
@@ -512,6 +514,7 @@ fn oversized_prompt_refused_early() {
         prompt: "large prompt".repeat(500),
         tools: vec![],
         extra_tools: Vec::new(),
+        extra_history: Vec::new(),
         history: vec![],
     };
     let gateway = Gateway::new(cfg);
@@ -536,6 +539,7 @@ fn named_programs_match_grant() {
         fields: vec![],
         tools: vec![Tool::RunCheck],
         extra_tools: Vec::new(),
+        extra_history: Vec::new(),
         history: vec![],
     };
     let schema = |r: &Request| {
@@ -599,6 +603,7 @@ fn chat_reads_tool_limits_first() {
         fields: vec![],
         tools: Tool::ALL.into(),
         extra_tools: Vec::new(),
+        extra_history: Vec::new(),
         history: vec![],
     };
     let data = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &request, false).unwrap();
@@ -673,6 +678,7 @@ fn note_follows_tool_results() {
         fields: vec![],
         tools: vec![Tool::ReadFile],
         extra_tools: Vec::new(),
+        extra_history: Vec::new(),
         history: vec![ToolRound::Single(Exchange {
             call: Call {
                 id: "c1".into(),
@@ -730,6 +736,7 @@ fn unranged_read_takes_whole_file() {
         fields: vec![],
         tools: vec![Tool::ReadFile, Tool::Search],
         extra_tools: Vec::new(),
+        extra_history: Vec::new(),
         history: vec![],
     };
     // A chat and a worker get the same description.
@@ -802,6 +809,7 @@ fn final_worker_turn_only_offers_finish() {
         }],
         tools: vec![],
         extra_tools: Vec::new(),
+        extra_history: Vec::new(),
         history: vec![ToolRound::Single(Exchange {
             call: Call {
                 id: "c2".into(),
@@ -1546,6 +1554,7 @@ fn gateway_delivers_preview_before_terminal_receipt() {
         prompt: "Greet".into(),
         tools: vec![],
         extra_tools: Vec::new(),
+        extra_history: Vec::new(),
         history: vec![],
     };
     let gateway = Gateway::new(cfg);
@@ -1746,6 +1755,7 @@ fn plain(quote: Quote) -> Request {
         prompt: "Greet".into(),
         tools: vec![],
         extra_tools: Vec::new(),
+        extra_history: Vec::new(),
         history: vec![],
     }
 }
@@ -1767,6 +1777,108 @@ fn extra_tools_render_all_wires() {
         assert!(text.contains("mcp__alpha__ping"), "{wire:?}: {text}");
         assert!(text.contains("Ping alpha"), "{wire:?}: {text}");
     }
+}
+
+#[test]
+fn extra_tool_call_decodes_when_allowlisted() {
+    let cfg = example();
+    let extras = vec![ExtraTool {
+        name: "mcp__alpha__ping".into(),
+        description: "Ping alpha".into(),
+        input_schema: json!({"type": "object", "properties": {}}),
+    }];
+    let reply = json!({
+        "model": cfg.routes[0].model,
+        "provider": "OpenAI",
+        "choices": [{
+            "index": 0,
+            "finish_reason": "tool_calls",
+            "message": {
+                "role": "assistant",
+                "content": null,
+                "tool_calls": [{
+                    "index": 0,
+                    "id": "call_mcp_1",
+                    "type": "function",
+                    "function": {"name": "mcp__alpha__ping", "arguments": "{\"msg\":\"hi\"}"}
+                }]
+            }
+        }],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.000015}
+    });
+    let (response, _) = wire::decode_with_extras(
+        &cfg.routes[0],
+        &cfg.upstreams[0],
+        reply.to_string().as_bytes(),
+        true,
+        &extras,
+    );
+    assert!(matches!(
+        response,
+        Response::Billed {
+            content: Content::ExtraCall { id, name, arguments },
+            ..
+        } if id == "call_mcp_1" && name == "mcp__alpha__ping" && arguments == r#"{"msg":"hi"}"#
+    ));
+}
+
+#[test]
+fn extra_tool_call_rejected_when_unknown() {
+    let cfg = example();
+    let reply = json!({
+        "model": cfg.routes[0].model,
+        "provider": "OpenAI",
+        "choices": [{
+            "index": 0,
+            "finish_reason": "tool_calls",
+            "message": {
+                "role": "assistant",
+                "content": null,
+                "tool_calls": [{
+                    "index": 0,
+                    "id": "call_mcp_2",
+                    "type": "function",
+                    "function": {"name": "mcp__alpha__ping", "arguments": "{}"}
+                }]
+            }
+        }],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.000015}
+    });
+    let (response, _) = wire::decode_with_extras(
+        &cfg.routes[0],
+        &cfg.upstreams[0],
+        reply.to_string().as_bytes(),
+        true,
+        &[],
+    );
+    assert!(matches!(
+        response,
+        Response::Billed {
+            content: Content::Unfit(_),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn extra_history_encodes_on_chat_completions() {
+    let cfg = example();
+    let mut request = plain(cfg.quote("code").unwrap());
+    request.extra_history.push(ExtraExchange {
+        id: "call_mcp_1".into(),
+        name: "mcp__alpha__ping".into(),
+        arguments: r#"{"msg":"hi"}"#.into(),
+        observation: Observation {
+            ok: true,
+            output: "pong".into(),
+        },
+    });
+    let data = wire::encode(&cfg.routes[0], &cfg.upstreams[0], &request, false).unwrap();
+    let body: Value = serde_json::from_slice(&data).unwrap();
+    let text = body.to_string();
+    assert!(text.contains("call_mcp_1"), "{text}");
+    assert!(text.contains("mcp__alpha__ping"), "{text}");
+    assert!(text.contains("pong"), "{text}");
 }
 
 /// A request that never comes fails the test and does not hold it for ever.

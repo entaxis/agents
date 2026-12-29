@@ -811,6 +811,7 @@ fn oversized_chat_drops_oldest_results() {
         prompt: "Go on".into(),
         tools: vec![Tool::ReadFile],
         extra_tools: Vec::new(),
+        extra_history: Vec::new(),
         history: (0..9).map(read).collect(),
     };
     let size = |request: &Request| serde_json::to_vec(request).unwrap().len();

@@ -541,6 +541,15 @@ pub struct ExtraTool {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ExtraExchange {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+    pub observation: Observation,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Request {
     pub version: i64,
     pub quote: Quote,
@@ -553,6 +562,9 @@ pub struct Request {
     /// Dynamic tool definitions, for example allowlisted MCP tools.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_tools: Vec<ExtraTool>,
+    /// Prior dynamic tool calls and results for this prompt.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_history: Vec<ExtraExchange>,
     /// Asks for the thinking tokens in the bill. A client from before them
     /// cannot read such a bill, and an older gateway cannot read this field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -658,6 +670,11 @@ pub enum Content {
     Answer(String),
     Call(Call),
     Reads(Vec<Call>),
+    ExtraCall {
+        id: String,
+        name: String,
+        arguments: String,
+    },
     Finish {
         id: String,
         fields: Fields,
