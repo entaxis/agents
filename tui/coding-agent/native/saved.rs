@@ -142,7 +142,7 @@ fn write(controller: &mut Controller, text: &str) -> Result<bool> {
 
 #[cfg(feature = "gpu")]
 #[test]
-fn another_route_or_agent_leaves_the_saved_chat() {
+fn route_agent_switch_leaves_saved_chat() {
     for (command, other) in [
         ("/model large\r", "native large"),
         ("/agent codex\r\r", "codex code"),
@@ -187,7 +187,7 @@ fn turn_to(controller: &mut Controller, up: usize) {
 /// Another client has the newest chat open all the time.
 #[cfg(feature = "gpu")]
 #[test]
-fn the_chat_in_front_at_the_end_is_in_front_again() {
+fn front_chat_restored_at_end() {
     let prompts = ["First", "Second", "Third"];
     let mut wrong = Vec::new();
     for (front, wanted) in prompts.into_iter().enumerate() {
@@ -230,7 +230,7 @@ fn the_chat_in_front_at_the_end_is_in_front_again() {
 
 #[cfg(feature = "gpu")]
 #[test]
-fn an_answer_in_another_chat_does_not_bring_it_to_the_front() {
+fn background_chat_keeps_front() {
     let (_folder, run) = client();
     let mut controller = open(&run);
     exchange(&mut controller.chats[0], "First");
@@ -250,7 +250,7 @@ fn an_answer_in_another_chat_does_not_bring_it_to_the_front() {
 /// An empty chat is not saved.
 #[cfg(feature = "gpu")]
 #[test]
-fn the_chat_used_last_is_in_front_after_an_empty_one() {
+fn last_used_chat_opens_first() {
     for killed in [true, false] {
         let (_folder, run) = client();
         let mut controller = open(&run);
@@ -268,7 +268,7 @@ fn the_chat_used_last_is_in_front_after_an_empty_one() {
 }
 
 #[test]
-fn another_route_in_piped_lines_leaves_the_saved_chat() {
+fn piped_route_switch_splits_chat() {
     let (folder, run) = client();
     let typed = ["First", "/model large", "Second"].map(|line| Ok(line.to_owned()));
     lines(run, "native".into(), false, typed.into_iter(), None, None).unwrap();
@@ -280,7 +280,7 @@ fn another_route_in_piped_lines_leaves_the_saved_chat() {
 
 /// Closing the first client is the same as killing it: nothing of it runs.
 #[test]
-fn a_chat_that_another_client_has_open_stays_with_it() {
+fn shared_chat_stays_with_owner() {
     let (folder, run) = client();
     let mut first = open(&run);
     exchange(&mut first.chats[0], "First");
@@ -304,7 +304,7 @@ fn a_chat_that_another_client_has_open_stays_with_it() {
 }
 
 #[test]
-fn a_turn_that_was_killed_opens_again_with_what_it_did() {
+fn killed_turn_reopens_with_progress() {
     let (_folder, run) = client();
     let mut first = open(&run);
     let chat = &mut first.chats[0];
@@ -365,7 +365,7 @@ fn a_turn_that_was_killed_opens_again_with_what_it_did() {
 }
 
 #[test]
-fn a_chat_that_cannot_be_saved_says_so() {
+fn unsaved_chat_reports_error() {
     let (folder, run) = client();
     let mut chat = Chat::new(run, "native".into());
     fs::write(folder.path().join("entaxis"), "no folder").unwrap();
@@ -378,7 +378,7 @@ fn a_chat_that_cannot_be_saved_says_so() {
 
 #[cfg(feature = "gpu")]
 #[test]
-fn a_client_that_loses_a_chat_at_its_end_says_so() {
+fn exit_save_failure_reported() {
     let (folder, run) = client();
     let mut controller = open(&run);
     exchange(&mut controller.chats[0], "First");
@@ -392,7 +392,7 @@ fn a_client_that_loses_a_chat_at_its_end_says_so() {
 }
 
 #[test]
-fn a_saved_chat_that_cannot_be_read_is_named() {
+fn unreadable_chat_file_named() {
     let (folder, run) = client();
     exchange(&mut open(&run).chats[0], "First");
     let bad = folder.path().join("entaxis/agents/sessions/bad.json");
@@ -405,7 +405,7 @@ fn a_saved_chat_that_cannot_be_read_is_named() {
 }
 
 #[test]
-fn a_saved_chat_that_cannot_be_opened_says_the_reason() {
+fn unopenable_chat_reports_reason() {
     let (folder, run) = client();
     let mut first = open(&run);
     exchange(&mut first.chats[0], "First");
@@ -429,7 +429,7 @@ fn a_saved_chat_that_cannot_be_opened_says_the_reason() {
 
 /// Every question of a start is on the thread that draws and takes the keys.
 #[test]
-fn a_gateway_that_does_not_answer_lets_the_client_open() {
+fn silent_gateway_opens_client() {
     let (told, answer) = mpsc::channel();
     let client = std::thread::spawn(move || {
         let folder = place();
@@ -460,7 +460,7 @@ fn a_gateway_that_does_not_answer_lets_the_client_open() {
 }
 
 #[test]
-fn a_saved_chat_without_its_route_opens_and_goes_on_with_another() {
+fn missing_route_chat_recovers() {
     let (_folder, run) = client();
     let mut gone = open(&run);
     gone.chats[0].run.model = "gone".into();
@@ -487,7 +487,7 @@ fn a_saved_chat_without_its_route_opens_and_goes_on_with_another() {
 }
 
 #[test]
-fn a_piped_prompt_keeps_the_page_of_a_saved_chat() {
+fn piped_prompt_keeps_page() {
     let (folder, run) = client();
     exchange(&mut open(&run).chats[0], "First");
     let typed = std::iter::once(Ok("Second".to_owned()));
@@ -502,7 +502,7 @@ fn a_piped_prompt_keeps_the_page_of_a_saved_chat() {
 }
 
 #[test]
-fn a_piped_turn_that_failed_is_saved_with_its_cost() {
+fn failed_piped_turn_keeps_cost() {
     let (folder, run) = client();
     let typed = ["First", "Silence"].map(|line| Ok(line.to_owned()));
     assert!(lines(run, "native".into(), false, typed.into_iter(), None, None).is_err());
@@ -516,7 +516,7 @@ fn a_piped_turn_that_failed_is_saved_with_its_cost() {
 
 /// 31 exchanges are the most that a chat condenses at once.
 #[test]
-fn a_summary_that_is_full_leaves_out_the_oldest_exchanges() {
+fn full_summary_trims_oldest() {
     let rounds: Vec<Round> = (1..=31)
         .map(|n| Round {
             prompt: format!("{n}: {}", "я".repeat(190)),
@@ -531,7 +531,7 @@ fn a_summary_that_is_full_leaves_out_the_oldest_exchanges() {
 }
 
 #[test]
-fn a_second_compact_keeps_the_first_summary() {
+fn second_compact_keeps_summary() {
     let mut repl = Repl::default();
     for n in 1..=4 {
         asked(&mut repl, &format!("Question {n}"), "Answer");

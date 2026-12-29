@@ -1011,7 +1011,7 @@ mod tests {
     }
 
     #[test]
-    fn pinned_spec_validate_reads_taskfile_revs_and_falls_back_to_empty() {
+    fn pinned_spec_revs_fallback() {
         let folder = tempfile::tempdir_in(env::current_dir().unwrap()).unwrap();
         let project = folder.path();
         assert_eq!(pinned_spec_validate(project), (String::new(), String::new()));
@@ -1046,7 +1046,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_and_a_delete_need_a_person() {
+    fn folder_delete_needs_person() {
         // Without its tool this workspace could start nothing.
         let alone = Workspace::without_tools(Path::new("/nowhere"));
         let reading = Workspace {
@@ -1070,7 +1070,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_tool_is_an_answer_and_a_failed_one_is_not() {
+    fn stopped_tool_reports_end() {
         let end = |words: &[&str]| {
             Command::new("timeout")
                 .args(["--kill-after=0.2", "0.2"])
@@ -1102,7 +1102,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_change_can_be_done_in_part() {
+    fn partial_change_report() {
         let path = || "docs".to_owned();
         let edit = Action::EditFile {
             path: path(),
@@ -1212,7 +1212,7 @@ mod tests {
 
     #[test]
     #[ignore = "needs the sandbox of a machine that runs the clients, and 30 s"]
-    fn a_tool_that_hangs_is_stopped_after_30_s() {
+    fn hanging_tool_stops_30s() {
         let (_folder, project, workspace) = scripted(&format!("{CHILD}\nexec sleep 90"));
         let mut alive = pipe(&project, "alive", OFlags::RDONLY);
         let _go = pipe(&project, "go", OFlags::RDWR);
@@ -1252,7 +1252,7 @@ mod tests {
 
     #[test]
     #[ignore = "needs the sandbox of a machine that runs the clients"]
-    fn a_tool_ends_with_an_app_that_is_killed() {
+    fn tool_ends_with_app() {
         let (_folder, project, workspace) =
             scripted(&format!("exec 4> alive\n{CHILD}\nexec sleep 90"));
         // The tool and its process hold the pipe, so it closes when both are gone.
@@ -1272,7 +1272,7 @@ mod tests {
     /// what it started goes on.
     #[test]
     #[ignore = "needs the sandbox of a machine that runs the clients"]
-    fn a_tool_leaves_no_process_behind() {
+    fn tool_leaves_no_process() {
         let (folder, project, workspace) = scripted(&format!("{CHILD}\nread -r word < end"));
         let go = pipe(&project, "go", OFlags::RDWR);
         let mut end = pipe(&project, "end", OFlags::RDWR);
@@ -1310,7 +1310,7 @@ mod tests {
     /// With a second name in the project a later change would reach the file outside.
     #[test]
     #[ignore = "needs the sandbox of a machine that runs the clients"]
-    fn a_tool_gives_no_second_name_to_a_file_outside() {
+    fn tool_no_second_name() {
         use std::os::unix::fs::MetadataExt;
         let (folder, project, workspace) = scripted(
             "exec 3< \"$0\"\nln \"$0\" shown\nln -L /proc/self/fd/3 held\n\
@@ -1340,7 +1340,7 @@ mod tests {
     /// itself or for all that it starts.
     #[test]
     #[ignore = "needs the sandbox of a machine that runs the clients"]
-    fn a_tool_gets_only_its_own_three_handles() {
+    fn tool_gets_three_handles() {
         // The fourth one is the folder that `ls` reads.
         let (folder, project, workspace) = scripted("exec ls /proc/self/fd");
         let ways = folder.path().join("ways");
@@ -1364,7 +1364,7 @@ mod tests {
     /// one away.
     #[test]
     #[ignore = "needs the sandbox of a machine that runs the clients"]
-    fn a_tool_without_one_of_its_walls_never_begins() {
+    fn tool_missing_wall_refused() {
         let (_folder, project, workspace) = scripted(
             "cat > /dev/null\necho begun > alive\necho '{\"ok\":true,\"output\":\"done\"}'",
         );
@@ -1399,7 +1399,7 @@ mod tests {
     /// of the app. The other threads of a group of reads do not matter.
     #[test]
     #[ignore = "needs the sandbox of a machine that runs the clients"]
-    fn a_tool_ends_with_its_own_thread_and_with_no_other() {
+    fn tool_ends_with_own_thread() {
         let (folder, project, workspace) = scripted(
             "case \"$(cat)\" in *slow*) echo begun > begun; read -r word < go ;; esac\n\
              echo '{\"ok\":true,\"output\":\"done\"}'",
@@ -1433,7 +1433,7 @@ mod tests {
 
     #[test]
     #[ignore = "needs the sandbox of a machine that runs the clients"]
-    fn a_tool_refuses_a_change_before_a_person_is_asked() {
+    fn tool_refuses_before_ask() {
         let (_folder, _, workspace) =
             scripted(": \"$(cat)\"\necho '{\"ok\":false,\"output\":\"Not done: '$1'\"}'");
         let workspace = workspace.with_approval(Unasked).unwrap();
@@ -1456,7 +1456,7 @@ mod tests {
     /// The page takes its facts from the words that start a tool, so a wider
     /// sandbox shows there. A word that nobody has read yet is refused.
     #[test]
-    fn the_walls_of_a_tool_are_those_of_its_sandbox() {
+    fn tool_walls_match_sandbox() {
         let root = "/nowhere/project";
         let reader = Workspace {
             writes: false,
@@ -1504,7 +1504,7 @@ mod tests {
     /// Each path of the sandbox is on the page, under what a tool may do
     /// with it.
     #[test]
-    fn the_settings_page_equals_the_sandbox() {
+    fn settings_page_matches_walls() {
         use crate::native::settings::{Facts, Settings};
         let asking = workspace(Path::new("/nowhere/project"));
         let (reading, changing) = (asking.walls(false).unwrap(), asking.walls(true).unwrap());
@@ -1583,7 +1583,7 @@ mod tests {
     }
 
     #[test]
-    fn a_check_requires_write_access_and_a_local_taskfile() {
+    fn check_needs_writable_taskfile() {
         let folder = tempfile::tempdir().unwrap();
         let reader = Workspace {
             writes: false,
@@ -1616,7 +1616,7 @@ mod tests {
     }
 
     #[test]
-    fn edit_refuses_a_file_that_changes_while_approving() {
+    fn edit_refuses_concurrent_change() {
         #[derive(Debug)]
         struct Clobber {
             directory: PathBuf,
@@ -1675,7 +1675,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_needs_write_access_and_a_yes() {
+    fn change_needs_write_and_yes() {
         #[derive(Debug)]
         struct Denied;
         impl Approval for Denied {
@@ -1710,7 +1710,7 @@ mod tests {
     }
 
     #[test]
-    fn check_argv_wraps_with_slot_only_outside_a_slot_job() {
+    fn slot_wrap_only_outside_job() {
         let slot = Path::new("/usr/local/bin/slot");
         let words = vec!["task".to_owned(), "build".to_owned()];
         assert_eq!(
@@ -1722,7 +1722,7 @@ mod tests {
     }
 
     #[test]
-    fn wait_check_cancels_a_running_process_group_promptly() {
+    fn wait_check_cancels_promptly() {
         let cancel = Arc::new(AtomicBool::new(false));
         let mut child = Command::new("/usr/bin/sleep")
             .arg("30")
@@ -1750,7 +1750,7 @@ mod tests {
     }
 
     #[test]
-    fn run_shell_confined_runs_echo_and_refuses_an_empty_command() {
+    fn shell_confined_rejects_empty() {
         let folder = tempfile::tempdir_in(env::current_dir().unwrap()).unwrap();
         let cancel = AtomicBool::new(false);
         let answer = run_shell_confined(folder.path(), "echo ok", true, &cancel);
@@ -1761,7 +1761,7 @@ mod tests {
     }
 
     #[test]
-    fn run_shell_with_receipt_records_confined_metadata() {
+    fn shell_receipt_records_confined() {
         let folder = tempfile::tempdir_in(env::current_dir().unwrap()).unwrap();
         let cancel = AtomicBool::new(false);
         let (obs, receipt) = run_shell_with_receipt(folder.path(), "echo receipt-ok", false, &cancel);

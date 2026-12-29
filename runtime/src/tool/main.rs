@@ -739,7 +739,7 @@ mod tests {
     use std::{fs, os::unix::fs::symlink};
 
     #[test]
-    fn a_read_takes_the_whole_file_and_says_where_a_cut_one_goes_on() {
+    fn read_returns_whole_or_cut() {
         let base = std::env::current_dir().unwrap();
         let workspace = tempfile::tempdir_in(&base).unwrap();
         let root = workspace.path().strip_prefix(&base).unwrap();
@@ -795,7 +795,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_file_brings_the_missing_folders_of_its_path() {
+    fn write_creates_missing_folders() {
         let base = std::env::current_dir().unwrap();
         let workspace = tempfile::tempdir_in(&base).unwrap();
         let root = workspace.path().strip_prefix(&base).unwrap();
@@ -870,7 +870,7 @@ mod tests {
     }
 
     #[test]
-    fn a_look_refuses_a_change_that_cannot_work() {
+    fn look_rejects_invalid_actions() {
         let (root, _keep) = workspace(&[("a.txt", "one two two\n"), ("b/c.txt", "")]);
         let path = |name: &str| root.join(name).to_str().unwrap().to_owned();
         let edit = |before: &str, after: &str| Action::EditFile {
@@ -905,7 +905,7 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_takes_the_lines_of_a_read_and_keeps_their_ends() {
+    fn edit_preserves_line_endings() {
         let (root, _keep) = workspace(&[]);
         let path = root.join("a.txt");
         let edit = |text: &str, before: &str, after: &str| {
@@ -941,7 +941,7 @@ mod tests {
     /// The other name can lie outside the project. There the walls do not help: the file is
     /// in the project too.
     #[test]
-    fn a_file_with_a_second_name_is_neither_read_nor_changed() {
+    fn hardlink_blocks_read_and_edit() {
         let (root, _keep) = workspace(&[("project/own", "text\n"), ("outside", "text\n")]);
         let outside = root.join("outside");
         fs::hard_link(&outside, root.join("project/linked")).unwrap();
@@ -970,7 +970,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_folder_brings_those_above_it() {
+    fn folder_creates_missing_parents() {
         let base = std::env::current_dir().unwrap();
         let workspace = tempfile::tempdir_in(&base).unwrap();
         let root = workspace.path().strip_prefix(&base).unwrap();
@@ -1003,7 +1003,7 @@ mod tests {
     /// and nobody knows then why it is there.
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_change_gives_no_name_before_all_is_in_it() {
+    fn changes_use_temporary_names() {
         use rustix::fs::inotify::{CreateFlags, ReadFlags, Reader, WatchFlags, add_watch, init};
         let (root, _keep) = workspace(&[]);
         let under = |path: &str| root.join(path).to_str().unwrap().to_owned();
@@ -1099,7 +1099,7 @@ mod tests {
     }
 
     #[test]
-    fn a_search_names_what_it_leaves_out() {
+    fn search_reports_skipped_files() {
         let (root, _keep) = workspace(&[
             ("src/a.txt", "needle\n"),
             ("src/linked.txt", "needle\n"),
@@ -1139,7 +1139,7 @@ mod tests {
     }
 
     #[test]
-    fn search_supports_case_insensitive_and_glob_queries() {
+    fn search_supports_case_and_glob() {
         let (root, _keep) = workspace(&[
             ("src/a.rs", "fn main() {}\n"),
             ("src/b.rs", "let Needle = 1;\n"),
@@ -1173,7 +1173,7 @@ mod tests {
     }
 
     #[test]
-    fn a_huge_line_hides_no_other_match() {
+    fn huge_line_keeps_other_matches() {
         let (before, after) = ("x".repeat(MAX_FILE / 4), "é".repeat(MAX_FILE / 4));
         let huge = format!("{before}Needle{after}\nneedle here\n");
         let (root, _keep) = workspace(&[("a.json", &huge), ("b.txt", "a needle\n")]);
@@ -1190,7 +1190,7 @@ mod tests {
     }
 
     #[test]
-    fn a_search_ends_in_a_file_that_grows_on() {
+    fn search_stops_on_growing_file() {
         let more = std::io::repeat(b'x').take(16 * MAX_FILE as u64);
         let file = "needle\n".as_bytes().chain(more);
         let query = Query::parse("needle").unwrap();
@@ -1204,7 +1204,7 @@ mod tests {
     }
 
     #[test]
-    fn a_full_search_says_how_to_get_the_rest() {
+    fn search_reports_pagination_hint() {
         let text = format!("needle {}\n", "x".repeat(90)).repeat(400);
         let (root, _keep) = workspace(&[("a.txt", &text), ("b.txt", "the last needle\n")]);
         let ask = |query: &str| {
@@ -1245,7 +1245,7 @@ mod tests {
     }
 
     #[test]
-    fn a_search_says_that_a_huge_folder_was_not_searched_whole() {
+    fn search_reports_huge_folder_limit() {
         let (above, _keep) = workspace(&[]);
         let root = above.join("many");
         fs::create_dir(&root).unwrap();
@@ -1274,7 +1274,7 @@ mod tests {
     }
 
     #[test]
-    fn a_search_names_the_files_that_are_too_large_for_it() {
+    fn search_reports_oversized_files() {
         let large = format!("needle\n{}\nneedle\n", "x".repeat(MAX_FILE));
         let binary = format!("\0{large}");
         let (root, _keep) = workspace(&[

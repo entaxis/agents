@@ -990,7 +990,7 @@ fn settle_before_rejecting_unsafe_results() {
 }
 
 #[test]
-fn supervised_route_has_one_alias_and_wire() {
+fn supervised_route_alias_wire() {
     let mut cfg = routes();
     cfg.routes[0].prompt_micros_per_million = 1_000_000;
     let quote = cfg.quote("a").unwrap();
@@ -1239,7 +1239,7 @@ fn empty_reply_names_broken_rule() {
 }
 
 #[test]
-fn text_beside_a_group_of_reads_is_shown() {
+fn text_beside_group_reads_shown() {
     let mut cfg = routes();
     let route = &cfg.routes[0];
     let upstream = &mut cfg.upstreams[0];
@@ -1305,7 +1305,7 @@ fn text_beside_a_group_of_reads_is_shown() {
 
 /// Whatever stands beside a change, the change is the same byte for byte.
 #[test]
-fn text_beside_a_change_is_no_part_of_it() {
+fn text_beside_change_excluded() {
     let mut cfg = routes();
     let route = &cfg.routes[0];
     let upstream = &mut cfg.upstreams[0];
@@ -1471,7 +1471,7 @@ fn openrouter_usage_echo_settles_one_answer() {
 }
 
 #[test]
-fn chat_deltas_never_release_keys_or_execute_fragments() {
+fn chat_deltas_withhold_keys_fragments() {
     let mut cfg = routes();
     let route = &cfg.routes[0];
     let upstream = &mut cfg.upstreams[0];
@@ -1642,7 +1642,7 @@ fn streamed(parts: &[&str], pause: Duration) -> (String, Response, i64) {
 
 /// The whole reply takes more than two minutes, and no pause in it does.
 #[test]
-fn a_reply_that_streams_for_longer_than_two_minutes_arrives() {
+fn long_stream_reply_arrives() {
     let reply = chat_chunks(&vec![json!({"content":"word "}); 20], "stop");
     let lines: Vec<_> = reply.split_inclusive('\n').collect();
     let (text, end, used) = streamed(&lines, Duration::from_millis(50));
@@ -1657,7 +1657,7 @@ fn a_reply_that_streams_for_longer_than_two_minutes_arrives() {
 /// Each event repeats the ID and the model, so a stream is much larger than
 /// its text.
 #[test]
-fn a_reply_of_very_many_events_arrives() {
+fn many_event_reply_arrives() {
     let reply = chat_chunks(&vec![json!({"content":"word "}); 30_000], "stop");
     assert!(reply.len() > 2 * 1024 * 1024);
     let (text, end, used) = streamed(&[&reply], Duration::ZERO);
@@ -1671,7 +1671,7 @@ fn a_reply_of_very_many_events_arrives() {
 
 /// A model can think without an end, and the client gets those thoughts too.
 #[test]
-fn a_reply_of_endless_thoughts_is_given_up() {
+fn endless_thoughts_reply_abandoned() {
     let thought = "x".repeat(64 * 1024);
     for delta in [
         json!({"reasoning":thought}),
@@ -1689,7 +1689,7 @@ fn a_reply_of_endless_thoughts_is_given_up() {
 
 /// The text that came stays, and so does the reservation of the tokens.
 #[test]
-fn a_silent_stream_ends_and_its_charge_stays_held() {
+fn silent_stream_keeps_charge() {
     let reply = chat_chunks(&[json!({"content":"word "})], "stop");
     let (word, _) = reply.split_at(reply.find("\r\n\r\n").unwrap() + 4);
     let (text, end, used) = streamed(&[word, word], Duration::from_millis(1500));
@@ -1703,7 +1703,7 @@ fn a_silent_stream_ends_and_its_charge_stays_held() {
 
 /// Nothing arrives before all of it is written.
 #[test]
-fn a_reply_in_one_piece_may_be_silent_for_longer() {
+fn unchunked_reply_silent_longer() {
     let http = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut cfg = routes();
     cfg.upstreams[1].wire = Wire::Responses;
@@ -1751,7 +1751,7 @@ fn plain(quote: Quote) -> Request {
 }
 
 #[test]
-fn extra_tools_render_on_openai_and_anthropic_wires() {
+fn extra_tools_render_all_wires() {
     let mut cfg = example();
     let mut request = plain(cfg.quote("code").unwrap());
     request.extra_tools = vec![ExtraTool {
@@ -1869,7 +1869,7 @@ fn called(wire: Wire, id: &str, path: &str) -> String {
 }
 
 #[test]
-fn a_whole_reply_never_carries_the_credential() {
+fn whole_reply_hides_credential() {
     let key = credential();
     for wire in WIRES {
         assert!(matches!(ask(wire, &key, &said(wire, "Hello")).0,
@@ -1891,7 +1891,7 @@ fn a_whole_reply_never_carries_the_credential() {
 }
 
 #[test]
-fn a_credential_cut_across_two_events_stays_private() {
+fn cut_credential_stays_private() {
     let key = credential();
     let mut cfg = routes();
     for upstream in &mut cfg.upstreams {
@@ -1953,7 +1953,7 @@ fn a_credential_cut_across_two_events_stays_private() {
 }
 
 #[test]
-fn the_credential_travels_only_in_its_own_header() {
+fn credential_travels_in_header() {
     let key = credential();
     let written = json!(key).to_string();
     for wire in WIRES {
@@ -1970,7 +1970,7 @@ fn the_credential_travels_only_in_its_own_header() {
 }
 
 #[test]
-fn the_private_socket_names_neither_the_credential_nor_its_file() {
+fn private_socket_hides_credential() {
     let key = credential();
     let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let [table, file] = ["synthetic-table", "synthetic-reference"].map(|s| dir.path().join(s));
@@ -2145,7 +2145,7 @@ fn released(key: &str, args: &str) -> Vec<String> {
 }
 
 #[test]
-fn escaped_letters_in_arguments_never_hide_the_credential() {
+fn escaped_args_still_caught() {
     let key = credential();
     let escaped = |text: &str| -> String { text.bytes().map(|c| format!("\\u{c:04x}")).collect() };
     let args = |path: &str| format!(r#"{{"path":"{}"}}"#, escaped(path));
@@ -2372,7 +2372,7 @@ fn a_responses_stream_cut_at_the_output_limit_passes_with_its_usage() {
 }
 
 #[test]
-fn plain_tool_text_and_empty_arguments_pass_the_relay() {
+fn plain_tool_text_relays() {
     let key = credential();
     let mut cfg = routes();
     for upstream in &mut cfg.upstreams {
@@ -2429,7 +2429,7 @@ fn plain_tool_text_and_empty_arguments_pass_the_relay() {
 }
 
 #[test]
-fn an_uncertain_answer_keeps_its_tokens_and_asks_no_other_upstream() {
+fn uncertain_answer_keeps_tokens() {
     // Without a second reply nothing listens there, and asking would show it.
     let send = |status: &str, reply: &str, second: Option<String>| {
         let [first, other] = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
@@ -2477,7 +2477,7 @@ fn an_uncertain_answer_keeps_its_tokens_and_asks_no_other_upstream() {
 
 /// The probe of a worker sends such a request and must cost nothing.
 #[test]
-fn a_quote_that_nobody_gave_is_refused_before_a_route_is_taken() {
+fn stale_quote_refused_early() {
     let cfg = routes();
     let mut request = plain(cfg.quote("a").unwrap());
     request.quote.revision = 1 << 33;

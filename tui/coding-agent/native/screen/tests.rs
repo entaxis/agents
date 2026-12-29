@@ -140,7 +140,7 @@ pub(super) fn settings(older: bool) -> SettingsPage {
 }
 
 #[test]
-fn settings_and_facts_are_readable_at_every_terminal_size() {
+fn settings_fit_terminal_sizes() {
     let page = settings(false);
     let count = page.rows().count();
     for (width, height) in [(140, 40), (80, 24), (40, 24), (16, 8)] {
@@ -177,7 +177,7 @@ fn settings_and_facts_are_readable_at_every_terminal_size() {
 }
 
 #[test]
-fn the_question_of_a_reset_stands_above_the_list() {
+fn reset_question_above_list() {
     let mut page = settings(false);
     page.asks = true;
     page.notice = "Reset all settings? Ctrl+L again resets them, Esc keeps them".into();
@@ -200,7 +200,7 @@ fn the_question_of_a_reset_stands_above_the_list() {
 }
 
 #[test]
-fn activity_and_agent_list_fit_at_every_supported_size() {
+fn activity_fits_supported_sizes() {
     let mut activity = Activity::default();
     activity.start("Explain the terminal");
     activity.text();
@@ -243,7 +243,7 @@ fn activity_and_agent_list_fit_at_every_supported_size() {
 }
 
 #[test]
-fn chats_that_need_the_user_are_counted_on_every_page() {
+fn chats_count_pending_needs() {
     let activity = Activity::default();
     let rows = [Need::Approval, Need::Reply].map(|need| SessionRow {
         agent: "Native",
@@ -270,7 +270,7 @@ fn chats_that_need_the_user_are_counted_on_every_page() {
 }
 
 #[test]
-fn a_narrow_footer_leaves_out_whole_hints_from_the_right() {
+fn footer_drops_trailing_hints() {
     let output = Call {
         text: "search  a  ✓  1ms".into(),
         output: Some("a".into()),
@@ -377,7 +377,7 @@ fn card_tracks_running_and_finished_turn() {
 }
 
 #[test]
-fn welcome_and_complete_turn_fit_all_sizes() {
+fn welcome_turn_fit_sizes() {
     let chat = [
         Message::User("What changed?".into()),
         Message::Tool("Read  retry.spec".to_owned().into()),
@@ -404,7 +404,7 @@ fn welcome_and_complete_turn_fit_all_sizes() {
 }
 
 #[test]
-fn an_open_microphone_is_on_the_page_at_every_size() {
+fn microphone_shown_all_sizes() {
     use super::super::audio::tests::{recorded, recording};
     let (open, kept) = (recording(), recorded());
     let messages = [Message::Agent("line\n".repeat(90))];
@@ -444,7 +444,7 @@ fn an_open_microphone_is_on_the_page_at_every_size() {
 }
 
 #[test]
-fn menu_follows_selection_and_never_covers_the_draft() {
+fn menu_follows_spares_draft() {
     let menu = (0..12).map(|i| format!("route-{i}")).collect::<Vec<_>>();
     let view = View {
         menu: &menu,
@@ -471,7 +471,7 @@ fn menu_follows_selection_and_never_covers_the_draft() {
 }
 
 #[test]
-fn ghost_is_only_visible_at_the_end_and_keeps_the_cursor_before_the_suffix() {
+fn ghost_keeps_cursor_before_suffix() {
     let menu = ["/theme dark".into()];
     let mut view = View {
         menu: &menu,
@@ -489,7 +489,7 @@ fn ghost_is_only_visible_at_the_end_and_keeps_the_cursor_before_the_suffix() {
 }
 
 #[test]
-fn preview_covers_all_chats_without_consuming_the_draft() {
+fn preview_covers_chats_keeps_draft() {
     let names = Theme::ALL.map(|theme| theme.name().to_owned());
     let view = View {
         menu: &names,
@@ -531,7 +531,7 @@ fn preview_covers_all_chats_without_consuming_the_draft() {
 }
 
 #[test]
-fn page_keys_wheel_and_drag_use_the_transcript_viewport() {
+fn viewport_follows_keys_wheel_drag() {
     use MouseEventKind::*;
     use crossterm::event::{
         KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -595,7 +595,7 @@ fn page_keys_wheel_and_drag_use_the_transcript_viewport() {
 }
 
 #[test]
-fn the_scrollbar_marks_prompts_actions_and_failures_and_leads_to_them() {
+fn scrollbar_marks_and_links() {
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     let filler = || Message::Agent("word\n\n".repeat(45));
     let messages = [
@@ -637,7 +637,7 @@ fn the_scrollbar_marks_prompts_actions_and_failures_and_leads_to_them() {
 }
 
 #[test]
-fn wide_characters_combining_marks_and_newlines_keep_the_cursor_in_view() {
+fn cursor_tracks_wide_characters() {
     let draft = "a\nb\nc\nd\n界e\u{301}";
     let view = View {
         draft,
@@ -654,7 +654,7 @@ fn wide_characters_combining_marks_and_newlines_keep_the_cursor_in_view() {
 }
 
 #[test]
-fn the_menu_has_the_same_columns_in_every_row() {
+fn menu_columns_align_all_rows() {
     let menu = ["/new", "/chats", "/activity"].map(str::to_owned);
     let view = View {
         draft: "/",
@@ -680,7 +680,7 @@ fn the_menu_has_the_same_columns_in_every_row() {
 }
 
 #[test]
-fn the_cursor_stays_in_the_draft_during_an_answer_and_an_approval() {
+fn cursor_stays_in_draft() {
     for approval in [false, true] {
         let view = View {
             draft: "next",
@@ -695,7 +695,7 @@ fn the_cursor_stays_in_the_draft_during_an_answer_and_an_approval() {
 }
 
 #[test]
-fn an_open_tool_output_comes_into_view_and_a_click_names_its_row() {
+fn tool_output_opens_on_click() {
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     let call = |name: &str, state: &str, lines: usize| {
         Message::Tool(Call {
@@ -794,7 +794,7 @@ pub(super) fn members() -> Vec<Row> {
 }
 
 #[test]
-fn the_page_of_a_sub_agent_covers_its_chat() {
+fn subagent_page_covers_chat() {
     let chat = subagents();
     let mut activity = Activity::default();
     activity.members = members();
@@ -835,7 +835,7 @@ fn the_page_of_a_sub_agent_covers_its_chat() {
 }
 
 #[test]
-fn a_check_shows_its_command_on_a_row_of_its_own() {
+fn check_shows_own_command_row() {
     let messages = [Message::Tool(Call {
         text: "run_check  test  run it yourself".into(),
         command: Some("task test".into()),
@@ -852,7 +852,7 @@ fn a_check_shows_its_command_on_a_row_of_its_own() {
 }
 
 #[test]
-fn input_cannot_move_the_terminal_or_spoof_direction() {
+fn input_filters_terminal_spoofing() {
     let chat = [
         Message::User("\x1b[2J".into()),
         Message::Tool("read\x07 🔍".to_owned().into()),
@@ -876,7 +876,7 @@ fn input_cannot_move_the_terminal_or_spoof_direction() {
 }
 
 #[test]
-fn streaming_keeps_scrollback_and_repaints_only_changed_rows() {
+fn streaming_scrollback_repaints_rows() {
     let mut messages = vec![Message::Agent(
         (1..=28).map(|n| format!("word {n}\n")).collect(),
     )];
@@ -942,7 +942,7 @@ fn streaming_keeps_scrollback_and_repaints_only_changed_rows() {
 }
 
 #[test]
-fn a_chat_saved_before_calls_kept_their_output_still_opens() {
+fn saved_chat_opens_missing_output() {
     let old = r#"[{"User":"Read it"},{"Tool":"read_file  src/main.rs  \u2713  0.1s"}]"#;
     let messages: Vec<Message> = serde_json::from_str(old).unwrap();
     let Message::Tool(call) = &messages[1] else {

@@ -99,7 +99,7 @@ fn local_native_round() {
 
 /// A gateway from before a command refuses it, and the rest still counts.
 #[test]
-fn an_older_gateway_reports_what_it_knows() {
+fn older_gateway_reports_knowledge() {
     let dir = tempfile::Builder::new()
         .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
         .tempdir_in(std::env::current_dir().unwrap())
@@ -125,7 +125,7 @@ fn an_older_gateway_reports_what_it_knows() {
 /// The gateway answers with calls the session refuses. Each one is paid,
 /// runs nothing, and the next request says why it was refused.
 #[test]
-fn a_refused_reply_is_asked_again_with_the_reason() {
+fn refused_reply_asked_again() {
     let call = |action| {
         Content::Call(Call {
             id: "c1".into(),
@@ -296,7 +296,7 @@ fn requests(gateway: &Path, service: std::thread::JoinHandle<Vec<Request>>) -> V
 
 /// The model calls a tool in each reply, also in the one without tools.
 #[test]
-fn a_prompt_reads_that_its_calls_run_out() {
+fn prompt_reads_calls_run_out() {
     #[derive(Debug)]
     struct Person;
     impl sandbox::Approval for Person {
@@ -402,7 +402,7 @@ fn a_prompt_reads_that_its_calls_run_out() {
 /// The chat keeps its answers and hands them on as the client does. The page
 /// gets one event for a prompt, and each request of it has the line.
 #[test]
-fn a_long_chat_goes_on_and_says_that_its_oldest_prompts_are_gone() {
+fn long_chat_drops_oldest_prompts() {
     let dir = tempfile::Builder::new()
         .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
         .tempdir_in(std::env::current_dir().unwrap())
@@ -488,7 +488,7 @@ fn a_long_chat_goes_on_and_says_that_its_oldest_prompts_are_gone() {
 /// Each call of a task offers its tools. The last one asks for the finish.
 #[cfg(feature = "worker")]
 #[test]
-fn a_task_can_finish_in_its_last_call() {
+fn task_finishes_in_last_call() {
     let mut second = Response::Tools(vec![THINKING.into()]);
     let mut ask = |replies: Vec<Content>| {
         let dir = tempfile::Builder::new()
@@ -662,7 +662,7 @@ fn a_task_can_finish_in_its_last_call() {
 /// The running gateway can be older than the client. It refuses the question
 /// for its tools, and a request that named a later tool would be refused too.
 #[test]
-fn a_later_tool_is_offered_only_through_a_gateway_that_knows_it() {
+fn later_tool_requires_gateway() {
     #[derive(Debug)]
     struct Person;
     impl sandbox::Approval for Person {
@@ -778,7 +778,7 @@ fn charge_and_repl() {
 
 /// The client makes room itself. A gateway without the rule cuts each result.
 #[test]
-fn a_chat_larger_than_its_route_gives_up_its_oldest_results() {
+fn oversized_chat_drops_oldest_results() {
     let read = |i: usize| {
         ToolRound::Single(Exchange {
             call: Call {
@@ -908,7 +908,7 @@ fn a_chat_larger_than_its_route_gives_up_its_oldest_results() {
 }
 
 #[test]
-fn a_removed_outline_or_listing_says_what_it_held() {
+fn removed_outline_listing_summary() {
     let line = |shown: Shown, action, output: &str| {
         let result = Observation {
             ok: true,
@@ -975,7 +975,7 @@ fn fitted_after(calls: &[(Action, bool)], touched: &Touched, less: usize) -> Vec
 /// The program tells the rule what came after each result. `told` in
 /// `cases/context.spec` says what the two facts mean.
 #[test]
-fn a_later_read_replaces_the_same_call_and_a_change_the_reads_of_its_file() {
+fn read_replacement_and_change_rules() {
     let read = |path: &str, offset| Action::ReadFile {
         path: path.into(),
         offset,
@@ -1013,7 +1013,7 @@ fn a_later_read_replaces_the_same_call_and_a_change_the_reads_of_its_file() {
 
 /// The same rule for what a sub-agent changed. A read after it stays.
 #[test]
-fn a_change_of_a_sub_agent_makes_the_reads_of_its_chat_old() {
+fn subagent_change_ages_its_reads() {
     use Shown::{Changed, Newer, Room, Whole};
     let act = |tool, target: &str, to: Option<&str>| Act {
         tool,
@@ -1060,7 +1060,7 @@ fn a_change_of_a_sub_agent_makes_the_reads_of_its_chat_old() {
 }
 
 #[test]
-fn a_change_makes_an_outline_old_and_a_moved_file_the_listings_above_it() {
+fn change_ages_outline_and_listings() {
     use Shown::{Changed, Whole};
     let list = |path: &str| (Action::ListFiles { path: path.into() }, true);
     let outline = |path: &str| (Action::Outline { path: path.into() }, true);
@@ -1222,7 +1222,7 @@ fn billed(content: Content) -> Response {
 }
 
 #[test]
-fn a_budget_below_the_ceiling_sends_no_request() {
+fn low_budget_sends_no_request() {
     let limited = |budget| Run { budget, ..coder() };
     let (end, charged, asked) = converse(limited(4999), vec![]);
     assert_eq!(end.unwrap_err(), "over-budget");
@@ -1237,7 +1237,7 @@ fn a_budget_below_the_ceiling_sends_no_request() {
 /// limit covers the highest price of a call.
 #[cfg(feature = "worker")]
 #[test]
-fn a_task_replaces_refused_replies_only_inside_its_limit() {
+fn task_retries_refused_replies() {
     let paid = |cents, prices: &[i64]| {
         let task = work::Task {
             key: "k".into(),
@@ -1297,7 +1297,7 @@ fn a_task_replaces_refused_replies_only_inside_its_limit() {
 
 /// The provider may have worked and billed. Asking again could pay twice.
 #[test]
-fn an_uncertain_charge_ends_the_run_without_another_request() {
+fn uncertain_charge_ends_run() {
     let lost = Response::Uncertain("provider-transport".into());
     let (end, charged, asked) = converse(coder(), vec![lost]);
     assert_eq!(end.unwrap_err(), "provider-transport");
@@ -1337,7 +1337,7 @@ fn write() -> Action {
 
 /// The write may have happened. The run ends and nothing repeats it.
 #[test]
-fn a_write_without_a_result_ends_the_run() {
+fn lost_write_result_ends_run() {
     let run = deciding(Err("lost".into()));
     let (end, charged, asked) = converse(run, vec![call("c1", write())]);
     assert_eq!(end.unwrap_err(), "lost");
@@ -1345,7 +1345,7 @@ fn a_write_without_a_result_ends_the_run() {
 }
 
 #[test]
-fn a_tool_result_has_exactly_two_fields() {
+fn tool_result_has_two_fields() {
     let read = serde_json::from_str::<Observation>;
     assert!(read(r#"{"ok":true,"output":"text"}"#).is_ok());
     for reply in [
@@ -1362,7 +1362,7 @@ fn a_tool_result_has_exactly_two_fields() {
 
 /// Every result comes back under the ID of its own call, then the turn ends.
 #[test]
-fn results_return_under_the_id_of_their_call() {
+fn results_return_under_call_id() {
     let edit = Action::EditFile {
         path: "other".into(),
         before: "old".into(),
@@ -1396,7 +1396,7 @@ fn results_return_under_the_id_of_their_call() {
 /// A task asks for one call at a time, so a group gets no part of it done.
 #[cfg(feature = "worker")]
 #[test]
-fn a_task_refuses_a_group_of_reads() {
+fn task_refuses_group_of_reads() {
     let list = |id: &str| Call {
         id: id.into(),
         action: Action::ListFiles { path: ".".into() },
