@@ -247,7 +247,7 @@ system ModelIngress {
             || !task && contains(["reused-id", "tool-denied"], reason)
     }
 
-    scenario a-task-ends-at-a-call-that-is-denied {
+    scenario task-ends-at-denied-call {
         step replaceable("invalid-provider-result", true) expect { result; };
         step replaceable("output-limit", true) expect { result; };
         step replaceable("invalid-batch", true) expect { result; };
@@ -264,7 +264,7 @@ system ModelIngress {
         if output >= limit { "output-limit" } else { "invalid-provider-result" }
     }
 
-    scenario a-reply-that-was-cut-off {
+    scenario cut-off-reply-reason {
         step unreadable(8192, 8192) expect { result == "output-limit"; };
         step unreadable(8191, 8192) expect { result == "invalid-provider-result"; };
     }
@@ -274,7 +274,7 @@ system ModelIngress {
     /// call, so it asks again.
     query answers(text: String, task: Bool) -> Bool { !task && trim(text) != "" }
 
-    scenario a-text-that-was-cut-off-is-an-answer {
+    scenario cut-off-text-answers-prompt {
         step answers("The first half", false) expect { result; };
         step answers(" \n", false) expect { !result; };
         step answers("The first half", true) expect { !result; };

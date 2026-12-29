@@ -466,7 +466,7 @@ system Person {
 
     /// A new file brings the missing folders of its path. The question names
     /// them, and none is there before the answer.
-    scenario folders-of-a-new-file {
+    scenario new-file-folders {
         step answers(Script.call(agentic-sdk::WorkspaceAction.write_file(agentic-sdk::WriteFile {path: "docs/guide/intro.md", content: "# Intro\n"})));
         step answers(Script.text("The guide stays away."));
         step types("Start a guide");
@@ -640,7 +640,7 @@ system Person {
     }
 
     /// The row of an outline tells how much there is, and its rows name lines.
-    scenario outline-of-a-file {
+    scenario file-outline {
         step answers(Script.call(agentic-sdk::WorkspaceAction.write_file(agentic-sdk::WriteFile {path: "guide.md", content: "# Guide\n\n## Install\nRun it.\n"})));
         step answers(Script.text("The guide is there."));
         step types("Write a guide");
@@ -660,7 +660,7 @@ system Person {
         step sees(Sign.text("3 to 4  2  2    ## Install"));
     }
 
-    scenario chat-that-needs-you {
+    scenario chat-needs-you {
         step answers(Script.call(agentic-sdk::WorkspaceAction.edit_file(agentic-sdk::EditFile {path: "notes.txt", before: "first", after: "second"})));
         step answers(Script.text("The note stays."));
         step types("Change the note");
@@ -696,7 +696,7 @@ system Person {
     /// which limit ended the prompt, and the chat goes on.
     /// The answer reached the output limit of its route. Its text stays, and the
     /// next prompt gets the rest.
-    scenario answer-that-was-cut-off {
+    scenario answer-cut-off {
         step answers(Script.cut("The first half."));
         step answers(Script.text("The second half."));
         step types("Explain it");

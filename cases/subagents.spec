@@ -261,7 +261,7 @@ extend system Delegation {
     }
 
     /// The call failed as a whole, and the chat still learns what is different.
-    scenario changes-of-those-that-failed {
+    scenario failed-subagents-report-changes {
         step begin([part("One"), part("Two")], 100, 0);
         step start(0);
         step start(1);

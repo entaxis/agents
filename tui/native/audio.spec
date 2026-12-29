@@ -259,7 +259,7 @@ system Recorder {
         step page(false) expect { result.line == "Recorded 2:00, the limit · almost no sound, check the microphone's mute and volume · /audio to play or delete"; };
     }
 
-    scenario a-silent-microphone-is-named-while-it-records {
+    scenario silent-microphone-shows-warning {
         step record(false, "default", [{name: "mic", label: "Desk", preferred: true}]);
         step heard(2900, 12);
         step page(false) expect { result.line == "Recording 0:02 of 2:00 · Ctrl+R stops · stays in memory, never leaves this computer · Desk"; };
@@ -270,7 +270,7 @@ system Recorder {
         step page(false) expect { result.line == "Recording 0:03 of 2:00 · Ctrl+R stops · stays in memory, never leaves this computer · Desk"; };
     }
 
-    scenario the-first-recording-says-where-it-stays {
+    scenario first-recording-states-storage-location {
         step record(false, "default", []);
         step record(false, "default", [{name: "mic", label: "Desk", preferred: true}]);
         step page(false) expect { result.line == "Recording 0:00 of 2:00 · Ctrl+R stops · stays in memory, never leaves this computer · Desk"; };
@@ -280,7 +280,7 @@ system Recorder {
         step page(false) expect { result.line == "Recording 0:00 of 2:00 · Ctrl+R stops · Desk"; };
     }
 
-    scenario a-lost-device-keeps-what-was-heard {
+    scenario lost-device-keeps-recording {
         step record(false, "default", [{name: "mic", label: "Desk", preferred: true}]);
         step heard(7000, 60);
         step fail(AudioProblem.gone);
@@ -292,7 +292,7 @@ system Recorder {
         step page(false) expect { result.line == "No microphone found · connect one or choose one with /audio · kept 0:07"; };
     }
 
-    scenario a-chosen-device-has-no-substitute {
+    scenario chosen-device-gets-no-substitute {
         step choices("usb", "default", [{name: "usb", label: "Desk", preferred: false}], [{name: "hdmi", label: "Screen", preferred: true}]) expect {
             map(result, |c| c.label) == ["Play a test tone", "Microphone · System default", "Microphone · Desk  · current",
                 "Output · System default  · current", "Output · Screen"];
@@ -304,13 +304,13 @@ system Recorder {
         step record(false, "default", [{name: "pci", label: "Built-in", preferred: true}]) expect { state.target == "pci"; };
     }
 
-    scenario a-client-open-to-a-program-does-not-record {
+    scenario driven-client-cannot-record {
         step record(true, "default", [{name: "mic", label: "Desk", preferred: true}]) expect { state.phase == AudioPhase.failed; state.target == ""; };
         step page(false) expect { result.line == "Only a person can record · start a client without --drive"; };
         step heard(10, 1) refused(not-recording);
     }
 
-    scenario a-review-leaves-room-for-stop-only {
+    scenario review-keeps-stop-control {
         step page(true) expect { result.control == null; };
         step record(false, "default", [{name: "mic", label: "Desk", preferred: true}]);
         step page(true) expect { result.control.label == "Stop"; };

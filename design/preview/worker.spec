@@ -276,7 +276,7 @@ system WorkerForms {
         step attempt(End.released(Ending.lost)) expect { result == Attempt.used; };
     }
 
-    scenario tries-of-the-caller {
+    scenario caller-tries {
         step attempt(End.stopped) expect { result == Attempt.caller; };
         step attempt(End.failed(WorkerFailure.unavailable)) expect { result == Attempt.caller; };
         step attempt(End.failed(WorkerFailure.rateLimited)) expect { result == Attempt.caller; };

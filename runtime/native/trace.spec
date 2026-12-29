@@ -173,7 +173,7 @@ extend system ModelClient {
         }
     }
 
-    scenario a-changes-summary-is-empty-or-lists-the-changes {
+    scenario changes-summary-lists-changes {
         step changesSummary([]) expect { result == "No workspace changes in this chat yet."; };
         step changesSummary(["edit_file a.rs", "delete_file b"]) expect {
             result == "Workspace changes (2):\n  - edit_file a.rs\n  - delete_file b";
@@ -214,7 +214,7 @@ extend system ModelClient {
         };
     }
 
-    scenario a-trace-summary-adds-up-its-models-in-order {
+    scenario trace-summary-sums-models-in-order {
         step summarizeTraces([]) expect {
             result == TraceSummary {
                 runs: 0, exchanges: 0, toolCalls: 0, refusals: 0, refusalTenths: 0, changes: 0,
@@ -248,7 +248,7 @@ extend system ModelClient {
         };
     }
 
-    scenario trace-file-path-uses-xdg-or-home-and-names-empty-ids {
+    scenario trace-path-uses-xdg-or-home {
         step traceFilePath("chat1", "/state", "/home/a") expect {
             result == "/state/entaxis/agents/traces/chat1.json";
         };
@@ -262,7 +262,7 @@ extend system ModelClient {
         step traceFilePath("chat1", null, "") expect { result == null; };
     }
 
-    scenario watch-header-and-all-finished-describe-a-batch {
+    scenario watch-header-describes-batch {
         step watchHeader(2, 1, 1, 0, "USD 3.000000", 42) expect {
             result == "Batch watch  2 workers (1 running, 1 done, 0 failed)  spend USD 3.000000  elapsed 42s";
         };

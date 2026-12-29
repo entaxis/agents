@@ -224,7 +224,7 @@ extend system ModelClient {
         step pathNameDenied("env.rs") expect { !result; };
     }
 
-    scenario check-argv-wraps-with-slot-only-outside-a-slot-job {
+    scenario check-argv-slot-wrap {
         step checkArgv(["task", "build"], false, "/usr/local/bin/slot")
             expect { result == ["/usr/local/bin/slot", "--here", "--", "task", "build"]; };
         step checkArgv(["task", "build"], true, "/usr/local/bin/slot")
@@ -235,7 +235,7 @@ extend system ModelClient {
             expect { result == ["task", "build"]; };
     }
 
-    scenario web-links-open-only-when-http-and-public {
+    scenario web-link-http-public {
         step webUrlAllowed("https", false, "example.com", false) expect { result; };
         step webUrlAllowed("http", false, "sub.example.com", false) expect { result; };
         step webUrlAllowed("file", false, "example.com", false) expect { !result; };
@@ -277,7 +277,7 @@ extend system ModelClient {
         };
     }
 
-    scenario shell-bwrap-argv-confines-writable-and-readonly-shells {
+    scenario shell-bwrap-argv-writable-readonly {
         step shellBwrapArgv(
             "/w", true, ["/home/a/.ssh"], ["/home/a/.netrc"], "ls",
         ) expect {
@@ -302,7 +302,7 @@ extend system ModelClient {
         };
     }
 
-    scenario check-validate-argv-pins-spec-tool-and-catalog {
+    scenario check-validate-argv-spec-tool-catalog {
         step checkValidateArgv("target/spec-tool/v1/bin/spec", "target/catalog/v1")
             expect { result == ["env", "XDG_DATA_HOME=target/catalog/v1", "target/spec-tool/v1/bin/spec", "check"]; };
         step checkValidateArgv("", "") expect { result == ["spec", "check"]; };

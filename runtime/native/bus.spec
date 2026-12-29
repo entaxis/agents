@@ -48,7 +48,7 @@ extend system ModelClient {
         "Batch complete: " + str(done) + "/" + str(total) + " done, " + str(failed) + " failed, spend " + spentText + ", elapsed " + str(elapsedSecs) + "s"
     }
 
-    scenario bus-policy-guards-peers-messages-and-formats-summary {
+    scenario bus-guards-peers-and-summary {
         step busPeerNameSafe("alpha") expect { result; };
         step busPeerNameSafe("alpha-2_ok") expect { result; };
         step busPeerNameSafe("") expect { !result; };

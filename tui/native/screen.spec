@@ -215,7 +215,7 @@ extend system Repl {
         step cards(35, 3, 0) refused(bad-count);
     }
 
-    scenario chats-that-need-the-user {
+    scenario chats-need-user {
         step layout(80, 24, 0, false, false, false, false, false, false, 0, false, false, Subagents.none) expect { result.attention == null; };
         step layout(80, 24, 0, false, false, true, false, true, false, 1, false, false, Subagents.none) expect { result.attention.label == "1 needs you"; };
         step layout(80, 24, 0, false, true, false, false, false, false, 2, false, false, Subagents.none) expect {

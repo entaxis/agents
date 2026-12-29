@@ -169,7 +169,7 @@ extend system ModelClient {
         now
     }
 
-    scenario tools-that-only-break-end-the-turn {
+    scenario broken-tools-end-turn {
         step broken(0, [ToolUse.broke]) expect { result == 1; };
         step broken(1, [ToolUse.broke, ToolUse.broke]) expect { result == 2; };
         step broken(2, [ToolUse.idle]) expect { result == 2; };

@@ -136,14 +136,14 @@ extend system ModelClient {
         if maxBytes != null && maxBytes > 0 { min(base, maxBytes) } else { base }
     }
 
-    scenario a-context-cap-narrows-the-room-without-exceeding-the-route {
+    scenario context-cap-narrows-room {
         step roomCapped(Quote {alias: "code", context: 262144, output: 8192, ceiling: 50, revision: 1}, 7, null) expect { result == 248320; };
         step roomCapped(Quote {alias: "code", context: 262144, output: 8192, ceiling: 50, revision: 1}, 7, 49152) expect { result == 49152; };
         step roomCapped(Quote {alias: "code", context: 262144, output: 8192, ceiling: 50, revision: 1}, 7, 500000) expect { result == 248320; };
         step roomCapped(Quote {alias: "code", context: 262144, output: 8192, ceiling: 50, revision: 1}, 7, 0) expect { result == 248320; };
     }
 
-    scenario a-chat-stays-below-the-bound-of-its-route {
+    scenario chat-stays-below-route-bound {
         step room(Quote {alias: "code", context: 262144, output: 8192, ceiling: 50, revision: 1}, 7) expect { result == 248320; };
         step room(Quote {alias: "code", context: 4000000, output: 8192, ceiling: 50, revision: 1}, 7) expect { result == 2092544; };
         step room(Quote {alias: "code", context: 4096, output: 1024, ceiling: 50, revision: 1}, 7) expect { result == 0; };
@@ -158,7 +158,7 @@ extend system ModelIngress {
         "[Removed to save room: the oldest rounds of tool calls for this prompt. Rounds removed: " + str(rounds) + ".]"
     }
 
-    scenario the-model-reads-how-many-rounds-went {
+    scenario model-reads-removed-rounds {
         step removed(3) expect { result == "[Removed to save room: the oldest rounds of tool calls for this prompt. Rounds removed: 3.]"; };
         step removed(0) refused(invalid-size);
     }
@@ -167,7 +167,7 @@ extend system ModelIngress {
     /// keeps only its newest ones, so nobody knows how many there were.
     query forgotten() -> String { "[Removed to save room: the oldest prompts and answers of this chat.]" }
 
-    scenario the-model-reads-that-the-chat-began-earlier {
+    scenario model-reads-forgotten-chat {
         step forgotten() expect { result == "[Removed to save room: the oldest prompts and answers of this chat.]"; };
     }
 

@@ -1114,11 +1114,12 @@ tasks:
       - cargo run --locked --manifest-path runtime/Cargo.toml --features native --example build_website
 
   lint:names:
-    desc: Enforce test-naming hygiene ratchet via entaxis-work slop-names
+    desc: Enforce test and scenario naming hygiene ratchet via entaxis-work slop-names
     cmds:
-      - >-
+      - |
         if command -v entaxis-work >/dev/null 2>&1; then
           entaxis-work slop-names --path . --kind test --max 0
+          entaxis-work slop-names --path . --kind scenario --max 0
         else
           echo "entaxis-work not installed; skipping slop-names ratchet"
         fi

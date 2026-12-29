@@ -403,7 +403,7 @@ system Activity {
         step finish(1000, "stopped", 20) refused(invalid-count);
     }
 
-    scenario reason-that-is-no-name {
+    scenario invalid-reason-becomes-worker-failed {
         step finish(5, "planted text\n", 10) expect { added == [Line {at: 10, event: Event.run_ended(End {reason: "worker-failed"})}]; };
     }
 

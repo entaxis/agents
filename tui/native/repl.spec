@@ -392,7 +392,7 @@ system Repl {
     }
 
     /// "What happened" and "continue" need no tool after such a turn.
-    scenario a-limit-keeps-what-the-turn-did {
+    scenario limit-failure-keeps-turn-account {
         step insert("Shorten the README");
         step enter();
         step fail("It used all its 16 model calls", true, 16, [

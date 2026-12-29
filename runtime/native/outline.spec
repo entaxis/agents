@@ -22,7 +22,7 @@ extend system ModelClient {
         "[" + counted(lines, "line") + ", " + size + found + less + ". " + next + "]"
     }
 
-    scenario an-outline-says-how-to-read-an-item {
+    scenario outline-explains-row-reading {
         step outlined(512, "28.1 KiB", 61, 0) expect {
             result == "[512 lines, 28.1 KiB, 61 items. Each row: lines, offset, limit, item. Give offset and limit to read_file as they are]";
         };

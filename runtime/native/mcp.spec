@@ -50,7 +50,7 @@ extend system ModelClient {
         step mcpToolAllowed(["ping"], "") expect { !result; };
     }
 
-    scenario mcp-config-path-prefers-env-then-xdg-then-home {
+    scenario mcp-config-path-search-order {
         step mcpConfigPath("/custom.json", "/cfg", "/home/a") expect {
             result == "/custom.json";
         };
@@ -64,7 +64,7 @@ extend system ModelClient {
         step mcpConfigPath(null, null, "") expect { result == null; };
     }
 
-    scenario mcp-status-summary-lists-servers-and-tool-counts {
+    scenario mcp-status-lists-servers-and-tools {
         step mcpStatusSummary([], [], null) expect { result == "No MCP servers configured."; };
         step mcpStatusSummary([], [], "/tmp/mcp.json") expect {
             result == "No MCP servers configured (/tmp/mcp.json).";

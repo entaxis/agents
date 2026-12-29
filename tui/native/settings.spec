@@ -309,7 +309,7 @@ system Settings {
         step reset(plain(0)) refused(not-confirmed);
     }
 
-    scenario steps-of-a-value {
+    scenario next-value-steps-and-wraps {
         step next(Setting.calls, true, noFacts()) expect { result == "96"; };
         step next(Setting.calls, false, noFacts()) expect { result == "48"; };
         step change(Setting.calls, "20", plain(0));
@@ -324,7 +324,7 @@ system Settings {
     }
 
     /// The budget covers what a chat has spent and what a running turn holds.
-    scenario money-that-is-gone {
+    scenario budget-stays-above-spent {
         step change(Setting.budget, "50", plain(300000));
         step change(Setting.budget, "25", plain(300000)) refused(below-spent);
         step change(Setting.budget, "30", plain(300000));
@@ -384,7 +384,7 @@ system Settings {
         step kept() expect { result == [Entry {name: "calls", text: "32"}, Entry {name: "motion", text: "off"}]; };
     }
 
-    scenario agent-takes-a-route-that-serves-it {
+    scenario agent-change-picks-served-route {
         step change(Setting.agent, "codex", plain(0)) expect { textOf(view.choices, Setting.model) == "large"; };
         step change(Setting.model, "code", plain(0)) refused(no-route);
         step change(Setting.agent, "claude", plain(0)) refused(no-route);

@@ -16,7 +16,7 @@ extend system ModelClient {
             && limits.period != null && limits.period > 0 && atMost(limits.quota, 4 * limits.period)
     }
 
-    scenario the-installed-limits-and-lower-ones-hold {
+    scenario unit-limits-hold-at-or-below-installed {
         step held(UnitLimits {memory: 8589934592, swap: 0, quota: 400000, period: 100000, processes: 2048}) expect { result; };
         step held(UnitLimits {memory: 67108864, swap: 0, quota: 50000, period: 100000, processes: 40}) expect { result; };
         step held(UnitLimits {memory: 8589934592, swap: 0, quota: 40000, period: 10000, processes: 2048}) expect { result; };
@@ -30,7 +30,7 @@ extend system ModelClient {
         step held(UnitLimits {memory: 8589934592, swap: 0, quota: 400000, period: 100000, processes: 2049}) expect { !result; };
     }
 
-    scenario a-limit-that-is-not-there-is-too-high {
+    scenario missing-unit-limit-is-too-high {
         step held(UnitLimits {memory: null, swap: 0, quota: 400000, period: 100000, processes: 2048}) expect { !result; };
         step held(UnitLimits {memory: 8589934592, swap: null, quota: 400000, period: 100000, processes: 2048}) expect { !result; };
         step held(UnitLimits {memory: 8589934592, swap: 0, quota: null, period: 100000, processes: 2048}) expect { !result; };

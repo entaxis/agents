@@ -28,7 +28,7 @@ extend system ModelClient {
         step extent(0, 1, 1, true) expect { result == "[lines 1 to 1 of 1. Line 1 is cut]"; };
     }
 
-    scenario a-read-past-the-end-gives-the-length {
+    scenario read-past-end-gives-length {
         step extent(500, 0, 126, false) expect { result == "[no line after offset 500. Lines in the file: 126]"; };
         step extent(126, 0, 126, false) expect { result == "[no line after offset 126. Lines in the file: 126]"; };
         step extent(0, 0, 0, false) expect { result == "[the file is empty]"; };

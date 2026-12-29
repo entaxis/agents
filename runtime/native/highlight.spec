@@ -207,7 +207,7 @@ extend system ModelClient {
         step languageKeyword("other", "esac") expect { !result; };
     }
 
-    scenario highlight-mode-comments-and-diff-lines-follow-rules {
+    scenario highlight-mode-comments-and-diff-rules {
         step languageMode("diff") expect { result == "diff"; };
         step languageMode("patch") expect { result == "diff"; };
         step languageMode("") expect { result == "plain"; };

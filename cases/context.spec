@@ -179,7 +179,7 @@ extend system ModelIngress {
             expect { result.shown == [Shown.room, Shown.room, Shown.whole]; };
     }
 
-    scenario a-later-call-replaces-an-earlier-one {
+    scenario later-call-replaces-earlier {
         // The same read again: the older copy goes, the read between them stays.
         step fit(145, 10, 5, [], told([readOf("a", 50), readOf("b", 50), readOf("a", 50)]))
             expect { result.shown == [Shown.newer, Shown.whole, Shown.whole]; };
@@ -191,7 +191,7 @@ extend system ModelIngress {
             expect { result.shown == [Shown.room, Shown.whole, Shown.whole]; };
     }
 
-    scenario a-change-makes-the-older-reads-of-its-file-old {
+    scenario file-change-ages-older-reads {
         step fit(165, 10, 5, [], told([readOf("b", 50), readOf("a", 50), editOf("a", 10), readOf("c", 50)]))
             expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
         // The old text stays while there is room. The next change needs it.
@@ -206,7 +206,7 @@ extend system ModelIngress {
     }
 
     /// An outline is a read of its file.
-    scenario an-outline-gets-old-like-a-read {
+    scenario outline-ages-like-read {
         step fit(145, 10, 5, [], told([outlineOfFile("a", 50), readOf("b", 50), outlineOfFile("a", 50)]))
             expect { result.shown == [Shown.newer, Shown.whole, Shown.whole]; };
         step fit(165, 10, 5, [], told([readOf("b", 50), outlineOfFile("a", 50), editOf("a", 10), readOf("c", 50)]))
@@ -216,7 +216,7 @@ extend system ModelIngress {
             expect { result.shown == [Shown.room, Shown.whole, Shown.whole]; };
     }
 
-    scenario a-listing-is-old-when-a-file-below-it-comes-or-goes {
+    scenario listing-ages-on-descendant-change {
         step fit(165, 10, 5, [], told([readOf("b", 50), listOf("src", 50), createOf("src/deep/new"), readOf("c", 50)]))
             expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
         step fit(165, 10, 5, [], told([readOf("b", 50), listOf(".", 50), deleteOf("src/old"), readOf("c", 50)]))
@@ -239,7 +239,7 @@ extend system ModelIngress {
     }
 
     /// What was read in a folder is old when the folder goes.
-    scenario a-deleted-folder-makes-all-below-it-old {
+    scenario deleted-folder-ages-descendants {
         step fit(165, 10, 5, [], told([readOf("b", 50), readOf("src/old/a", 50), deleteFolderOf("./src/old"), readOf("c", 50)]))
             expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
         step fit(165, 10, 5, [], told([readOf("b", 50), listOf("src/old", 50), deleteFolderOf("src/old"), readOf("c", 50)]))
@@ -261,7 +261,7 @@ extend system ModelIngress {
     }
 
     /// What the chat read before is as old as after a change of its own.
-    scenario a-change-of-a-sub-agent-makes-the-reads-of-its-chat-old {
+    scenario subagent-change-ages-chat-reads {
         step fit(165, 10, 5, [], told([readOf("b", 50), readOf("a", 50), handedOn([editOf("a", 10)]), readOf("c", 50)]))
             expect { result.shown == [Shown.whole, Shown.changed, Shown.whole, Shown.whole]; };
         step fit(165, 10, 5, [], told([readOf("b", 50), readOf("a", 50), handedOn([createOf("d"), deleteOf("a")]), readOf("c", 50)]))
@@ -279,7 +279,7 @@ extend system ModelIngress {
 
     /// The same read after the sub-agents holds the new text. It stays, and the
     /// old text goes. A read from before them never takes its place.
-    scenario a-read-after-the-sub-agents-stays {
+    scenario post-subagent-read-stays {
         step fit(145, 10, 5, [], told([readOf("a", 50), handedOn([editOf("a", 10)]), readOf("a", 50)]))
             expect { result.shown == [Shown.newer, Shown.whole, Shown.whole]; };
         step fit(165, 10, 5, [], told([readOf("a", 50), readOf("a", 50), handedOn([editOf("a", 10)]), readOf("a", 50)]))
@@ -293,7 +293,7 @@ extend system ModelIngress {
     }
 
     /// The agent reads that it has to ask for less, and does not ask again.
-    scenario a-result-that-never-fits-says-so {
+    scenario oversized-result-reports-large {
         step fit(100, 10, 5, [], told([readOf("a", 30), readOf("b", 200)])) expect { result.shown == [Shown.whole, Shown.large]; };
         step fit(25, 10, 5, [], told([readOf("a", 200)])) expect { result == Fit {earlier: 0, rounds: 0, shown: [Shown.large]}; };
         step fit(70, 10, 5, [], told([readOf("a", 50)])) expect { result.shown == [Shown.whole]; };
@@ -318,7 +318,7 @@ extend system ModelIngress {
         step fit(200, 10, 5, [40], told([readOf("a", 150)])) expect { result == Fit {earlier: 1, rounds: 0, shown: [Shown.whole]}; };
     }
 
-    scenario the-oldest-rounds-go-as-a-whole {
+    scenario oldest-rounds-drop-whole {
         // The lines alone have no room for one round of the four.
         step fit(65, 10, 5, [20], told([readOf("a", 50), readOf("b", 50), readOf("c", 50), readOf("d", 50)]))
             expect { result == Fit {earlier: 1, rounds: 1, shown: [Shown.large, Shown.large, Shown.large]}; };
@@ -337,7 +337,7 @@ extend system ModelIngress {
     }
 
     /// Only the instructions and the prompt can be too large for a route.
-    scenario a-prompt-that-fits-is-never-refused {
+    scenario fitting-prompt-never-refused {
         step fit(15, 10, 5, [90], told([readOf("a", 50), readOf("b", 50)])) expect { result == Fit {earlier: 1, rounds: 2, shown: []}; };
         step fit(10, 10, 5, [90], []) expect { result.earlier == 1; };
         step fit(9, 10, 5, [], []) refused(context-full);

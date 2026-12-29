@@ -401,7 +401,7 @@ extend system ModelClient {
         }
     }
 
-    scenario mcp-tool-names-route-between-server-and-tool {
+    scenario mcp-tool-names-split-into-parts {
         step commandRow("/context") expect {
             result == ["/context", "Set or clear the context cap in KiB (e.g. /context 80 or /context off)", ""];
         };
@@ -560,7 +560,7 @@ extend system ModelClient {
         step settingsRefusal("something-else", false) expect { result == null; };
     }
 
-    scenario line-break-notes-name-the-end-of-the-file {
+    scenario line-break-notes-describe-file-end {
         step lineBreakNote(true, false) expect { result == "removes the line break at the end"; };
         step lineBreakNote(false, true) expect { result == "adds a line break at the end"; };
         step lineBreakNote(true, true) expect { result == null; };
@@ -572,7 +572,7 @@ extend system ModelClient {
         step writeFileNote(false, true) expect { result == null; };
     }
 
-    scenario proposal-labels-name-the-action-and-its-paths {
+    scenario proposal-labels-show-action-and-paths {
         step proposalLabel("edit_file", "\"a.txt\"", null, false) expect {
             result == "edit_file \"a.txt\" · replace one match";
         };
@@ -722,7 +722,7 @@ extend system ModelClient {
         step problemMessage("silent-stream") expect { result == null; };
     }
 
-    scenario each-command-row-shows-its-help-and-key {
+    scenario command-rows-show-help-and-key {
         step commandRow("/agent") expect { result == ["/agent", "Choose an agent", ""]; };
         step commandRow("/chats") expect { result == ["/chats", "Switch chats", "Ctrl+O"]; };
         step commandRow("/new") expect { result == ["/new", "New chat", "Ctrl+N"]; };

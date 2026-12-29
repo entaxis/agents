@@ -33,7 +33,7 @@ fn reading() -> agentic-sdk::ToolGrants { [agentic-sdk::Tool.read_file] }
 fn noteField() -> List<Field> { [Field {name: "note", kind: Kind.text, required: true}] }
 
 extend system ModelClient {
-    scenario a-chat-reads-that-its-calls-run-out {
+    scenario chat-calls-run-out {
         step project(asked(1, reading()), smallQuote(1000), [], [], 1, 64, "") expect { result.prompt == "Look"; };
         step project(asked(56, reading()), smallQuote(1000), [], [], 56, 64, "") expect { result.prompt == "Look"; };
         step project(asked(57, reading()), smallQuote(1000), [], [], 57, 64, "") expect {
@@ -47,7 +47,7 @@ extend system ModelClient {
     }
 
     /// A task ends with a finish. Each of its calls offers its tools.
-    scenario a-task-reads-that-its-calls-run-out {
+    scenario task-calls-run-out {
         step project(asked(56, reading()), smallQuote(1000), [], noteField(), 56, 64, "") expect { result.prompt == "Look"; };
         step project(asked(57, reading()), smallQuote(1000), [], noteField(), 57, 64, "") expect {
             result.prompt == "Look\n\n[Note: 8 model calls are left, this one included. Only finish counts in the last one.]";
@@ -59,11 +59,11 @@ extend system ModelClient {
     }
 
     /// Two replies before this one were refused, so turn 62 is call 64.
-    scenario a-refused-reply-uses-a-call-of-a-task {
+    scenario refused-reply-uses-task-call {
         step project(asked(62, reading()), smallQuote(1000), [], noteField(), 64, 64, "") expect { result.prompt == noted("Look", [ending(1, 64, true)]); };
     }
 
-    scenario a-small-limit-only-names-the-last-call {
+    scenario small-limit-names-last-call {
         step project(asked(6, reading()), smallQuote(1000), [], [], 6, 8, "") expect { result.prompt == "Look"; };
         step project(asked(7, reading()), smallQuote(1000), [], [], 7, 8, "") expect { result.prompt == noted("Look", [ending(2, 8, false)]); };
         step project(asked(1, reading()), smallQuote(1000), [], [], 1, 2, "") expect { result.prompt == "Look"; };

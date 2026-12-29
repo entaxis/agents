@@ -161,7 +161,7 @@ extend system ModelClient {
         step batchConcurrencyAllowed(-1) expect { !result; };
     }
 
-    scenario batch-context-cap-must-be-at-least-16-kib {
+    scenario batch-context-cap-minimum {
         step batchContextAllowed(16) expect { result; };
         step batchContextAllowed(64) expect { result; };
         step batchContextAllowed(15) expect { !result; };
@@ -173,7 +173,7 @@ extend system ModelClient {
         step batchContextAllowed(128) expect { result; };
     }
 
-    scenario batch-worker-names-must-be-safe-file-names {
+    scenario batch-worker-names-stay-safe {
         step batchWorkerNameSafe("alpha") expect { result; };
         step batchWorkerNameSafe("alpha-2_ok") expect { result; };
         step batchWorkerNameSafe("") expect { !result; };
@@ -193,7 +193,7 @@ extend system ModelClient {
         step batchPathAllowed("src/a.rs", []) expect { result; };
     }
 
-    scenario batch-verify-rules-allow-only-known-tasks-and-track-changes {
+    scenario batch-verify-rules-known-tasks-changes {
         step batchVerifyTaskAllowed("") expect { result; };
         step batchVerifyTaskAllowed("validate") expect { result; };
         step batchVerifyTaskAllowed("test") expect { result; };
