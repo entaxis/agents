@@ -25,13 +25,20 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      - id: bot-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.ENTAXIS_BOT_APP_ID }}
+          private-key: ${{ secrets.ENTAXIS_BOT_PRIVATE_KEY }}
+          owner: entaxis
+
       - uses: actions/checkout@v4
         with:
-          token: ${{ secrets.ENTAXIS_BOT_TOKEN || github.token }}
+          token: ${{ steps.bot-token.outputs.token }}
 
       - name: Configure git credentials
         env:
-          GIT_TOKEN: ${{ secrets.ENTAXIS_BOT_TOKEN || github.token }}
+          GIT_TOKEN: ${{ steps.bot-token.outputs.token }}
         run: |
           set -euo pipefail
           git config --global url."https://x-access-token:${GIT_TOKEN}@github.com/".insteadOf "https://github.com/"
