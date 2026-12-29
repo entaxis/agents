@@ -24,6 +24,14 @@ Appearance a_header { variant: v_header; }
 TextRuns v_header { runs: [v_header_r]; }
 Run v_header_r { form: RunForm.Literal; literal: "kit-header"; }
 
+Appearance a_brand { variant: v_brand; }
+TextRuns v_brand { runs: [v_brand_r]; }
+Run v_brand_r { form: RunForm.Literal; literal: "kit-brand"; }
+
+Appearance a_link { variant: v_link; }
+TextRuns v_link { runs: [v_link_r]; }
+Run v_link_r { form: RunForm.Literal; literal: "kit-text-link"; }
+
 Appearance a_nav { variant: v_nav; }
 TextRuns v_nav { runs: [v_nav_r]; }
 Run v_nav_r { form: RunForm.Literal; literal: "kit-nav"; }
@@ -69,6 +77,7 @@ Body brand_b { form: BodyForm.Element; element: brand_el; }
 Element brand_el {
     id: "brand";
     kind: ElementKind.Text;
+    appearance: a_brand;
     text: brand_t;
     semantics: brand_s;
 }
@@ -100,7 +109,7 @@ Run nav_label_r { form: RunForm.Literal; literal: "Documentation"; }
 Semantics link_s { role: Role.Link; }
 
 Body nav_home_b { form: BodyForm.Element; element: nav_home_el; }
-Element nav_home_el { id: "nav-home"; kind: ElementKind.Link; destination: nav_home_d; text: nav_home_t; semantics: link_s; }
+Element nav_home_el { id: "nav-home"; kind: ElementKind.Link; appearance: a_link; destination: nav_home_d; text: nav_home_t; semantics: link_s; }
 Destination nav_home_d { href: nav_home_h; }
 TextRuns nav_home_h { runs: [nav_home_hr]; }
 Run nav_home_hr { form: RunForm.Literal; literal: "index.html"; }
@@ -108,7 +117,7 @@ TextRuns nav_home_t { runs: [nav_home_tr]; }
 Run nav_home_tr { form: RunForm.Literal; literal: "Home"; }
 
 Body nav_docs_b { form: BodyForm.Element; element: nav_docs_el; }
-Element nav_docs_el { id: "nav-docs"; kind: ElementKind.Link; destination: nav_docs_d; text: nav_docs_t; semantics: link_s; }
+Element nav_docs_el { id: "nav-docs"; kind: ElementKind.Link; appearance: a_link; destination: nav_docs_d; text: nav_docs_t; semantics: link_s; }
 Destination nav_docs_d { href: nav_docs_h; }
 TextRuns nav_docs_h { runs: [nav_docs_hr]; }
 Run nav_docs_hr { form: RunForm.Literal; literal: "docs.html"; }
@@ -116,7 +125,7 @@ TextRuns nav_docs_t { runs: [nav_docs_tr]; }
 Run nav_docs_tr { form: RunForm.Literal; literal: "Docs"; }
 
 Body nav_install_b { form: BodyForm.Element; element: nav_install_el; }
-Element nav_install_el { id: "nav-install"; kind: ElementKind.Link; destination: nav_install_d; text: nav_install_t; semantics: link_s; }
+Element nav_install_el { id: "nav-install"; kind: ElementKind.Link; appearance: a_link; destination: nav_install_d; text: nav_install_t; semantics: link_s; }
 Destination nav_install_d { href: nav_install_h; }
 TextRuns nav_install_h { runs: [nav_install_hr]; }
 Run nav_install_hr { form: RunForm.Literal; literal: "install.html"; }
@@ -124,7 +133,7 @@ TextRuns nav_install_t { runs: [nav_install_tr]; }
 Run nav_install_tr { form: RunForm.Literal; literal: "Install"; }
 
 Body nav_clients_b { form: BodyForm.Element; element: nav_clients_el; }
-Element nav_clients_el { id: "nav-clients"; kind: ElementKind.Link; destination: nav_clients_d; text: nav_clients_t; semantics: link_s; }
+Element nav_clients_el { id: "nav-clients"; kind: ElementKind.Link; appearance: a_link; destination: nav_clients_d; text: nav_clients_t; semantics: link_s; }
 Destination nav_clients_d { href: nav_clients_h; }
 TextRuns nav_clients_h { runs: [nav_clients_hr]; }
 Run nav_clients_hr { form: RunForm.Literal; literal: "clients.html"; }
@@ -132,7 +141,7 @@ TextRuns nav_clients_t { runs: [nav_clients_tr]; }
 Run nav_clients_tr { form: RunForm.Literal; literal: "Clients"; }
 
 Body nav_batch_b { form: BodyForm.Element; element: nav_batch_el; }
-Element nav_batch_el { id: "nav-batch"; kind: ElementKind.Link; destination: nav_batch_d; text: nav_batch_t; semantics: link_s; }
+Element nav_batch_el { id: "nav-batch"; kind: ElementKind.Link; appearance: a_link; destination: nav_batch_d; text: nav_batch_t; semantics: link_s; }
 Destination nav_batch_d { href: nav_batch_h; }
 TextRuns nav_batch_h { runs: [nav_batch_hr]; }
 Run nav_batch_hr { form: RunForm.Literal; literal: "batch.html"; }
@@ -140,7 +149,7 @@ TextRuns nav_batch_t { runs: [nav_batch_tr]; }
 Run nav_batch_tr { form: RunForm.Literal; literal: "Batch"; }
 
 Body nav_confinement_b { form: BodyForm.Element; element: nav_confinement_el; }
-Element nav_confinement_el { id: "nav-confinement"; kind: ElementKind.Link; destination: nav_confinement_d; text: nav_confinement_t; semantics: link_s; }
+Element nav_confinement_el { id: "nav-confinement"; kind: ElementKind.Link; appearance: a_link; destination: nav_confinement_d; text: nav_confinement_t; semantics: link_s; }
 Destination nav_confinement_d { href: nav_confinement_h; }
 TextRuns nav_confinement_h { runs: [nav_confinement_hr]; }
 Run nav_confinement_hr { form: RunForm.Literal; literal: "confinement-mcp.html"; }
@@ -148,7 +157,7 @@ TextRuns nav_confinement_t { runs: [nav_confinement_tr]; }
 Run nav_confinement_tr { form: RunForm.Literal; literal: "Confinement & MCP"; }
 
 Body nav_bus_b { form: BodyForm.Element; element: nav_bus_el; }
-Element nav_bus_el { id: "nav-bus"; kind: ElementKind.Link; destination: nav_bus_d; text: nav_bus_t; semantics: link_s; }
+Element nav_bus_el { id: "nav-bus"; kind: ElementKind.Link; appearance: a_link; destination: nav_bus_d; text: nav_bus_t; semantics: link_s; }
 Destination nav_bus_d { href: nav_bus_h; }
 TextRuns nav_bus_h { runs: [nav_bus_hr]; }
 Run nav_bus_hr { form: RunForm.Literal; literal: "bus-and-sdk.html"; }
@@ -156,7 +165,7 @@ TextRuns nav_bus_t { runs: [nav_bus_tr]; }
 Run nav_bus_tr { form: RunForm.Literal; literal: "Bus & SDK"; }
 
 Body nav_developing_b { form: BodyForm.Element; element: nav_developing_el; }
-Element nav_developing_el { id: "nav-developing"; kind: ElementKind.Link; destination: nav_developing_d; text: nav_developing_t; semantics: link_s; }
+Element nav_developing_el { id: "nav-developing"; kind: ElementKind.Link; appearance: a_link; destination: nav_developing_d; text: nav_developing_t; semantics: link_s; }
 Destination nav_developing_d { href: nav_developing_h; }
 TextRuns nav_developing_h { runs: [nav_developing_hr]; }
 Run nav_developing_hr { form: RunForm.Literal; literal: "developing.html"; }
@@ -206,4 +215,4 @@ Element foot_el {
 }
 Semantics foot_s { role: Role.Paragraph; }
 TextRuns foot_t { runs: [foot_r]; }
-Run foot_r { form: RunForm.Literal; literal: "Entaxis Agents v0.3.0 — Spec-verified coding agents."; }
+Run foot_r { form: RunForm.Literal; literal: "Entaxis Agents v0.3.1 — Spec-verified coding agents."; }

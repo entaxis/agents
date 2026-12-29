@@ -6,14 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.1] - 2026-12-29
 
 - Pure Spec `ui-web` 8-page website (`website/*.spec`, `UI_REV 6ba8ff1`,
-  `Role.Markdown`, Entaxis brand overlay + SVG logo/favicon) replacing
-  `runtime/examples/build_website.rs` and `website/styles.css`.
+  `Role.Markdown`, Entaxis brand overlay + SVG logo/favicon + link verification)
+  replacing `runtime/examples/build_website.rs` and `website/styles.css`.
 - Tab-completions for `/sh on`, `/sh off`, and `/context off` in
   `tui/native/repl.spec`.
 - Optional atomic mode-`0600` `summary_json` receipt on `BatchManifest`.
+- Trimmed unused `pulldown-cmark` `html` feature and synced `tui/screen/.spec`
+  to `UI_REV 6ba8ff1`.
 
 ## [0.3.0] - 2026-12-29
 
