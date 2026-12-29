@@ -73,6 +73,8 @@ fn completions(draft: String, models: List<String>, themes: List<String>) -> Lis
     let options: List<String> = if startswith(draft, "/model ") { map(models, |name| "/model " + name) }
         else if startswith(draft, "/theme ") { map(themes, |name| "/theme " + name) }
         else if startswith(draft, "/agent ") { ["/agent native", "/agent codex", "/agent claude"] }
+        else if startswith(draft, "/sh ") { ["/sh on", "/sh off"] }
+        else if startswith(draft, "/context ") { ["/context off", "/context 128"] }
         else { ["/agent", "/model", "/chats", "/new", "/activity", "/settings", "/theme", "/audio", "/usage", "/compact", "/changes", "/export", "/mcp", "/sh", "/context", "/reset", "/help", "/quit"] };
     let matches = filter(options, |item| startswith(item, draft));
     if !startswith(draft, "/") { [] }
@@ -572,5 +574,13 @@ system Repl {
         step edit(Key.newer) expect { state.draft == "Café\n中x"; state.cursor == 6; };
         step edit(Key.delete);
         step edit(Key.newer) expect { state.draft == "Café\n中"; state.cursor == 6; };
+    }
+
+    scenario shell-and-context-completions {
+        step insert("/sh ");
+        step menu([], []) expect { result == ["/sh on", "/sh off"]; };
+        step edit(Key.clear);
+        step insert("/context o");
+        step menu([], []) expect { result == ["/context off"]; };
     }
 }

@@ -573,6 +573,30 @@ fn run_batch_manifest(
             Err(err) => eprintln!("notify {peer} failed: {err}"),
         }
     }
+    if let Some(ref path) = manifest.summary_json {
+        let passed = summaries.iter().filter(|s| s.ok).count();
+        let receipt = agents_runtime::native::batch::BatchSummaryReceipt {
+            total: summaries.len(),
+            passed,
+            failed: summaries.len().saturating_sub(passed),
+            elapsed_secs: elapsed,
+            workers: summaries
+                .iter()
+                .map(|s| agents_runtime::native::batch::BatchWorkerReceipt {
+                    name: s.name.clone(),
+                    ok: s.ok,
+                    changed_files: s.changed_files,
+                    tokens: s.tokens,
+                    duration_ms: s.duration_ms,
+                    spent_cents: s.spent_cents,
+                    verify_status: s.verify_status.clone(),
+                })
+                .collect(),
+        };
+        if let Err(err) = agents_runtime::native::batch::write_summary_json(path, &receipt) {
+            eprintln!("summary json {} failed: {err}", path.display());
+        }
+    }
     if failed.is_empty() {
         Ok((out, summaries))
     } else {

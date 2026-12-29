@@ -1,8 +1,8 @@
 //! Parallel batch policy: upfront disjoint-path and shared-budget rules as the
 //! manifest loader reads them. The rules are in `runtime/native/batch.spec`.
 use super::{Result, live::*, protocol::client};
-use serde::Deserialize;
-use std::path::PathBuf;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 fn query<T: serde::de::DeserializeOwned>(op: &str, values: &[(&str, Val)]) -> Result<T> {
     let mut answer = client(op, values)?;
@@ -193,6 +193,9 @@ pub struct BatchManifest {
     pub max_concurrency: Option<usize>,
     #[serde(default)]
     pub notify_peer: Option<String>,
+    /// Optional path for a JSON wave summary receipt written when the batch ends.
+    #[serde(default)]
+    pub summary_json: Option<PathBuf>,
     /// Retry a failed or timed-out worker once when true.
     #[serde(default)]
     pub retry_failed: bool,
@@ -283,6 +286,40 @@ pub fn validate_manifest(manifest: &BatchManifest) -> Result<()> {
     Ok(())
 }
 
+/// The wave-level receipt written for `summary_json`.
+#[derive(Debug, Clone, Serialize)]
+pub struct BatchSummaryReceipt {
+    pub total: usize,
+    pub passed: usize,
+    pub failed: usize,
+    pub elapsed_secs: u64,
+    pub workers: Vec<BatchWorkerReceipt>,
+}
+
+/// One worker's entry in `BatchSummaryReceipt`.
+#[derive(Debug, Clone, Serialize)]
+pub struct BatchWorkerReceipt {
+    pub name: String,
+    pub ok: bool,
+    pub changed_files: usize,
+    pub tokens: u64,
+    pub duration_ms: u64,
+    pub spent_cents: u64,
+    pub verify_status: String,
+}
+
+/// Write `receipt` as pretty JSON to `path`, atomically with mode `0600`.
+pub fn write_summary_json(
+    path: &Path,
+    receipt: &BatchSummaryReceipt,
+) -> std::result::Result<(), String> {
+    let mut bytes = serde_json::to_vec_pretty(receipt)
+        .map_err(|err| format!("summary-json-serialize:{err}"))?;
+    bytes.push(b'\n');
+    crate::native::os::write_private_atomic(path, &bytes)
+        .map_err(|err| format!("summary-json-write:{err}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,6 +401,7 @@ mod tests {
             workers,
             max_concurrency: None,
             notify_peer: None,
+            summary_json: None,
             retry_failed: false,
         }
     }
@@ -584,5 +622,34 @@ mod tests {
         let mut set = worker("beta", &["src/b.rs"], 100);
         set.context_kib = Some(48);
         assert_eq!(set.effective_context_kib(), 48);
+    }
+
+    #[test]
+    fn summary_json_writes_private_receipt() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wave/summary.json");
+        let receipt = BatchSummaryReceipt {
+            total: 1,
+            passed: 1,
+            failed: 0,
+            elapsed_secs: 3,
+            workers: vec![BatchWorkerReceipt {
+                name: "alpha".into(),
+                ok: true,
+                changed_files: 2,
+                tokens: 120,
+                duration_ms: 1500,
+                spent_cents: 7,
+                verify_status: "passed".into(),
+            }],
+        };
+        write_summary_json(&path, &receipt).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(parsed["total"], 1);
+        assert_eq!(parsed["workers"][0]["name"], "alpha");
+        assert_eq!(parsed["workers"][0]["verify_status"], "passed");
     }
 }

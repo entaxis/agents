@@ -18,6 +18,7 @@ Top level:
 | `max_concurrency` | Optional bound on how many workers run simultaneously. |
 | `retry_failed` | Optional boolean, default `false`. When `true`, a failed or timed-out worker is retried once. |
 | `status_dir` | Directory for each worker's live `*.status.json`. |
+| `summary_json` | Optional path for an atomic mode-`0600` JSON wave summary receipt written when the batch ends. |
 | `trace_dir` | Directory for each worker's JSON trace. |
 | `workers` | Non-empty list of worker entries. |
 
