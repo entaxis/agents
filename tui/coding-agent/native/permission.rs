@@ -297,6 +297,50 @@ impl Approval for Prompt {
             Err(_) => Err("cancelled".into()),
         }
     }
+
+    fn confirm_extra(&self, name: &str, arguments: &str, asker: Option<&Asker>) -> Result<bool> {
+        if self.stop.load(Ordering::Acquire) {
+            return Err("cancelled".into());
+        }
+        let (reply, wait) = mpsc::channel();
+        let mut text = String::new();
+        let cut = arguments.floor_char_boundary(256);
+        let preview = visible(&arguments[..cut]);
+        if !preview.trim().is_empty() {
+            writeln!(text, "{preview}").unwrap();
+        }
+        if cut < arguments.len() {
+            writeln!(text, "… arguments cut after 256 bytes").unwrap();
+        }
+        writeln!(text, "mcp {} · approve or deny", visible(name)).unwrap();
+        let mut deadline = self.deadline;
+        if let Some(asker) = asker {
+            let title = visible(&asker.title);
+            text.push_str(&policy::approval_asker_note(asker.number as i64, &title)?);
+            deadline = deadline.min(asker.until);
+        }
+        let update = Update::Approval {
+            text,
+            asker: asker.map(|asker| asker.number),
+            reply,
+        };
+        self.tx
+            .send((Instant::now(), update))
+            .map_err(|_| "cancelled")?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let response = wait.recv_timeout(remaining);
+        if self.stop.load(Ordering::Acquire) {
+            return Err("cancelled".into());
+        }
+        if Instant::now() >= deadline {
+            return Err("approval-timeout".into());
+        }
+        match response {
+            Ok(Decision::Allow) => Ok(true),
+            Ok(Decision::Deny) => Ok(false),
+            Err(_) => Err("cancelled".into()),
+        }
+    }
 }
 
 #[cfg(test)]

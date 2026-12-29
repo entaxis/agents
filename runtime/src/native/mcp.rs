@@ -32,6 +32,8 @@ pub struct McpServerConfig {
     pub allowed_tools: Vec<String>,
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub auto_approve: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -65,12 +67,14 @@ pub fn load_config(path: &Path) -> Result<McpConfig, String> {
 pub struct McpBroker {
     servers: BTreeMap<String, RefCell<McpClient>>,
     allowed_counts: BTreeMap<String, usize>,
+    auto_approve: BTreeSet<String>,
 }
 
 impl McpBroker {
     pub fn from_config(config: &McpConfig) -> Result<Self, String> {
         let mut servers = BTreeMap::new();
         let mut allowed_counts = BTreeMap::new();
+        let mut auto_approve = BTreeSet::new();
         for (name, server) in &config.servers {
             let client =
                 McpClient::connect(server).map_err(|e| format!("MCP server {name}: {e}"))?;
@@ -78,12 +82,20 @@ impl McpBroker {
                 name.clone(),
                 server.allowed_tools.iter().collect::<BTreeSet<_>>().len(),
             );
+            if server.auto_approve {
+                auto_approve.insert(name.clone());
+            }
             servers.insert(name.clone(), RefCell::new(client));
         }
         Ok(Self {
             servers,
             allowed_counts,
+            auto_approve,
         })
+    }
+
+    pub fn is_auto_approved(&self, namespaced: &str) -> bool {
+        policy::mcp_tool_server(namespaced).is_some_and(|s| self.auto_approve.contains(&s))
     }
 
     /// The configured server names, in map order.
@@ -436,6 +448,7 @@ done"#;
             env: BTreeMap::from([("MCP_TEST_TOKEN".into(), "secret-token".into())]),
             allowed_tools: vec!["ping".into(), "env".into()],
             timeout_ms: None,
+            auto_approve: false,
         }
     }
 
@@ -659,6 +672,7 @@ done"#;
             env: BTreeMap::new(),
             allowed_tools: Vec::new(),
             timeout_ms: Some(100),
+            auto_approve: false,
         };
         let started = Instant::now();
         let error = McpClient::connect(&config)

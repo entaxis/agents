@@ -987,6 +987,16 @@ impl Turn {
                 self.peak_input_tokens = self.peak_input_tokens.max(turn_in);
                 format!("{} in · {} out · {}", u.input, u.output, price(u.units))
             }
+            Progress::ExtraTool { name } => {
+                let name = visible(&name);
+                self.tools.push(Deed {
+                    tool: name.clone(),
+                    target: String::new(),
+                    end: String::new(),
+                    output: String::new(),
+                });
+                name
+            }
             Progress::Tool { tool, target, .. } => {
                 self.tools.push(Deed {
                     tool: tool.name().into(),

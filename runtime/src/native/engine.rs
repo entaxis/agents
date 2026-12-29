@@ -58,6 +58,10 @@ pub enum Progress {
         why: String,
         seconds: u64,
     },
+    /// The live MCP ExtraCall tool that is about to run.
+    ExtraTool {
+        name: String,
+    },
     /// The result of the oldest open tool call, with the text that came back.
     Observed {
         ok: bool,
@@ -1194,7 +1198,20 @@ impl Run {
                             thoughts: None,
                         });
                     };
-                    let observation = broker.execute_call(&name, &arguments);
+                    let observation = {
+                        emit(Progress::ExtraTool { name: name.clone() })?;
+                        if !broker.is_auto_approved(&name)
+                            && let Some(ws) = &self.workspace
+                            && !ws.confirm_extra(&name, &arguments)?
+                        {
+                            Observation {
+                                ok: false,
+                                output: "person denied MCP tool call".into(),
+                            }
+                        } else {
+                            broker.execute_call(&name, &arguments)
+                        }
+                    };
                     emit(Progress::Observed {
                         ok: observation.ok,
                         output: observation.output.clone(),

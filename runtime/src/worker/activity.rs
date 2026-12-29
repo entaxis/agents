@@ -112,6 +112,7 @@ impl Activity {
             Progress::Delta(_)
             | Progress::Cut(_)
             | Progress::Waiting { .. }
+            | Progress::ExtraTool { .. }
             | Progress::Completed(_)
             | Progress::Forgotten
             | Progress::OlderGateway

@@ -61,6 +61,10 @@ the gateway's credentials or another server's settings.
 An allowlist names the tools a server may expose. Only allowlisted tools can be
 called; anything else is refused before it starts.
 
+In an interactive session, live allowlisted MCP tool calls prompt for
+**Ctrl+Y** / **Ctrl+X** approval by default. Set `"auto_approve": true` on the
+server in `mcp.json` to allow its calls without a prompt.
+
 In a chat:
 
 - `/mcp` lists the configured servers and their allowed tools.

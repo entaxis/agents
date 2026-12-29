@@ -485,6 +485,10 @@ pub struct Asker {
 /// an `asker` the agent of the chat asks.
 pub trait Approval: Send + Sync + std::fmt::Debug {
     fn confirm(&self, action: &Action, look: &Look, asker: Option<&Asker>) -> Result<bool>;
+
+    fn confirm_extra(&self, _name: &str, _arguments: &str, _asker: Option<&Asker>) -> Result<bool> {
+        Ok(true)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -758,6 +762,13 @@ impl Workspace {
     /// A person approves each change in this workspace.
     pub fn asks(&self) -> bool {
         self.approval.is_some()
+    }
+
+    pub fn confirm_extra(&self, name: &str, arguments: &str) -> Result<bool> {
+        if let Some(approval) = &self.approval {
+            return approval.confirm_extra(name, arguments, self.asker.as_ref());
+        }
+        Ok(true)
     }
 
     pub fn root(&self) -> &Path {

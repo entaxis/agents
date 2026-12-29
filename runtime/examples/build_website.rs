@@ -147,7 +147,7 @@ fn main() {
     .unwrap();
 
     let home = r#"<section class="hero">
-<span class="badge">v0.2.0</span>
+<span class="badge">v0.3.0</span>
 <h1>Confined Linux &amp; macOS coding agents, verified by Spec</h1>
 <p class="lead">Entaxis Agents gives you zero-flag Linux coding clients — the <code>entaxis-chat</code> terminal and the <code>entaxis-window</code> GPU window — plus parallel <code>--batch</code> orchestration, Bubblewrap confinement, a local host and a native session bus.</p>
 <div class="actions">

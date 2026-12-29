@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-29
+
+### Added
+
+- Live allowlisted MCP tool calls in the Native turn loop:
+  `Content::ExtraCall`, `Request.extra_history` and
+  `McpBroker::execute_call`. Interactive sessions approve each call with
+  **Ctrl+Y** / **Ctrl+X**; a server can opt out with `"auto_approve": true`.
+- Confined `run_shell` wired end-to-end as an opt-in: `--shell` CLI flag,
+  interactive `/sh on|off` live toggle, Bubblewrap secret masking, 60 s
+  timeout, 64 KiB output cap and a `ShellReceipt`.
+- Spec `v0.4.4` upgrade and `task lint:names` (`--max 0`, 0% riddle test
+  names across all 528+ tests).
+
 ## [0.2.0]
 
 ### Added
@@ -44,5 +58,6 @@ and this project adheres to
   standard input and output.
 - Native `--bus-send` and `--bus-listen` commands for the session bus.
 
+[0.3.0]: https://github.com/entaxis/agents/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/entaxis/agents/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/entaxis/agents/releases/tag/v0.1.0

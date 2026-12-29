@@ -250,6 +250,18 @@ impl Activity {
                     call.cost += cost;
                 }
             }
+            Progress::ExtraTool { name } => {
+                self.tools += 1;
+                if !native {
+                    self.pending.clear();
+                    self.settle(false);
+                }
+                self.pending.push_back((log.len(), self.steps.len()));
+                let label = format!("mcp  {name}");
+                self.phase = "Tool";
+                self.open(Kind::Tool, label.replacen("  ", " ", 1));
+                log.push(Message::Tool(label.into()));
+            }
             Progress::Tool { tool, target, .. } => {
                 self.tools += 1;
                 // Native emits all starts, then results in the same order.
