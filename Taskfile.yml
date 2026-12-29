@@ -1124,14 +1124,7 @@ tasks:
         GH="https://github.com/entaxis/agents/blob/main"
         mkdir -p website/content
         sed -E \
-          -e 's@\(docs/README\.md\)@(docs.html)@g' \
-          -e 's@\(docs/user-guide\.md\)@(docs.html)@g' \
-          -e 's@\(docs/([a-z0-9_-]+)\.md\)@(\1.html)@g' \
-          -e "s@\(((runtime|examples|design|cases|evals|scripts|sdk)/[^)]+)\)@($GH/\\1)@g" \
-          -e "s@\((\.spec|CHANGELOG\.md)\)@($GH/\\1)@g" \
-          README.md > website/content/home.md
-        sed -E \
-          -e 's@\(user-guide\.md\)@(docs.html)@g' \
+          -e "s@\(user-guide\.md\)@($GH/docs/user-guide.md)@g" \
           -e 's@\(([a-z0-9_-]+)\.md\)@(\1.html)@g' \
           -e "s@\(\.\./([^)]+)\)@($GH/\\1)@g" \
           docs/README.md > website/content/docs.md

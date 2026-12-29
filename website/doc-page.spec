@@ -32,25 +32,21 @@ Appearance a_link { variant: v_link; }
 TextRuns v_link { runs: [v_link_r]; }
 Run v_link_r { form: RunForm.Literal; literal: "kit-text-link"; }
 
-Appearance a_nav { variant: v_nav; }
-TextRuns v_nav { runs: [v_nav_r]; }
-Run v_nav_r { form: RunForm.Literal; literal: "kit-nav"; }
+Appearance a_menu { variant: v_menu; }
+TextRuns v_menu { runs: [v_menu_r]; }
+Run v_menu_r { form: RunForm.Literal; literal: "kit-menu"; }
 
-Appearance a_main { variant: v_main; }
-TextRuns v_main { runs: [v_main_r]; }
-Run v_main_r { form: RunForm.Literal; literal: "kit-main"; }
-
-Appearance a_markdown { variant: v_markdown; }
-TextRuns v_markdown { runs: [v_markdown_r]; }
-Run v_markdown_r { form: RunForm.Literal; literal: "kit-markdown"; }
+Appearance a_card { variant: v_card; }
+TextRuns v_card { runs: [v_card_r]; }
+Run v_card_r { form: RunForm.Literal; literal: "kit-card"; }
 
 Appearance a_footer { variant: v_footer; }
 TextRuns v_footer { runs: [v_footer_r]; }
-Run v_footer_r { form: RunForm.Literal; literal: "kit-footer"; }
+Run v_footer_r { form: RunForm.Literal; literal: "kit-footer kit-panel-footer"; }
 
-Appearance a_panel { variant: v_panel; }
-TextRuns v_panel { runs: [v_panel_r]; }
-Run v_panel_r { form: RunForm.Literal; literal: "kit-panel"; }
+Appearance a_label { variant: v_label; }
+TextRuns v_label { runs: [v_label_r]; }
+Run v_label_r { form: RunForm.Literal; literal: "kit-label"; }
 
 Appearance a_paragraph { variant: v_paragraph; }
 TextRuns v_paragraph { runs: [v_paragraph_r]; }
@@ -63,30 +59,11 @@ Element site_el {
     kind: ElementKind.Column;
     appearance: a_site;
     semantics: site_s;
-    children: [header_b, install_cta_b, main_b, footer_b];
+    children: [header_b, main_b, footer_b];
 }
 Semantics site_s { role: Role.Group; }
-
-Body install_cta_b { form: BodyForm.Element; element: install_cta_el; }
-Element install_cta_el {
-    id: "install-cta";
-    kind: ElementKind.Column;
-    appearance: a_panel;
-    semantics: install_cta_s;
-    children: [install_cta_text_b];
-}
-Semantics install_cta_s { role: Role.Group; }
-Body install_cta_text_b { form: BodyForm.Element; element: install_cta_text_el; }
-Element install_cta_text_el {
-    id: "install-cta-text";
-    kind: ElementKind.Text;
-    appearance: a_paragraph;
-    text: install_cta_t;
-    semantics: install_cta_text_s;
-}
-Semantics install_cta_text_s { role: Role.Code; }
-TextRuns install_cta_t { runs: [install_cta_r]; }
-Run install_cta_r { form: RunForm.Literal; literal: "Quick install: curl -fsSL https://raw.githubusercontent.com/entaxis/agents/main/scripts/install.sh | sh"; }
+Semantics paragraph_s { role: Role.Paragraph; }
+Semantics subheading_s { role: Role.Subheading; }
 
 Body header_b { form: BodyForm.Element; element: header_el; }
 Element header_el {
@@ -94,7 +71,7 @@ Element header_el {
     kind: ElementKind.Row;
     appearance: a_header;
     semantics: header_s;
-    children: [brand_b, nav_b];
+    children: [brand_b, nav_b, nav_install_b];
 }
 Semantics header_s { role: Role.Header; }
 
@@ -108,28 +85,38 @@ Element brand_el {
 }
 Semantics brand_s { role: Role.Brand; }
 TextRuns brand_t { runs: [brand_r]; }
-Run brand_r { form: RunForm.Literal; literal: "entaxis agents"; }
+Run brand_r { form: RunForm.Literal; literal: "Entaxis Agents"; }
 
 Body nav_b { form: BodyForm.Element; element: nav_el; }
 Element nav_el {
     id: "nav";
     kind: ElementKind.Row;
-    appearance: a_nav;
     semantics: nav_s;
-    children: [
-        nav_home_b,
-        nav_docs_b,
-        nav_install_b,
-        nav_clients_b,
-        nav_batch_b,
-        nav_confinement_b,
-        nav_bus_b,
-        nav_developing_b
-    ];
+    children: [nav_home_b, nav_docs_b, guides_b];
 }
 Semantics nav_s { role: Role.Navigation; label: nav_label_t; }
 TextRuns nav_label_t { runs: [nav_label_r]; }
-Run nav_label_r { form: RunForm.Literal; literal: "Documentation"; }
+Run nav_label_r { form: RunForm.Literal; literal: "Main"; }
+
+Body guides_b { form: BodyForm.Element; element: guides_el; }
+Element guides_el {
+    id: "guides";
+    kind: ElementKind.Column;
+    appearance: a_menu;
+    semantics: guides_s;
+    children: [nav_clients_b, nav_batch_b, nav_confinement_b, nav_bus_b, nav_developing_b];
+}
+Semantics guides_s { role: Role.Group; control: Control.Menu; label: guides_t; }
+TextRuns guides_t { runs: [guides_r]; }
+Run guides_r { form: RunForm.Literal; literal: "Guides"; }
+
+Body github_b { form: BodyForm.Element; element: github_el; }
+Element github_el { id: "github"; kind: ElementKind.Link; appearance: a_link; destination: github_d; text: github_t; semantics: link_s; }
+Destination github_d { external: github_h; }
+TextRuns github_h { runs: [github_hr]; }
+Run github_hr { form: RunForm.Literal; literal: "https://github.com/entaxis/agents"; }
+TextRuns github_t { runs: [github_tr]; }
+Run github_tr { form: RunForm.Literal; literal: "GitHub"; }
 
 Semantics link_s { role: Role.Link; }
 
@@ -201,7 +188,6 @@ Body main_b { form: BodyForm.Element; element: main_el; }
 Element main_el {
     id: "main";
     kind: ElementKind.Column;
-    appearance: a_main;
     semantics: main_s;
     children: [content_b];
 }
@@ -211,7 +197,6 @@ Body content_b { form: BodyForm.Element; element: content_el; }
 Element content_el {
     id: "content";
     kind: ElementKind.Text;
-    appearance: a_markdown;
     value: content_val;
     semantics: content_s;
 }
@@ -226,7 +211,7 @@ Element footer_el {
     kind: ElementKind.Row;
     appearance: a_footer;
     semantics: footer_s;
-    children: [foot_b];
+    children: [foot_b, foot_links_b];
 }
 Semantics footer_s { role: Role.Footer; }
 
@@ -234,10 +219,16 @@ Body foot_b { form: BodyForm.Element; element: foot_el; }
 Element foot_el {
     id: "foot";
     kind: ElementKind.Text;
-    appearance: a_paragraph;
-    text: foot_t;
-    semantics: foot_s;
+    appearance: a_label;
+    text: brand_t;
+    semantics: paragraph_s;
 }
-Semantics foot_s { role: Role.Paragraph; }
-TextRuns foot_t { runs: [foot_r]; }
-Run foot_r { form: RunForm.Literal; literal: "Entaxis Agents v0.3.1 — Spec-verified coding agents."; }
+Body foot_links_b { form: BodyForm.Element; element: foot_links_el; }
+Element foot_links_el { id: "links"; kind: ElementKind.Row; children: [nav_developing_b, releases_b, github_b]; }
+Body releases_b { form: BodyForm.Element; element: releases_el; }
+Element releases_el { id: "releases"; kind: ElementKind.Link; appearance: a_link; destination: releases_d; text: releases_t; semantics: link_s; }
+Destination releases_d { external: releases_h; }
+TextRuns releases_h { runs: [releases_hr]; }
+Run releases_hr { form: RunForm.Literal; literal: "https://github.com/entaxis/agents/releases"; }
+TextRuns releases_t { runs: [releases_tr]; }
+Run releases_tr { form: RunForm.Literal; literal: "Releases"; }

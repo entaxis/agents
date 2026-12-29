@@ -4,7 +4,6 @@ package agents_site;
 
 use ui;
 
-Resource homeDoc { path: "content/home.md"; media: "text/markdown"; }
 Resource docsIndexDoc { path: "content/docs.md"; media: "text/markdown"; }
 Resource installDoc { path: "content/install.md"; media: "text/markdown"; }
 Resource clientsDoc { path: "content/clients.md"; media: "text/markdown"; }
@@ -13,8 +12,7 @@ Resource confinementDoc { path: "content/confinement-mcp.md"; media: "text/markd
 Resource busDoc { path: "content/bus-and-sdk.md"; media: "text/markdown"; }
 Resource developingDoc { path: "content/developing.md"; media: "text/markdown"; }
 
-Page homePage { file: "index.html"; title: "Entaxis Agents — Spec-Verified Coding Agents"; language: "en"; entry: docPage; arguments: [homeArg]; }
-Argument homeArg { parameter: "source"; form: ArgumentForm.Literal; literal: "agents_site::homeDoc"; }
+Page homePage { file: "index.html"; title: "Entaxis Agents — Coding agents for parallel work"; language: "en"; entry: home; }
 
 Page docsPage { file: "docs.html"; title: "Documentation — Entaxis Agents"; language: "en"; entry: docPage; arguments: [docsArg]; }
 Argument docsArg { parameter: "source"; form: ArgumentForm.Literal; literal: "agents_site::docsIndexDoc"; }

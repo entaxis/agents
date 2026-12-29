@@ -23,8 +23,8 @@ tool is refused, and the refusal has a name. The session makes no calls and
 holds no credentials. Its rules are an
 [executable model](https://github.com/entaxis/systems/blob/d4a3fa6dbbfb4791331d6d1e3804c1391a6c7935/specs/domains/agentic-sdk/session.spec)
 written in Entaxis Spec; the Spec compiler checks the model, simulates it
-and generates the Go and Rust SDKs. The project is in development; this
-repository is private and its demos use recorded model replies.
+and generates the Go and Rust SDKs. The project is in development, and its
+demos use recorded model replies.
 
 [Example](#example-where-is-order-42) · [Try it](#try-it) · [Launch](#install-and-launch) · [What works today](#what-works-today) · [Use the SDK](#use-the-sdk-from-go-and-rust) · [Documents](#documents)
 
