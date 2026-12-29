@@ -1123,23 +1123,24 @@ tasks:
         set -eu
         GH="https://github.com/entaxis/agents/blob/main"
         mkdir -p website/content
-        sed \
-          -e 's|(docs/README\.md)|(docs.html)|g' \
-          -e 's|(docs/user-guide\.md)|(docs.html)|g' \
-          -e 's|(docs/\([a-z0-9_-]*\)\.md)|(\1.html)|g' \
-          -e "s|(\(\(runtime\|examples\|design\|cases\|evals\|scripts\)/[^)]*\))|($GH/\\1)|g" \
-          -e "s|(CHANGELOG\.md)|($GH/CHANGELOG.md)|g" \
+        sed -E \
+          -e 's@\(docs/README\.md\)@(docs.html)@g' \
+          -e 's@\(docs/user-guide\.md\)@(docs.html)@g' \
+          -e 's@\(docs/([a-z0-9_-]+)\.md\)@(\1.html)@g' \
+          -e "s@\(((runtime|examples|design|cases|evals|scripts|sdk)/[^)]+)\)@($GH/\\1)@g" \
+          -e "s@\((\.spec|CHANGELOG\.md)\)@($GH/\\1)@g" \
           README.md > website/content/home.md
-        sed \
-          -e 's|(user-guide\.md)|(docs.html)|g' \
-          -e 's|(\([a-z0-9_-]*\)\.md)|(\1.html)|g' \
+        sed -E \
+          -e 's@\(user-guide\.md\)@(docs.html)@g' \
+          -e 's@\(([a-z0-9_-]+)\.md\)@(\1.html)@g' \
+          -e "s@\(\.\./([^)]+)\)@($GH/\\1)@g" \
           docs/README.md > website/content/docs.md
         for f in install clients batch confinement-mcp bus-and-sdk developing; do
-          sed \
-            -e 's|(README\.md)|(docs.html)|g' \
-            -e 's|(user-guide\.md)|(docs.html)|g' \
-            -e 's|(\([a-z0-9_-]*\)\.md)|(\1.html)|g' \
-            -e "s|(\.\./\([^)]*\))|($GH/\\1)|g" \
+          sed -E \
+            -e 's@\(README\.md\)@(docs.html)@g' \
+            -e 's@\(user-guide\.md\)@(docs.html)@g' \
+            -e 's@\(([a-z0-9_-]+)\.md\)@(\1.html)@g' \
+            -e "s@\(\.\./([^)]+)\)@($GH/\\1)@g" \
             "docs/${f}.md" > "website/content/${f}.md"
         done
       - cd website && {{.SPEC}} check && {{.SPEC}} build --target ui-web
@@ -1147,8 +1148,12 @@ tasks:
       - |
         set -eu
         for f in build/website/ui-web/*.html; do
-          for target in $(grep -oE 'href="[a-z0-9_-]+\.html(#[^"]*)?"' "$f" | sed -e 's/^href="//' -e 's/"$//' -e 's/#.*//' | sort -u); do
-            test -f "build/website/ui-web/$target" || { echo "broken link in $f -> $target" >&2; exit 1; }
+          for href in $(grep -oE 'href="[^"]*"' "$f" | sed -e 's/^href="//' -e 's/"$//' | sort -u); do
+            case "$href" in
+              http://*|https://*|'#'*) continue ;;
+            esac
+            target="${href%%#*}"
+            test -f "build/website/ui-web/$target" || { echo "broken link in $f -> $href" >&2; exit 1; }
           done
         done
 

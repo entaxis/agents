@@ -1,0 +1,76 @@
+name: Pages
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'README.md'
+      - 'docs/**'
+      - 'website/**'
+      - 'Taskfile.yml'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.ENTAXIS_BOT_TOKEN || github.token }}
+
+      - name: Configure git credentials
+        env:
+          GIT_TOKEN: ${{ secrets.ENTAXIS_BOT_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          git config --global url."https://x-access-token:${GIT_TOKEN}@github.com/".insteadOf "https://github.com/"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: arduino/setup-task@v2
+        with:
+          version: 3.x
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/entaxis/agents/spec-tool
+            target/ui-tool
+          key: pages-tools-${{ hashFiles('Taskfile.yml') }}
+          restore-keys: |
+            pages-tools-
+
+      - name: Build pure Spec ui-web site
+        run: |
+          set -euo pipefail
+          task website
+          touch build/website/ui-web/.nojekyll
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/website/ui-web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
