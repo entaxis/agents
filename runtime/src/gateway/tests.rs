@@ -77,7 +77,7 @@ fn uses_shared_route_order_and_limits() {
 }
 
 #[test]
-fn keychain_is_never_sent_to_another_origin() {
+fn keychain_stays_with_its_origin() {
     let mut cfg = example();
     cfg.validate().unwrap();
     cfg.upstreams[0].base_url = "https://other.invalid/api/v1".into();
@@ -111,7 +111,7 @@ fn keychain_is_never_sent_to_another_origin() {
 
 /// The answer goes to every client, so it holds nothing of a credential.
 #[test]
-fn the_detail_of_a_route_tells_no_credential_and_no_address() {
+fn route_detail_hides_credentials() {
     let detail = example().detail("code", 12).unwrap();
     let text = serde_json::to_string(&detail).unwrap();
     assert_eq!(
@@ -137,7 +137,7 @@ fn the_detail_of_a_route_tells_no_credential_and_no_address() {
 }
 
 #[test]
-fn context_fits_the_encoded_packet_without_changing_the_request() {
+fn context_fits_packet_unchanged() {
     let mut cfg = example();
     cfg.routes[0].context = 65536;
     cfg.routes[0].output = 8192;
@@ -293,7 +293,7 @@ const WIRES: [Wire; 3] = [Wire::ChatCompletions, Wire::Responses, Wire::Messages
 const BUDGET: usize = 65536 - 8192 - 1024;
 
 #[test]
-fn forty_reads_end_with_the_newest_whole_and_a_line_for_each_other() {
+fn forty_reads_keep_newest_whole() {
     // One file of 16 KiB.
     let file = |i: usize| {
         let line = format!("file {i:02} {}\n", "x".repeat(55));
@@ -347,7 +347,7 @@ fn forty_reads_end_with_the_newest_whole_and_a_line_for_each_other() {
 /// The model reads eight files at once, round after round. Each file has
 /// another size, from 1 to 30 KiB.
 #[test]
-fn parallel_reads_keep_the_newest_round_whole_and_name_each_older_file() {
+fn parallel_reads_name_older_files() {
     let file = |i: usize| {
         let lines = (1 + i * 7 % 30) * 16;
         let line = format!("file {i:03} {}\n", "x".repeat(54));
@@ -456,7 +456,7 @@ fn tool_definitions_fit_client_budget() {
 }
 
 #[test]
-fn the_oldest_rounds_go_with_their_results_when_calls_alone_are_too_large() {
+fn oldest_rounds_drop_with_results() {
     for wire in WIRES {
         let mut cfg = example();
         cfg.upstreams[0].wire = wire;
@@ -497,7 +497,7 @@ fn the_oldest_rounds_go_with_their_results_when_calls_alone_are_too_large() {
 }
 
 #[test]
-fn an_oversized_prompt_never_reaches_the_provider_or_holds_tokens() {
+fn oversized_prompt_refused_early() {
     let cfg = routes();
     let request = Request {
         thinking: false,
@@ -521,7 +521,7 @@ fn an_oversized_prompt_never_reaches_the_provider_or_holds_tokens() {
 }
 
 #[test]
-fn named_programs_match_the_grant_and_reject_arbitrary_arguments() {
+fn named_programs_match_grant() {
     let cfg = example();
     let mut request = Request {
         thinking: false,
@@ -584,7 +584,7 @@ fn named_programs_match_the_grant_and_reject_arbitrary_arguments() {
 }
 
 #[test]
-fn a_chat_reads_the_limits_of_its_tools_before_the_first_call() {
+fn chat_reads_tool_limits_first() {
     let cfg = example();
     let request = Request {
         thinking: false,
@@ -656,7 +656,7 @@ fn a_chat_reads_the_limits_of_its_tools_before_the_first_call() {
 /// The model reads a note last. The text before it stays the same from call
 /// to call, and the size of the packet counts it.
 #[test]
-fn a_note_stands_behind_the_tool_results() {
+fn note_follows_tool_results() {
     let mut cfg = example();
     cfg.routes[0].context = 16384;
     cfg.routes[0].output = 4096;
@@ -715,7 +715,7 @@ fn a_note_stands_behind_the_tool_results() {
 }
 
 #[test]
-fn a_read_without_a_range_takes_the_whole_file_on_every_wire() {
+fn unranged_read_takes_whole_file() {
     let mut cfg = example();
     let mut request = Request {
         thinking: false,
@@ -839,7 +839,7 @@ fn final_worker_turn_only_offers_finish() {
 }
 
 #[test]
-fn provider_refusals_are_classified_without_echoing_provider_text() {
+fn refusals_classified_without_echo() {
     for (needle, code) in [
         ("no allowed providers", "no-host"),
         ("guardrail", "guardrail"),
@@ -1033,7 +1033,7 @@ fn events(items: &[Value]) -> String {
 }
 
 #[test]
-fn vendor_streams_replace_private_model_and_require_a_final_bill() {
+fn vendor_streams_require_final_bill() {
     let mut cfg = routes();
     cfg.routes[0].prompt_micros_per_million = 1_000_000;
     let route = &cfg.routes[0];
@@ -1112,7 +1112,7 @@ fn chat_chunks(deltas: &[Value], finish: &str) -> String {
 }
 
 #[test]
-fn decode_all_reads_or_none_in_both_chat_formats() {
+fn chat_reads_decode_all_or_none() {
     let mut cfg = routes();
     let route = &cfg.routes[0];
     let upstream = &mut cfg.upstreams[0];

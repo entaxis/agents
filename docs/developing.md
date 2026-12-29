@@ -62,6 +62,8 @@ task drive:check
   operations described in [Drive a session](../sdk/session.md).
 
 `task runtime:test` runs the recovery tests for the local host.
+`task lint:names` runs the `entaxis-work slop-names` test-naming hygiene
+ratchet, and the checks and generated SDKs use Spec `0.4.4`.
 
 ## Previews and demos
 

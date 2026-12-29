@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes to Entaxis Agents are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.2.0]
+
+### Added
+
+- `--from-work` lets the coding clients start a run from a work checkout,
+  and emits structured per-item telemetry receipts describing the outcome
+  of each item.
+- Opt-in `--shell` and the `Tool.run_shell` tool. When a model calls the
+  tool, the TUI displays an approval card before execution, and each call
+  produces a `ShellReceipt`.
+- `McpBroker::extra_tools()` registers additional MCP tools, and
+  `McpBroker::execute_call()` dispatches tool calls through the broker.
+- A multi-page, mobile-responsive documentation website generated from
+  `docs/*.md`, with its stylesheet in the external `website/styles.css`.
+- macOS portability fixes, a `.github/workflows/release.yml` release
+  workflow, and `scripts/install.sh` for installing prebuilt binaries.
+- Spec `0.4.4`, shrinking the generated `libagents.rlib` by 0.9 MB.
+- `task lint:names`, a test-naming hygiene ratchet for the test suite.
+
+### Changed
+
+- Documentation is now published as a multi-page site rather than a single
+  page.
+- Release builds for Linux and macOS are produced by the new workflow.
+
+## [0.1.0]
+
+### Added
+
+- Initial release of the zero-flag `entaxis-chat` terminal client and
+  `entaxis-window` GPU window.
+- `--batch` for parallel orchestration, with the live `--watch` dashboard
+  showing run progress.
+- Bubblewrap confinement for agent commands.
+- MCP stdio client for connecting Model Context Protocol servers over
+  standard input and output.
+- Native `--bus-send` and `--bus-listen` commands for the session bus.
+
+[0.2.0]: https://github.com/entaxis/agents/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/entaxis/agents/releases/tag/v0.1.0

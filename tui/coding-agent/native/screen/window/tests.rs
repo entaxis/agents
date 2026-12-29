@@ -38,7 +38,7 @@ fn paint_on(mut canvas: Canvas, view: &View<'_>, width: f32, height: f32) -> (St
 }
 
 #[test]
-fn same_live_page_supplies_window_shapes_and_terminal_labels() {
+fn live_page_matches_terminal_labels() {
     let activity = Activity::default();
     let rows = [SessionRow {
         agent: "Native",
@@ -84,7 +84,7 @@ fn same_live_page_supplies_window_shapes_and_terminal_labels() {
 }
 
 #[test]
-fn busy_window_keeps_controls_and_wrapped_log_accessible() {
+fn busy_window_keeps_controls_visible() {
     let messages = [
         Message::Agent("line\n".repeat(90)),
         Message::Tool("read_file a".to_owned().into()),
@@ -121,7 +121,7 @@ fn busy_window_keeps_controls_and_wrapped_log_accessible() {
 }
 
 #[test]
-fn decisions_only_appear_during_review_and_share_the_terminal_keys() {
+fn review_decisions_share_terminal_keys() {
     let messages = [Message::Proposal("- old\n+ new".into())];
     let mut view = View {
         messages: &messages,
@@ -162,7 +162,7 @@ fn decisions_only_appear_during_review_and_share_the_terminal_keys() {
 
 /// A person decides about the change, so a long line is never cut.
 #[test]
-fn a_long_changed_line_goes_on_below_and_the_next_keeps_its_number() {
+fn long_changed_line_wraps_with_number() {
     let long = "x".repeat(600);
     let messages = [Message::Proposal(format!(
         "- {long}\n- short\n+ new\nedit_file \"a\" · 2 → 1 lines"
@@ -215,7 +215,7 @@ fn a_long_changed_line_goes_on_below_and_the_next_keeps_its_number() {
 }
 
 #[test]
-fn a_narrow_window_leaves_out_whole_hints_from_the_right() {
+fn narrow_window_drops_right_hints() {
     let all = [
         "Enter sends",
         "/ menu",
@@ -236,7 +236,7 @@ fn a_narrow_window_leaves_out_whole_hints_from_the_right() {
 }
 
 #[test]
-fn chats_that_need_the_user_have_one_way_there_at_every_size() {
+fn need_chats_reach_user_shortcut() {
     for (width, height) in [(1140., 780.), (480., 420.)] {
         let view = |needs| View { needs, ..sample() };
         let (window, mut canvas) = paint(&view(2), width, height);
@@ -254,7 +254,7 @@ fn chats_that_need_the_user_have_one_way_there_at_every_size() {
 }
 
 #[test]
-fn a_sub_agent_has_a_row_and_a_way_back_at_every_size() {
+fn sub_agent_has_back_shortcut() {
     let chat = subagents();
     for (width, height) in [(1140., 780.), (480., 420.)] {
         let view = View {
@@ -298,7 +298,7 @@ fn a_sub_agent_has_a_row_and_a_way_back_at_every_size() {
 }
 
 #[test]
-fn approval_shortcuts_ignore_repeats_and_paste_stays_inert() {
+fn repeats_and_paste_stay_inert() {
     let mut canvas = Canvas::default();
     let paste = "\u{19}/quit\n";
     canvas.key(&egui::Event::Paste(paste.into()));
@@ -326,7 +326,7 @@ fn approval_shortcuts_ignore_repeats_and_paste_stays_inert() {
 }
 
 #[test]
-fn text_input_strips_control_characters_and_keeps_letters_only() {
+fn text_input_strips_control_chars() {
     let mut canvas = Canvas::default();
     // Terminal escapes, tabs and break keys must never become editor keys.
     canvas.key(&egui::Event::Text("\u{1b}\u{8}\n\r\t\u{7f}".into()));
@@ -346,7 +346,7 @@ fn text_input_strips_control_characters_and_keeps_letters_only() {
 }
 
 #[test]
-fn keyboard_tab_and_enter_do_not_also_click_a_toolbar_button() {
+fn tab_enter_skip_toolbar_buttons() {
     let ctx = Context::default();
     let mut canvas = Canvas::default();
     let view = sample();
@@ -370,7 +370,7 @@ fn keyboard_tab_and_enter_do_not_also_click_a_toolbar_button() {
 }
 
 #[test]
-fn gpu_is_an_interactive_native_mode_only() {
+fn gpu_requires_interactive_native_mode() {
     use crate::Options;
     use clap::Parser;
     assert!(Options::try_parse_from(["chat", "--native", "--gpu", "--agents"]).is_ok());
@@ -397,7 +397,7 @@ fn inked(galley: &egui::Galley, at: egui::Pos2) -> Vec<Vec<Rect>> {
 /// `Copy` of an answer, of a card in it and of an error have a place of their
 /// own at every width. A text gives up no more than the rows beside it.
 #[test]
-fn no_text_lies_under_a_copy_button() {
+fn copy_button_never_covers_text() {
     let long = "I have no shell and no task runner, only reads, writes and search. ".repeat(12);
     let word = "unbroken/".repeat(60);
     let chips = "Run `task check --all` or `task test` here. ".repeat(12);
@@ -521,7 +521,7 @@ fn texts(
 }
 
 #[test]
-fn a_click_on_a_tool_row_opens_its_output_and_the_row_stays_in_place() {
+fn tool_row_click_opens_output() {
     let source: String = (1..=40).map(|n| format!("let n{n} = {n};\n")).collect();
     let call = |text: &str, output: &str| {
         Message::Tool(Call {
@@ -586,7 +586,7 @@ fn a_click_on_a_tool_row_opens_its_output_and_the_row_stays_in_place() {
 }
 
 #[test]
-fn a_click_on_the_settings_page_becomes_the_keys_of_a_person() {
+fn settings_click_emits_navigation_keys() {
     let page = settings(false);
     let ctx = Context::default();
     let mut canvas = Canvas {

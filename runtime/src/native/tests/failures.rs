@@ -99,7 +99,7 @@ fn called(reply: fn(UnixStream)) -> Talk {
 
 /// The client waits longer than the gateway does.
 #[test]
-fn a_reply_may_come_after_a_long_silence() {
+fn late_reply_after_silence() {
     let talk = called(|mut client| {
         std::thread::sleep(Duration::from_secs(2));
         write_frame(&mut client, &hello().unwrap()).unwrap();
@@ -110,7 +110,7 @@ fn a_reply_may_come_after_a_long_silence() {
 
 /// The bill may still come, so the call waits for it, but not without an end.
 #[test]
-fn a_cancelled_call_gives_its_bill_up_in_the_end() {
+fn cancelled_call_returns_bill() {
     let talk = called(|mut client| {
         let word = Response::Delta("word ".into());
         while write_frame(&mut client, &word).is_ok() {
@@ -123,7 +123,7 @@ fn a_cancelled_call_gives_its_bill_up_in_the_end() {
 
 /// The provider refused the call and sent no bill.
 #[test]
-fn a_refused_call_costs_nothing_and_keeps_its_bare_reason() {
+fn refused_call_keeps_reason() {
     let talk = called(|mut client| {
         let refusal = Response::Refused("provider-http-404-no-host".into());
         write_frame(&mut client, &refusal).unwrap();
@@ -176,7 +176,7 @@ fn quoted(quote: Quote) -> Option<Response> {
 
 /// The gateway stops before the call. Nothing left the app.
 #[test]
-fn a_call_that_finds_no_gateway_costs_nothing_and_says_so() {
+fn missing_gateway_costs_nothing() {
     let (talk, _) = talk(coder(), vec![quoted(quote()), tools(&[])]);
     assert_eq!(talk.end.unwrap_err(), "gateway-not-running");
     assert_eq!((talk.charged, talk.held), (vec![0], None));
@@ -184,7 +184,7 @@ fn a_call_that_finds_no_gateway_costs_nothing_and_says_so() {
 
 /// The gateway has read the call, so the provider may have worked.
 #[test]
-fn a_call_without_an_answer_keeps_its_reservation() {
+fn unanswered_call_keeps_reservation() {
     let (talk, asked) = talk(coder(), vec![quoted(quote()), None]);
     assert_eq!(talk.end.unwrap_err(), "charge-unknown");
     assert_eq!((talk.charged, talk.held), (vec![], Some(5000)));
@@ -194,7 +194,7 @@ fn a_call_without_an_answer_keeps_its_reservation() {
 /// A restarted gateway counts its quotes anew. The price is no higher, so the
 /// same call goes out again under the reservation that it has.
 #[test]
-fn a_restarted_gateway_gets_the_call_with_its_new_quote() {
+fn restarted_gateway_gets_call() {
     for ceiling in [5000, 4000] {
         let new = Quote {
             revision: 8,
@@ -214,7 +214,7 @@ fn a_restarted_gateway_gets_the_call_with_its_new_quote() {
 
 /// The person agreed to the old price only.
 #[test]
-fn a_dearer_route_ends_the_turn_in_words() {
+fn dearer_route_ends_turn() {
     let new = Quote {
         revision: 8,
         ceiling: 6000,
@@ -230,7 +230,7 @@ fn a_dearer_route_ends_the_turn_in_words() {
 
 /// No provider has worked, so the next try cannot pay twice.
 #[test]
-fn a_refusal_without_a_bill_is_tried_again() {
+fn unbilled_refusal_is_retried() {
     for reason in ["provider-busy-x", "provider-offline-x"] {
         let replies = vec![quoted(quote()), refused(reason), refused(reason), hello()];
         let (talk, asked) = talk(coder(), replies);
@@ -241,7 +241,7 @@ fn a_refusal_without_a_bill_is_tried_again() {
 }
 
 #[test]
-fn a_provider_that_stays_busy_ends_the_turn() {
+fn busy_provider_ends_turn() {
     let busy = std::iter::repeat_with(|| refused("provider-busy-x"));
     let replies = std::iter::once(quoted(quote())).chain(busy.take(5));
     let (talk, asked) = talk(coder(), replies.collect());
@@ -252,7 +252,7 @@ fn a_provider_that_stays_busy_ends_the_turn() {
 
 /// The provider may have worked before it answered with this status.
 #[test]
-fn a_call_with_an_uncertain_charge_is_not_sent_again() {
+fn uncertain_charge_not_resent() {
     let failed = Some(Response::Uncertain("provider-http-500".into()));
     let (talk, asked) = talk(coder(), vec![quoted(quote()), failed, hello()]);
     assert_eq!(talk.end.unwrap_err(), "provider-http-500");
@@ -261,7 +261,7 @@ fn a_call_with_an_uncertain_charge_is_not_sent_again() {
 }
 
 #[test]
-fn a_cancel_ends_the_pause_before_a_new_try() {
+fn cancel_ends_retry_pause() {
     let waits = |step: &Progress| matches!(step, Progress::Waiting { .. });
     let (talk, asked) = turn(coder(), waits, |socket, _| {
         let mut asked = 0;
@@ -281,7 +281,7 @@ fn a_cancel_ends_the_pause_before_a_new_try() {
 
 /// Nothing is reserved yet, so nobody has to wait for a bill.
 #[test]
-fn a_cancel_ends_the_wait_for_a_gateway_that_does_not_answer() {
+fn cancel_ends_silent_gateway_wait() {
     for silent in ["quote", "tools"] {
         let dir = tempfile::Builder::new()
             .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
@@ -323,7 +323,7 @@ fn a_cancel_ends_the_wait_for_a_gateway_that_does_not_answer() {
 
 /// The gateway stops before the call and starts again in the pause.
 #[test]
-fn a_gateway_that_comes_back_gets_the_call() {
+fn recovered_gateway_gets_call() {
     let new = Quote {
         revision: 8,
         ..quote()
@@ -366,7 +366,7 @@ fn tools(more: &[&str]) -> Option<Response> {
 /// The tool broke, not the turn. The model reads that and goes on, and nobody
 /// decides about a change that cannot happen.
 #[test]
-fn a_broken_tool_is_a_result_for_the_model() {
+fn broken_tool_reports_result() {
     // It gives no result, with a sandbox and without one.
     let program = std::path::Path::new("/usr/bin/false");
     let workspace = sandbox::Workspace::with_tool(std::path::Path::new("/nowhere"), program);
@@ -421,7 +421,7 @@ fn look(id: impl std::fmt::Display) -> Call {
 /// Nobody watches a worker, and each of its calls is charged.
 #[cfg(feature = "worker")]
 #[test]
-fn a_task_whose_tools_always_break_asks_three_times() {
+fn always_broken_tools_ask_thrice() {
     let task = work::Task {
         key: "k".into(),
         role: "coder".into(),
@@ -447,7 +447,7 @@ fn a_task_whose_tools_always_break_asks_three_times() {
 }
 
 #[test]
-fn a_group_of_reads_that_all_break_counts_once() {
+fn broken_read_group_counts_once() {
     let group = |i| Content::reads(vec![look(2 * i), look(2 * i + 1)]).unwrap();
     let calls = (0..8).map(|i| billed(group(i)));
     let (end, asked) = restless(deciding(Ok(false)), calls.collect());
