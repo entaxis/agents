@@ -567,7 +567,7 @@ fn format_batch_plan(manifest: &agents_runtime::native::batch::BatchManifest) ->
 }
 
 #[test]
-fn batch_dry_run_prints_plan_and_refuses_overlap() {
+fn batch_dry_run_reports_overlaps() {
     let dir = std::env::temp_dir().join(format!("entaxis-batch-dry-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("ok.json");
@@ -758,7 +758,7 @@ pub(super) fn mcp_call(
 }
 
 #[test]
-fn mcp_call_runs_an_allowlisted_tool_and_refuses_bad_arguments() {
+fn mcp_call_checks_tool_arguments() {
     let dir = tempfile::tempdir().unwrap();
     let script = r#"while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
@@ -2803,7 +2803,7 @@ fn asked(repl: &mut Repl, prompt: &str, answer: &str) {
 }
 
 #[test]
-fn compact_leaves_a_summary_and_the_two_newest_exchanges() {
+fn compact_keeps_summary_newest_pair() {
     let mut chat = Chat::new(sample(), "native".into());
     for n in 1..=4 {
         let prompt = format!("Question {n}");
@@ -2822,7 +2822,7 @@ fn compact_leaves_a_summary_and_the_two_newest_exchanges() {
 }
 
 #[test]
-fn saved_chats_open_again_with_the_newest_on_the_page() {
+fn saved_chats_reopen_newest_at_top() {
     let saved = |name: &str| {
         let session = history::Session {
             id: name.into(),
@@ -2854,7 +2854,7 @@ fn saved_chats_open_again_with_the_newest_on_the_page() {
 
 /// The new chat in its place never writes over the saved file.
 #[test]
-fn a_saved_chat_that_does_not_open_says_why() {
+fn unreadable_chat_reports_why() {
     let record = history::Record::new();
     let lost = record.id.clone();
     let saved = history::Session {
@@ -2877,7 +2877,7 @@ fn a_saved_chat_that_does_not_open_says_why() {
 
 /// A chat whose only turn was cancelled has a cost and no exchange.
 #[test]
-fn a_saved_chat_keeps_what_it_spent() {
+fn saved_chat_keeps_cost() {
     for rounds in 0..3 {
         let round = |n| Round {
             prompt: format!("Question {n}"),
@@ -2904,7 +2904,7 @@ fn a_saved_chat_keeps_what_it_spent() {
 /// A prompt takes in no file that the workspace tool would refuse, neither by
 /// its name nor through a link.
 #[test]
-fn a_prompt_takes_in_only_files_that_the_tool_may_read() {
+fn prompt_limits_attachment_files() {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().canonicalize().unwrap();
     std::fs::create_dir(root.join("src")).unwrap();
@@ -2951,7 +2951,7 @@ fn a_prompt_takes_in_only_files_that_the_tool_may_read() {
 }
 
 #[test]
-fn tab_completes_safe_at_mentions_in_the_draft() {
+fn tab_completes_safe_mentions() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::create_dir_all(root.join("src")).unwrap();
@@ -2991,7 +2991,7 @@ fn tab_completes_safe_at_mentions_in_the_draft() {
 /// Whoever approves an edit reads what the model wrote beside it as a quote,
 /// and the edit is the same as without these words.
 #[test]
-fn words_beside_a_change_are_quoted_and_stay_out_of_it() {
+fn change_context_words_stay_quoted() {
     let change = "+ \"new\"\nwrite_file \"a.rs\" · create file";
     let page = |tool: Tool, words: &str| {
         let mut chat = Chat::new(sample(), "native".into());
@@ -3043,7 +3043,7 @@ fn words_beside_a_change_are_quoted_and_stay_out_of_it() {
 
 /// The user can ask "what happened" and the next request holds the answer.
 #[test]
-fn a_prompt_that_ends_at_a_limit_is_not_lost() {
+fn prompt_ending_at_limit_survives() {
     for (error, shown, said) in [
         (
             "turn-limit",
@@ -3102,7 +3102,7 @@ fn a_prompt_that_ends_at_a_limit_is_not_lost() {
 }
 
 #[test]
-fn the_next_prompt_carries_the_error_of_a_failed_turn() {
+fn next_prompt_carries_turn_error() {
     let ask = |repl: &mut Repl, prompt: &str| {
         repl.insert(prompt).unwrap();
         repl.enter().unwrap();
@@ -3166,7 +3166,7 @@ fn the_next_prompt_carries_the_error_of_a_failed_turn() {
 }
 
 #[test]
-fn a_price_has_two_digits_below_one_cent_and_whole_cents_above() {
+fn price_shows_cent_precision() {
     for (micros, text) in [
         (0, "USD 0.00"),
         (14, "USD 0.000014"),
@@ -3180,7 +3180,7 @@ fn a_price_has_two_digits_below_one_cent_and_whole_cents_above() {
 }
 
 #[test]
-fn a_page_returns_to_its_place_when_an_output_closes() {
+fn page_keeps_place_on_output_close() {
     let run = Run {
         gateway: PathBuf::new(),
         model: "code".into(),

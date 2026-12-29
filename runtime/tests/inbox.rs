@@ -175,7 +175,7 @@ fn release_exhausted_thread_after_restart() {
 }
 
 #[test]
-fn a_deadline_past_the_clock_is_refused_and_the_prior_record_still_opens() {
+fn deadline_overflow_preserves_record() {
     let path = root("deadline");
     let route = Subscription {
         lease: i64::MAX,
@@ -400,7 +400,7 @@ fn no_ack_during_a_torn_commit() {
 }
 
 #[test]
-fn writer_exit_leaves_one_task_without_a_delivery_handle() {
+fn writer_exit_leaves_orphaned_task() {
     if std::env::var_os("MENTION_EXIT_AFTER_COMMIT").is_some() {
         let mut inbox = Inbox::open(&root("death"), &policy()).unwrap();
         let _lost = inbox.receive(delivery(5, "private-envelope-5")).unwrap();

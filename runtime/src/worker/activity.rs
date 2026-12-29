@@ -302,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn a_read_a_failed_edit_and_a_finish() {
+    fn read_failed_edit_then_finish() {
         let mut log = Log::new();
         log.turn(1, 11, 91, 9);
         log.call(read_file("src/main.rs"));
@@ -343,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn a_worker_killed_between_two_calls_leaves_whole_lines() {
+    fn killed_worker_leaves_whole_lines() {
         let mut log = Log::new();
         log.turn(1, 11, 91, 9);
         log.call(read_file("a"));
@@ -367,7 +367,7 @@ mod tests {
     }
 
     #[test]
-    fn a_full_record_still_tells_the_end() {
+    fn full_record_reports_end() {
         let mut log = Log::new();
         for turn in 1..=300 {
             log.turn(turn, turn * 11, turn * 91, turn * 9);
@@ -387,7 +387,7 @@ mod tests {
 
     /// The engine ends a run whose tools only break. The reader sees why.
     #[test]
-    fn a_run_whose_tools_break_tells_it_at_its_end() {
+    fn broken_tools_reported_at_end() {
         let mut log = Log::new();
         for turn in 1..=3 {
             log.turn(turn, turn * 11, turn * 91, turn * 9);
@@ -475,7 +475,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_call_keeps_the_name_of_its_reason_however_the_run_ends() {
+    fn refused_call_keeps_reason_name() {
         for (reason, end) in [
             ("tool-denied", "tool-denied"),
             ("invalid-call", "deadline"),
@@ -502,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_argument_leaves_its_kind_and_none_of_its_text() {
+    fn refused_argument_reports_kind_only() {
         let mut log = Log::new();
         log.turn(1, 11, 91, 9);
         let edit = |before: &str, after: &str| Action::EditFile {
@@ -558,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_check_and_a_charge_nobody_measured() {
+    fn failed_check_unmeasured_charge() {
         let mut log = Log::new();
         log.turn(1, 11, 91, 9);
         log.note(Progress::Tool {
@@ -583,7 +583,7 @@ mod tests {
     }
 
     #[test]
-    fn a_worker_that_never_began_has_only_its_end() {
+    fn unstarted_worker_has_only_end() {
         let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
         let path = dir.path().join("activity.jsonl");
         assert!(read(&path).unwrap().is_empty());

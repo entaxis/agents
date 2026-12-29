@@ -7,7 +7,7 @@ fn rejected<T: std::fmt::Debug>(attempt: agents_runtime::Result<T>) {
 }
 
 #[test]
-fn the_pending_call_selects_the_only_public_reply_type() {
+fn pending_call_selects_reply_type() {
     let issue = Read::decode("issue_status", br#"{"issue":42}"#).unwrap();
     let order = Read::decode("lookup", br#"{"order":9}"#).unwrap();
     assert_eq!(issue, Read::Issue(42));
@@ -36,7 +36,7 @@ fn the_pending_call_selects_the_only_public_reply_type() {
 }
 
 #[test]
-fn reject_ambiguous_frames_before_the_model_or_trace() {
+fn ambiguous_frames_rejected_early() {
     for value in [
         "null",
         "[]",
@@ -64,7 +64,7 @@ fn reject_ambiguous_frames_before_the_model_or_trace() {
 }
 
 #[test]
-fn synthetic_echo_and_binding_fields_cannot_reach_a_public_value_or_diagnostic() {
+fn synthetic_fields_never_leak() {
     for canary in [
         "synthetic/model/reference",
         "synthetic/tool/reference",

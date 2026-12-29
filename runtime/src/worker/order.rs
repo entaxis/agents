@@ -278,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_gets_the_tools_of_its_order() {
+    fn run_gets_order_tools() {
         let mut role = agent();
         order(json!({})).unwrap().task.narrow(&mut role).unwrap();
         assert_eq!(role.tools, ["read_file", "finish"]);
@@ -291,13 +291,13 @@ mod tests {
     }
 
     #[test]
-    fn a_tool_that_the_role_does_not_have_refuses_the_order() {
+    fn unknown_role_tool_refused() {
         let wanted = order(json!({"tools":["read_file","shell"]})).unwrap().task;
         assert_eq!(wanted.narrow(&mut agent()).unwrap_err(), "unknown-tool");
     }
 
     #[test]
-    fn a_task_takes_the_goal_and_rounds_the_ceiling_up() {
+    fn task_takes_goal_rounds_ceiling() {
         let wanted = order(json!({})).unwrap().task;
         let task = wanted.task("Run_1", "/tmp".into()).unwrap();
         assert_eq!((task.ceiling, task.deadline), (101, 60));
@@ -307,7 +307,7 @@ mod tests {
     }
 
     #[test]
-    fn an_order_with_another_kind_or_member_is_not_read() {
+    fn order_wrong_shape_rejected() {
         let texts = json!({"fields":[{"name":"files","kind":"texts","required":true}]});
         assert!(order(texts).is_err());
         assert!(order(json!({"path":"/etc"})).is_err());
@@ -315,7 +315,7 @@ mod tests {
 
     /// The text that the scenario `lockedFolder` of the workforce writes.
     #[test]
-    fn an_order_of_the_workforce_is_read() {
+    fn workforce_order_read() {
         let text = r#"{"key":"k1","task":{"ceiling":500,"duration":99,"fields":[{"kind":"text","name":"summary","required":true}],"goal":"Fix the retry rule.","role":"implementer","tools":[],"workspace":"copy-1"}}"#;
         let order: Order = serde_json::from_str(text).unwrap();
         assert_eq!((order.key.as_str(), order.task.ceiling), ("k1", 500));
@@ -323,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_is_one_part_of_a_path() {
+    fn name_is_single_path_part() {
         assert!(named("Run_1-a") && named(&"a".repeat(64)));
         for name in ["", ".", "..", "a/b", "-a", "a.b", "a\n", &"a".repeat(65)] {
             assert!(!named(name), "{name}");
@@ -331,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_has_the_form_that_the_workforce_reads() {
+    fn answer_matches_workforce_form() {
         let fields = Fields::from([
             ("count".into(), Given::Number(2)),
             ("done".into(), Given::Flag(true)),

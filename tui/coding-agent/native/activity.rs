@@ -416,7 +416,7 @@ impl Activity {
 }
 
 #[test]
-fn the_same_refusal_again_is_one_row_with_a_count() {
+fn repeated_refusal_merges_count() {
     let mut activity = Activity::default();
     let mut log = Vec::new();
     activity.start("Look");
@@ -451,7 +451,7 @@ fn the_same_refusal_again_is_one_row_with_a_count() {
 }
 
 #[test]
-fn timing_and_usage_follow_worker_events_across_turns() {
+fn worker_events_drive_timing_usage() {
     let mut activity = Activity::default();
     let mut log = Vec::new();
     activity.start("Read sample.txt");
@@ -570,7 +570,7 @@ fn approval_wait_excluded_from_tool_time() {
 }
 
 #[test]
-fn the_page_says_that_the_oldest_prompts_are_gone() {
+fn page_notes_oldest_prompts_dropped() {
     let mut activity = Activity::default();
     let mut log = Vec::new();
     activity.start("Go on");
@@ -579,7 +579,7 @@ fn the_page_says_that_the_oldest_prompts_are_gone() {
 }
 
 #[test]
-fn a_check_is_handed_over_and_has_not_failed() {
+fn check_handoff_stays_unfailed() {
     let mut activity = Activity::default();
     let mut log = Vec::new();
     activity.start("Run the tests");
@@ -606,7 +606,7 @@ fn a_check_is_handed_over_and_has_not_failed() {
 }
 
 #[test]
-fn a_denied_action_has_not_failed_and_a_refused_one_says_why() {
+fn denied_action_keeps_refusal_reason() {
     let mut activity = Activity::default();
     let mut log = Vec::new();
     activity.start("Change the files");
@@ -652,14 +652,14 @@ fn a_denied_action_has_not_failed_and_a_refused_one_says_why() {
 }
 
 #[test]
-fn program_output_keeps_its_text_and_no_escape_sequence() {
+fn program_output_keeps_plain_text() {
     let raw = "\n\u{1b}[1;31merror\u{1b}[0m: a\tb\r\n\u{1b}]8;;file://x\u{7}link\u{1b}]8;;\u{1b}\\ 1%\r 99%\n  done\n\n";
     assert_eq!(printed(raw).as_deref(), Some("error: a    b\n 99%\n  done"));
     assert_eq!(printed("\u{1b}[2K\r\n"), None);
 }
 
 #[test]
-fn a_read_shows_its_lines_in_its_row_and_only_the_text_below() {
+fn read_row_shows_lines_text_below() {
     let mut activity = Activity::default();
     let mut log = Vec::new();
     activity.start("Read a.md");
@@ -707,7 +707,7 @@ fn a_read_shows_its_lines_in_its_row_and_only_the_text_below() {
 }
 
 #[test]
-fn an_outline_shows_its_number_of_items_and_opens_like_a_read() {
+fn outline_counts_items_opens_as_read() {
     let mut activity = Activity::default();
     let mut log = Vec::new();
     activity.start("What is in a.rs?");
@@ -753,7 +753,7 @@ fn an_outline_shows_its_number_of_items_and_opens_like_a_read() {
 }
 
 #[test]
-fn native_reads_finish_on_their_own_rows_in_dispatch_order() {
+fn native_reads_finish_dispatch_order() {
     let mut activity = Activity::default();
     activity.start("Compare three files");
     let start = activity.started.unwrap();

@@ -151,7 +151,7 @@ impl Drop for Terminal {
 }
 
 #[test]
-fn private_host_values_do_not_change_either_client_or_the_checkpoint() {
+fn private_host_values_stay_hidden() {
     // All values are invented. The host and both clients hold the path of the
     // store, so the marked store lies under both references. Each value also
     // arrives as a prompt that is refused.
@@ -208,7 +208,7 @@ fn private_host_values_do_not_change_either_client_or_the_checkpoint() {
 }
 
 #[test]
-fn keyboard_restart_proof_and_plain_text_share_one_run() {
+fn restart_proof_shares_plain_run() {
     let dir = root("terminal");
     let host = Server::open(&dir);
     assert!(print(&dir, "fix").contains("New task"));
@@ -272,7 +272,7 @@ fn keyboard_restart_proof_and_plain_text_share_one_run() {
 }
 
 #[test]
-fn live_overview_follows_an_attached_then_detached_run() {
+fn live_overview_tracks_run_lifecycle() {
     let dir = root("top-terminal");
     let _writer = Server::daemon(&dir);
     let mut command = cli(&dir);
@@ -398,7 +398,7 @@ fn demo(home: &Path) -> Command {
 /// The exit status says only whether the prompt has its answer.
 #[cfg(feature = "native")]
 #[test]
-fn a_piped_prompt_says_in_words_why_it_ended() {
+fn piped_prompt_explains_ending() {
     use agents_runtime::native::{RouteInfo, listen, protocol, read_frame, write_frame};
     use protocol::{Bill, Content, Quote, Response};
     use rustix::net::sockopt::{Timeout, set_socket_timeout};
@@ -611,7 +611,7 @@ fn connected_chat(dir: &Path, run: &str) -> Terminal {
 }
 
 #[test]
-fn a_chat_draft_does_not_authorize_an_unseen_revision() {
+fn chat_draft_rejects_unseen_revision() {
     let dir = root("chat-race");
     let _host = Server::open(&dir);
     let mut a = connected_chat(&dir, "same");
@@ -647,7 +647,7 @@ fn a_resume_request_never_creates_work() {
 }
 
 #[test]
-fn a_review_paste_cannot_trigger_the_default_action() {
+fn review_paste_blocks_default_action() {
     let dir = root("review-paste");
     let _host = Server::open(&dir);
     let mut term = Terminal::open(&dir, "paste");
@@ -660,7 +660,7 @@ fn a_review_paste_cannot_trigger_the_default_action() {
 }
 
 #[test]
-fn a_modified_key_must_not_confirm_cancellation() {
+fn modified_key_blocks_cancellation() {
     let dir = root("chat-modifiers");
     let _host = Server::open(&dir);
     let mut chat = connected_chat(&dir, "guard");
@@ -675,7 +675,7 @@ fn a_modified_key_must_not_confirm_cancellation() {
 }
 
 #[test]
-fn a_standalone_writer_only_advances_its_selected_run() {
+fn writer_advances_selected_run() {
     let home = root("isolated-demo");
     let store = home.join(".local/share/entaxis/agents-demo");
     let mut a = Terminal::launch(demo(&home));
@@ -731,7 +731,7 @@ fn a_cancel_prompt_survives_automatic_progress() {
 }
 
 #[test]
-fn chat_can_cancel_a_run_that_advanced_during_typing() {
+fn chat_cancels_advanced_run() {
     let mut term = continuous("cancel-chat");
     term.send(b"/cancel");
     term.read_through("/cancel\x1b[");

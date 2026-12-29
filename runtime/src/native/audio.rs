@@ -698,7 +698,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_device_list_names_microphones_and_outputs_and_their_defaults() {
+    fn devices_parse_inputs_outputs() {
         let dump = br#"[
             {"id":0,"type":"PipeWire:Interface:Core","info":{"props":{"node.name":1}}},
             {"id":3,"type":"PipeWire:Interface:Metadata","metadata":[
@@ -731,7 +731,7 @@ mod tests {
     }
 
     #[test]
-    fn the_error_text_of_a_tool_names_the_problem() {
+    fn error_text_names_problem() {
         for (text, problem) in [
             (
                 "stream node 79 error: defined target not found",
@@ -792,7 +792,7 @@ mod tests {
     }
 
     #[test]
-    fn a_capture_takes_every_sample_once_and_in_order_and_then_ends() {
+    fn capture_streams_samples() {
         let sent = numbered(150_000);
         // The tool ends by itself, or the limit ends the capture.
         for (limit, end) in [(200_000, Some(Problem::Gone)), (100_000, None)] {
@@ -812,7 +812,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_capture_keeps_what_it_heard_until_then() {
+    fn stopped_capture_keeps_samples() {
         let sent = numbered(150_000);
         let capture = capture(&sent, 200_000);
         until(|| capture.progress().length > 1000);
@@ -821,7 +821,7 @@ mod tests {
     }
 
     #[test]
-    fn a_playback_hands_over_every_sample_once_and_in_order_and_then_ends() {
+    fn playback_streams_samples() {
         let samples = numbered(400_000);
         let sent = bytes(&[&samples[..], &[0; TAIL]].concat());
         let (mut far, near) = std::io::pipe().unwrap();
@@ -850,7 +850,7 @@ mod tests {
     }
 
     #[test]
-    fn the_tools_are_told_the_form_of_the_samples_and_one_device() {
+    fn tools_receive_sample_format() {
         for program in ["pw-record", "pw-play"] {
             let command = tool(program, "mic", "40ms");
             let words: Vec<_> = command.get_args().filter_map(|w| w.to_str()).collect();
@@ -863,7 +863,7 @@ mod tests {
     }
 
     #[test]
-    fn the_level_follows_the_loudness_and_the_tone_is_quiet() {
+    fn level_follows_loudness() {
         assert_eq!(level(&[]), 0);
         assert_eq!(level(&[0; 64]), 0);
         assert_eq!(level(&[i16::MAX; 64]), 100);
@@ -876,7 +876,7 @@ mod tests {
     }
 
     #[test]
-    fn the_recorder_binds_every_operation_of_the_model() {
+    fn recorder_binds_all_actions() {
         let mic = [Device {
             name: "mic".into(),
             label: "Desk".into(),

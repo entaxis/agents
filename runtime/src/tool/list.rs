@@ -118,7 +118,7 @@ mod tests {
     use std::{fs, os::unix::fs::symlink};
 
     #[test]
-    fn a_listing_shows_sizes_lines_and_entries_until_the_budget_ends() {
+    fn listing_shows_metadata_until_budget() {
         let base = std::env::current_dir().unwrap();
         let workspace = tempfile::tempdir_in(&base).unwrap();
         let root = workspace.path().strip_prefix(&base).unwrap();
@@ -163,7 +163,7 @@ mod tests {
     }
 
     #[test]
-    fn a_listing_explains_what_an_unfinished_change_left() {
+    fn listing_explains_unfinished_change() {
         let base = std::env::current_dir().unwrap();
         for (name, explained) in [
             (".agent-0123456789abcdef0123456789abcdef", true),
@@ -192,7 +192,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_names_the_size_and_lines_that_a_new_listing_shows() {
+    fn change_matches_listing_size_lines() {
         let base = std::env::current_dir().unwrap();
         let workspace = tempfile::tempdir_in(&base).unwrap();
         let root = workspace.path().strip_prefix(&base).unwrap();
@@ -217,7 +217,7 @@ mod tests {
     }
 
     #[test]
-    fn many_entries_keep_their_names_and_lose_their_sizes() {
+    fn many_entries_keep_names_drop_sizes() {
         let base = std::env::current_dir().unwrap();
         let workspace = tempfile::tempdir_in(&base).unwrap();
         let root = workspace.path().strip_prefix(&base).unwrap();

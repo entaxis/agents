@@ -2161,7 +2161,7 @@ fn escaped_args_still_caught() {
 /// The page shows the words beside a call, so they are searched as a reader
 /// sees them, in both spellings.
 #[test]
-fn escaped_letters_beside_a_call_never_hide_the_credential() {
+fn escaped_credential_never_hidden() {
     let key = credential();
     let written = json!(key).to_string();
     let beside = |wire: Wire, text: &str| {
@@ -2197,7 +2197,7 @@ fn escaped_letters_beside_a_call_never_hide_the_credential() {
 }
 
 #[test]
-fn arguments_that_are_no_json_never_leave() {
+fn invalid_arguments_never_leave() {
     let key = credential();
     let broken = [
         r#"{"path":"file""#,
@@ -2211,7 +2211,7 @@ fn arguments_that_are_no_json_never_leave() {
 }
 
 #[test]
-fn a_supervised_call_settles_when_it_is_cut_and_keeps_its_tokens_when_it_is_broken() {
+fn cut_relays_broken_keeps_tokens() {
     let send = |reply: String| {
         let http = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut cfg = routes();
@@ -2267,7 +2267,7 @@ fn stopped(key: &str, reason: &str, calls: &[&str]) -> Result<Response> {
 }
 
 #[test]
-fn a_call_cut_at_the_output_limit_passes_as_it_is() {
+fn cut_call_passes_at_limit() {
     let key = credential();
     let args = r#"{"path":"a\"\\\u0041\ud83d\ude00é","n":[-1.5e+3,true,null,{"old":""}]}"#;
     let ends = args.char_indices().map(|(at, _)| at).chain([args.len()]);
@@ -2283,7 +2283,7 @@ fn a_call_cut_at_the_output_limit_passes_as_it_is() {
 }
 
 #[test]
-fn a_cut_call_hides_neither_the_credential_nor_broken_text() {
+fn cut_call_errors_stay_generic() {
     let key = credential();
     let hidden: String = key.bytes().map(|c| format!("\\u{c:04x}")).collect();
     for args in [
@@ -2322,7 +2322,7 @@ fn a_cut_call_hides_neither_the_credential_nor_broken_text() {
 }
 
 #[test]
-fn a_responses_stream_cut_at_the_output_limit_passes_with_its_usage() {
+fn responses_cut_relays_usage() {
     let key = credential();
     let mut cfg = routes();
     cfg.upstreams[1].secret = Some(Zeroizing::new(key.clone()));
@@ -2493,7 +2493,7 @@ fn stale_quote_refused_early() {
 /// OpenRouter answers so when it found no provider. Another service can fail
 /// with it after the work.
 #[test]
-fn only_a_router_without_a_provider_surely_billed_nothing() {
+fn router_without_provider_bills_nothing() {
     let router = &example().upstreams[0];
     let other = &routes().upstreams[0];
     assert!(idle(429, router) && idle(429, other));
@@ -2517,7 +2517,7 @@ fn only_a_router_without_a_provider_surely_billed_nothing() {
 }
 
 #[test]
-fn a_route_has_one_kind_of_upstream_and_room_for_one_reservation() {
+fn route_one_upstream_one_slot() {
     let mut cfg = example();
     let mut local = routes().upstreams.remove(0);
     local.name = "local".into();
@@ -2537,7 +2537,7 @@ fn a_route_has_one_kind_of_upstream_and_room_for_one_reservation() {
 
 /// Nothing was sent to a provider that is switched off, so nothing is uncertain.
 #[test]
-fn upstreams_that_refuse_the_connection_hold_no_tokens() {
+fn refused_connection_holds_no_tokens() {
     let mut cfg = routes();
     let closed = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
     for (upstream, http) in cfg.upstreams.iter_mut().zip(closed) {
@@ -2562,7 +2562,7 @@ fn upstreams_that_refuse_the_connection_hold_no_tokens() {
 }
 
 #[test]
-fn a_refused_connection_asks_the_next_upstream_under_a_new_reservation() {
+fn refused_connect_rebooks_reservation() {
     let [closed, http] = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
     let mut cfg = routes();
     cfg.upstreams[1].base_url = format!("http://{}/v1", closed.local_addr().unwrap());
@@ -2588,7 +2588,7 @@ fn a_refused_connection_asks_the_next_upstream_under_a_new_reservation() {
 
 /// Once a connection is open the request may have arrived, whatever breaks.
 #[test]
-fn a_connection_that_breaks_keeps_its_tokens() {
+fn broken_connection_keeps_tokens() {
     // The provider closes after the request, before it, or in the TLS handshake.
     for (scheme, read) in [("http", true), ("http", false), ("https", false)] {
         let [http, closed] = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
@@ -2617,7 +2617,7 @@ fn a_connection_that_breaks_keeps_its_tokens() {
 }
 
 #[test]
-fn only_a_refused_connect_is_free_of_charge() {
+fn refused_connect_is_unsent() {
     use std::io::ErrorKind::*;
     let io = |kind: std::io::ErrorKind| ureq::Error::Io(kind.into());
     assert!(unsent(&io(ConnectionRefused)));
@@ -2640,7 +2640,7 @@ fn only_a_refused_connect_is_free_of_charge() {
 }
 
 #[test]
-fn every_wire_returns_a_result_under_the_id_of_its_call() {
+fn wire_results_track_call_ids() {
     let exchange = |id: &str, output: &str| Exchange {
         call: Call {
             id: id.into(),

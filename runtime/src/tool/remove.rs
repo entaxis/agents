@@ -406,7 +406,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_goes_only_in_the_state_that_a_person_saw() {
+    fn file_delete_matches_seen_state() {
         let (_project, root) = project();
         let file = root.join("notes.txt");
         fs::write(&file, "one\ntwo").unwrap();
@@ -434,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn what_is_closed_is_refused_before_a_person_is_asked() {
+    fn closed_target_refused_before_prompt() {
         let (project, root) = project();
         let outside = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
         fs::write(outside.path().join("kept"), "kept").unwrap();
@@ -490,7 +490,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_goes_with_all_that_a_person_saw() {
+    fn folder_delete_includes_all_seen() {
         let (_project, root) = project();
         let folder = root.join("docs");
         let outside = root.join("outside");
@@ -553,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn a_large_folder_is_left_to_a_person() {
+    fn large_folder_left_to_person() {
         let (_project, root) = project();
         let folder = root.join("many");
         fs::create_dir(&folder).unwrap();
@@ -568,7 +568,7 @@ mod tests {
     }
 
     #[test]
-    fn a_move_brings_the_folders_and_never_replaces_anything() {
+    fn move_keeps_folders_never_overwrites() {
         let (_project, root) = project();
         let step = |path: &str, to: &str| Action::MoveFile {
             path: root.join(path).to_str().unwrap().into(),
@@ -626,7 +626,7 @@ mod tests {
 
     // The tests below start where `delete` has compared the state already.
     #[test]
-    fn what_changed_between_the_question_and_the_delete_keeps_its_name() {
+    fn concurrent_change_preserves_name() {
         for folder in [false, true] {
             let (_project, root) = project();
             let (place, dir) = (root.join("new.toml"), open(&root, true).unwrap());
@@ -659,7 +659,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_that_is_taken_again_loses_no_text() {
+    fn name_reuse_preserves_text() {
         let (_project, root) = project();
         let (file, dir) = (root.join("new.toml"), open(&root, true).unwrap());
         fs::write(&file, "from the agent").unwrap();
@@ -682,7 +682,7 @@ mod tests {
 
     /// The folder is either whole in its place or away from it, never a part.
     #[test]
-    fn a_folder_that_fails_halfway_leaves_no_part_in_its_place() {
+    fn folder_failure_leaves_no_partial() {
         let (_project, root) = project();
         let (place, dir) = (root.join("docs"), open(&root, true).unwrap());
         fs::create_dir_all(place.join("b")).unwrap();

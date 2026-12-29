@@ -663,7 +663,7 @@ mod tests {
     }
 
     #[test]
-    fn a_table_keeps_its_columns_and_alignment() {
+    fn table_columns_alignment() {
         let text = "| Name | Size |\n|:--|--:|\n| `a.rs` | 7 |\n| **b** | 1200 |";
         assert_eq!(
             show(text, 40),
@@ -679,7 +679,7 @@ mod tests {
     }
 
     #[test]
-    fn a_wide_table_wraps_and_a_narrow_page_labels_each_cell() {
+    fn table_wraps_narrow_labels() {
         let text = "|Case|What the client does|\n|--|--|\n|503|waits for the header and tries again|\n|500|returns the error|";
         let wide = show(text, 34);
         assert_eq!(wide[1], "  │ Case │ What the client does  │");
@@ -698,7 +698,7 @@ mod tests {
     }
 
     #[test]
-    fn a_table_that_still_streams_has_its_final_shape() {
+    fn streaming_table_final_shape() {
         let head = blocks("| A | B |\n|--|--|");
         let more = blocks("| A | B |\n|--|--|\n| 1 |");
         for (blocks, count) in [(head, 1), (more, 2)] {
@@ -720,7 +720,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_nest_and_keep_their_numbers_and_states() {
+    fn lists_keep_nesting_states() {
         assert_eq!(
             show(
                 "- one\n  - two\n    wraps\n- [x] done\n- [ ] open\n\n7. seven\n8. eight",
@@ -740,7 +740,7 @@ mod tests {
     }
 
     #[test]
-    fn notes_quotes_links_and_open_code_are_marked() {
+    fn markdown_marked_blocks() {
         let rows = show(
             "> [!WARNING]\n> Hot\n\n> plain\n\n[docs](https://example.com) ~~old~~ *new*\n\n```rust\nlet a = 1;",
             60,
@@ -761,7 +761,7 @@ mod tests {
     }
 
     #[test]
-    fn an_image_shows_its_alt_and_path_in_a_terminal() {
+    fn terminal_image_alt_path() {
         let rows = show("![chart](docs/chart.png)", 60);
         assert_eq!(rows.len(), 1, "{rows:#?}");
         assert!(rows[0].contains("chart (docs/chart.png)"), "{rows:#?}");

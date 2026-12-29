@@ -281,7 +281,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_sub_agent_has_a_row_in_the_chat_and_a_page_of_its_own() {
+    fn agent_row_opens_page() {
         let mut chat = chat();
         let mut reading = row("Start", "working", 1);
         reading.doing = Some(Doing {
@@ -345,7 +345,7 @@ pub(super) mod tests {
 
     /// The page of a sub-agent quotes them as the chat does.
     #[test]
-    fn words_of_a_sub_agent_beside_a_change_are_quoted() {
+    fn agent_words_quoted_beside_change() {
         let mut chat = chat();
         chat.update(
             Instant::now(),
@@ -369,7 +369,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_page_of_a_sub_agent_gives_the_chat_back_where_it_was() {
+    fn agent_page_restores_scroll() {
         let mut chat = chat();
         let ended = vec![row("Start", "done", 1), row("Limits", "done", 1)];
         chat.update(Instant::now(), rows(ended, 0));
@@ -392,7 +392,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn compact_on_the_page_of_a_sub_agent_gives_the_chat_back() {
+    fn agent_compact_restores_chat() {
         let mut chat = chat();
         let ended = vec![row("Start", "done", 1), row("Limits", "done", 1)];
         chat.update(Instant::now(), rows(ended, 0));
@@ -415,7 +415,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_question_of_a_sub_agent_waits_in_the_chat() {
+    fn agent_question_waits_chat() {
         let mut chat = chat();
         let asks = |state: &str, asks| {
             let mut one = row("Start", state, 1);

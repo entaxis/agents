@@ -48,7 +48,7 @@ fn ids_span_sorted_pages_and_survive_reopen() {
 }
 
 #[test]
-fn rejects_invalid_versions_and_host_ids_without_leaking_input() {
+fn invalid_input_rejected_quietly() {
     let mut store = Store::open(&root("bad-input")).unwrap();
     for id in ["", &"é".repeat(51)] {
         assert!(matches!(store.load(id), Err(Error::Invalid)));
@@ -64,7 +64,7 @@ fn rejects_invalid_versions_and_host_ids_without_leaking_input() {
 }
 
 #[test]
-fn a_moved_store_has_a_different_owner() {
+fn moved_store_changes_owner() {
     let original = root("original");
     let moved = root("moved");
     Store::open(&original).unwrap().save("a", 0, "one").unwrap();
@@ -116,7 +116,7 @@ fn corrupt_records_fail_reads_lists_and_writes() {
 }
 
 #[test]
-fn a_torn_commit_stops_the_handle_and_recovers_exactly_once() {
+fn torn_commit_recovers_once() {
     let root = root("recovery");
     let mut store = Store::open(&root).unwrap();
     assert_eq!(store.save("a", 0, "one"), Ok(1));

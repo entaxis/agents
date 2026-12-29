@@ -465,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_is_kept_beside_the_theme_until_the_reset() {
+    fn change_persists_until_reset() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("entaxis/agents");
         let (mut prefs, chats) = opened(&folder);
@@ -496,7 +496,7 @@ mod tests {
 
     /// The key that records in the chat must not take the settings.
     #[test]
-    fn a_reset_asks_first_and_the_recording_key_changes_nothing() {
+    fn reset_prompt_ignores_recording() {
         let dir = tempfile::tempdir().unwrap();
         let (mut prefs, chats) = opened(dir.path());
         press(&mut prefs, &chats, &[KeyCode::Right]);
@@ -522,7 +522,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chosen_device_is_kept_by_its_name() {
+    fn device_kept_by_name() {
         let dir = tempfile::tempdir().unwrap();
         let select = |prefs: &mut Preferences, setting| {
             let open = prefs.open.as_mut().unwrap();
@@ -559,7 +559,7 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_file_falls_back_to_the_defaults_and_the_page_says_so() {
+    fn damaged_settings_fallback_notice() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().to_owned();
         let bad = "calls 4000\nbudget 50\naccess write\nshell on\n\n\u{1b}[31m\n";
@@ -596,7 +596,7 @@ mod tests {
 
     /// An agent can write in its project, so no setting comes from there.
     #[test]
-    fn settings_in_the_project_are_neither_read_nor_written() {
+    fn project_settings_ignored() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let project = root.join("project");
@@ -620,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    fn a_running_turn_and_the_spent_money_bound_a_change() {
+    fn turn_spending_limits_change() {
         let dir = tempfile::tempdir().unwrap();
         let (mut prefs, mut chats) = opened(dir.path());
         chats[0].activity.start("Go");
@@ -645,7 +645,7 @@ mod tests {
     /// Every setting has its row, and no key on the page allows a change
     /// without asking.
     #[test]
-    fn the_page_offers_no_change_without_asking() {
+    fn settings_page_requires_confirmation() {
         let dir = tempfile::tempdir().unwrap();
         let (mut prefs, chats) = opened(dir.path());
         let row = |prefs: &Preferences| {

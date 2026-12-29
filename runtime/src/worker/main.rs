@@ -668,7 +668,7 @@ mod tests {
     }
 
     #[test]
-    fn an_older_gateway_is_found_before_any_work_starts() {
+    fn older_gateway_found_before_work() {
         let (ready, asked) = probed("code", "code", true);
         assert_eq!(ready.unwrap_err(), "gateway-mismatch");
         assert_eq!(asked, ["quote", "request"]);

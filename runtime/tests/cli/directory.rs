@@ -2,7 +2,7 @@ use super::{Host, Op, PROMPT, Request, Server, call, refusal, root};
 use agents_runtime::{Action, Backend, RunPage, RunState, RunSummary, Stage, list, status};
 
 #[test]
-fn once_and_redirected_top_match_the_same_committed_status() {
+fn top_once_matches_redirected() {
     let dir = root("top-once");
     let _writer = Server::daemon(&dir);
     assert!(call(&dir, &["top", "--once"]).contains("No runs"));
@@ -32,7 +32,7 @@ fn once_and_redirected_top_match_the_same_committed_status() {
 }
 
 #[test]
-fn a_peer_cannot_print_terminal_controls_or_private_errors() {
+fn peer_output_redacts_private() {
     use std::fs::{DirBuilder, File};
     use std::io::{Read, Write};
     use std::os::fd::AsRawFd;
@@ -216,7 +216,7 @@ fn daemon_recovers_multiple_running_and_paused_sessions() {
 }
 
 #[test]
-fn a_page_cursor_continues_after_the_last_run() {
+fn page_cursor_past_last_run() {
     let dir = root("directory-pages");
     {
         let mut writer = Host::open(&dir.join("data")).unwrap();

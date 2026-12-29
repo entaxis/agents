@@ -717,7 +717,7 @@ mod entry_tests {
     }
 
     #[test]
-    fn entaxis_window_and_chat_default_to_native_and_current_workspace() {
+    fn entaxis_window_chat_defaults() {
         let win = strs(effective_args(vec!["entaxis-window".into()]));
         assert!(win.contains(&"--native".to_owned()));
         assert!(win.contains(&"--workspace".to_owned()));
@@ -765,7 +765,7 @@ mod entry_tests {
     }
 
     #[test]
-    fn trace_report_bypasses_default_gpu_and_workspace_flags() {
+    fn trace_report_bypasses_defaults() {
         let args = strs(effective_args(vec![
             "entaxis-window".into(),
             "--trace-report".into(),
@@ -792,7 +792,7 @@ mod entry_tests {
     }
 
     #[test]
-    fn status_report_bypasses_default_gpu_and_workspace_flags() {
+    fn status_report_bypasses_defaults() {
         let args = strs(effective_args(vec![
             "entaxis-window".into(),
             "--status-report".into(),
@@ -842,7 +842,7 @@ mod entry_tests {
     }
 
     #[test]
-    fn bus_send_bypasses_default_gpu_and_workspace_flags() {
+    fn bus_send_bypasses_defaults() {
         let args = strs(effective_args(vec![
             "entaxis-window".into(),
             "--bus-send".into(),
@@ -867,7 +867,7 @@ mod entry_tests {
     }
 
     #[test]
-    fn bus_listen_bypasses_default_gpu_and_workspace_flags() {
+    fn bus_listen_bypasses_defaults() {
         let args = strs(effective_args(vec![
             "entaxis-window".into(),
             "--bus-listen".into(),
@@ -887,7 +887,7 @@ mod entry_tests {
     }
 
     #[test]
-    fn mcp_list_bypasses_default_gpu_and_workspace_flags() {
+    fn mcp_list_bypasses_defaults() {
         let args = strs(effective_args(vec![
             "entaxis-window".into(),
             "--mcp-list".into(),
@@ -909,7 +909,7 @@ mod entry_tests {
     }
 
     #[test]
-    fn mcp_call_bypasses_default_gpu_and_workspace_flags() {
+    fn mcp_call_bypasses_defaults() {
         let args = strs(effective_args(vec![
             "entaxis-window".into(),
             "--mcp-call".into(),

@@ -205,7 +205,7 @@ fn setup(stop: &AtomicBool) -> Setup<'_> {
 }
 
 #[test]
-fn sub_agents_work_at_the_same_time_and_the_chat_pays_and_reads() {
+fn sub_agents_run_concurrently() {
     let both = Mark::default();
     let seen = ask(setup(&AtomicBool::new(false)), &|body| match part(body) {
         None if body.history.is_empty() => {
@@ -259,7 +259,7 @@ fn sub_agents_work_at_the_same_time_and_the_chat_pays_and_reads() {
 }
 
 #[test]
-fn a_part_that_fails_leaves_the_others_and_says_why() {
+fn failed_part_spares_others() {
     let seen =
         ask(setup(&AtomicBool::new(false)), &|body| match part(body) {
             None if body.history.is_empty() => delegates(&["Start", "Lost", "Limits"]),
@@ -306,7 +306,7 @@ fn a_part_outlasts_a_busy_provider() {
 
 /// The tries come to an end, and the chat reads why and does the part itself.
 #[test]
-fn a_part_whose_provider_stays_busy_says_why() {
+fn busy_provider_fails_part() {
     let tries = Mark::default();
     let seen = ask(setup(&AtomicBool::new(false)), &|body| match part(body) {
         None if body.history.is_empty() => delegates(&["Start"]),
@@ -328,7 +328,7 @@ fn a_part_whose_provider_stays_busy_says_why() {
 /// No tool runs in this workspace. The chat pays three calls of the part and not
 /// all that the part may make.
 #[test]
-fn a_part_whose_tools_always_break_says_why() {
+fn broken_tools_fail_part() {
     let tries = Mark::default();
     let seen = ask(setup(&AtomicBool::new(false)), &|body| match part(body) {
         None if body.history.is_empty() => delegates(&["Start"]),
@@ -390,7 +390,7 @@ fn writes(title: &str) -> Response {
 }
 
 #[test]
-fn one_question_is_open_at_a_time_and_the_others_go_on() {
+fn questions_never_overlap() {
     let person = Person::default();
     let stop = AtomicBool::new(false);
     let setup = Setup {
@@ -421,7 +421,7 @@ fn one_question_is_open_at_a_time_and_the_others_go_on() {
 }
 
 #[test]
-fn the_time_ends_a_question_and_the_finished_answers_still_arrive() {
+fn timeout_keeps_finished_answers() {
     let person = Person {
         away: true,
         ..Person::default()
@@ -452,7 +452,7 @@ fn the_time_ends_a_question_and_the_finished_answers_still_arrive() {
 }
 
 #[test]
-fn a_cancelled_prompt_stops_all_and_counts_what_they_cost() {
+fn cancelled_prompt_bills_stopped() {
     let stop = AtomicBool::new(false);
     let (asked, cancelled) = (Mark::default(), Mark::default());
     let seen = ask(setup(&stop), &|body| match part(body) {
@@ -478,7 +478,7 @@ fn a_cancelled_prompt_stops_all_and_counts_what_they_cost() {
 /// One reply takes most of the budget. The other sub-agent never asks, and the
 /// chat still has the call that uses the answer.
 #[test]
-fn the_budget_ends_for_a_sub_agent_and_not_for_its_chat() {
+fn sub_agent_budget_stops() {
     let stop = AtomicBool::new(false);
     let setup = Setup {
         budget: 30 + CEILING + 7000,
@@ -506,7 +506,7 @@ fn the_budget_ends_for_a_sub_agent_and_not_for_its_chat() {
 }
 
 #[test]
-fn an_older_gateway_has_no_sub_agents_and_the_agent_goes_on() {
+fn older_gateway_runs_solo() {
     let stop = AtomicBool::new(false);
     let setup = Setup {
         tools: Tool::ALL[..8].to_vec(),

@@ -479,7 +479,7 @@ fn starts(name: &str, text: &str) -> (usize, Vec<String>) {
 }
 
 #[test]
-fn each_format_shows_its_items_and_no_trap() {
+fn format_shows_items_no_trap() {
     for (name, text, expected) in FIXTURES {
         assert_eq!(rows(name, text), *expected, "{name}");
         assert_eq!(starts(name, text), (expected.len(), vec![]), "{name}");
@@ -499,7 +499,7 @@ fn each_format_shows_its_items_and_no_trap() {
 }
 
 #[test]
-fn a_half_written_file_keeps_its_outline() {
+fn partial_file_keeps_outline() {
     let broken = "fn first() {
     if true {
         call(;
@@ -552,7 +552,7 @@ fn last(a: u8,";
 }
 
 #[test]
-fn real_files_have_an_outline_that_names_their_lines() {
+fn real_file_outline_lists_lines() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut open: Vec<_> = [
         "cases", "design", "evals", "examples", "runtime", "sdk", "tui", "website",
@@ -614,7 +614,7 @@ fn real_files_have_an_outline_that_names_their_lines() {
 }
 
 #[test]
-fn the_first_line_tells_the_size_and_how_to_go_on() {
+fn first_line_shows_size_guide() {
     let output = outline("a.rs", RUST).unwrap();
     let (line, _) = output.split_once('\n').unwrap();
     assert_eq!(
@@ -668,7 +668,7 @@ fn a_row_reads_its_item() {
 }
 
 #[test]
-fn an_outline_stays_inside_the_output_limit() {
+fn outline_fits_output_limit() {
     let function =
         |n: usize| format!("    pub fn a_function_with_a_long_name_{n:04}(first: usize) {{}}\n");
     let functions = |from: usize| (from..from + 200).map(function).collect::<String>();

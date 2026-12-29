@@ -458,7 +458,7 @@ fn broken_read_group_counts_once() {
 /// the count starts anew. A chat has no checks, so that reply is refused. It runs
 /// no tool and changes nothing about the count.
 #[test]
-fn a_chat_goes_on_when_its_tools_work_again() {
+fn chat_recovers_after_tools() {
     let read = |i| billed(Content::Call(look(i)));
     let check = || call("check", Action::RunCheck { task: Task::Check });
     let calls = vec![read(0), read(1), call("change", write()), read(2), read(3)];
@@ -471,7 +471,7 @@ fn a_chat_goes_on_when_its_tools_work_again() {
 
 /// The attempt that replaces a refused reply carries its rule, no other does.
 #[test]
-fn the_model_reads_the_rule_that_its_reply_breaks() {
+fn model_reads_broken_rule() {
     let unfit = |why: &str| Some(billed(Content::Unfit(why.into())));
     let rules = ["no tool has the name Bash", "a group takes 8 reads at most"];
     let done = Some(billed(Content::Answer("Done".into())));
@@ -491,7 +491,7 @@ fn the_model_reads_the_rule_that_its_reply_breaks() {
 
 /// A gateway from before the rules cannot read a request that asks for them.
 #[test]
-fn an_older_gateway_is_not_asked_for_the_rule() {
+fn older_gateway_skips_rule() {
     let invalid = Some(billed(Content::Invalid));
     let replies = vec![quoted(quote()), tools(&[THINKING]), invalid, hello()];
     let (talk, asked) = talk(deciding(Ok(false)), replies);
@@ -503,7 +503,7 @@ fn an_older_gateway_is_not_asked_for_the_rule() {
 
 /// The text is paid, so it stays, and the person can ask for the rest.
 #[test]
-fn a_text_that_was_cut_off_ends_the_turn() {
+fn cut_text_ends_turn() {
     let half = Some(billed(Content::Cut("The first half".into())));
     let replies = vec![quoted(quote()), tools(&[CUT]), half, hello()];
     let (talk, asked) = talk(coder(), replies);
@@ -514,7 +514,7 @@ fn a_text_that_was_cut_off_ends_the_turn() {
 
 /// A gateway from before this cannot read a request that asks for the text.
 #[test]
-fn an_older_gateway_is_not_asked_for_a_text_that_was_cut_off() {
+fn older_gateway_skips_cut_text() {
     let invalid = Some(billed(Content::Invalid));
     let replies = vec![quoted(quote()), tools(&[REASONS]), invalid, hello()];
     let (talk, asked) = talk(coder(), replies);
@@ -525,7 +525,7 @@ fn an_older_gateway_is_not_asked_for_a_text_that_was_cut_off() {
 
 /// Only a task ends with that call. A chat has no such tool.
 #[test]
-fn a_chat_that_calls_finish_is_asked_again() {
+fn chat_finish_call_retried() {
     let finish = Content::Finish {
         id: "c1".into(),
         fields: Default::default(),

@@ -15,7 +15,7 @@ Read `../org/docs/rules/agent-rules.md` (`org/.model/rules.spec`, `adr-0206`): i
 - `slot -- task check test build` — repository gate (never `slot --local`).
 - `task native:generate:interactive` — fast codegen after edits to `runtime/native/*.spec` or `tui/native/*.spec`.
 - `task install:fast` — fast local install.
-- `task lint:names` — test-naming hygiene ratchet (`entaxis-work slop-names --max 247`). New tests must use crisp `<subject>_<behavior>` names (`<= 6` words, no leading `a_`/`the_`/`each_` riddle sentences).
+- `task lint:names` — test-naming hygiene ratchet (`entaxis-work slop-names --max 106`). New tests must use crisp `<subject>_<behavior>` names (`<= 6` words, no leading `a_`/`the_`/`each_` riddle sentences).
 
 ## Spec v2
 - Stringify `Int` with `str(n)`; integer division is `floor(a / b)`.

@@ -90,7 +90,7 @@ fn agentsd_and_serve_share_one_private_writer() {
 }
 
 #[test]
-fn cli_reattaches_at_all_three_boundaries_and_cancels() {
+fn cli_reattaches_then_cancels() {
     let dir = root("ctrl");
     let host = Server::open(&dir);
     refusal(&dir, &["serve"], "run store is locked");
@@ -307,7 +307,7 @@ mod terminal;
 mod directory;
 
 #[test]
-fn continuous_interrupt_accepts_only_private_progress_since_the_cursor() {
+fn interrupt_accepts_private_progress() {
     let dir = root("interrupt");
     let mut host = Host::open(&dir.join("data")).unwrap();
     let interrupt = |id: &str, since| {
@@ -358,7 +358,7 @@ fn continuous_interrupt_accepts_only_private_progress_since_the_cursor() {
 }
 
 #[test]
-fn slow_clients_do_not_hold_up_another_client() {
+fn slow_clients_spare_other_clients() {
     let dir = root("slow");
     let _host = Server::open(&dir);
     let handle = std::fs::File::open(&dir).unwrap();
@@ -380,7 +380,7 @@ fn slow_clients_do_not_hold_up_another_client() {
 }
 
 #[test]
-fn a_dripping_client_cannot_extend_its_limit() {
+fn dripping_client_respects_limit() {
     let dir = root("drip");
     let _host = Server::open(&dir);
     let handle = std::fs::File::open(&dir).unwrap();

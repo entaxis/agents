@@ -498,7 +498,7 @@ mod tests {
     }
 
     #[test]
-    fn proposal_parser_decodes_lines_and_reads_the_footer_path() {
+    fn proposal_parser_reads_footer_path() {
         let parts = parse_proposal(
             "- \"a\"\n- \"\"\n+ \"b\\t \\u{1b}\"\nedit_file \"a\\u{202e}.txt\" · replace one match",
         );
@@ -531,7 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn proposal_parser_keeps_what_the_person_must_know() {
+    fn proposal_parser_keeps_warnings() {
         let text = "+ \"one\"\nno line break at the end of the file\nnew folder \"a b\"\nwrite_file \"a b/c.rs\" · create file · asked by sub-agent 2, Guide";
         let parts = parse_proposal(text);
         assert_eq!(parts.entries.len(), 1);
