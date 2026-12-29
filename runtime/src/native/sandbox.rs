@@ -8,9 +8,9 @@ use super::{
     protocol::{Action, Observation, Task},
     work::{self, Walls},
 };
-use rustix::{
-    fs::{Mode, OFlags, ResolveFlags, openat2},
-};
+use rustix::fs::{Mode, OFlags};
+#[cfg(target_os = "linux")]
+use rustix::fs::{ResolveFlags, openat2};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -525,6 +525,7 @@ struct EditSnapshot {
 /// Open a file of the project as the workspace tool does. This runs outside the
 /// sandbox, so a path that the tool refuses stays closed, no link is followed
 /// and opening never waits.
+#[cfg(target_os = "linux")]
 fn reach(directory: &Path, path: &str) -> Option<fs::File> {
     if !super::paths::allowed(Path::new(path)) {
         return None;
@@ -533,6 +534,39 @@ fn reach(directory: &Path, path: &str) -> Option<fs::File> {
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK;
     let within = ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV;
     let file = openat2(&root, path, flags, Mode::empty(), within).ok()?;
+    Some(file.into())
+}
+
+/// Without `openat2`, walk the path one name at a time below the folder. An
+/// absolute path, a `..` part and a link are refused.
+#[cfg(not(target_os = "linux"))]
+fn reach(directory: &Path, path: &str) -> Option<fs::File> {
+    use std::path::Component;
+    if !super::paths::allowed(Path::new(path)) {
+        return None;
+    }
+    let mut names = Vec::new();
+    for part in Path::new(path).components() {
+        match part {
+            Component::CurDir => {}
+            Component::Normal(name) => names.push(name.to_owned()),
+            _ => return None,
+        }
+    }
+    let (last, parents) = names.split_last()?;
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK;
+    let mut dir: rustix::fd::OwnedFd = fs::File::open(directory).ok()?.into();
+    for name in parents {
+        dir = rustix::fs::openat(
+            &dir,
+            name.as_os_str(),
+            flags | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )
+        .ok()?;
+    }
+    let file =
+        rustix::fs::openat(&dir, last.as_os_str(), flags | OFlags::NOFOLLOW, Mode::empty()).ok()?;
     Some(file.into())
 }
 

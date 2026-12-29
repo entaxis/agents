@@ -6,9 +6,11 @@ use agents_runtime::native::{
     sandbox::{LOOK, Look},
 };
 use rustix::{
-    fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, ResolveFlags},
+    fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags},
     io::Errno,
 };
+#[cfg(target_os = "linux")]
+use rustix::fs::ResolveFlags;
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -36,6 +38,7 @@ const BUILT: &str = "builds and caches, but you can search each one by its path"
 const MANY: &str = "a part of each folder with more than 4096 entries";
 
 /// Open a path of the project. No link and no other file system is followed.
+#[cfg(target_os = "linux")]
 fn reach(path: &Path, dir: bool) -> rustix::io::Result<File> {
     let mut flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK;
     if dir {
@@ -43,6 +46,25 @@ fn reach(path: &Path, dir: bool) -> rustix::io::Result<File> {
     }
     let resolve = ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV;
     fs::openat2(fs::CWD, path, flags, Mode::empty(), resolve).map(File::from)
+}
+
+/// Without `openat2`, open without following a link and make sure that the
+/// canonical path stays below the current folder.
+#[cfg(not(target_os = "linux"))]
+fn reach(path: &Path, dir: bool) -> rustix::io::Result<File> {
+    let mut flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW;
+    if dir {
+        flags |= OFlags::DIRECTORY;
+    }
+    let file = fs::openat(fs::CWD, path, flags, Mode::empty()).map(File::from)?;
+    let cwd = std::env::current_dir()
+        .and_then(|cwd| cwd.canonicalize())
+        .map_err(|_| Errno::NOENT)?;
+    let resolved = path.canonicalize().map_err(|_| Errno::NOENT)?;
+    if !resolved.starts_with(&cwd) {
+        return Err(Errno::EXDEV);
+    }
+    Ok(file)
 }
 
 fn open(path: &Path, dir: bool) -> Result<File> {
@@ -978,6 +1000,7 @@ mod tests {
 
     /// Whatever a change makes under its own name can stay there after a kill,
     /// and nobody knows then why it is there.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_change_gives_no_name_before_all_is_in_it() {
         use rustix::fs::inotify::{CreateFlags, ReadFlags, Reader, WatchFlags, add_watch, init};
