@@ -725,7 +725,15 @@ mod entry_tests {
         assert!(win.contains(&"--gpu".to_owned()));
 
         let chat = strs(effective_args(vec!["/usr/local/bin/entaxis-chat".into()]));
-        assert_eq!(chat, vec!["/usr/local/bin/entaxis-chat", "--native", "--workspace", "."]);
+        assert_eq!(
+            chat,
+            vec![
+                "/usr/local/bin/entaxis-chat",
+                "--native",
+                "--workspace",
+                "."
+            ]
+        );
 
         let custom = strs(effective_args(vec![
             "entaxis-window".into(),
@@ -733,14 +741,14 @@ mod entry_tests {
             "/tmp/p".into(),
         ]));
         assert_eq!(
-            custom.iter().filter(|a| a.as_str() == "--workspace").count(),
+            custom
+                .iter()
+                .filter(|a| a.as_str() == "--workspace")
+                .count(),
             1
         );
 
-        let positional_chat = strs(effective_args(vec![
-            "entaxis-chat".into(),
-            "/tmp/p".into(),
-        ]));
+        let positional_chat = strs(effective_args(vec!["entaxis-chat".into(), "/tmp/p".into()]));
         assert_eq!(
             positional_chat,
             vec!["entaxis-chat", "--native", "--workspace", "/tmp/p"]
@@ -753,11 +761,20 @@ mod entry_tests {
             ]));
             assert_eq!(
                 positional_window,
-                vec!["entaxis-window", "--native", "--gpu", "--workspace", "/tmp/p"]
+                vec![
+                    "entaxis-window",
+                    "--native",
+                    "--gpu",
+                    "--workspace",
+                    "/tmp/p"
+                ]
             );
         }
 
-        let help = strs(effective_args(vec!["entaxis-window".into(), "--help".into()]));
+        let help = strs(effective_args(vec![
+            "entaxis-window".into(),
+            "--help".into(),
+        ]));
         assert_eq!(help, vec!["entaxis-window", "--help"]);
 
         let plain = strs(effective_args(vec!["coding-agent".into()]));
@@ -772,7 +789,10 @@ mod entry_tests {
             "a.json".into(),
             "traces".into(),
         ]));
-        assert_eq!(args, vec!["entaxis-window", "--trace-report", "a.json", "traces"]);
+        assert_eq!(
+            args,
+            vec!["entaxis-window", "--trace-report", "a.json", "traces"]
+        );
         assert!(!args.iter().any(|arg| arg == "--native"));
         assert!(!args.iter().any(|arg| arg == "--workspace"));
         #[cfg(feature = "gpu")]
@@ -801,7 +821,12 @@ mod entry_tests {
         ]));
         assert_eq!(
             args,
-            vec!["entaxis-window", "--status-report", "w1.status.json", "workers"]
+            vec![
+                "entaxis-window",
+                "--status-report",
+                "w1.status.json",
+                "workers"
+            ]
         );
         assert!(!args.iter().any(|arg| arg == "--native"));
         assert!(!args.iter().any(|arg| arg == "--workspace"));
@@ -960,12 +985,7 @@ mod entry_tests {
         let options = Options::parse_from(args);
         assert_eq!(options.native.batch, Some(PathBuf::from("b.json")));
 
-        let options = Options::parse_from([
-            "entaxis-chat",
-            "--batch",
-            "b.json",
-            "--batch-dry-run",
-        ]);
+        let options = Options::parse_from(["entaxis-chat", "--batch", "b.json", "--batch-dry-run"]);
         assert_eq!(options.native.batch, Some(PathBuf::from("b.json")));
         assert!(options.native.batch_dry_run);
         assert!(!options.native.shell);

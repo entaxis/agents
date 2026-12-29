@@ -735,12 +735,24 @@ fn objection(
 
 #[test]
 fn output_limit_guidance_asks_for_smaller_writes() {
-    let guided = objection("output-limit", None, true, 4096).unwrap().unwrap();
-    assert!(guided.why.contains("output limit of 4096 tokens"), "{}", guided.why);
+    let guided = objection("output-limit", None, true, 4096)
+        .unwrap()
+        .unwrap();
+    assert!(
+        guided.why.contains("output limit of 4096 tokens"),
+        "{}",
+        guided.why
+    );
     assert!(guided.why.contains("150 lines"), "{}", guided.why);
     assert!(guided.why.contains("write_file"), "{}", guided.why);
-    let brief = objection("output-limit", None, false, 4096).unwrap().unwrap();
-    assert!(brief.why.contains("Keep your answer brief"), "{}", brief.why);
+    let brief = objection("output-limit", None, false, 4096)
+        .unwrap()
+        .unwrap();
+    assert!(
+        brief.why.contains("Keep your answer brief"),
+        "{}",
+        brief.why
+    );
     assert!(!brief.why.contains("write_file"), "{}", brief.why);
 }
 

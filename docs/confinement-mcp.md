@@ -31,7 +31,11 @@ file read in offline previews, to worker turns in a batch, and to `/sh`.
 confinement. Secrets are masked: credential values are never handed to the
 confined shell or written into the transcript or model context, so a command
 cannot print a provider key and leak it to the model. Confinement and masking
-hold for commands you type and for commands the agent proposes.
+hold for every command, whether you type it or the model proposes it.
+
+`/sh on` turns on the model-callable `run_shell` tool for the session;
+`/sh off` turns it off; `/sh` with no argument shows the current status. The
+tool is off by default.
 
 ## `agentsd` local host
 
@@ -72,12 +76,17 @@ an allowlisted MCP tool the same way it reaches a built-in tool. The gateway
 still holds all provider credentials; neither the clients nor the MCP servers
 see them.
 
-## Opt-in confined shell (`--shell` / `RunShell`)
+## Opt-in confined shell (`--shell` / `run_shell`)
 
-Model-callable confined shell execution is **OFF by default** and requires
-explicit opt-in (`--shell`). Every command runs inside Bubblewrap with home
-secrets masked, a 60 s timeout, a 64 KiB output cap, and a structured
-`ShellReceipt` recording command, exit status, byte count, truncation, and
+Model-callable `run_shell` is **OFF by default**. `--shell` opts in for a
+session, and `/sh on` / `/sh off` toggle it interactively (`/sh` shows the
+status). Every model call always requires interactive person approval in the
+client: **Ctrl+Y** allows that one command and **Ctrl+X** denies it. There is
+no non-interactive approval path.
+
+Each approved command runs behind Bubblewrap (`bwrap`) with home secrets
+masked, a 60 s timeout and a 64 KiB output cap. The result carries a
+`ShellReceipt` recording the command, exit status, byte count, truncation and
 confinement state.
 
 See also [Clients](clients.md) for the commands listed in the chat command

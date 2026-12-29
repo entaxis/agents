@@ -50,7 +50,9 @@ Type `/` to open the command menu and **Tab** to complete commands and paths.
 | `/changes` | List the workspace files changed in this chat, with added and removed lines. |
 | `/export` | Write a JSON trace of this chat to the state folder and print its path. |
 | `/context [kib\|off]` | Show or set the context cap. The cap is at least 16 KiB; `off` removes it. The batch default is 128 KiB. |
-| `/sh <cmd>` | Run a confined shell command in the workspace (Bubblewrap), with secrets masked in the output. |
+| `/sh` | Show whether the model-callable shell tool is on or off. |
+| `/sh on` / `/sh off` | Turn the model-callable `run_shell` tool on or off for this chat. Off by default; `--shell` opts in at startup. |
+| `/sh <cmd>` | Run a confined shell command yourself in the workspace (Bubblewrap), with secrets masked in the output. |
 | `/mcp` | Show the MCP servers and tools of this session (see [Confinement and MCP](confinement-mcp.md)). |
 | `/quit` | Leave the client. |
 
@@ -62,6 +64,10 @@ A footer shows `ask before changes` while the agent is in review mode.
   named files; the prompt says what each choice covers.
 - **Ctrl+X** refuses it. The agent reads that you refused and can propose
   something else. **Esc** cancels the whole turn.
+- A model-proposed `run_shell` command always asks for approval: **Ctrl+Y**
+  allows that one command and **Ctrl+X** denies it. It is available only after
+  `--shell` or `/sh on`, and runs behind Bubblewrap (`bwrap`) with home secrets
+  masked, a 60 s timeout and a 64 KiB output cap.
 - Reads, outlines and searches do not ask for approval.
 - The window shows the same choices as buttons.
 - A change that runs the project's checks stays in a read-only checkout while

@@ -393,10 +393,9 @@ impl Action {
                     V2_ListOf(&tasks.iter().map(DelegatedTask::value).collect()),
                 )],
             ),
-            Self::RunShell { command } => record(
-                "agentic-sdk::RunShell",
-                &[("command", text(command))],
-            ),
+            Self::RunShell { command } => {
+                record("agentic-sdk::RunShell", &[("command", text(command))])
+            }
         };
         V2_Ctor(
             &key("agentic-sdk::WorkspaceAction"),

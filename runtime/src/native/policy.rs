@@ -5,7 +5,11 @@ use serde::de::DeserializeOwned;
 
 fn query<T: DeserializeOwned>(op: &str, values: &[(&str, Val)]) -> Result<T> {
     let mut answer = client(op, values)?;
-    decode(&answer.remove(b"returns".as_slice()).ok_or("missing-answer")?)
+    decode(
+        &answer
+            .remove(b"returns".as_slice())
+            .ok_or("missing-answer")?,
+    )
 }
 
 /// Whether a check may see this environment variable. Fails closed.
@@ -110,9 +114,14 @@ pub fn check_timeout_argv(timeout_secs: i64, inner: &[String]) -> Result<Vec<Str
 /// The task file names a project may use, in the order they are tried.
 pub fn check_taskfile_names() -> Vec<String> {
     query("checkTaskfileNames", &[]).unwrap_or_else(|_| {
-        ["Taskfile.yml", "Taskfile.yaml", "taskfile.yml", "taskfile.yaml"]
-            .map(str::to_owned)
-            .to_vec()
+        [
+            "Taskfile.yml",
+            "Taskfile.yaml",
+            "taskfile.yml",
+            "taskfile.yaml",
+        ]
+        .map(str::to_owned)
+        .to_vec()
     })
 }
 
@@ -159,10 +168,7 @@ pub fn check_description(can_write: bool, reviewer: bool) -> Result<String> {
 pub fn settings_refusal(reason: &str, has_routes: bool) -> Result<Option<String>> {
     query(
         "settingsRefusal",
-        &[
-            ("reason", text(reason)),
-            ("hasRoutes", ValBool(has_routes)),
-        ],
+        &[("reason", text(reason)), ("hasRoutes", ValBool(has_routes))],
     )
 }
 
@@ -341,23 +347,37 @@ pub fn web_url_allowed(
 
 /// Whether the user denied the tool action. Fails closed.
 pub fn tool_denied(ok: bool, output: &str) -> bool {
-    query("toolDenied", &[("ok", ValBool(ok)), ("output", text(output))]).unwrap_or(false)
+    query(
+        "toolDenied",
+        &[("ok", ValBool(ok)), ("output", text(output))],
+    )
+    .unwrap_or(false)
 }
 
 /// Whether the tool refused the action. Fails closed.
 pub fn tool_refused(ok: bool, output: &str) -> bool {
-    query("toolRefused", &[("ok", ValBool(ok)), ("output", text(output))]).unwrap_or(false)
+    query(
+        "toolRefused",
+        &[("ok", ValBool(ok)), ("output", text(output))],
+    )
+    .unwrap_or(false)
 }
 
 /// The command of a check that the session hands to the user.
 pub fn handed_check_command(ok: bool, output: &str) -> Result<Option<String>> {
-    query("handedCheckCommand", &[("ok", ValBool(ok)), ("output", text(output))])
+    query(
+        "handedCheckCommand",
+        &[("ok", ValBool(ok)), ("output", text(output))],
+    )
 }
 
 /// A duration at a glance: `<1ms`, whole milliseconds, one decimal, then
 /// minutes and seconds.
 pub fn format_duration(millis: i64, non_zero: bool) -> Result<String> {
-    query("formatDuration", &[("millis", V2_Int(millis)), ("nonZero", ValBool(non_zero))])
+    query(
+        "formatDuration",
+        &[("millis", V2_Int(millis)), ("nonZero", ValBool(non_zero))],
+    )
 }
 
 /// The command, help text and key of a slash-command menu row. The rules are
@@ -399,8 +419,7 @@ pub fn language_keyword(family: &str, word: &str) -> bool {
 
 /// How a language tag is highlighted: `diff`, `plain` prose, or `code`.
 pub fn language_mode(language: &str) -> String {
-    query("languageMode", &[("language", text(language))])
-        .unwrap_or_else(|_| "code".to_owned())
+    query("languageMode", &[("language", text(language))]).unwrap_or_else(|_| "code".to_owned())
 }
 
 /// Whether `rest` starts a line comment of its syntax-highlighting family.

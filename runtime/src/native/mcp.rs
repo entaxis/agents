@@ -24,10 +24,14 @@ pub const DEFAULT_MCP_TIMEOUT_MS: u64 = 30_000;
 #[serde(deny_unknown_fields)]
 pub struct McpServerConfig {
     pub command: String,
-    #[serde(default)] pub args: Vec<String>,
-    #[serde(default)] pub env: BTreeMap<String, String>,
-    #[serde(default)] pub allowed_tools: Vec<String>,
-    #[serde(default)] pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub allowed_tools: Vec<String>,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -55,8 +59,7 @@ pub fn load_config(path: &Path) -> Result<McpConfig, String> {
     }
     let text = fs::read_to_string(path)
         .map_err(|e| format!("cannot read MCP config {}: {e}", path.display()))?;
-    serde_json::from_str(&text)
-        .map_err(|e| format!("invalid MCP config {}: {e}", path.display()))
+    serde_json::from_str(&text).map_err(|e| format!("invalid MCP config {}: {e}", path.display()))
 }
 
 pub struct McpBroker {
@@ -69,12 +72,18 @@ impl McpBroker {
         let mut servers = BTreeMap::new();
         let mut allowed_counts = BTreeMap::new();
         for (name, server) in &config.servers {
-            let client = McpClient::connect(server)
-                .map_err(|e| format!("MCP server {name}: {e}"))?;
-            allowed_counts.insert(name.clone(), server.allowed_tools.iter().collect::<BTreeSet<_>>().len());
+            let client =
+                McpClient::connect(server).map_err(|e| format!("MCP server {name}: {e}"))?;
+            allowed_counts.insert(
+                name.clone(),
+                server.allowed_tools.iter().collect::<BTreeSet<_>>().len(),
+            );
             servers.insert(name.clone(), RefCell::new(client));
         }
-        Ok(Self { servers, allowed_counts })
+        Ok(Self {
+            servers,
+            allowed_counts,
+        })
     }
 
     /// The configured server names, in map order.
@@ -85,7 +94,11 @@ impl McpBroker {
     pub fn list_tools(&mut self) -> Result<Vec<(String, McpTool)>, String> {
         let mut listed = Vec::new();
         for (name, client) in &mut self.servers {
-            for tool in client.get_mut().list_tools().map_err(|e| format!("MCP server {name}: {e}"))? {
+            for tool in client
+                .get_mut()
+                .list_tools()
+                .map_err(|e| format!("MCP server {name}: {e}"))?
+            {
                 listed.push((name.clone(), tool));
             }
         }
@@ -129,7 +142,11 @@ impl McpBroker {
     }
 
     /// Call a tool addressed by its `mcp__server__tool` namespaced name.
-    pub fn call_namespaced(&mut self, namespaced: &str, arguments: Value) -> Result<String, String> {
+    pub fn call_namespaced(
+        &mut self,
+        namespaced: &str,
+        arguments: Value,
+    ) -> Result<String, String> {
         let Some(server) = policy::mcp_tool_server(namespaced) else {
             return Err(format!("unknown MCP tool: {namespaced}"));
         };
@@ -145,7 +162,11 @@ impl McpBroker {
         self.list_all_allowlisted_tools()
             .into_iter()
             .map(|(server, tool)| {
-                (policy::mcp_tool_name(&server, &tool.name), tool.description, tool.input_schema)
+                (
+                    policy::mcp_tool_name(&server, &tool.name),
+                    tool.description,
+                    tool.input_schema,
+                )
             })
             .collect()
     }
@@ -154,11 +175,13 @@ impl McpBroker {
     pub fn extra_tools(&self) -> Vec<super::protocol::ExtraTool> {
         self.tool_definitions()
             .into_iter()
-            .map(|(name, description, input_schema)| super::protocol::ExtraTool {
-                name,
-                description,
-                input_schema,
-            })
+            .map(
+                |(name, description, input_schema)| super::protocol::ExtraTool {
+                    name,
+                    description,
+                    input_schema,
+                },
+            )
             .collect()
     }
 
@@ -203,8 +226,10 @@ impl McpBroker {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpTool {
     pub name: String,
-    #[serde(default)] pub description: String,
-    #[serde(default, rename = "inputSchema")] pub input_schema: Value,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, rename = "inputSchema")]
+    pub input_schema: Value,
 }
 
 pub type McpToolInfo = McpTool;
@@ -230,19 +255,41 @@ impl McpClient {
             }
         }
         envs.extend(
-            config.env.iter().map(|(key, value)| (OsString::from(key), OsString::from(value))),
+            config
+                .env
+                .iter()
+                .map(|(key, value)| (OsString::from(key), OsString::from(value))),
         );
         let mut command = os::setpriv_command(&config.command, &config.args, &envs);
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
         os::close_extra_fds();
-        let mut child = command.spawn().map_err(|e| format!("mcp server failed to start: {e}"))?;
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("mcp server failed to start: {e}"))?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             os::terminate_group(&mut child);
             return Err("mcp server pipes are unavailable".into());
         };
-        let allowed: Vec<String> = config.allowed_tools.iter().cloned().collect::<BTreeSet<_>>().into_iter().collect();
-        let timeout = Duration::from_millis(config.timeout_ms.unwrap_or(DEFAULT_MCP_TIMEOUT_MS).max(1));
-        let mut client = Self { child, stdin: BufWriter::new(stdin), stdout: BufReader::new(stdout), next_id: 0, allowed, timeout };
+        let allowed: Vec<String> = config
+            .allowed_tools
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let timeout =
+            Duration::from_millis(config.timeout_ms.unwrap_or(DEFAULT_MCP_TIMEOUT_MS).max(1));
+        let mut client = Self {
+            child,
+            stdin: BufWriter::new(stdin),
+            stdout: BufReader::new(stdout),
+            next_id: 0,
+            allowed,
+            timeout,
+        };
         client.initialize()?;
         Ok(client)
     }
@@ -257,8 +304,12 @@ impl McpClient {
     }
     fn send(&mut self, message: &Value) -> Result<(), String> {
         serde_json::to_writer(&mut self.stdin, message).map_err(|_| "cannot encode mcp request")?;
-        self.stdin.write_all(b"\n").map_err(|e| format!("mcp write failed: {e}"))?;
-        self.stdin.flush().map_err(|e| format!("mcp write failed: {e}"))
+        self.stdin
+            .write_all(b"\n")
+            .map_err(|e| format!("mcp write failed: {e}"))?;
+        self.stdin
+            .flush()
+            .map_err(|e| format!("mcp write failed: {e}"))
     }
     fn notify(&mut self, method: &str, params: Value) -> Result<(), String> {
         self.send(&json!({"jsonrpc": "2.0", "method": method, "params": params}))
@@ -270,11 +321,16 @@ impl McpClient {
         loop {
             let line = self.read_bounded_line()?;
             let reply: Value = serde_json::from_str(&line).map_err(|_| "invalid mcp response")?;
-            if reply.get("id").and_then(Value::as_u64) != Some(id) { continue; }
+            if reply.get("id").and_then(Value::as_u64) != Some(id) {
+                continue;
+            }
             let Some(error) = reply.get("error") else {
                 return Ok(reply.get("result").cloned().unwrap_or(Value::Null));
             };
-            let message = error.get("message").and_then(Value::as_str).unwrap_or("mcp error");
+            let message = error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("mcp error");
             return Err(format!("mcp error: {message}"));
         }
     }
@@ -296,7 +352,8 @@ impl McpClient {
     pub fn list_tools(&mut self) -> Result<Vec<McpTool>, String> {
         let result = self.request("tools/list", json!({}))?;
         let listed = result.get("tools").cloned().unwrap_or_else(|| json!([]));
-        let tools: Vec<McpTool> = serde_json::from_value(listed).map_err(|_| "invalid mcp tool list")?;
+        let tools: Vec<McpTool> =
+            serde_json::from_value(listed).map_err(|_| "invalid mcp tool list")?;
         // Fail closed: an empty allowlist refuses every tool.
         let allowed = &self.allowed;
         Ok(tools
@@ -311,11 +368,15 @@ impl McpClient {
         let result = self.request("tools/call", json!({"name": name, "arguments": arguments}))?;
         let mut text = content_text(&result);
         if result.get("isError").and_then(Value::as_bool) == Some(true) {
-            return Err(format!("mcp tool failed: {name} {text}").trim_end().to_owned());
+            return Err(format!("mcp tool failed: {name} {text}")
+                .trim_end()
+                .to_owned());
         }
         if text.len() > MAX_MCP_OUTPUT_BYTES {
             let mut end = MAX_MCP_OUTPUT_BYTES;
-            while !text.is_char_boundary(end) { end -= 1; }
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
             text.truncate(end);
             text.push_str("\n[output truncated]");
         }
@@ -325,10 +386,17 @@ impl McpClient {
 
 /// Join the text content items of a tool result.
 fn content_text(result: &Value) -> String {
-    result.get("content").and_then(Value::as_array).map_or_else(String::new, |items| {
-        items.iter().filter(|i| i.get("type").and_then(Value::as_str) == Some("text"))
-            .filter_map(|i| i.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n")
-    })
+    result
+        .get("content")
+        .and_then(Value::as_array)
+        .map_or_else(String::new, |items| {
+            items
+                .iter()
+                .filter(|i| i.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|i| i.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
 }
 
 impl Drop for McpClient {
@@ -374,7 +442,9 @@ done"#;
     #[test]
     fn mcp_connect_lists_calls_and_isolates_env() {
         // An ambient provider key must never reach the server.
-        unsafe { env::set_var("OPENROUTER_API_KEY", "ambient-provider-key"); }
+        unsafe {
+            env::set_var("OPENROUTER_API_KEY", "ambient-provider-key");
+        }
         let mut client = McpClient::connect(&mock_config()).unwrap();
         let tools = client.list_tools().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
@@ -384,10 +454,15 @@ done"#;
         assert!(env_text.ends_with("key="), "{env_text}");
         assert!(!env_text.contains("ambient-provider-key"), "{env_text}");
         // Refused before anything reaches the wire, so the next call stays in sync.
-        assert_eq!(client.call_tool("hidden", json!({})).unwrap_err(), "tool not allowed: hidden");
+        assert_eq!(
+            client.call_tool("hidden", json!({})).unwrap_err(),
+            "tool not allowed: hidden"
+        );
         assert_eq!(client.call_tool("ping", json!({})).unwrap(), "pong");
         drop(client);
-        unsafe { env::remove_var("OPENROUTER_API_KEY"); }
+        unsafe {
+            env::remove_var("OPENROUTER_API_KEY");
+        }
     }
 
     #[test]
@@ -396,8 +471,14 @@ done"#;
         config.allowed_tools = Vec::new();
         let mut client = McpClient::connect(&config).unwrap();
         assert!(client.list_tools().unwrap().is_empty());
-        assert_eq!(client.call_tool("ping", json!({})).unwrap_err(), "tool not allowed: ping");
-        assert_eq!(client.call_tool("env", json!({})).unwrap_err(), "tool not allowed: env");
+        assert_eq!(
+            client.call_tool("ping", json!({})).unwrap_err(),
+            "tool not allowed: ping"
+        );
+        assert_eq!(
+            client.call_tool("env", json!({})).unwrap_err(),
+            "tool not allowed: env"
+        );
     }
 
     #[test]
@@ -480,23 +561,32 @@ done"#;
         };
         let mut broker = McpBroker::from_config(&config).unwrap();
         let definitions = broker.tool_definitions();
-        let names: Vec<&str> = definitions.iter().map(|(name, _, _)| name.as_str()).collect();
+        let names: Vec<&str> = definitions
+            .iter()
+            .map(|(name, _, _)| name.as_str())
+            .collect();
         assert_eq!(names, ["mcp__alpha__ping", "mcp__alpha__env"]);
         assert_eq!(definitions[0].1, "Ping");
         assert_eq!(definitions[0].2, json!({}));
         assert_eq!(definitions[1].1, "Env");
         assert_eq!(
-            broker.call_namespaced("mcp__alpha__ping", json!({})).unwrap(),
+            broker
+                .call_namespaced("mcp__alpha__ping", json!({}))
+                .unwrap(),
             "pong"
         );
-        let env_text = broker.call_namespaced("mcp__alpha__env", json!({})).unwrap();
+        let env_text = broker
+            .call_namespaced("mcp__alpha__env", json!({}))
+            .unwrap();
         assert!(env_text.contains("token=secret-token"), "{env_text}");
         assert_eq!(
             broker.call_namespaced("not-a-tool", json!({})).unwrap_err(),
             "unknown MCP tool: not-a-tool"
         );
         assert_eq!(
-            broker.call_namespaced("mcp__alpha__hidden", json!({})).unwrap_err(),
+            broker
+                .call_namespaced("mcp__alpha__hidden", json!({}))
+                .unwrap_err(),
             "tool not allowed: hidden"
         );
     }
@@ -547,8 +637,18 @@ done"#;
             .unwrap();
         let stdin = BufWriter::new(child.stdin.take().unwrap());
         let stdout = BufReader::new(child.stdout.take().unwrap());
-        let mut client = McpClient { child, stdin, stdout, next_id: 0, allowed: Vec::new(), timeout: Duration::from_secs(30) };
-        assert_eq!(client.read_bounded_line().unwrap_err(), "mcp response exceeded line limit");
+        let mut client = McpClient {
+            child,
+            stdin,
+            stdout,
+            next_id: 0,
+            allowed: Vec::new(),
+            timeout: Duration::from_secs(30),
+        };
+        assert_eq!(
+            client.read_bounded_line().unwrap_err(),
+            "mcp response exceeded line limit"
+        );
     }
 
     #[test]
@@ -561,9 +661,15 @@ done"#;
             timeout_ms: Some(100),
         };
         let started = Instant::now();
-        let error = McpClient::connect(&config).err().expect("connect should time out");
+        let error = McpClient::connect(&config)
+            .err()
+            .expect("connect should time out");
         assert!(error.contains("timed out"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

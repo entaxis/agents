@@ -89,7 +89,8 @@ fn proposal(action: &Action, look: &Look) -> Result<String> {
         }
         Action::WriteFile { path, content } => {
             lines(&mut text, '+', content);
-            if let Some(note) = policy::write_file_note(content.is_empty(), content.ends_with('\n'))?
+            if let Some(note) =
+                policy::write_file_note(content.is_empty(), content.ends_with('\n'))?
             {
                 writeln!(text, "{note}").unwrap();
             }

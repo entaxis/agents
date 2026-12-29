@@ -147,15 +147,14 @@ fn work_worker(spec: &WorkBatchSpec, item: &WorkItem) -> Result<BatchWorker, Str
         return Err(format!("work-worker-scope-missing:{}", item.id));
     }
     let budget = over.budget_cents.unwrap_or(DEFAULT_WORK_BUDGET_CENTS);
-    let budget_cents = i64::try_from(budget)
-        .map_err(|_| format!("work-worker-budget-invalid:{}", item.id))?;
+    let budget_cents =
+        i64::try_from(budget).map_err(|_| format!("work-worker-budget-invalid:{}", item.id))?;
     let turns = over.max_turns.unwrap_or(DEFAULT_WORK_MAX_TURNS);
     let max_turns =
         usize::try_from(turns).map_err(|_| format!("work-worker-turns-invalid:{}", item.id))?;
     let context_kib = match over.context_kib {
         Some(kib) => Some(
-            usize::try_from(kib)
-                .map_err(|_| format!("work-worker-context-invalid:{}", item.id))?,
+            usize::try_from(kib).map_err(|_| format!("work-worker-context-invalid:{}", item.id))?,
         ),
         None => Some(default_context_kib()),
     };
@@ -228,7 +227,13 @@ pub struct WorkReceiptTelemetry {
 }
 
 /// Deterministic short receipt identifier (`rcpt-<12 hex>`) from the item's telemetry.
-pub fn make_receipt_id(item_id: &str, outcome: &str, changed_files: usize, tokens: u64, duration_ms: u64) -> String {
+pub fn make_receipt_id(
+    item_id: &str,
+    outcome: &str,
+    changed_files: usize,
+    tokens: u64,
+    duration_ms: u64,
+) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(item_id.as_bytes());
@@ -416,14 +421,21 @@ mod tests {
             item("a", "entaxis", "open", &["src/a.rs"]),
             item("b", "entaxis", "open", &["src/b.rs"]),
         ];
-        let spec = spec_with(&[("a", "/tmp/a", &["src/a.rs"]), ("b", "/tmp/b", &["src/b.rs"])]);
+        let spec = spec_with(&[
+            ("a", "/tmp/a", &["src/a.rs"]),
+            ("b", "/tmp/b", &["src/b.rs"]),
+        ]);
         let manifest = build_batch_manifest(&spec, &items).unwrap();
         assert_eq!(manifest.workers.len(), 2);
         assert_eq!(manifest.max_budget_cents, 1000);
         assert_eq!(manifest.workers[0].name, "a");
         assert_eq!(manifest.workers[0].workspace, PathBuf::from("/tmp/a"));
         assert!(manifest.workers[0].prompt.contains("Fix a"));
-        assert!(manifest.workers[0].prompt.contains("Closing test: cargo test"));
+        assert!(
+            manifest.workers[0]
+                .prompt
+                .contains("Closing test: cargo test")
+        );
         assert!(manifest.workers[0].write);
         assert!(manifest.workers[0].require_changes);
         assert_eq!(manifest.workers[0].context_kib, Some(default_context_kib()));
@@ -443,7 +455,10 @@ mod tests {
             "batch-paths-overlap"
         );
 
-        let over = spec_with(&[("a", "/tmp/a", &["src/a.rs"]), ("b", "/tmp/b", &["src/b.rs"])]);
+        let over = spec_with(&[
+            ("a", "/tmp/a", &["src/a.rs"]),
+            ("b", "/tmp/b", &["src/b.rs"]),
+        ]);
         let mut tight = over;
         tight.max_budget_cents = 150;
         let items = vec![

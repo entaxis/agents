@@ -10,7 +10,11 @@ use std::time::Duration;
 
 fn query<T: serde::de::DeserializeOwned>(op: &str, values: &[(&str, Val)]) -> Result<T> {
     let mut answer = client(op, values)?;
-    decode(&answer.remove(b"returns".as_slice()).ok_or("missing-answer")?)
+    decode(
+        &answer
+            .remove(b"returns".as_slice())
+            .ok_or("missing-answer")?,
+    )
 }
 
 /// Whether a peer name is safe as one socket file name: non-empty ASCII
@@ -151,7 +155,10 @@ impl BusListener {
     /// Accept one connection, read one bounded JSON line (at most 32 KiB) and
     /// return the envelope. Fails closed on oversized or invalid lines and on
     /// an unsafe sender name.
-    pub fn accept_one(&self, read_timeout: Option<Duration>) -> std::result::Result<BusEnvelope, String> {
+    pub fn accept_one(
+        &self,
+        read_timeout: Option<Duration>,
+    ) -> std::result::Result<BusEnvelope, String> {
         let (stream, _) = self
             .listener
             .accept()
@@ -178,7 +185,8 @@ impl BusListener {
 
 /// The runtime directory of the session, from `XDG_RUNTIME_DIR`.
 pub fn default_runtime_dir() -> Result<PathBuf> {
-    let value = std::env::var("XDG_RUNTIME_DIR").map_err(|_| "bus-runtime-dir-missing".to_string())?;
+    let value =
+        std::env::var("XDG_RUNTIME_DIR").map_err(|_| "bus-runtime-dir-missing".to_string())?;
     if value.is_empty() {
         return Err("bus-runtime-dir-missing".into());
     }

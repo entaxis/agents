@@ -1,8 +1,7 @@
 //! Start a sibling `agents-gateway` automatically when the default local socket
 //! is offline and a routes configuration is installed.
 use std::{
-    env,
-    fs,
+    env, fs,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -26,18 +25,12 @@ pub(super) fn ensure_local(socket: &Path) -> bool {
     if UnixStream::connect(socket).is_ok() {
         return false;
     }
-    let Some(binary) = env::current_exe()
-        .ok()
-        .as_deref()
-        .and_then(sibling_gateway)
-    else {
+    let Some(binary) = env::current_exe().ok().as_deref().and_then(sibling_gateway) else {
         return false;
     };
     let Some(config) = find_routes_config(
         env::var_os("AGENTS_ROUTES").map(PathBuf::from).as_deref(),
-        env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .as_deref(),
+        env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).as_deref(),
         env::var_os("XDG_DATA_HOME").map(PathBuf::from).as_deref(),
         env::var_os("HOME").map(PathBuf::from).as_deref(),
     ) else {

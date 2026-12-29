@@ -6,7 +6,11 @@ use std::path::PathBuf;
 
 fn query<T: serde::de::DeserializeOwned>(op: &str, values: &[(&str, Val)]) -> Result<T> {
     let mut answer = client(op, values)?;
-    decode(&answer.remove(b"returns".as_slice()).ok_or("missing-answer")?)
+    decode(
+        &answer
+            .remove(b"returns".as_slice())
+            .ok_or("missing-answer")?,
+    )
 }
 
 /// Whether no two workers of the batch own overlapping paths. Fails closed.
@@ -28,13 +32,20 @@ pub fn budget_allowed(worker_cents: &[i64], max_cents: i64) -> bool {
 
 /// Whether a batch concurrency limit is positive. Fails closed.
 pub fn concurrency_allowed(max_concurrency: usize) -> bool {
-    query("batchConcurrencyAllowed", &[("maxConcurrency", V2_Int(max_concurrency as i64))])
-        .unwrap_or(false)
+    query(
+        "batchConcurrencyAllowed",
+        &[("maxConcurrency", V2_Int(max_concurrency as i64))],
+    )
+    .unwrap_or(false)
 }
 
 /// Whether a context cap in KiB is at least 16. Fails closed.
 pub fn context_allowed(context_kib: usize) -> bool {
-    query("batchContextAllowed", &[("contextKib", V2_Int(context_kib as i64))]).unwrap_or(false)
+    query(
+        "batchContextAllowed",
+        &[("contextKib", V2_Int(context_kib as i64))],
+    )
+    .unwrap_or(false)
 }
 
 /// The default context cap in KiB when a worker does not set one.
@@ -258,8 +269,7 @@ pub fn validate_manifest(manifest: &BatchManifest) -> Result<()> {
             return Err("batch-verify-invalid".into());
         }
     }
-    let worker_paths: Vec<Vec<String>> =
-        manifest.workers.iter().map(|w| w.paths.clone()).collect();
+    let worker_paths: Vec<Vec<String>> = manifest.workers.iter().map(|w| w.paths.clone()).collect();
     if !paths_disjoint(&worker_paths) {
         return Err("batch-paths-overlap".into());
     }
@@ -440,10 +450,7 @@ mod tests {
     fn validate_manifest_rejects_unsafe_notify_peer() {
         let mut bad = manifest(vec![worker("alpha", &["src/a.rs"], 100)], 100);
         bad.notify_peer = Some("../escape".into());
-        assert_eq!(
-            validate_manifest(&bad).unwrap_err(),
-            "batch-notify-invalid"
-        );
+        assert_eq!(validate_manifest(&bad).unwrap_err(), "batch-notify-invalid");
 
         let mut good = manifest(vec![worker("beta", &["src/b.rs"], 100)], 100);
         good.notify_peer = Some("governor".into());

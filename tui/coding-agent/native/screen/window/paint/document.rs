@@ -675,9 +675,7 @@ impl Page<'_> {
                         bars.push((x, shared, ink, kind.is_some()));
                         x += 18.;
                         if let Some(kind) = kind.filter(|_| !shared) {
-                            let name =
-                                self.p
-                                    .layout_no_wrap(notice(kind).0, self.strong(15.), ink);
+                            let name = self.p.layout_no_wrap(notice(kind).0, self.strong(15.), ink);
                             leads.push(plain(vec2(x, top + 8.), name));
                             top += 31.;
                         } else if kind.is_none() {
@@ -835,7 +833,10 @@ impl Page<'_> {
         let room = (width - x).max(120.);
         let w = room.min(520.);
         let h = 160.;
-        let name = src.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(src);
+        let name = src
+            .rsplit(['/', '\\'])
+            .find(|part| !part.is_empty())
+            .unwrap_or(src);
         let title = match alt.trim() {
             "" => name,
             alt => alt,

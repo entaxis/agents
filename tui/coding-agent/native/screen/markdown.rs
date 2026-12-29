@@ -776,7 +776,9 @@ mod tests {
         );
         let table = show("| Pic | N |\n|--|--|\n| ![chart](docs/chart.png) | 1 |", 60);
         assert!(
-            table.iter().any(|row| row.contains("chart (docs/chart.png)")),
+            table
+                .iter()
+                .any(|row| row.contains("chart (docs/chart.png)")),
             "{table:#?}"
         );
     }

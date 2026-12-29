@@ -385,15 +385,14 @@ impl Page<'_> {
             c.muted,
         );
         let line = Stroke::new(1_f32, c.edge.gamma_multiply(0.55));
-        p.hline((rect.left() + 10.)..=(rect.right() - 10.), rect.top() + 33., line);
+        p.hline(
+            (rect.left() + 10.)..=(rect.right() - 10.),
+            rect.top() + 33.,
+            line,
+        );
         fit(
             &p,
-            area(
-                rect.left() + 12.,
-                rect.top() + 36.,
-                rect.width() - 24.,
-                16.,
-            ),
+            area(rect.left() + 12., rect.top() + 36., rect.width() - 24., 16.),
             "Shift+Enter ↑   Enter ↓   Esc close",
             FontId::proportional(11.5),
             c.muted,

@@ -171,7 +171,10 @@ fn handle_context_command(arg: &str) -> String {
             None => "Context cap: route default (use `/context <KiB>` to set, >= 16)".into(),
         };
     }
-    if matches!(arg.to_ascii_lowercase().as_str(), "off" | "none" | "default") {
+    if matches!(
+        arg.to_ascii_lowercase().as_str(),
+        "off" | "none" | "default"
+    ) {
         agents_runtime::native::protocol::set_context_kib_cap(None);
         return "Context cap cleared (route default).".into();
     }
@@ -184,6 +187,36 @@ fn handle_context_command(arg: &str) -> String {
     }
 }
 
+fn shell_allowed(enabled: bool) -> Option<Vec<Tool>> {
+    enabled.then(|| Tool::ALL.to_vec())
+}
+
+fn shell_enabled(run: &Run) -> bool {
+    run.allowed
+        .as_ref()
+        .is_some_and(|tools| tools.contains(&Tool::RunShell))
+}
+
+fn handle_shell_toggle(run: &mut Run, arg: &str) -> Option<String> {
+    if arg.is_empty() {
+        return Some(format!(
+            "Model shell tool: {}. Use `/sh on|off` to toggle or `/sh <command>` to run inside bwrap.",
+            if shell_enabled(run) { "on" } else { "off" }
+        ));
+    }
+    if arg.eq_ignore_ascii_case("on") {
+        run.allowed = shell_allowed(true);
+        return Some(
+            "Model shell tool: on (run_shell requires approval; confined behind bwrap).".into(),
+        );
+    }
+    if arg.eq_ignore_ascii_case("off") {
+        run.allowed = None;
+        return Some("Model shell tool: off (default).".into());
+    }
+    None
+}
+
 fn spawn_batch_worker(
     exe: &Path,
     manifest: &agents_runtime::native::batch::BatchManifest,
@@ -194,11 +227,14 @@ fn spawn_batch_worker(
     let status_path = status_dir.join(format!("{}.status.json", worker.name));
     let trace_path = trace_dir.join(format!("{}.trace.json", worker.name));
     let log_path = status_dir.join(format!("{}.log", worker.name));
-    let log = std::fs::File::create(&log_path)
-        .map_err(|e| format!("{}: {e}", log_path.display()))?;
+    let log =
+        std::fs::File::create(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
     let err_log = log.try_clone().map_err(|e| e.to_string())?;
     let mut command = std::process::Command::new(exe);
-    command.arg("--native").arg("--workspace").arg(&worker.workspace);
+    command
+        .arg("--native")
+        .arg("--workspace")
+        .arg(&worker.workspace);
     if worker.write {
         command.arg("--write");
     }
@@ -248,10 +284,14 @@ struct BatchWorkerSummary {
 /// its own live status, trace and log, then return the combined reports.
 pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
     use agents_runtime::native::batch::BatchManifest;
-    let bytes = std::fs::read(manifest_path)
-        .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
-    let manifest: BatchManifest = serde_json::from_slice(&bytes)
-        .map_err(|e| format!("{}: invalid batch manifest JSON: {e}", manifest_path.display()))?;
+    let bytes =
+        std::fs::read(manifest_path).map_err(|e| format!("{}: {e}", manifest_path.display()))?;
+    let manifest: BatchManifest = serde_json::from_slice(&bytes).map_err(|e| {
+        format!(
+            "{}: invalid batch manifest JSON: {e}",
+            manifest_path.display()
+        )
+    })?;
     let (report, _) = run_batch_manifest(&manifest, dry_run)?;
     Ok(report)
 }
@@ -260,8 +300,7 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
 /// batch manifest, run it (or dry-run it), and emit structured work receipts.
 pub(super) fn run_from_work(spec_path: &Path, dry_run: bool) -> Result<String> {
     use agents_runtime::native::{batch, work_items};
-    let bytes = std::fs::read(spec_path)
-        .map_err(|e| format!("{}: {e}", spec_path.display()))?;
+    let bytes = std::fs::read(spec_path).map_err(|e| format!("{}: {e}", spec_path.display()))?;
     let spec: work_items::WorkBatchSpec = serde_json::from_slice(&bytes)
         .map_err(|e| format!("{}: invalid work batch spec JSON: {e}", spec_path.display()))?;
     let store = spec
@@ -335,16 +374,25 @@ fn run_batch_manifest(
         let Some(index) = pending.pop_front() else {
             break;
         };
-        children.push(spawn_batch_worker(&exe, manifest, &manifest.workers[index])?);
+        children.push(spawn_batch_worker(
+            &exe,
+            manifest,
+            &manifest.workers[index],
+        )?);
     }
     let mut failed: Vec<String> = Vec::new();
-    let mut last_lines: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut last_lines: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
     while !children.is_empty() || !pending.is_empty() {
         while children.len() < limit {
             let Some(index) = pending.pop_front() else {
                 break;
             };
-            children.push(spawn_batch_worker(&exe, manifest, &manifest.workers[index])?);
+            children.push(spawn_batch_worker(
+                &exe,
+                manifest,
+                &manifest.workers[index],
+            )?);
         }
         let mut index = 0;
         while index < children.len() {
@@ -400,7 +448,8 @@ fn run_batch_manifest(
         Err(reason) => out.push_str(&format!("trace report unavailable: {reason}\n")),
     }
     out.push_str("\nChanges\n");
-    let loaded_statuses = export::load_statuses(std::slice::from_ref(&status_dir)).unwrap_or_default();
+    let loaded_statuses =
+        export::load_statuses(std::slice::from_ref(&status_dir)).unwrap_or_default();
     let mut summaries: Vec<BatchWorkerSummary> = Vec::with_capacity(manifest.workers.len());
     for worker in &manifest.workers {
         let workspace = Path::new(&worker.workspace);
@@ -410,10 +459,8 @@ fn run_batch_manifest(
             entry.starts_with(&format!("{} ", worker.name))
                 || entry.starts_with(&format!("{}:", worker.name))
         });
-        if !agents_runtime::native::batch::changes_satisfied(
-            worker.require_changes,
-            changed.len(),
-        ) {
+        if !agents_runtime::native::batch::changes_satisfied(worker.require_changes, changed.len())
+        {
             failed.push(format!("{} (no-changes)", worker.name));
             worker_failed = true;
         }
@@ -599,9 +646,7 @@ fn batch_dry_run_reports_overlaps() {
     std::fs::write(&path, manifest.to_string()).unwrap();
     let plan = run_batch(&path, true).unwrap();
     assert!(plan.contains("Batch dry run (valid)\n"));
-    assert!(plan.contains(
-        "Workers: 2  Max budget: 300c  Max concurrency: unlimited\n"
-    ));
+    assert!(plan.contains("Workers: 2  Max budget: 300c  Max concurrency: unlimited\n"));
     let alpha = plan.lines().find(|l| l.starts_with("- alpha")).unwrap();
     assert!(alpha.contains("write=true"));
     assert!(alpha.contains("budget=100c"));
@@ -732,8 +777,8 @@ pub(super) fn mcp_call(
     let arguments = match raw_args.map(str::trim) {
         None | Some("") => serde_json::json!({}),
         Some(raw) => {
-            let value: serde_json::Value = serde_json::from_str(raw)
-                .map_err(|e| format!("invalid JSON arguments: {e}"))?;
+            let value: serde_json::Value =
+                serde_json::from_str(raw).map_err(|e| format!("invalid JSON arguments: {e}"))?;
             if !value.is_object() {
                 return Err("MCP arguments must be a JSON object".into());
             }
@@ -1290,9 +1335,11 @@ fn complete_mention_suffix(draft: &str, cursor: usize, root: &Path) -> Option<St
         .nth(cursor)
         .map_or(draft.len(), |(idx, _)| idx);
     let before = &draft[..end];
-    let start = before.rfind(|ch: char| ch.is_whitespace()).map_or(0, |idx| {
-        idx + before[idx..].chars().next().map_or(0, char::len_utf8)
-    });
+    let start = before
+        .rfind(|ch: char| ch.is_whitespace())
+        .map_or(0, |idx| {
+            idx + before[idx..].chars().next().map_or(0, char::len_utf8)
+        });
     let token = &before[start..];
     let partial = token.strip_prefix('@')?;
     if !agents_runtime::native::policy::mention_safe(partial) {
@@ -1666,8 +1713,8 @@ fn lines(
             }
             Intent::Shell => {
                 let arg = screen.argument.trim();
-                if arg.is_empty() {
-                    println!("Usage: /sh <command> (runs inside bwrap with secrets masked)");
+                if let Some(note) = handle_shell_toggle(&mut run, arg) {
+                    println!("{note}");
                 } else if let Some(root) = run.workspace.as_ref().map(Workspace::root) {
                     let obs = agents_runtime::native::sandbox::run_shell_confined(
                         root,
@@ -1845,9 +1892,8 @@ enum Picker {
 
 /// The columns of a menu row: the command, what it does and its key.
 fn describe(command: &str) -> [String; 3] {
-    agents_runtime::native::policy::command_row(command).unwrap_or_else(|_| {
-        [command.to_owned(), String::new(), String::new()]
-    })
+    agents_runtime::native::policy::command_row(command)
+        .unwrap_or_else(|_| [command.to_owned(), String::new(), String::new()])
 }
 
 const AGENTS: [&str; 3] = ["native", "codex", "claude"];
@@ -2667,20 +2713,23 @@ impl Chat {
                 );
                 let path = export::default_trace_path(&self.record.id)?;
                 export::write_trace(&path, &trace)?;
-                self.log
-                    .push(Message::Note(format!("Exported trace to {}", path.display())));
+                self.log.push(Message::Note(format!(
+                    "Exported trace to {}",
+                    path.display()
+                )));
             }
             Intent::Shell => {
                 let argument = state.argument.trim();
-                if argument.is_empty() {
-                    self.log.push(Message::Note(
-                        "Usage: /sh <command> (runs inside bwrap with secrets masked)".into(),
-                    ));
+                if let Some(note) = handle_shell_toggle(&mut self.run, argument) {
+                    self.log.push(Message::Note(note));
                 } else if let Some(root) = self.run.workspace.as_ref().map(Workspace::root) {
                     let obs = agents_runtime::native::sandbox::run_shell_confined(
                         root,
                         argument,
-                        self.run.workspace.as_ref().is_some_and(Workspace::can_write),
+                        self.run
+                            .workspace
+                            .as_ref()
+                            .is_some_and(Workspace::can_write),
                         &AtomicBool::new(false),
                     );
                     let mut text = format!("$ {argument}\n{}", obs.output);
@@ -2702,10 +2751,7 @@ impl Chat {
                 let mut parts = argument.splitn(3, char::is_whitespace);
                 let server = parts.next().unwrap_or_default();
                 let tool = parts.next().filter(|tool| !tool.is_empty());
-                let rest = parts
-                    .next()
-                    .map(str::trim)
-                    .filter(|rest| !rest.is_empty());
+                let rest = parts.next().map(str::trim).filter(|rest| !rest.is_empty());
                 match tool {
                     None => self
                         .log
@@ -4072,7 +4118,7 @@ pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
         workspace,
         #[cfg(feature = "worker")]
         task: None,
-        allowed: None,
+        allowed: shell_allowed(options.shell),
         reviewer,
         delegates: false,
         max_turns: options.max_turns.unwrap_or(standard.calls),
@@ -4110,4 +4156,29 @@ pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
             None,
         )
     }
+}
+
+#[test]
+fn shell_flag_toggles_run_shell_grant() {
+    let mut run = sample();
+    assert!(!shell_enabled(&run));
+    run.allowed = shell_allowed(true);
+    assert!(shell_enabled(&run));
+    assert_eq!(run.allowed.as_ref().map(Vec::len), Some(Tool::ALL.len()));
+    run.allowed = shell_allowed(false);
+    assert!(run.allowed.is_none());
+}
+
+#[test]
+fn shell_command_toggles_on_and_off() {
+    let mut run = sample();
+    let status = handle_shell_toggle(&mut run, "").unwrap();
+    assert!(status.contains("off"));
+    let on = handle_shell_toggle(&mut run, "ON").unwrap();
+    assert!(on.contains("Model shell tool: on"));
+    assert!(shell_enabled(&run));
+    let off = handle_shell_toggle(&mut run, "off").unwrap();
+    assert!(off.contains("Model shell tool: off"));
+    assert!(!shell_enabled(&run));
+    assert!(handle_shell_toggle(&mut run, "ls").is_none());
 }

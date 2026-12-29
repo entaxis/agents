@@ -1,15 +1,31 @@
-use pulldown_cmark::{html, Event, Options, Parser, Tag};
+use pulldown_cmark::{Event, Options, Parser, Tag, html};
 use std::fs;
 use std::path::Path;
 
 const PAGES: &[(&str, &str, &str)] = &[
     ("docs/README.md", "docs/index.html", "Documentation"),
-    ("docs/install.md", "docs/install.html", "Install & Quickstart"),
-    ("docs/clients.md", "docs/clients.html", "Terminal & GPU Clients"),
+    (
+        "docs/install.md",
+        "docs/install.html",
+        "Install & Quickstart",
+    ),
+    (
+        "docs/clients.md",
+        "docs/clients.html",
+        "Terminal & GPU Clients",
+    ),
     ("docs/batch.md", "docs/batch.html", "Batch & Watch"),
-    ("docs/confinement-mcp.md", "docs/confinement-mcp.html", "Confinement & MCP"),
+    (
+        "docs/confinement-mcp.md",
+        "docs/confinement-mcp.html",
+        "Confinement & MCP",
+    ),
     ("docs/bus-and-sdk.md", "docs/bus-and-sdk.html", "Bus & SDK"),
-    ("docs/developing.md", "docs/developing.html", "Developing from Source"),
+    (
+        "docs/developing.md",
+        "docs/developing.html",
+        "Developing from Source",
+    ),
 ];
 
 fn rewrite_md_link(dest: &str) -> String {
@@ -30,9 +46,19 @@ fn render_md(md: &str) -> String {
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_HEADING_ATTRIBUTES,
     );
     let parser = Parser::new_ext(md, opts).map(|event| match event {
-        Event::Start(Tag::Link { link_type, dest_url, title, id }) => {
+        Event::Start(Tag::Link {
+            link_type,
+            dest_url,
+            title,
+            id,
+        }) => {
             let dest_url = rewrite_md_link(&dest_url);
-            Event::Start(Tag::Link { link_type, dest_url: dest_url.into(), title, id })
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url: dest_url.into(),
+                title,
+                id,
+            })
         }
         other => other,
     });
@@ -49,11 +75,19 @@ fn shell(title: &str, root: &str, active: &str, body: &str) -> String {
         ("Home", "index.html", "home"),
         ("Install", "docs/install.html", "install"),
         ("Docs", "docs/index.html", "docs"),
-        ("Releases", "https://github.com/entaxis/agents/releases", "releases"),
+        (
+            "Releases",
+            "https://github.com/entaxis/agents/releases",
+            "releases",
+        ),
     ];
     let mut links = String::new();
     for (label, href, key) in nav {
-        let class = if key == active { " class=\"active\"" } else { "" };
+        let class = if key == active {
+            " class=\"active\""
+        } else {
+            ""
+        };
         if href.starts_with("https://") {
             links.push_str(&format!(
                 "<a href=\"{href}\" rel=\"noopener\"{class}>{label}</a>"

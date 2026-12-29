@@ -90,8 +90,7 @@ pub fn wait_readable<F: AsFd>(fd: &F, timeout: Duration) -> std::result::Result<
     let deadline = Instant::now() + timeout;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
-        let timespec =
-            Timespec::try_from(remaining).map_err(|_| "timeout too large".to_owned())?;
+        let timespec = Timespec::try_from(remaining).map_err(|_| "timeout too large".to_owned())?;
         let mut fds = [PollFd::new(fd, PollFlags::IN)];
         match poll(&mut fds, Some(&timespec)) {
             Ok(0) => return Ok(false),

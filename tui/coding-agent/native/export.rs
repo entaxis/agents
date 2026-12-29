@@ -76,7 +76,12 @@ pub fn changes_summary(changes: &[String]) -> String {
 pub(super) fn is_change_tool(name: &str) -> bool {
     matches!(
         name,
-        "edit_file" | "write_file" | "delete_file" | "create_folder" | "delete_folder" | "move_file"
+        "edit_file"
+            | "write_file"
+            | "delete_file"
+            | "create_folder"
+            | "delete_folder"
+            | "move_file"
     )
 }
 
@@ -234,8 +239,14 @@ pub fn format_status_report(statuses: &[WorkerStatus]) -> Result<String, String>
 /// table of every worker's state, turn, tools, changes, spend and last tool.
 pub fn format_watch_frame(statuses: &[WorkerStatus], elapsed_secs: u64) -> String {
     let total = statuses.len();
-    let running = statuses.iter().filter(|status| status.phase == "running").count();
-    let done = statuses.iter().filter(|status| status.phase == "done").count();
+    let running = statuses
+        .iter()
+        .filter(|status| status.phase == "running")
+        .count();
+    let done = statuses
+        .iter()
+        .filter(|status| status.phase == "done")
+        .count();
     let failed = statuses
         .iter()
         .filter(|status| status.phase == "error" || status.error.is_some())
@@ -268,7 +279,15 @@ pub fn format_watch_frame(statuses: &[WorkerStatus], elapsed_secs: u64) -> Strin
         out.push('\n');
         return out;
     }
-    let columns = ["Worker", "State", "Turn", "Tools", "Changes", "Spend", "Last tool"];
+    let columns = [
+        "Worker",
+        "State",
+        "Turn",
+        "Tools",
+        "Changes",
+        "Spend",
+        "Last tool",
+    ];
     let rows: Vec<[String; 7]> = statuses
         .iter()
         .map(|status| {
@@ -347,10 +366,17 @@ mod status_tests {
         let path = dir.path().join("state/workers/w1.status.json");
         let status = worker("w1", "running", Some("edit_file"));
         write_status(&path, &status).unwrap();
-        assert_eq!(load_statuses(std::slice::from_ref(&path)).unwrap(), vec![status.clone()]);
-        let dir_statuses = load_statuses(std::slice::from_ref(&dir.path().join("state/workers"))).unwrap();
+        assert_eq!(
+            load_statuses(std::slice::from_ref(&path)).unwrap(),
+            vec![status.clone()]
+        );
+        let dir_statuses =
+            load_statuses(std::slice::from_ref(&dir.path().join("state/workers"))).unwrap();
         assert_eq!(dir_statuses, vec![status]);
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 
     #[test]
@@ -358,7 +384,10 @@ mod status_tests {
         let running = worker("\x1b[31mw1\x1b[0m", "running", Some("edit_file"));
         let done = worker("w2", "done", None);
         let report = format_status_report(&[running, done]).unwrap();
-        assert!(!report.contains('\x1b'), "report has ANSI escapes: {report:?}");
+        assert!(
+            !report.contains('\x1b'),
+            "report has ANSI escapes: {report:?}"
+        );
         assert_eq!(
             report,
             "w1  running  turn 2/16  3 tools  1 changes  USD 1.500000  [edit_file]\n\
@@ -433,9 +462,15 @@ fn model_label(model: &str) -> String {
     }
     let clean: String = stripped
         .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .filter(|c| {
+            !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
         .collect();
-    if clean.is_empty() { "unknown".into() } else { clean }
+    if clean.is_empty() {
+        "unknown".into()
+    } else {
+        clean
+    }
 }
 
 /// A plain-text report of the KPIs over all traces, with a per-model table.
@@ -513,7 +548,14 @@ pub fn format_report(traces: &[Trace]) -> String {
     if summary.models.is_empty() {
         return out;
     }
-    let header = ["Model", "Runs", "Tool calls", "Refusals", "Changes", "Spend"];
+    let header = [
+        "Model",
+        "Runs",
+        "Tool calls",
+        "Refusals",
+        "Changes",
+        "Spend",
+    ];
     let rows: Vec<[String; 6]> = summary
         .models
         .iter()
@@ -561,7 +603,13 @@ pub fn format_report(traces: &[Trace]) -> String {
 
 fn sanitize(id: &str) -> String {
     id.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect()
 }
 
@@ -577,19 +625,25 @@ pub fn default_trace_path(session_id: &str) -> Result<PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::{Chat, Intent, asked, sample};
+    use super::*;
     use std::os::unix::fs::PermissionsExt;
 
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn exchange() -> Vec<TraceExchange> {
-        vec![TraceExchange { prompt: "Q".into(), answer: "A".into() }]
+        vec![TraceExchange {
+            prompt: "Q".into(),
+            answer: "A".into(),
+        }]
     }
 
     #[test]
     fn changes_summary_empty_and_listed() {
-        assert_eq!(changes_summary(&[]), "No workspace changes in this chat yet.");
+        assert_eq!(
+            changes_summary(&[]),
+            "No workspace changes in this chat yet."
+        );
         assert_eq!(
             changes_summary(&["edit_file a.rs".into(), "delete_file b".into()]),
             "Workspace changes (2):\n  - edit_file a.rs\n  - delete_file b"
@@ -619,8 +673,18 @@ mod tests {
         write_trace(&path, &trace).unwrap();
         let read = fs::read(&path).unwrap();
         assert_eq!(serde_json::from_slice::<Trace>(&read).unwrap(), trace);
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(path.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
     }
 
     #[test]
@@ -645,14 +709,20 @@ mod tests {
     #[test]
     fn chat_changes_and_export_work() {
         let mut chat = Chat::new(sample(), "native".into());
-        chat.log.push(Message::Tool("edit_file  src/lib.rs  ✓  2ms".to_owned().into()));
-        chat.log.push(Message::Tool("edit_file  src/lib.rs  failed  boom".to_owned().into()));
+        chat.log.push(Message::Tool(
+            "edit_file  src/lib.rs  ✓  2ms".to_owned().into(),
+        ));
+        chat.log.push(Message::Tool(
+            "edit_file  src/lib.rs  failed  boom".to_owned().into(),
+        ));
         chat.log.push(Message::Note("Refused: tool-denied".into()));
         chat.activity.tools = 2;
         chat.ui.insert("/changes").unwrap();
         assert_eq!(chat.enter(false, &[], &[]).unwrap(), Intent::Idle);
         assert_eq!(chat.ui.screen().unwrap().draft, "");
-        let Some(Message::Note(note)) = chat.log.last() else { panic!() };
+        let Some(Message::Note(note)) = chat.log.last() else {
+            panic!()
+        };
         assert_eq!(note, "Workspace changes (1):\n  - edit_file src/lib.rs");
         asked(&mut chat.ui, "Q", "A");
         let dir = tempfile::tempdir().unwrap();
@@ -669,9 +739,15 @@ mod tests {
             }
         }
         let trace: Trace = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!((trace.agent.as_str(), trace.model.as_str()), ("native", "code"));
+        assert_eq!(
+            (trace.agent.as_str(), trace.model.as_str()),
+            ("native", "code")
+        );
         assert!(
-            trace.workspace.as_deref().is_none_or(|name| !name.contains('/')),
+            trace
+                .workspace
+                .as_deref()
+                .is_none_or(|name| !name.contains('/')),
             "workspace is not basename-only: {:?}",
             trace.workspace
         );
@@ -679,7 +755,9 @@ mod tests {
         assert_eq!(trace.changes, ["edit_file src/lib.rs"]);
         assert_eq!((trace.tool_calls, trace.refusals), (2, 1));
         assert_eq!(trace.exchanges, exchange());
-        let Some(Message::Note(note)) = chat.log.last() else { panic!() };
+        let Some(Message::Note(note)) = chat.log.last() else {
+            panic!()
+        };
         assert!(note.starts_with("Exported trace to "), "{note}");
     }
 
@@ -773,7 +851,10 @@ mod tests {
         let wrong_path = dir.path().join("wrong.json");
         write_trace(&wrong_path, &wrong).unwrap();
         let error = load_traces(&[wrong_path]).unwrap_err();
-        assert!(error.contains("wrong.json") && error.contains("schema"), "{error}");
+        assert!(
+            error.contains("wrong.json") && error.contains("schema"),
+            "{error}"
+        );
 
         let broken = dir.path().join("broken.json");
         fs::write(&broken, b"{not json").unwrap();
@@ -814,14 +895,8 @@ mod tests {
                 .map(str::to_owned)
                 .collect()
         };
-        assert_eq!(
-            cells("a"),
-            ["a", "1", "3", "1", "1", "USD", "1.000000"]
-        );
-        assert_eq!(
-            cells("b"),
-            ["b", "2", "1", "0", "0", "USD", "5.000000"]
-        );
+        assert_eq!(cells("a"), ["a", "1", "3", "1", "1", "USD", "1.000000"]);
+        assert_eq!(cells("b"), ["b", "2", "1", "0", "0", "USD", "5.000000"]);
         let a_row = report.find("\na ").unwrap();
         let b_row = report.find("\nb ").unwrap();
         assert!(a_row < b_row, "models are not sorted: {report}");
@@ -841,9 +916,18 @@ mod tests {
             !report.chars().any(|c| c.is_control() && c != '\n'),
             "report has control characters: {report:?}"
         );
-        assert!(!report.contains('\x1b'), "report has ANSI escapes: {report:?}");
-        assert!(report.contains("\nred"), "ANSI escapes not stripped: {report}");
+        assert!(
+            !report.contains('\x1b'),
+            "report has ANSI escapes: {report:?}"
+        );
+        assert!(
+            report.contains("\nred"),
+            "ANSI escapes not stripped: {report}"
+        );
         assert!(report.contains("\nmodel"), "newline not stripped: {report}");
-        assert!(report.contains("\nunknown"), "empty model not named: {report}");
+        assert!(
+            report.contains("\nunknown"),
+            "empty model not named: {report}"
+        );
     }
 }

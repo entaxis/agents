@@ -52,8 +52,7 @@ fn call(place: usize, row: &Row) -> Call {
     )
     .unwrap_or_default();
     let note = (!row.note.is_empty()).then(|| problem(&row.note));
-    let changed = (!row.changed.is_empty())
-        .then(|| visible(&row.changed.join(", ")));
+    let changed = (!row.changed.is_empty()).then(|| visible(&row.changed.join(", ")));
     Call {
         text,
         reason: policy::subagent_row_reason(note.as_deref(), changed.as_deref())

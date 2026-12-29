@@ -293,7 +293,16 @@ fn shared_chat_stays_with_owner() {
     assert_eq!(kept(&folder), ["native code: First, Newer"]);
     let said = &second.chats[0].status;
     assert!(said.contains("open in another window"), "{said}");
-    let piped = || lines(run.clone(), "native".into(), true, std::iter::empty(), None, None);
+    let piped = || {
+        lines(
+            run.clone(),
+            "native".into(),
+            true,
+            std::iter::empty(),
+            None,
+            None,
+        )
+    };
     assert!(piped().is_err());
 
     exchange(&mut second.chats[0], "Other");
@@ -418,7 +427,14 @@ fn unopenable_chat_reports_reason() {
     let says = |wanted: &str| {
         let said = open(&run).chats[0].status.clone();
         assert!(said.contains(wanted), "{said}");
-        let piped = lines(run.clone(), "native".into(), true, std::iter::empty(), None, None);
+        let piped = lines(
+            run.clone(),
+            "native".into(),
+            true,
+            std::iter::empty(),
+            None,
+            None,
+        );
         assert_eq!(piped, Err(said));
     };
     says("do not open · Is a directory");

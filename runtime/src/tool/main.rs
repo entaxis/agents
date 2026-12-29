@@ -5,12 +5,12 @@ use agents_runtime::native::{
     protocol::{Action, Observation, READ_LINES, extent},
     sandbox::{LOOK, Look},
 };
+#[cfg(target_os = "linux")]
+use rustix::fs::ResolveFlags;
 use rustix::{
     fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags},
     io::Errno,
 };
-#[cfg(target_os = "linux")]
-use rustix::fs::ResolveFlags;
 use std::{
     collections::BTreeMap,
     fs::File,

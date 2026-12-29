@@ -19,10 +19,7 @@ use std::{
     os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    sync::{
-        Arc,
-        atomic::AtomicBool,
-    },
+    sync::{Arc, atomic::AtomicBool},
     time::Instant,
 };
 
@@ -89,7 +86,11 @@ fn first_subdir_with(root: &Path, marker: &str, want_dir: bool) -> Option<String
     names.sort();
     names.into_iter().find(|name| {
         let path = root.join(name).join(marker);
-        if want_dir { path.is_dir() } else { path.is_file() }
+        if want_dir {
+            path.is_dir()
+        } else {
+            path.is_file()
+        }
     })
 }
 
@@ -355,12 +356,11 @@ pub fn run_shell_confined(
         .filter_map(existing)
         .collect();
     let root = workspace.to_string_lossy();
-    let argv = match crate::native::policy::shell_bwrap_argv(
-        &root, writable, &dirs, &files, command,
-    ) {
-        Ok(argv) => argv,
-        Err(_) => return refused("The confined shell could not build its sandbox command."),
-    };
+    let argv =
+        match crate::native::policy::shell_bwrap_argv(&root, writable, &dirs, &files, command) {
+            Ok(argv) => argv,
+            Err(_) => return refused("The confined shell could not build its sandbox command."),
+        };
     let timeout_args = crate::native::policy::check_timeout_argv(60, &argv).unwrap_or_else(|_| {
         let mut args = vec!["--kill-after=5".to_owned(), "60".to_owned()];
         args.extend(argv);
@@ -609,8 +609,13 @@ fn reach(directory: &Path, path: &str) -> Option<fs::File> {
         )
         .ok()?;
     }
-    let file =
-        rustix::fs::openat(&dir, last.as_os_str(), flags | OFlags::NOFOLLOW, Mode::empty()).ok()?;
+    let file = rustix::fs::openat(
+        &dir,
+        last.as_os_str(),
+        flags | OFlags::NOFOLLOW,
+        Mode::empty(),
+    )
+    .ok()?;
     Some(file.into())
 }
 
@@ -1014,14 +1019,20 @@ mod tests {
     fn pinned_spec_revs_fallback() {
         let folder = tempfile::tempdir_in(env::current_dir().unwrap()).unwrap();
         let project = folder.path();
-        assert_eq!(pinned_spec_validate(project), (String::new(), String::new()));
+        assert_eq!(
+            pinned_spec_validate(project),
+            (String::new(), String::new())
+        );
         fs::write(
             project.join("Taskfile.yml"),
             "vars:\n  SPEC_REV: \"abc123\"\n  CATALOG_REV: 'def456'\n",
         )
         .unwrap();
         // Pinned revs without their tool and catalog folders stay empty.
-        assert_eq!(pinned_spec_validate(project), (String::new(), String::new()));
+        assert_eq!(
+            pinned_spec_validate(project),
+            (String::new(), String::new())
+        );
         fs::create_dir_all(project.join("target/spec-tool/abc123/bin")).unwrap();
         fs::write(project.join("target/spec-tool/abc123/bin/spec"), "").unwrap();
         fs::create_dir_all(project.join("target/catalog/def456/spec/packages")).unwrap();
@@ -1764,7 +1775,8 @@ mod tests {
     fn shell_receipt_records_confined() {
         let folder = tempfile::tempdir_in(env::current_dir().unwrap()).unwrap();
         let cancel = AtomicBool::new(false);
-        let (obs, receipt) = run_shell_with_receipt(folder.path(), "echo receipt-ok", false, &cancel);
+        let (obs, receipt) =
+            run_shell_with_receipt(folder.path(), "echo receipt-ok", false, &cancel);
         assert!(obs.ok, "{obs:?}");
         assert!(obs.output.contains("receipt-ok"), "{obs:?}");
         assert!(receipt.ok);

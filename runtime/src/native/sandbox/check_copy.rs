@@ -1,6 +1,7 @@
 //! A check runs in a bounded copy of the project, with a small environment and
 //! behind bwrap. The original project and the person's secrets stay out of its
 //! reach.
+use crate::native::policy;
 use std::{
     env,
     ffi::{OsStr, OsString},
@@ -8,7 +9,6 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::Path,
 };
-use crate::native::policy;
 use tempfile::TempDir;
 
 pub(super) const MAX_COPY_ENTRIES: usize = 25_000;
@@ -212,10 +212,7 @@ mod tests {
         assert_eq!(kept, ["PATH", "HOME", "LC_ALL", "NIX_PATH", "SLOT_JOB"]);
         for (key, _) in check_env() {
             let key = key.to_string_lossy().into_owned();
-            assert!(
-                policy::check_env_allowed(&key),
-                "{key} would reach a check"
-            );
+            assert!(policy::check_env_allowed(&key), "{key} would reach a check");
         }
     }
 

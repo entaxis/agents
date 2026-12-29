@@ -272,10 +272,7 @@ fn lock_at(dir: &Path, id: &str) -> Result<Option<File>> {
 pub fn save_at(dir: &Path, session: &Session) -> Result<()> {
     ensure_dir(dir)?;
     let bytes = serde_json::to_vec_pretty(session).map_err(|_| "invalid-session")?;
-    agents_runtime::native::os::write_private_atomic(
-        &session_path(dir, &session.id),
-        &bytes,
-    )
+    agents_runtime::native::os::write_private_atomic(&session_path(dir, &session.id), &bytes)
 }
 
 fn load_at(dir: &Path, id: &str) -> Result<Session> {
