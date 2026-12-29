@@ -867,6 +867,11 @@ impl Run {
         let mut refusal = String::new();
         // Only this prompt has them. The session does not know them.
         let mut thoughts = able(THOUGHTS).then(Vec::new);
+        let mut mcp_broker = (!self.reviewer).then(load_mcp_broker).flatten();
+        let extra_tools = mcp_broker
+            .as_ref()
+            .map_or_else(Vec::new, super::mcp::McpBroker::extra_tools);
+        let mut extra_history: Vec<ExtraExchange> = Vec::new();
         loop {
             if cancel.load(Ordering::Acquire) {
                 engine.cancel()?;
@@ -891,6 +896,8 @@ impl Run {
             body.reasons = able(REASONS);
             body.cut = able(CUT);
             body.quote = current;
+            body.extra_tools = extra_tools.clone();
+            body.extra_history = extra_history.clone();
             let more = body.previous.len() < prior.len();
             let mut body = body.framed(more, &engine.touched)?;
             refusal.clear();
@@ -903,7 +910,17 @@ impl Run {
                 ceiling: quote.ceiling,
             })?;
             let until = engine.started + self.timeout;
-            let response = self.send(&mut body, &quote, streaming, until, cancel, &mut emit);
+            let response = self.send_with_mcp(
+                &mut body,
+                &quote,
+                streaming,
+                until,
+                usage.units,
+                &mut mcp_broker,
+                &mut extra_history,
+                cancel,
+                &mut emit,
+            );
             current = body.quote.clone();
             let (bill, content, said) = match response {
                 Ok(Response::Billed {
@@ -1098,6 +1115,99 @@ impl Run {
         }
     }
 
+    /// Send a model call and resolve any allowlisted MCP `ExtraCall` rounds
+    /// before returning the settled built-in content and summed bill.
+    #[allow(clippy::too_many_arguments)]
+    fn send_with_mcp(
+        &self,
+        request: &mut Request,
+        agreed: &Quote,
+        streaming: bool,
+        until: Instant,
+        spent_so_far: i64,
+        mcp_broker: &mut Option<super::mcp::McpBroker>,
+        extra_history: &mut Vec<ExtraExchange>,
+        cancel: &AtomicBool,
+        emit: &mut impl FnMut(Progress) -> Result<()>,
+    ) -> Result<Response> {
+        let mut acc = Bill::default();
+        let mut rounds = 0usize;
+        let max_rounds = self.max_turns.max(1) as usize;
+        loop {
+            let reply = self.send(request, agreed, streaming, until, cancel, emit)?;
+            match reply {
+                Response::Billed {
+                    bill,
+                    content:
+                        Content::ExtraCall {
+                            id,
+                            name,
+                            arguments,
+                        },
+                    ..
+                } => {
+                    acc.input += bill.input;
+                    acc.output += bill.output;
+                    acc.units += bill.units;
+                    if let Some(thinking) = bill.thinking {
+                        acc.thinking = Some(acc.thinking.unwrap_or(0) + thinking);
+                    }
+                    rounds += 1;
+                    if !request.allows_extra_tool(&name)
+                        || rounds > max_rounds
+                        || spent_so_far + acc.units > self.budget
+                    {
+                        return Ok(Response::Billed {
+                            bill: acc,
+                            content: Content::Invalid,
+                            thoughts: None,
+                        });
+                    }
+                    if cancel.load(Ordering::Acquire) {
+                        return Err("cancelled".into());
+                    }
+                    let Some(broker) = mcp_broker.as_mut() else {
+                        return Ok(Response::Billed {
+                            bill: acc,
+                            content: Content::Invalid,
+                            thoughts: None,
+                        });
+                    };
+                    let observation = broker.execute_call(&name, &arguments);
+                    emit(Progress::Observed {
+                        ok: observation.ok,
+                        output: observation.output.clone(),
+                    })?;
+                    extra_history.push(ExtraExchange {
+                        id,
+                        name,
+                        arguments,
+                        observation,
+                    });
+                    request.extra_history = extra_history.clone();
+                }
+                Response::Billed {
+                    mut bill,
+                    content,
+                    thoughts,
+                } => {
+                    bill.input += acc.input;
+                    bill.output += acc.output;
+                    bill.units += acc.units;
+                    if let Some(acc_t) = acc.thinking {
+                        bill.thinking = Some(bill.thinking.unwrap_or(0) + acc_t);
+                    }
+                    return Ok(Response::Billed {
+                        bill,
+                        content,
+                        thoughts,
+                    });
+                }
+                other => return Ok(other),
+            }
+        }
+    }
+
     /// Send one model call. Only a refusal that surely cost nothing lets it go
     /// out again, and then under the reservation that it has. An error means
     /// that its charge is not known.
@@ -1183,4 +1293,13 @@ impl Run {
             }
         }
     }
+}
+
+fn load_mcp_broker() -> Option<super::mcp::McpBroker> {
+    let path = super::mcp::default_config_path()?;
+    let config = super::mcp::load_config(&path).ok()?;
+    if config.servers.is_empty() {
+        return None;
+    }
+    super::mcp::McpBroker::from_config(&config).ok()
 }

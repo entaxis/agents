@@ -1424,3 +1424,55 @@ fn task_refuses_group_of_reads() {
     assert_eq!(end.unwrap_err(), "tool-denied");
     assert_eq!((charged, asked.len()), (vec![30], 1));
 }
+
+#[test]
+fn mcp_extra_tool_roundtrip_completes_answer() {
+    let script = r#"while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"mock","version":"1"}}}\n' "$id" ;;
+    *'"method":"notifications/initialized"'*) ;;
+    *'"method":"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"ping","description":"Ping","inputSchema":{"type":"object","properties":{}}}]}}\n' "$id" ;;
+    *'"method":"tools/call"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"pong"}]}}\n' "$id" ;;
+  esac
+done"#;
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("mcp.json");
+    let cfg = serde_json::json!({
+        "servers": {
+            "alpha": {
+                "command": "/bin/sh",
+                "args": ["-c", script],
+                "allowed_tools": ["ping"]
+            }
+        }
+    });
+    std::fs::write(&cfg_path, serde_json::to_string(&cfg).unwrap()).unwrap();
+    unsafe {
+        std::env::set_var("AGENTS_MCP_CONFIG", &cfg_path);
+    }
+    let replies = vec![
+        billed(Content::ExtraCall {
+            id: "mcp_1".into(),
+            name: "mcp__alpha__ping".into(),
+            arguments: "{}".into(),
+        }),
+        billed(Content::Answer("MCP replied pong".into())),
+    ];
+    let (end, charged, asked) = converse(coder(), replies);
+    unsafe {
+        std::env::remove_var("AGENTS_MCP_CONFIG");
+    }
+    assert_eq!(end.unwrap(), "MCP replied pong");
+    assert_eq!(charged, vec![60]);
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[0].extra_tools.len(), 1);
+    assert_eq!(asked[0].extra_tools[0].name, "mcp__alpha__ping");
+    assert!(asked[0].extra_history.is_empty());
+    assert_eq!(asked[1].extra_history.len(), 1);
+    assert_eq!(asked[1].extra_history[0].id, "mcp_1");
+    assert_eq!(asked[1].extra_history[0].observation.output, "pong");
+}
