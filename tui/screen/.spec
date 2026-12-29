@@ -4,7 +4,7 @@ version = 2
 
 entaxisUi : Dependency {
     name = "entaxis-ui"
-    digest = "sha256:05b05c5c0ac7bfc037d3bb784ae61e4d0571a4de8bf3e65b0b9c6bdf4f06a06d"
+    digest = "sha256:99c9bcd9458b0c00b37c431bde2e5fe2bc733f497d37077f980aca49f379c238"
     install = "task screen:ui"
 }
 

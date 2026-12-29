@@ -9,8 +9,20 @@ Resource interFont {
     media: "font/woff2";
 }
 
+Resource entaxisMark {
+    path: "mark.svg";
+    media: "image/svg+xml";
+}
+
+Resource entaxisIcon {
+    path: "icon.svg";
+    media: "image/svg+xml";
+}
+
 Overlay brand {
     brand: "entaxis agents";
+    logo: entaxisMark;
+    icon: entaxisIcon;
     fonts: [brandFont];
     tokens: [brandFace];
     dark: [

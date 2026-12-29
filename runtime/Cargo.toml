@@ -72,7 +72,7 @@ routing-model = { path = "routing-model", optional = true }
 rustix = { version = "1.1", features = ["event", "fs", "process", "net", "pty", "stdio", "termios"], optional = true }
 tempfile = { version = "3", optional = true }
 shlex = { version = "2", optional = true }
-pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"], optional = true }
+pulldown-cmark = { version = "0.13.6", default-features = false, optional = true }
 ttf-parser = { version = "0.25", optional = true }
 unicode-width = { version = "0.2", optional = true }
 ureq = { version = "3.6", default-features = false, features = ["rustls"], optional = true }
