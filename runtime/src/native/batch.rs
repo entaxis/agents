@@ -199,6 +199,12 @@ pub struct BatchManifest {
     /// Retry a failed or timed-out worker once when true.
     #[serde(default)]
     pub retry_failed: bool,
+    /// Optional gateway route alias applied to workers that set no route.
+    #[serde(default)]
+    pub default_route: Option<String>,
+    /// When true, every worker of the batch may change files.
+    #[serde(default)]
+    pub default_write: Option<bool>,
 }
 
 /// One worker of the batch: where it runs, what it asks and what it may touch.
@@ -226,6 +232,28 @@ pub struct BatchWorker {
     /// Optional post-worker verification task to run.
     #[serde(default)]
     pub verify_check: Option<String>,
+}
+
+impl BatchManifest {
+    /// Apply manifest-level `default_route` and `default_write` to workers that
+    /// did not set their own.
+    pub fn apply_defaults(&mut self) {
+        if let Some(ref route) = self.default_route {
+            let trimmed = route.trim();
+            if !trimmed.is_empty() {
+                for worker in &mut self.workers {
+                    if worker.route.is_none() {
+                        worker.route = Some(trimmed.to_string());
+                    }
+                }
+            }
+        }
+        if self.default_write == Some(true) {
+            for worker in &mut self.workers {
+                worker.write = true;
+            }
+        }
+    }
 }
 
 impl BatchWorker {
@@ -403,7 +431,23 @@ mod tests {
             notify_peer: None,
             summary_json: None,
             retry_failed: false,
+            default_route: None,
+            default_write: None,
         }
+    }
+
+    #[test]
+    fn batch_manifest_applies_defaults() {
+        let mut a = worker("alpha", &["src/a.rs"], 100);
+        a.route = Some("custom".into());
+        let b = worker("beta", &["src/b.rs"], 100);
+        let mut m = manifest(vec![a, b], 200);
+        m.default_route = Some("deepseek".into());
+        m.default_write = Some(true);
+        m.apply_defaults();
+        assert_eq!(m.workers[0].route.as_deref(), Some("custom"));
+        assert_eq!(m.workers[1].route.as_deref(), Some("deepseek"));
+        assert!(m.workers[0].write && m.workers[1].write);
     }
 
     #[test]

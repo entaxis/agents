@@ -64,6 +64,8 @@ pub struct WorkBatchSpec {
     #[serde(default)]
     pub notify_peer: Option<String>,
     #[serde(default)]
+    pub summary_json: Option<String>,
+    #[serde(default)]
     pub deliver: bool,
     #[serde(default)]
     pub workers: BTreeMap<String, WorkWorkerOverride>,
@@ -208,8 +210,10 @@ pub fn build_batch_manifest(
         workers,
         max_concurrency: spec.max_concurrency,
         notify_peer: spec.notify_peer.clone(),
-        summary_json: None,
+        summary_json: spec.summary_json.as_deref().map(PathBuf::from),
         retry_failed: false,
+        default_route: None,
+        default_write: None,
     };
     validate_manifest(&manifest)?;
     Ok(manifest)
@@ -359,6 +363,7 @@ mod tests {
             status_dir: None,
             trace_dir: None,
             notify_peer: None,
+            summary_json: None,
             deliver: false,
             workers,
         }

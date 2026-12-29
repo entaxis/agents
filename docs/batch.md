@@ -14,6 +14,8 @@ Top level:
 
 | Field | Meaning |
 | --- | --- |
+| `default_route` | Optional gateway route alias applied to workers that omit `route`. |
+| `default_write` | Optional boolean; when `true`, grants change tools to every worker in the batch. |
 | `max_budget_cents` | Shared spending cap in cents. Every worker's budget must be positive and their sum must fit this cap. |
 | `max_concurrency` | Optional bound on how many workers run simultaneously. |
 | `retry_failed` | Optional boolean, default `false`. When `true`, a failed or timed-out worker is retried once. |
