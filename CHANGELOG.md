@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-12-29
+
+- Pinned **Spec 0.4.6** (`3cbeaf50`) and **Entaxis UI** (`dd8bfb6`) with editorial
+  `ui-web` masthead, 3-column ruled proof cards, light/dark Entaxis brand tokens,
+  strict all-links verification, and automated GitHub Pages deployment
+  (`https://entaxis.github.io/agents/`).
+- Fixed `--batch` worker spawning to pass `--model <route>` (was `--route`),
+  added `default_route` / `default_write` on `BatchManifest`, `--summary-json`
+  on `--from-work`, and regression test `batch_worker_route_uses_model_flag`.
+- Added interactive `/mcp allow <server> <tool>`, `/mcp auto <server> on|off`,
+  `/mcp ` Tab-completions, and `auto_approve` reporting in `/mcp` status.
+- Switched `.github/workflows/release.yml` and `pages.yml` to scoped
+  `entaxis-bot` GitHub App tokens (`actions/create-github-app-token@v1`).
+
 ## [0.3.1] - 2026-12-29
 
 - Pure Spec `ui-web` 8-page website (`website/*.spec`, `UI_REV 6ba8ff1`,

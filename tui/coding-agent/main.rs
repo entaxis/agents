@@ -648,7 +648,11 @@ fn main() -> ExitCode {
     }
     #[cfg(feature = "native")]
     if let Some(path) = &options.native.from_work {
-        return match native::run_from_work(path, options.native.batch_dry_run) {
+        return match native::run_from_work(
+            path,
+            options.native.batch_dry_run,
+            options.native.summary_json.as_deref(),
+        ) {
             Ok(report) => {
                 print!("{report}");
                 ExitCode::SUCCESS

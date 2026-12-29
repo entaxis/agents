@@ -41,6 +41,10 @@ Appearance a_ruled_card { variant: v_ruled_card; }
 TextRuns v_ruled_card { runs: [v_ruled_card_r]; }
 Run v_ruled_card_r { form: RunForm.Literal; literal: "kit-ruled-card"; }
 
+Appearance a_ruled_grid { variant: v_ruled_grid; }
+TextRuns v_ruled_grid { runs: [v_ruled_grid_r]; }
+Run v_ruled_grid_r { form: RunForm.Literal; literal: "kit-ruled-grid"; }
+
 Appearance a_eyebrow { variant: v_eyebrow; }
 TextRuns v_eyebrow { runs: [v_eyebrow_r]; }
 Run v_eyebrow_r { form: RunForm.Literal; literal: "kit-eyebrow"; }
@@ -76,7 +80,7 @@ Appearance a_status { variant: v_status; }
 TextRuns v_status { runs: [v_status_r]; }
 Run v_status_r { form: RunForm.Literal; literal: "kit-status"; }
 TextRuns platforms_t { runs: [platforms_r]; }
-Run platforms_r { form: RunForm.Literal; literal: "Linux & macOS · v0.3.1"; }
+Run platforms_r { form: RunForm.Literal; literal: "Linux & macOS · v0.3.2"; }
 Body headline_b { form: BodyForm.Element; element: headline_el; }
 Element headline_el { id: "headline"; kind: ElementKind.Text; semantics: subheading_s; appearance: a_display; text: headline_t; }
 TextRuns headline_t { runs: [headline_r]; }
@@ -101,7 +105,7 @@ TextRuns proof_more_t { runs: [proof_more_r]; }
 Run proof_more_r { form: RunForm.Literal; literal: "Run the checks →"; }
 
 Body proof_grid_b { form: BodyForm.Element; element: proof_grid_el; }
-Element proof_grid_el { id: "proof-grid"; kind: ElementKind.Grid; appearance: a_grid; children: [pf1_b, pf2_b, pf3_b]; }
+Element proof_grid_el { id: "proof-grid"; kind: ElementKind.Grid; appearance: a_ruled_grid; children: [pf1_b, pf2_b, pf3_b]; }
 
 Body pf1_b { form: BodyForm.Element; element: pf1_el; }
 Element pf1_el { id: "pf1"; kind: ElementKind.Column; appearance: a_ruled_card; children: [pf1_e_b, pf1_h_b, pf1_p_b]; }

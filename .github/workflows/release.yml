@@ -26,14 +26,21 @@ jobs:
     name: generate rust crates
     runs-on: ubuntu-latest
     steps:
+      - id: bot-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.ENTAXIS_BOT_APP_ID }}
+          private-key: ${{ secrets.ENTAXIS_BOT_PRIVATE_KEY }}
+          owner: entaxis
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag || github.ref }}
-          token: ${{ secrets.ENTAXIS_BOT_TOKEN || github.token }}
+          token: ${{ steps.bot-token.outputs.token }}
 
       - name: Configure git credentials
         env:
-          GIT_TOKEN: ${{ secrets.ENTAXIS_BOT_TOKEN || github.token }}
+          GIT_TOKEN: ${{ steps.bot-token.outputs.token }}
         run: |
           set -euo pipefail
           git config --global url."https://x-access-token:${GIT_TOKEN}@github.com/".insteadOf "https://github.com/"
@@ -79,10 +86,17 @@ jobs:
             os: macos-14
             target: x86_64-apple-darwin
     steps:
+      - id: bot-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.ENTAXIS_BOT_APP_ID }}
+          private-key: ${{ secrets.ENTAXIS_BOT_PRIVATE_KEY }}
+          owner: entaxis
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag || github.ref }}
-          token: ${{ secrets.ENTAXIS_BOT_TOKEN || github.token }}
+          token: ${{ steps.bot-token.outputs.token }}
 
       - uses: actions/download-artifact@v4
         with:
@@ -103,7 +117,7 @@ jobs:
 
       - name: Configure git credentials for the entaxis-host dependency
         env:
-          GIT_TOKEN: ${{ secrets.ENTAXIS_BOT_TOKEN || github.token }}
+          GIT_TOKEN: ${{ steps.bot-token.outputs.token }}
         run: |
           set -euo pipefail
           git config --global url."https://x-access-token:${GIT_TOKEN}@github.com/".insteadOf "https://github.com/"
@@ -189,9 +203,16 @@ jobs:
           test -s release/SHA256SUMS
           ls -l release
 
+      - id: bot-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.ENTAXIS_BOT_APP_ID }}
+          private-key: ${{ secrets.ENTAXIS_BOT_PRIVATE_KEY }}
+          owner: entaxis
+
       - name: Create release if missing
         env:
-          GH_TOKEN: ${{ secrets.ENTAXIS_BOT_TOKEN || github.token }}
+          GH_TOKEN: ${{ steps.bot-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -201,7 +222,7 @@ jobs:
 
       - name: Upload release assets
         env:
-          GH_TOKEN: ${{ secrets.ENTAXIS_BOT_TOKEN || github.token }}
+          GH_TOKEN: ${{ steps.bot-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail

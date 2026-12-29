@@ -106,6 +106,9 @@ pub(super) struct NativeOptions {
     /// Validate a batch or --from-work manifest and print its execution plan without running workers.
     #[arg(long)]
     pub(super) batch_dry_run: bool,
+    /// Optional path for an atomic mode-0600 JSON wave summary receipt (overrides --from-work spec).
+    #[arg(long = "summary-json", value_name = "PATH")]
+    pub(super) summary_json: Option<PathBuf>,
     /// Opt-in: allow model-callable confined shell commands (OFF by default; runs behind bwrap with approval).
     #[arg(long)]
     pub(super) shell: bool,
@@ -231,33 +234,8 @@ fn spawn_batch_worker(
         std::fs::File::create(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
     let err_log = log.try_clone().map_err(|e| e.to_string())?;
     let mut command = std::process::Command::new(exe);
+    command.args(batch_worker_args(worker, &status_path, &trace_path));
     command
-        .arg("--native")
-        .arg("--workspace")
-        .arg(&worker.workspace);
-    if worker.write {
-        command.arg("--write");
-    }
-    if let Some(route) = &worker.route {
-        let route = route.trim();
-        if !route.is_empty() {
-            command.arg("--model").arg(route);
-        }
-    }
-    command
-        .arg("--context-kib")
-        .arg(worker.effective_context_kib().to_string());
-    command
-        .arg("--budget-cents")
-        .arg(worker.budget_cents.to_string())
-        .arg("--max-turns")
-        .arg(worker.max_turns.to_string())
-        .arg("--status")
-        .arg(&status_path)
-        .arg("--trace")
-        .arg(&trace_path)
-        .arg("-p")
-        .arg(&worker.prompt)
         .stdout(std::process::Stdio::from(log))
         .stderr(std::process::Stdio::from(err_log))
         .process_group(0);
@@ -297,13 +275,55 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
     Ok(report)
 }
 
+fn batch_worker_args(
+    worker: &agents_runtime::native::batch::BatchWorker,
+    status_path: &Path,
+    trace_path: &Path,
+) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = vec![
+        "--native".into(),
+        "--workspace".into(),
+        worker.workspace.as_os_str().to_owned(),
+    ];
+    if worker.write {
+        args.push("--write".into());
+    }
+    if let Some(route) = &worker.route {
+        let route = route.trim();
+        if !route.is_empty() {
+            args.push("--model".into());
+            args.push(route.into());
+        }
+    }
+    args.push("--context-kib".into());
+    args.push(worker.effective_context_kib().to_string().into());
+    args.push("--budget-cents".into());
+    args.push(worker.budget_cents.to_string().into());
+    args.push("--max-turns".into());
+    args.push(worker.max_turns.to_string().into());
+    args.push("--status".into());
+    args.push(status_path.as_os_str().to_owned());
+    args.push("--trace".into());
+    args.push(trace_path.as_os_str().to_owned());
+    args.push("-p".into());
+    args.push(worker.prompt.as_str().into());
+    args
+}
+
 /// Load open items from `entaxis-work`'s JSONL store, build a strictly disjoint
 /// batch manifest, run it (or dry-run it), and emit structured work receipts.
-pub(super) fn run_from_work(spec_path: &Path, dry_run: bool) -> Result<String> {
+pub(super) fn run_from_work(
+    spec_path: &Path,
+    dry_run: bool,
+    summary_json: Option<&Path>,
+) -> Result<String> {
     use agents_runtime::native::{batch, work_items};
     let bytes = std::fs::read(spec_path).map_err(|e| format!("{}: {e}", spec_path.display()))?;
-    let spec: work_items::WorkBatchSpec = serde_json::from_slice(&bytes)
+    let mut spec: work_items::WorkBatchSpec = serde_json::from_slice(&bytes)
         .map_err(|e| format!("{}: invalid work batch spec JSON: {e}", spec_path.display()))?;
+    if let Some(path) = summary_json {
+        spec.summary_json = Some(path.to_string_lossy().into_owned());
+    }
     let store = spec
         .store
         .as_deref()
@@ -653,6 +673,37 @@ fn format_batch_plan(manifest: &agents_runtime::native::batch::BatchManifest) ->
         ));
     }
     out
+}
+
+#[test]
+fn batch_worker_route_uses_model_flag() {
+    let worker = agents_runtime::native::batch::BatchWorker {
+        name: "w1".into(),
+        workspace: PathBuf::from("/tmp/ws"),
+        prompt: "hi".into(),
+        paths: vec!["src/a.rs".into()],
+        write: true,
+        budget_cents: 25,
+        max_turns: 4,
+        timeout_secs: None,
+        route: Some("deepseek-v4-1-flash-1214".into()),
+        context_kib: Some(64),
+        require_changes: false,
+        verify_check: None,
+    };
+    let args: Vec<String> = batch_worker_args(
+        &worker,
+        Path::new("/tmp/w1.status.json"),
+        Path::new("/tmp/w1.trace.json"),
+    )
+    .into_iter()
+    .map(|s| s.to_string_lossy().into_owned())
+    .collect();
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["--model", "deepseek-v4-1-flash-1214"])
+    );
+    assert!(!args.iter().any(|a| a == "--route"));
 }
 
 #[test]
