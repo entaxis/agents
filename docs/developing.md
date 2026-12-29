@@ -63,7 +63,7 @@ task drive:check
 
 `task runtime:test` runs the recovery tests for the local host.
 `task lint:names` runs the `entaxis-work slop-names` test-naming hygiene
-ratchet, and the checks and generated SDKs use Spec `0.4.4`.
+ratchet, and the checks and generated SDKs use Spec `0.4.5`.
 
 ## Previews and demos
 

@@ -435,7 +435,10 @@ impl Config {
             // No loop calls it here, so no index of a loop is handed on.
             &Default::default(),
         );
-        if !V2_VarIs(&choice, &key("agentic-dev::RouteDecision.selected")) {
+        let selected = &*choice.kind == b"variant"
+            && (choice.n == V2_MemberNumber(&key("agentic-dev::RouteDecision.selected"))
+                || &*choice.s == b"agentic-dev::RouteDecision.selected");
+        if !selected {
             return Err(match decode::<String>(&choice)?.as_str() {
                 "modelUnknown" => "model-unknown",
                 "noUpstream" => "no-upstream",

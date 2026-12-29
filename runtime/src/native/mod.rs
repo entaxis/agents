@@ -105,9 +105,9 @@ macro_rules! binding {
     };
 }
 binding!(live, live_model, V2_Val);
-binding!(worker, work_model, Val);
+binding!(worker, work_model, V2_Val);
 #[cfg(feature = "gateway")]
-binding!(routing, routing_model, Val);
+binding!(routing, routing_model, V2_Val);
 
 pub fn private_dir(path: &std::path::Path, create: bool) -> Result<std::path::PathBuf> {
     crate::storage::private_directory(path, create).map_err(|_| "private-directory-required".into())

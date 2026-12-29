@@ -17,8 +17,9 @@ and this project adheres to
 - Confined `run_shell` wired end-to-end as an opt-in: `--shell` CLI flag,
   interactive `/sh on|off` live toggle, Bubblewrap secret masking, 60 s
   timeout, 64 KiB output cap and a `ShellReceipt`.
-- Spec `v0.4.4` upgrade and `task lint:names` (`--max 0`, 0% riddle test
-  names across all 528+ tests).
+- Spec `v0.4.5` (`ea2b7239`) upgrade, 499/499 green Spec scenarios, batch
+  `retry_failed` single-retry recovery, and `task lint:names` (`--max 0`, 0%
+  riddle names across all 532 Rust tests and 481 `.spec` scenarios).
 
 ## [0.2.0]
 
