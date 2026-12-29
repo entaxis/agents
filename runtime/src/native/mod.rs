@@ -25,6 +25,7 @@ pub mod vendor;
 #[cfg(test)]
 mod walls;
 pub mod work;
+pub mod work_items;
 
 pub use engine::{Progress, Run, Usage};
 pub use failure::{REPLY, SILENCE, failure, refusal};

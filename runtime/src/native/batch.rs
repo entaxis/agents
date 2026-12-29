@@ -77,6 +77,58 @@ pub fn changes_satisfied(require_changes: bool, changed_count: usize) -> bool {
     .unwrap_or(false)
 }
 
+/// Whether a work item may be picked from a repo for a target repo. Fails closed.
+pub fn work_item_eligible(status: &str, repo: &str, target_repo: &str) -> bool {
+    query(
+        "workItemEligible",
+        &[
+            ("status", text(status)),
+            ("repo", text(repo)),
+            ("targetRepo", text(target_repo)),
+        ],
+    )
+    .unwrap_or(false)
+}
+
+/// Whether a finished work item may be delivered with its changes. Fails closed.
+pub fn work_deliver_allowed(outcome: &str, changed_files: usize, require_changes: bool) -> bool {
+    query(
+        "workDeliverAllowed",
+        &[
+            ("outcome", text(outcome)),
+            ("changedFiles", V2_Int(changed_files as i64)),
+            ("requireChanges", ValBool(require_changes)),
+        ],
+    )
+    .unwrap_or(false)
+}
+
+/// One line that summarizes a work item's receipt.
+pub fn work_receipt_summary(
+    item_id: &str,
+    outcome: &str,
+    changed_files: usize,
+    spent_cents: i64,
+    verify_status: &str,
+) -> String {
+    let fallback = || {
+        format!(
+            "[agents-batch] id={item_id} outcome={outcome} changes={changed_files} spent={spent_cents}c verify={verify_status}"
+        )
+    };
+    query::<String>(
+        "workReceiptSummary",
+        &[
+            ("itemId", text(item_id)),
+            ("outcome", text(outcome)),
+            ("changedFiles", V2_Int(changed_files as i64)),
+            ("spentCents", V2_Int(spent_cents)),
+            ("verifyStatus", text(verify_status)),
+        ],
+    )
+    .unwrap_or_else(|_| fallback())
+}
+
 /// Every changed path that the owned paths of the worker do not allow.
 pub fn audit_changed_paths(changed: &[String], owned: &[String]) -> Vec<String> {
     changed

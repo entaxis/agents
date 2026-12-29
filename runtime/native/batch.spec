@@ -96,6 +96,33 @@ extend system ModelClient {
         !requireChanges || changedCount > 0
     }
 
+    /// Whether a work item may be picked from a repo for a target repo.
+    query workItemEligible(status: String, repo: String, targetRepo: String) -> Bool {
+        status == "open" && (targetRepo == "" || repo == targetRepo)
+    }
+
+    /// Whether a finished work item may be delivered with its changes.
+    query workDeliverAllowed(outcome: String, changedFiles: Int, requireChanges: Bool) -> Bool {
+        outcome == "done" && (!requireChanges || changedFiles > 0)
+    }
+
+    /// One line that summarizes a work item's receipt.
+    query workReceiptSummary(itemId: String, outcome: String, changedFiles: Int, spentCents: Int, verifyStatus: String) -> String {
+        "[agents-batch] id=" + itemId + " outcome=" + outcome + " changes=" + str(changedFiles) + " spent=" + str(spentCents) + "c verify=" + verifyStatus
+    }
+
+    scenario batch-work-lifecycle-policy {
+        step workItemEligible("open", "repo-a", "repo-a") expect { result; };
+        step workItemEligible("done", "repo-a", "repo-a") expect { !result; };
+        step workItemEligible("open", "repo-a", "") expect { result; };
+        step workItemEligible("open", "repo-a", "repo-b") expect { !result; };
+        step workDeliverAllowed("done", 2, true) expect { result; };
+        step workDeliverAllowed("done", 0, true) expect { !result; };
+        step workDeliverAllowed("done", 0, false) expect { result; };
+        step workDeliverAllowed("failed", 2, false) expect { !result; };
+        step workReceiptSummary("item-1", "done", 3, 250, "passed") expect { result == "[agents-batch] id=item-1 outcome=done changes=3 spent=250c verify=passed"; };
+    }
+
     scenario batch-policy-enforces-disjoint-paths-and-budget {
         step batchPathsDisjoint([["src/a.rs"], ["docs"]]) expect { result; };
         step batchPathsDisjoint([["src/a.rs", "docs"], ["src/a/rs"]]) expect { result; };
