@@ -1,15 +1,18 @@
 # Entaxis Agents
 
-Entaxis Agents provides [terminal and GPU views for coding conversations](runtime/chat.md)
-and an SDK for developers who build agents in Go or Rust. A session tells
-your program which model or tool to call next; your program makes the call
-and reports the result. A result for the wrong run, turn or tool is refused,
-and the refusal has a name. The session makes no calls and holds no
-credentials.
+Entaxis Agents gives you zero-flag Linux coding clients — the `entaxis-chat`
+terminal and the `entaxis-window` GPU window — for
+[coding conversations](runtime/chat.md), parallel `--batch` orchestration
+with a live `--watch` dashboard, and Bubblewrap confinement for agent
+commands. It also ships a Spec-verified session SDK for Go and Rust.
 
-The rules of a session are an [executable model](https://github.com/entaxis/systems/blob/d4a3fa6dbbfb4791331d6d1e3804c1391a6c7935/specs/domains/agentic-sdk/session.spec) written
-in Entaxis Spec. The Spec compiler checks the model, simulates it and
-generates the Go and Rust SDKs. The project is in development; this
+A session tells your program which model or tool to call next; your program
+makes the call and reports the result. A result for the wrong run, turn or
+tool is refused, and the refusal has a name. The session makes no calls and
+holds no credentials. Its rules are an
+[executable model](https://github.com/entaxis/systems/blob/d4a3fa6dbbfb4791331d6d1e3804c1391a6c7935/specs/domains/agentic-sdk/session.spec)
+written in Entaxis Spec; the Spec compiler checks the model, simulates it
+and generates the Go and Rust SDKs. The project is in development; this
 repository is private and its demos use recorded model replies.
 
 [Example](#example-where-is-order-42) · [Try it](#try-it) · [Launch](#install-and-launch) · [What works today](#what-works-today) · [Use the SDK](#use-the-sdk-from-go-and-rust) · [Documents](#documents)
@@ -138,25 +141,30 @@ command again to return to the same run.
 
 **Runs today**
 
-- The [session SDK](https://github.com/entaxis/systems/blob/d4a3fa6dbbfb4791331d6d1e3804c1391a6c7935/specs/domains/agentic-sdk/session.spec), generated for Go and Rust.
-- The installed `entaxis-chat` terminal UI and `entaxis-window` desktop GPU
-  window (the [coding agent](runtime/README.md)). A run saves on disk, and a
+- **Session SDK** — the
+  [session SDK](https://github.com/entaxis/systems/blob/d4a3fa6dbbfb4791331d6d1e3804c1391a6c7935/specs/domains/agentic-sdk/session.spec),
+  generated for Go and Rust.
+- **Terminal and GPU clients** — the installed `entaxis-chat` terminal UI and
+  `entaxis-window` desktop GPU window (the [coding agent](runtime/README.md)).
+  A run saves on disk, and a
   [local host](runtime/README.md#start-and-reattach) keeps it going while
-  terminals attach and detach.
-- Confined `run_check`: the agent runs one named project task (`check`, `test`,
-  `build` or `validate`) itself, with a time limit and bounded output.
-- `/changes` lists the workspace edits from a chat and `/export` writes a JSON
-  trace; `--batch` runs parallel workers, reports their combined status, trace
-  and diff, and verifies each worker afterwards with `require_changes` and
-  `verify_check`; `--watch <DIR>` draws a live batch dashboard of worker
-  status files. MCP tools are reachable through `/mcp`.
-- The native Spec session bus sends JSON-line messages between peers:
-  `--bus-send <PEER> <MESSAGE>`, `--bus-listen <PEER>` and a batch worker's
-  `notify_peer` notify a peer when that worker finishes.
-- `/sh <cmd>` runs a confined `bwrap` shell in the workspace with secrets
-  masked; `/context [kib|off]` and `--context-kib <KIB>` set a Spec-governed
-  context cap (default `128 KiB` for `--batch` workers).
-- `entaxis-window` renders Markdown images as their alt text and path.
+  terminals attach and detach. `/changes` lists the workspace edits from a
+  chat, `/export` writes a JSON trace, and the window shows Markdown images
+  as their alt text and path.
+- **Parallel `--batch` and `--watch`** — `--batch` runs parallel workers,
+  reports their combined status, trace and diff, and verifies each worker
+  afterwards with `require_changes` and `verify_check`. `--watch <DIR>` draws
+  a live batch dashboard of worker status files, with spend and an ETA.
+- **Confinement and checks** — `/sh <cmd>` runs a confined `bwrap` shell in
+  the workspace with secrets masked, and `run_check` lets the agent run one
+  named project task (`check`, `test`, `build` or `validate`) itself, with a
+  time limit and bounded output. MCP tools are reachable through `/mcp`
+  from an env-isolated client.
+- **Session bus** — the native Spec session bus sends JSON-line messages
+  between peers: `--bus-send <PEER> <MESSAGE>`, `--bus-listen <PEER>` and a
+  batch worker's `notify_peer` notify a peer when that worker finishes.
+- **Context cap** — `/context [kib|off]` and `--context-kib <KIB>` set a
+  Spec-governed context cap (default `128 KiB` for `--batch` workers).
 
 **Recorded or simulated**
 

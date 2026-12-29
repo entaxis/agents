@@ -353,9 +353,9 @@ component Landing(listings: Listings) {
 component Hero(review: String) {
     <Grid id="hero">
       <Stack id="pitch">
-        <Badge id="stage">In development</Badge>
+        <Badge id="stage">v0.1.0</Badge>
         <Heading id="title">An agent SDK that checks every step</Heading>
-        <Paragraph id="lead">Entaxis Agents tells your Go or Rust program which model or tool to call next. Your program makes the call and reports the result. A result for the wrong run, turn or tool is refused, and the refusal has a name.</Paragraph>
+        <Paragraph id="lead">Entaxis Agents tells your Go or Rust program which model or tool to call next. Your program makes the call and reports the result. A result for the wrong run, turn or tool is refused, with a named reason.</Paragraph>
         <Inline id="actions">
           <LinkButton id="see" href="#example">See an example</LinkButton>
           <TextLink id="try" href="#start">How to start</TextLink>
@@ -402,9 +402,10 @@ component Status() {
         <Card id="runs">
           <Subheading id="runs-title">Runs today</Subheading>
           <Collection id="runs-list" label="Runs today">
-            <Paragraph id="runs-sdk">The session SDK, generated for Go and Rust.</Paragraph>
-            <Paragraph id="runs-clients">Native Linux terminal (entaxis-chat) and wgpu/Vulkan GPU (entaxis-window) clients with reviewed edits, @path Tab-completion, Ctrl+F search, /changes, /export, sub-agents and cancellable project checks. --batch runs parallel workers with --batch-dry-run and live --status, and --watch dir draws a live batch dashboard. /sh runs confined bwrap commands in the workspace with secrets masked, and /context plus --context-kib cap Spec-governed context. --trace writes a JSON trace of a headless run, and --trace-report prints KPI summaries across trace files per model. MCP tools are reachable through /mcp, --mcp-list and --mcp-call.</Paragraph>
-            <Paragraph id="runs-sandbox">A Bubblewrap workspace sandbox for file tools and vendor agents, plus a local host (agentsd) that keeps runs going while clients attach and detach. run_check also runs inside a bwrap-confined writable copy of the project with scrubbed env, no network, PID isolation and masked home credentials. An env-isolated MCP stdio client with explicit tool allowlists starts each server under setpriv with an explicit environment, piped stdio, bounded response lines and poll(2)-guarded request timeouts; /mcp, --mcp-list and --mcp-call expose configured servers.</Paragraph>
+            <Paragraph id="runs-sdk">A session SDK for Go and Rust.</Paragraph>
+            <Paragraph id="runs-clients">Zero-flag entaxis-chat terminal and entaxis-window wgpu/Vulkan GPU clients with reviewed edits, @path completion, Ctrl+F, Markdown images, sub-agents, /changes, /export and /context.</Paragraph>
+            <Paragraph id="runs-batch">Parallel --batch workers with --batch-dry-run, require_changes and verify_check, a live --watch dir dashboard with spend and ETA, JSON --trace and --trace-report KPIs, and the native Spec session bus --bus-send, --bus-listen and notify_peer.</Paragraph>
+            <Paragraph id="runs-sandbox">A Bubblewrap workspace sandbox and the agentsd local host, confined run_check and /sh with secrets masked, and an env-isolated MCP stdio client via /mcp, --mcp-list and --mcp-call.</Paragraph>
           </Collection>
         </Card>
         <Card id="gateway">
