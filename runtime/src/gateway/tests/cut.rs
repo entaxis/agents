@@ -119,7 +119,7 @@ fn hold(
 /// The person pays the text once, keeps it and gets the rest with the next
 /// prompt. The case was met with a chat without a project.
 #[test]
-fn a_text_that_was_cut_off_is_the_answer() {
+fn cut_text_remains_answer() {
     for (wire, streaming) in [
         (Wire::ChatCompletions, true),
         (Wire::ChatCompletions, false),
@@ -142,7 +142,7 @@ fn a_text_that_was_cut_off_is_the_answer() {
 
 /// The chat reads what the sub-agent has, with a note, and nobody pays twice.
 #[test]
-fn a_report_that_was_cut_off_goes_to_the_chat() {
+fn cut_report_reaches_chat() {
     let reply = |body: &Value| {
         let messages = body["messages"].as_array().unwrap();
         let prompt = messages.iter().find(|m| m["role"] == "user").unwrap();
@@ -177,7 +177,7 @@ fn a_report_that_was_cut_off_goes_to_the_chat() {
 
 /// A part of a call never runs, and without a text there is nothing to keep.
 #[test]
-fn a_cut_call_and_a_cut_thought_are_asked_again() {
+fn cut_call_thought_retried() {
     let args = r#"{"path":"a.txt","content":"The fir"#;
     let call = json!({"tool_calls":[{"index":0,"id":"c1","type":"function",
         "function":{"name":"write_file","arguments":args}}]});
@@ -201,7 +201,7 @@ fn a_cut_call_and_a_cut_thought_are_asked_again() {
 /// A client from before this gets `invalid`, refuses the reply and asks again as
 /// it did. It cannot read the new content.
 #[test]
-fn only_a_client_that_asks_gets_a_text_that_was_cut_off() {
+fn client_opt_in_gets_cut_text() {
     for wire in [Wire::ChatCompletions, Wire::Responses, Wire::Messages] {
         let (http, cfg) = provider(wire);
         let quote = cfg.quote("a").unwrap();

@@ -91,7 +91,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn no_color_disables_every_palette_including_selection_and_code() {
+    fn no_color_disables_all_palettes() {
         for theme in Theme::ALL {
             let mut out = Vec::new();
             for ink in [Body, Accent, Selected, Quiet, Keyword, Literal, Number] {

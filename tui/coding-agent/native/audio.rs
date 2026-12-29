@@ -504,7 +504,7 @@ pub(super) mod tests {
 
     #[test]
     #[ignore = "needs the PipeWire programs"]
-    fn virtual_microphone_gives_a_known_tone_at_16_khz() {
+    fn virtual_mic_emits_16khz_tone() {
         if !cable() {
             return;
         }
@@ -530,7 +530,7 @@ pub(super) mod tests {
 
     #[test]
     #[ignore = "needs the PipeWire programs"]
-    fn virtual_output_plays_the_test_tone_on_its_monitor() {
+    fn virtual_output_plays_test_tone() {
         if !cable() {
             return;
         }
@@ -546,7 +546,7 @@ pub(super) mod tests {
 
     #[test]
     #[ignore = "needs the PipeWire programs"]
-    fn virtual_microphone_that_goes_away_or_is_not_shown_closes() {
+    fn virtual_microphone_closes_on_hide() {
         if !cable() {
             return;
         }
@@ -699,7 +699,7 @@ pub(super) mod tests {
         }
 
         #[test]
-        fn a_client_that_a_program_can_use_does_not_record() {
+        fn program_client_skips_recording() {
             let mut client = Client::new();
             let (_program, orders) = std::sync::mpsc::channel();
             client.controller.remote = Some(Remote::new(orders, true));

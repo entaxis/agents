@@ -721,7 +721,7 @@ mod tests {
     }
 
     #[test]
-    fn a_client_that_ends_waits_until_its_answer_is_out() {
+    fn client_close_waits_for_reply() {
         let (order, answer) = Order::new(Ask::Snapshot {});
         let driver = thread::spawn(move || answer.recv().map(|a| a.reply));
         order.close();
@@ -734,7 +734,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_cannot_leave_the_private_folder() {
+    fn socket_name_stays_private() {
         for name in ["", "../a", "a/b", "a.b", "A", &"a".repeat(33)] {
             assert!(socket(Path::new("/run"), name).is_err(), "{name}");
         }

@@ -191,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn filter_env_keeps_only_what_a_check_may_know() {
+    fn filter_env_keeps_allowed_vars() {
         let vars = [
             var("PATH", "/usr/bin"),
             var("HOME", "/home/a"),
@@ -220,7 +220,7 @@ mod tests {
     }
 
     #[test]
-    fn a_check_copy_skips_the_heavy_and_keeps_links() {
+    fn check_copy_skips_heavy_keeps_links() {
         let base = temp();
         let project = base.path().join("project");
         for dir in [".git", "node_modules/pkg", "target/debug", "src"] {
@@ -256,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn the_argv_masks_the_secrets_of_a_home() {
+    fn argv_masks_home_secrets() {
         let base = temp();
         let project = base.path().join("project");
         fs::create_dir_all(project.join("target/spec-tool")).unwrap();
@@ -308,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    fn bwrap_isolates_the_original_project_and_the_home() {
+    fn bwrap_isolates_project_and_home() {
         assert!(Path::new("/usr/bin/bwrap").is_file());
         let base = temp();
         let project = base.path().join("project");

@@ -59,14 +59,14 @@ mod tests {
     }
 
     #[test]
-    fn the_installed_limits_and_lower_ones_hold() {
+    fn installed_limits_accept_lower() {
         assert!(with("", None));
         assert!(with("memory.max", Some("67108864\n")));
         assert!(with("cpu.max", Some("50000 100000\n")));
     }
 
     #[test]
-    fn a_limit_too_high_or_not_there_does_not_hold() {
+    fn high_or_missing_limit_rejected() {
         for (file, text) in [
             ("memory.max", "17179869184\n"),
             ("memory.swap.max", "4096\n"),

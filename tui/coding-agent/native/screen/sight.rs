@@ -292,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_names_every_part_with_its_keys() {
+    fn page_names_parts_with_keys() {
         let menu = ["/theme".to_owned(), "/quit".to_owned()];
         let view = View {
             menu: &menu,
@@ -325,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn the_overview_shows_the_chats_and_no_message() {
+    fn overview_shows_chats_only() {
         let activity = Activity::default();
         let log = [
             Message::User("Go".into()),
@@ -369,7 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn a_terminal_names_the_rows_and_marks_that_take_a_click() {
+    fn terminal_names_clickable_rows() {
         let call = |text: &str, output: Option<&str>, command: Option<&str>| {
             Message::Tool(Call {
                 text: text.into(),

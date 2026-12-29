@@ -302,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn a_program_opens_an_output_and_goes_to_a_mark() {
+    fn program_opens_output_jumps_mark() {
         let ctx = Context::default();
         let mut canvas = Canvas {
             hand: Hand::new(true),
@@ -356,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn a_program_clicks_the_parts_and_types_like_a_person() {
+    fn program_clicks_parts_types_text() {
         let ctx = Context::default();
         let mut canvas = Canvas {
             hand: Hand::new(true),
@@ -409,7 +409,7 @@ mod tests {
     }
 
     #[test]
-    fn a_window_without_the_option_keeps_no_parts() {
+    fn plain_window_keeps_no_parts() {
         let ctx = Context::default();
         let mut canvas = Canvas::default();
         let view = sample();

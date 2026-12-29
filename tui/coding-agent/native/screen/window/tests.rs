@@ -632,7 +632,7 @@ fn settings_click_emits_navigation_keys() {
 }
 
 #[test]
-fn the_settings_page_shows_its_end_and_comes_back_to_the_chosen_row() {
+fn settings_page_returns_chosen_row() {
     let mut page = settings(false);
     let ctx = Context::default();
     let mut canvas = Canvas {
@@ -707,7 +707,7 @@ fn frames(ctx: &Context, canvas: &mut Canvas, view: &View<'_>) -> usize {
 }
 
 #[test]
-fn an_open_microphone_shows_its_row_and_stop_beside_the_primary_button() {
+fn microphone_row_stop_beside_button() {
     use super::super::super::audio::tests::{recorded, recording};
     let (open, kept) = (recording(), recorded());
     for (width, height) in [(1140., 780.), (480., 420.)] {
@@ -750,7 +750,7 @@ fn an_open_microphone_shows_its_row_and_stop_beside_the_primary_button() {
 }
 
 #[test]
-fn a_page_at_rest_asks_for_no_frames() {
+fn idle_page_requests_no_frames() {
     let messages: Vec<_> = (0..9)
         .map(|n| Message::Agent(format!("## Part {n}\n\n| A | B |\n|--|--|\n| 1 | 2 |\n")))
         .chain([Message::User("Next".into())])
@@ -832,7 +832,7 @@ fn repeated_draws_reuse_laid_out_sections() {
 
 /// A picture in a reply shows its alt text and path in the window.
 #[test]
-fn a_picture_shows_its_alt_text_and_path_in_the_window() {
+fn picture_shows_alt_text_path() {
     let messages = [Message::Agent(
         "Text before the picture.\n\n![Retry chart](docs/chart.png)\n\nThe chart comes from the workspace.".into(),
     )];

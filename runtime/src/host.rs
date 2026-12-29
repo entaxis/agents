@@ -318,7 +318,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn migrate_only_the_compatible_journal_after_exact_replay() {
+    fn journal_migrates_after_replay() {
         let mut run = Run::new("r", 7).unwrap();
         run.apply(Input::Client(Command::Start {
             request: "one".into(),
@@ -377,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn recorded_builds_need_the_original_header_and_checkpoint() {
+    fn builds_require_original_header() {
         let start = |paused| {
             let mut run = Run::new("migration", 7).unwrap();
             run.apply(Input::Client(Command::Start {
@@ -439,7 +439,7 @@ mod tests {
     // acf36944, where no `agentsd` was built. One run was left while a check was out, the other
     // was cancelled while a call was out.
     #[test]
-    fn records_written_by_the_coding_agent_of_16553bc_open_continue_and_close() {
+    fn legacy_records_open_close() {
         const OWNER: u32 = 1000;
         const WRITER: &str = "2b022842d0ad7c14edd66c3736a409c258781f5bbde3c3f94ffddefa79b92196";
         const CALL: &str =
@@ -496,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_with_a_dropped_call_does_not_hold_up_the_store() {
+    fn dropped_call_keeps_store_open() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/test-dropped");
         if path.exists() {
             std::fs::remove_dir_all(&path).unwrap();
@@ -558,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn lost_result_survives_restart_without_a_second_dispatch() {
+    fn lost_result_survives_restart() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/test-lost");
         if path.exists() {
             std::fs::remove_dir_all(&path).unwrap();

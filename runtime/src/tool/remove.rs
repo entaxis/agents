@@ -553,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn large_folder_left_to_person() {
+    fn large_folder_defers_to_person() {
         let (_project, root) = project();
         let folder = root.join("many");
         fs::create_dir(&folder).unwrap();

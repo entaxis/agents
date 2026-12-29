@@ -471,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_test_project_takes_an_approval_from_a_program() {
+    fn approval_requires_test_project() {
         let area = Area {
             x: 10,
             y: 20,
@@ -525,7 +525,7 @@ mod tests {
 
     /// The controller asks this before it changes a setting for a key.
     #[test]
-    fn only_a_test_project_lets_a_program_raise_a_limit() {
+    fn test_project_allows_limit_raise() {
         use super::super::{Chat, sample, settings::Preferences};
         for trial in [false, true] {
             let dir = tempfile::tempdir().unwrap();
@@ -572,7 +572,7 @@ mod tests {
     }
 
     #[test]
-    fn a_wait_ends_with_the_page_that_shows_its_sign() {
+    fn wait_ends_on_sign_page() {
         let (mut remote, orders) = remote(false);
         let (order, answer) = Order::new(Ask::Wait {
             sign: drive::Sign::Draft("Go".into()),
@@ -600,7 +600,7 @@ mod tests {
     }
 
     #[test]
-    fn requests_become_the_input_of_a_person() {
+    fn requests_become_person_input() {
         let mut page = sight(allow(None));
         page.parts.push(Part {
             name: "dark".into(),

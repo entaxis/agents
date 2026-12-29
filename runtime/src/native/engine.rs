@@ -142,7 +142,7 @@ fn request(path: &std::path::Path, command: Command, cancel: &AtomicBool) -> Res
 }
 
 #[test]
-fn oversized_local_frame_is_refused_before_any_bytes_are_sent() {
+fn oversized_frame_refused_early() {
     use std::{io::Read, os::unix::net::UnixStream};
     let (mut client, mut peer) = UnixStream::pair().unwrap();
     let command = Command::Quote {
@@ -165,7 +165,7 @@ fn checked(result: V2_Ck) -> Result<()> {
 }
 
 #[test]
-fn a_step_refuses_a_session_that_breaks_a_rule() {
+fn rule_breaking_session_refused() {
     let quote = Quote {
         alias: "code".into(),
         context: 16384,

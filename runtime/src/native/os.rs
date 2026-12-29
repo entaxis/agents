@@ -248,7 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn write_private_atomic_creates_private_files_and_replaces() {
+    fn private_atomic_write_replaces() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state/traces/t.json");
         write_private_atomic(&path, b"first").unwrap();

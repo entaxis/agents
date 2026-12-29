@@ -408,7 +408,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_grid_keeps_the_cells_and_hides_the_mark() {
+    fn grid_keeps_cells_hides_mark() {
         let mut grid = Grid::default();
         let mut shown = Vec::new();
         let mut marks = 0;
@@ -430,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn keys_have_the_bytes_of_a_terminal() {
+    fn keys_match_terminal_bytes() {
         let bytes = |name: &str| pressed(&super::super::stroke(name).unwrap());
         for (name, wanted) in [
             ("Enter", "\r"),

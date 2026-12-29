@@ -145,7 +145,7 @@ mod tests {
 
     /// A program that starts has a copy of each open file for a moment.
     #[test]
-    fn a_path_is_free_as_soon_as_its_owner_ends() {
+    fn path_frees_after_owner_ends() {
         let dir = tempfile::Builder::new()
             .permissions(fs::Permissions::from_mode(0o700))
             .tempdir_in(env::current_dir().unwrap())

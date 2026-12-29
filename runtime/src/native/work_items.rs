@@ -367,7 +367,7 @@ mod tests {
     }
 
     #[test]
-    fn loads_only_open_items_of_the_repo() {
+    fn loads_repo_open_items() {
         let open = serde_json::to_string(&item("a", "entaxis", "open", &["src/a.rs"])).unwrap();
         let other = serde_json::to_string(&item("b", "other", "open", &["src/b.rs"])).unwrap();
         let closed = serde_json::to_string(&item("c", "entaxis", "done", &["src/c.rs"])).unwrap();
@@ -457,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_items_without_a_scoped_worker() {
+    fn refuses_unscoped_work_items() {
         let items = vec![item("a", "entaxis", "open", &["src/a.rs"])];
         assert_eq!(
             build_batch_manifest(&spec_with(&[]), &items).unwrap_err(),

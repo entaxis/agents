@@ -245,7 +245,7 @@ fn done(wire: Wire, streaming: bool) -> String {
 
 /// The model thinks before two calls and then answers.
 #[test]
-fn a_model_gets_its_thoughts_and_its_text_back_beside_each_call() {
+fn model_text_thoughts_beside_calls() {
     let mut lost = Vec::new();
     for ((wire, streaming, first), (_, _, second)) in forms(1).into_iter().zip(forms(2)) {
         let replies = [
@@ -318,7 +318,7 @@ fn one(
 /// Text beside a call is no thought. Without one nothing goes back, also when
 /// the client asks for thoughts.
 #[test]
-fn a_reply_without_a_thought_changes_no_byte() {
+fn thoughtless_reply_unchanged() {
     for ((wire, before), asks) in BEFORE.into_iter().flat_map(|b| [(b, false), (b, true)]) {
         let place = provider(wire);
         let mut request = written(&place.1);
@@ -362,7 +362,7 @@ fn whole_forms(n: usize) -> impl Iterator<Item = (Wire, Value)> {
 /// Forty calls with a thought before each. Large results become lines, and
 /// large calls go with their rounds.
 #[test]
-fn a_reduced_request_keeps_the_thoughts_of_the_calls_it_keeps() {
+fn reduction_keeps_call_thoughts() {
     for (form, (wire, _)) in whole_forms(0).enumerate() {
         let said = |i: usize| whole_forms(i).nth(form).unwrap().1;
         for large_calls in [false, true] {
@@ -421,7 +421,7 @@ fn a_reduced_request_keeps_the_thoughts_of_the_calls_it_keeps() {
 /// Without room for its thoughts a request is the one of before them. A task
 /// loses the oldest ones first.
 #[test]
-fn a_request_goes_on_without_thoughts_that_have_no_room() {
+fn request_drops_unfitting_thoughts() {
     for (wire, _) in BEFORE {
         let (_, cfg) = provider(wire);
         let (route, upstream) = (&cfg.routes[0], &cfg.upstreams[1]);
@@ -481,7 +481,7 @@ fn a_request_goes_on_without_thoughts_that_have_no_room() {
 /// The person can change the model, and the gateway goes to the next upstream
 /// when the first one is busy.
 #[test]
-fn only_the_model_at_the_upstream_that_thought_gets_it_back() {
+fn upstream_model_keeps_thought() {
     for (wire, said) in whole_forms(1) {
         let (first, mut cfg) = provider(wire);
         let second = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -528,7 +528,7 @@ fn only_the_model_at_the_upstream_that_thought_gets_it_back() {
 /// A model can refuse a thought when something before it has changed. That
 /// bills nothing.
 #[test]
-fn a_call_goes_on_without_thoughts_that_its_provider_refuses() {
+fn refused_thoughts_fall_back() {
     for (wire, said) in whole_forms(1) {
         let (http, cfg) = provider(wire);
         let bare = written(&cfg);
@@ -579,7 +579,7 @@ fn a_call_goes_on_without_thoughts_that_its_provider_refuses() {
 /// Only Messages has a switch for a thought that no longer fits. Without it
 /// such a request fails.
 #[test]
-fn a_provider_may_leave_out_a_thought_whose_past_has_changed() {
+fn provider_omits_changed_thought() {
     for (wire, said) in whole_forms(1) {
         let place = provider(wire);
         let mut request = written(&place.1);
@@ -599,7 +599,7 @@ fn a_provider_may_leave_out_a_thought_whose_past_has_changed() {
 /// saves of a prompt is its text and its answer, so a chat that is opened
 /// again goes on without the thoughts.
 #[test]
-fn no_view_question_or_later_prompt_holds_a_thought() {
+fn saved_prompts_drop_thoughts() {
     for (wire, streaming, words) in forms(1) {
         let replies = [
             replied(wire, streaming, &words, "c1"),
@@ -648,7 +648,7 @@ fn a_refused_reply_leaves_no_thought() {
 }
 
 #[test]
-fn a_credential_in_a_thought_never_leaves() {
+fn thought_credentials_never_leak() {
     let key = credential();
     for (wire, streaming, words) in forms(1) {
         let mut cfg = provider(wire).1;
@@ -699,7 +699,7 @@ fn a_credential_in_a_thought_never_leaves() {
 /// A client from before thoughts refuses a reply that has them. It goes on as
 /// before, also when a model on Messages thinks.
 #[test]
-fn only_a_client_that_asks_gets_the_thoughts() {
+fn thoughts_need_client_opt_in() {
     for (wire, words) in whole_forms(1) {
         let reply = replied(wire, false, &words, "c2");
         for asks in [false, true] {
@@ -737,7 +737,7 @@ fn only_a_client_that_asks_gets_the_thoughts() {
 /// It stands on the message of all the calls. A provider that repeats it as
 /// plain text gets one form of it back.
 #[test]
-fn a_group_of_reads_has_one_thought_before_it() {
+fn read_batch_shares_one_thought() {
     let (wire, words) = whole_forms(1).next().unwrap();
     let cfg = provider(wire).1;
     let call = |id: &str| json!({"id":id,"type":"function","function":{"name":"list_files","arguments":"{\"path\":\".\"}"}});

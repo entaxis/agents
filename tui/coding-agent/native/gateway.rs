@@ -109,7 +109,7 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn routes_config_prefers_env_then_xdg_config_then_xdg_data() {
+    fn routes_config_precedence() {
         let dir = tempdir().unwrap();
         let data = dir.path().join("data");
         let cfg = dir.path().join("cfg");
@@ -150,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn ensure_local_returns_false_when_socket_already_accepts() {
+    fn ensure_local_skips_live_socket() {
         let dir = tempdir().unwrap();
         let socket = dir.path().join("gateway.sock");
         let _listener = UnixListener::bind(&socket).unwrap();

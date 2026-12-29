@@ -1118,7 +1118,7 @@ tasks:
     cmds:
       - >-
         if command -v entaxis-work >/dev/null 2>&1; then
-          entaxis-work slop-names --path . --kind test --max 106
+          entaxis-work slop-names --path . --kind test --max 0
         else
           echo "entaxis-work not installed; skipping slop-names ratchet"
         fi

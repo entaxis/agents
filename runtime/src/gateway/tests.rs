@@ -2707,7 +2707,7 @@ fn wire_results_track_call_ids() {
 }
 
 #[test]
-fn a_partial_reply_or_a_change_beside_another_call_is_billed_and_refused() {
+fn partial_reply_billed_refused() {
     let cfg = routes();
     let route = &cfg.routes[0];
     let [y, x] = &cfg.upstreams[..] else {
@@ -2760,7 +2760,7 @@ fn a_partial_reply_or_a_change_beside_another_call_is_billed_and_refused() {
 }
 
 #[test]
-fn effort_adds_one_field_and_changes_no_other_byte() {
+fn effort_adds_field_preserves_bytes() {
     // The request of a route without the setting, as sent before there was one.
     const BEFORE: &str = r#"{"max_tokens":2048,"messages":[{"content":"Answer","role":"system"},{"content":"Greet","role":"user"}],"model":"openai/gpt-4.1-mini","provider":{"allow_fallbacks":false,"data_collection":"deny","max_price":{"completion":1.6,"prompt":0.4,"request":0},"only":["openai"],"order":["openai"],"require_parameters":true,"zdr":true},"stream":false}"#;
     let mut cfg = example();
@@ -2784,7 +2784,7 @@ fn effort_adds_one_field_and_changes_no_other_byte() {
 }
 
 #[test]
-fn a_supervised_client_cannot_raise_the_effort_of_its_route() {
+fn supervised_client_effort_capped() {
     let mut cfg = routes();
     cfg.routes[0].effort = Some("low".into());
     let quote = cfg.quote("a").unwrap();
@@ -2812,7 +2812,7 @@ fn a_supervised_client_cannot_raise_the_effort_of_its_route() {
 }
 
 #[test]
-fn an_odd_thinking_count_spoils_no_bill() {
+fn odd_thinking_count_preserves_bill() {
     let cfg = example();
     for (name, details, read) in [
         ("completion", json!({"reasoning_tokens":7}), Some(7)),
@@ -2835,7 +2835,7 @@ fn an_odd_thinking_count_spoils_no_bill() {
 /// Messages has a name of its own for the count. The output holds it already,
 /// so the price stays the same.
 #[test]
-fn the_thinking_count_of_messages_changes_no_price() {
+fn thinking_count_preserves_price() {
     let mut cfg = routes();
     cfg.routes[0].completion_micros_per_million = 1_000_000;
     let (route, upstream) = (&cfg.routes[0], &cfg.upstreams[0]);
@@ -2876,7 +2876,7 @@ fn the_thinking_count_of_messages_changes_no_price() {
 
 /// A client from before the rules cannot read a reply that names one.
 #[test]
-fn only_a_client_that_asks_gets_the_rule() {
+fn rule_needs_client_request() {
     let http = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut cfg = routes();
     let upstream = &mut cfg.upstreams[1];
@@ -2905,7 +2905,7 @@ fn only_a_client_that_asks_gets_the_rule() {
 
 /// A client from before the count refuses a bill that has it.
 #[test]
-fn only_a_client_that_asks_gets_the_thinking_count() {
+fn thinking_count_needs_request() {
     let http = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut cfg = routes();
     let upstream = &mut cfg.upstreams[1];

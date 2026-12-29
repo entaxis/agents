@@ -347,7 +347,7 @@ impl Claude {
 mod tests {
     use super::*;
     #[test]
-    fn codex_cannot_complete_a_different_turn_or_repeat_a_result() {
+    fn codex_rejects_foreign_repeat_turn() {
         let mut state = CodexState {
             initialized: true,
             thread: Some("thread".into()),
@@ -367,7 +367,7 @@ mod tests {
     }
 
     #[test]
-    fn claude_binds_the_final_message_to_the_initial_session() {
+    fn claude_binds_result_to_session() {
         let mut state = Claude::default();
         let mut message =
             |data| state.consume(serde_json::from_value(data).unwrap(), &mut |_| Ok(()));

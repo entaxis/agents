@@ -260,7 +260,7 @@ mod tests {
     }
 
     #[test]
-    fn an_outline_tells_its_line_numbers_from_its_items() {
+    fn outline_separates_line_numbers() {
         let text = "1 to 4   0  4  pub fn a(\n10 to 9";
         let rows = outline("outline  src/a.rs  ✓  2 items  4ms", text).unwrap();
         assert!(rows[0][0] == ("1 to 4   0  4 ", Quiet));

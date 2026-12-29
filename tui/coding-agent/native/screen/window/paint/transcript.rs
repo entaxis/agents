@@ -31,7 +31,7 @@ fn batch(log: &[Message]) -> usize {
 }
 
 #[test]
-fn sub_agents_are_no_calls_of_a_batch() {
+fn batch_excludes_subagents() {
     let call = |subagent, past| {
         Message::Tool(Call {
             subagent,
@@ -898,7 +898,7 @@ mod link_tests {
     use super::safe_web_url;
 
     #[test]
-    fn safe_web_url_allows_public_https_and_rejects_deceptive_or_local_urls() {
+    fn safe_web_url_rejects_deceptive() {
         assert_eq!(
             safe_web_url("https://example.com/docs?q=1"),
             Some(("https://example.com/docs?q=1".into(), "example.com".into()))

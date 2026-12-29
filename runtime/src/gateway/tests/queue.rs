@@ -84,7 +84,7 @@ fn another(http: &TcpListener) -> bool {
 const USED: i64 = 15 * CALLS as i64;
 
 #[test]
-fn a_question_does_not_stand_behind_the_model_calls() {
+fn questions_bypass_model_queue() {
     let wire = Wire::ChatCompletions;
     let used = busy(wire, |path, quote, http, held| {
         std::thread::scope(|scope| {
@@ -118,7 +118,7 @@ fn a_question_does_not_stand_behind_the_model_calls() {
 
 /// The provider can stay silent for ten minutes, and the next client is there.
 #[test]
-fn eight_calls_whose_client_is_gone_leave_a_place_for_the_ninth_at_once() {
+fn gone_clients_free_slots() {
     assert_eq!(CALLS, 8);
     let wire = Wire::ChatCompletions;
     let used = open(wire, |path, quote, http| {
@@ -149,7 +149,7 @@ fn eight_calls_whose_client_is_gone_leave_a_place_for_the_ninth_at_once() {
 
 /// A client that cancelled waits for its bill, and nobody waits for its place.
 #[test]
-fn only_a_call_whose_client_is_there_counts() {
+fn present_clients_count() {
     let wire = Wire::ChatCompletions;
     let used = open(wire, |path, quote, http| {
         let cancelled: Vec<_> = (0..CALLS).map(|_| begin(path, quote)).collect();
@@ -178,7 +178,7 @@ fn only_a_call_whose_client_is_there_counts() {
 
 /// They keep their connections, so they must not become too many.
 #[test]
-fn calls_without_a_client_leave_room_for_the_others() {
+fn clientless_calls_yield_capacity() {
     let wire = Wire::ChatCompletions;
     let used = open(wire, |path, quote, http| {
         let mut held = Vec::new();
@@ -206,7 +206,7 @@ fn calls_without_a_client_leave_room_for_the_others() {
 
 /// Nobody would read the reply, so nobody pays for it.
 #[test]
-fn a_call_whose_client_left_is_not_sent() {
+fn left_clients_skip_dispatch() {
     let wire = Wire::Responses;
     for kind in ["infer", "stream", "relay"] {
         let used = busy(wire, |path, quote, http, held| {
@@ -233,7 +233,7 @@ fn a_call_whose_client_left_is_not_sent() {
 
 /// The gateway knows that nothing was sent, so the turn does not wait for a bill.
 #[test]
-fn a_cancel_ends_the_wait_for_a_place() {
+fn cancel_ends_queue_wait() {
     let wire = Wire::ChatCompletions;
     let used = busy(wire, |path, _, http, held| {
         let run = Run {

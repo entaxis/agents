@@ -450,7 +450,7 @@ mod tests {
     }
 
     #[test]
-    fn a_later_save_replaces_the_same_file() {
+    fn later_save_replaces_file() {
         let dir = tempfile::tempdir().unwrap();
         let mut session = sample("same");
         save_at(dir.path(), &session).unwrap();
@@ -461,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn corrupted_files_are_named_on_listing_and_refused_on_load() {
+    fn corrupted_files_listed_refused_load() {
         let dir = tempfile::tempdir().unwrap();
         ensure_dir(dir.path()).unwrap();
         save_at(dir.path(), &sample("good")).unwrap();
@@ -503,7 +503,7 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_chats_open_and_no_other_client_opens_them() {
+    fn newest_chats_open_exclusively() {
         let folder = tempfile::tempdir().unwrap();
         STATE.set(Some(folder.path().into()));
         for (at, id) in ["old", "new", "newest"].into_iter().enumerate() {

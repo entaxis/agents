@@ -287,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn send_to_peer_falls_back_to_the_pi_governor_socket() {
+    fn peer_send_falls_back_governor() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("pi-governor.sock");
         let listener = UnixListener::bind(&socket).unwrap();
@@ -304,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn bind_peer_and_send_to_peer_round_trip() {
+    fn peer_bind_send_roundtrip() {
         let dir = tempfile::tempdir().unwrap();
         let listener = bind_peer(dir.path(), "beta").unwrap();
         let socket = dir.path().join("entaxis-bus-beta.sock");

@@ -675,7 +675,7 @@ mod tests {
     }
 
     #[test]
-    fn a_model_that_only_the_second_role_names_is_looked_up_too() {
+    fn second_role_model_also_probed() {
         let (ready, _) = probed("code", "other", false);
         assert_eq!(ready.unwrap_err(), "model-unknown");
     }

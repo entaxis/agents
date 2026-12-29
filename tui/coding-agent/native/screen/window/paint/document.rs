@@ -1132,7 +1132,7 @@ impl Piece {
 }
 
 #[test]
-fn a_change_marks_every_character_that_cannot_be_seen() {
+fn change_marks_invisible_characters() {
     for ch in "\u{0}\u{1b}\u{7f}\u{ad}\u{200b}\u{200d}\u{202e}\u{2060}\u{2066}\u{feff}".chars() {
         assert!(unseen(ch), "{ch:?}");
     }

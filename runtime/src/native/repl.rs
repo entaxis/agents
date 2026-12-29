@@ -408,7 +408,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_different_agent_gets_new_context_and_the_remaining_budget() {
+    fn agent_gets_new_context_budget() {
         let mut ui = Repl::default();
         let initial = ui.screen().unwrap();
         assert_eq!(initial.agent, "native");
@@ -454,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn completing_a_command_or_value_only_edits_the_draft() {
+    fn completion_only_edits_draft() {
         let mut ui = Repl::default();
         let models = ["coding".into(), "code".into()];
         let themes = ["terminal".into(), "warm".into()];

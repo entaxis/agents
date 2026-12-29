@@ -367,7 +367,7 @@ mod status_tests {
     }
 
     #[test]
-    fn format_watch_frame_shows_spec_header_and_aligned_workers() {
+    fn watch_frame_shows_aligned_workers() {
         let running = worker("\x1b[31mw1\x1b[0m", "running", Some("edit_file"));
         let done = worker("w2", "done", None);
         let frame = format_watch_frame(&[running, done], 42);
@@ -624,7 +624,7 @@ mod tests {
     }
 
     #[test]
-    fn default_trace_path_uses_xdg_home_and_sanitizes_id() {
+    fn default_trace_xdg_sanitizes_id() {
         let dir = tempfile::tempdir().unwrap();
         let _guard = ENV_LOCK.lock().unwrap();
         let old = std::env::var_os("XDG_STATE_HOME");
@@ -715,7 +715,7 @@ mod tests {
     }
 
     #[test]
-    fn old_trace_json_without_context_fields_deserializes_and_report_shows_context() {
+    fn legacy_trace_json_reports_context() {
         let old_json = serde_json::json!({
             "schema": SCHEMA,
             "agent": "native",
@@ -766,7 +766,7 @@ mod tests {
     }
 
     #[test]
-    fn load_traces_rejects_wrong_schema_and_missing_traces() {
+    fn load_traces_rejects_invalid_input() {
         let dir = tempfile::tempdir().unwrap();
         let mut wrong = fixture("a", 1, 1, 1, 0, 0);
         wrong.schema = "entaxis-chat-trace/v9".into();

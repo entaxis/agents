@@ -15,7 +15,7 @@ fn step(chat: &mut Chat, progress: Progress) {
 
 /// The person has read that text and maybe acts on it.
 #[test]
-fn a_broken_reply_keeps_its_text_and_says_why() {
+fn broken_reply_keeps_text_reason() {
     let mut chat = waiting();
     let (turn, ceiling) = (1, 5);
     step(&mut chat, Progress::Reserved { turn, ceiling });
@@ -40,7 +40,7 @@ fn a_broken_reply_keeps_its_text_and_says_why() {
 /// The provider refused the request. A person reads what to check, and the next
 /// prompt gives the model the bare reason.
 #[test]
-fn a_refusal_names_its_route_and_what_to_check() {
+fn refusal_names_route_checks() {
     for (code, parts) in [
         (
             "404-no-host",
@@ -79,7 +79,7 @@ fn a_refusal_names_its_route_and_what_to_check() {
 /// The text is the answer of its prompt, and the line below it tells how to get
 /// the rest. The model reads the text alone.
 #[test]
-fn an_answer_that_was_cut_off_says_so() {
+fn cut_answer_reports_limit() {
     let half = "The first half";
     let mut chat = waiting();
     step(&mut chat, Progress::Delta(half.into()));
@@ -112,7 +112,7 @@ fn an_answer_that_was_cut_off_says_so() {
 
 /// The time of the prompt is over, and with it that of an open question.
 #[test]
-fn a_prompt_without_time_names_its_limit() {
+fn prompt_timeout_names_limit() {
     for error in ["expired", "approval-timeout"] {
         let mut chat = waiting();
         step(&mut chat, charged(3));

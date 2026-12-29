@@ -451,7 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_manifest_rejects_empty_duplicate_and_unsafe_names() {
+    fn manifest_rejects_bad_worker_names() {
         let blank = manifest(vec![worker("  ", &["src/a.rs"], 100)], 100);
         assert_eq!(
             validate_manifest(&blank).unwrap_err(),
@@ -534,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn audit_changed_paths_reports_only_out_of_scope_paths() {
+    fn audit_reports_unscoped_paths() {
         let owned: Vec<String> = vec!["src/a.rs".into(), "docs/".into()];
         let changed: Vec<String> = vec![
             "src/a.rs".into(),

@@ -401,7 +401,7 @@ done"#;
     }
 
     #[test]
-    fn load_config_handles_missing_valid_and_invalid_files() {
+    fn config_load_handles_file_variants() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing.json");
         assert!(load_config(&missing).unwrap().servers.is_empty());
@@ -426,7 +426,7 @@ done"#;
     }
 
     #[test]
-    fn mcp_broker_lists_and_calls_across_named_servers() {
+    fn broker_lists_calls_named_servers() {
         let mut beta = mock_config();
         beta.allowed_tools = vec!["ping".into()];
         let config = McpConfig {

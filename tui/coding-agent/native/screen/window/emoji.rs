@@ -289,7 +289,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn joined_emoji_become_one_picture_and_text_stays_text() {
+    fn joined_emoji_renders_single_glyph() {
         if FONT.is_none() {
             eprintln!("skipped: this machine has no color emoji font");
             return;

@@ -98,7 +98,7 @@ fn judge(start: impl Fn(&Path, &Path, &Path, &[String]) -> Result<Child>) {
 
 #[test]
 #[ignore = "needs the sandbox of a machine that runs the clients"]
-fn a_workspace_tool_reaches_no_sound_device() {
+fn workspace_tool_blocked_from_audio() {
     let actions = [
         Action::ReadFile {
             path: "a".into(),
@@ -119,7 +119,7 @@ fn a_workspace_tool_reaches_no_sound_device() {
 
 #[test]
 #[ignore = "needs the sandbox of a machine that runs the clients"]
-fn a_vendor_client_reaches_no_sound_device() {
+fn vendor_client_blocked_from_audio() {
     judge(|project, ways, program, command| {
         vendor::start(project, ways, &[program.to_str().unwrap().into()], command)
     });

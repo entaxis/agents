@@ -327,7 +327,7 @@ mod tests {
     }
 
     #[test]
-    fn a_question_names_the_sub_agent_and_ends_with_its_time() {
+    fn question_names_sub_agent_time() {
         let (tx, rx) = mpsc::sync_channel(2);
         let hour = Instant::now() + std::time::Duration::from_secs(3600);
         let prompt = Prompt {
@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn edit_preview_quotes_controls_and_shows_both_sides() {
+    fn edit_preview_escapes_controls() {
         let edit = Action::EditFile {
             path: "a\u{202e}.txt".into(),
             before: "a\n".into(),
@@ -374,7 +374,7 @@ mod tests {
     }
 
     #[test]
-    fn a_proposal_names_each_folder_that_a_new_file_brings() {
+    fn proposal_names_new_folders() {
         let write = Action::WriteFile {
             path: "a/b\u{202e}/new.txt".into(),
             content: "one\n".into(),
@@ -390,7 +390,7 @@ mod tests {
     }
 
     #[test]
-    fn a_proposal_for_a_folder_names_it_and_those_above() {
+    fn folder_proposal_names_ancestors() {
         let create = Action::CreateFolder { path: "a/b".into() };
         let look = Look {
             folders: vec!["a".into(), "a/b".into()],
@@ -403,7 +403,7 @@ mod tests {
     }
 
     #[test]
-    fn a_proposal_for_a_delete_starts_with_what_nobody_can_restore() {
+    fn delete_proposal_shows_lost_content() {
         let path = || "docs".to_owned();
         let file = Action::DeleteFile { path: path() };
         let folder = Action::DeleteFolder { path: path() };
@@ -458,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn a_proposal_names_the_line_break_at_the_end_in_words() {
+    fn proposal_describes_trailing_break() {
         let write = |content: &str| {
             let (path, content) = ("a.txt".into(), content.into());
             proposal(&Action::WriteFile { path, content }, &Look::default()).unwrap()
