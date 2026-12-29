@@ -686,6 +686,16 @@ fn format_batch_plan(manifest: &agents_runtime::native::batch::BatchManifest) ->
 }
 
 #[test]
+fn implicit_dot_workspace_falls_back_cleanly() {
+    let dir = std::env::temp_dir().join(format!("entaxis-no-git-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let err = open_startup_workspace(&dir, false, true).unwrap_err();
+    assert_eq!(err, "not-a-worktree");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn batch_worker_route_uses_model_flag() {
     let worker = agents_runtime::native::batch::BatchWorker {
         name: "w1".into(),
@@ -4209,6 +4219,27 @@ pub(super) fn run_watch(dir: &Path) -> std::result::Result<(), String> {
     }
 }
 
+fn open_startup_workspace(
+    path: &Path,
+    writes: bool,
+    interactive: bool,
+) -> Result<Option<Workspace>> {
+    match Workspace::open(path, writes) {
+        Ok(ws) => Ok(Some(ws)),
+        Err(err) if err == "not-a-worktree" && path == Path::new(".") => {
+            if let Ok(cwd) = std::env::current_dir() {
+                for ancestor in cwd.ancestors().skip(1) {
+                    if let Ok(ws) = Workspace::open(ancestor, writes) {
+                        return Ok(Some(ws));
+                    }
+                }
+            }
+            if interactive { Ok(None) } else { Err(err) }
+        }
+        Err(err) => Err(err),
+    }
+}
+
 pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
     if let Some(dir) = options.watch {
         return run_watch(&dir);
@@ -4232,11 +4263,10 @@ pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
     #[cfg(not(feature = "gpu"))]
     let window = false;
     let ask = print || window || terminal && options.prompt.is_none();
-    let workspace = options
-        .workspace
-        .as_deref()
-        .map(|p| Workspace::open(p, !ask && options.write))
-        .transpose()?;
+    let workspace = match options.workspace.as_deref() {
+        Some(p) => open_startup_workspace(p, !ask && options.write, ask)?,
+        None => None,
+    };
     let reviewer = if ask {
         options.read_only || workspace.as_ref().is_none_or(|w| !w.can_write())
     } else {
