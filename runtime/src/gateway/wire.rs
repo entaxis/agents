@@ -607,6 +607,7 @@ impl<'de> Visitor<'de> for UniqueFields {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn function(
     id: String,
     name: String,
@@ -960,6 +961,7 @@ pub(super) fn matches_route(
 }
 
 /// The settled reply, and the text that the model wrote beside its call.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn decode(r: &Route, u: &Upstream, bytes: &[u8], parallel: bool) -> (Response, String) {
     decode_with_extras(r, u, bytes, parallel, &[])
 }

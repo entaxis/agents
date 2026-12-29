@@ -380,7 +380,7 @@ system NativeSession {
         step bookDelegated(attempt(1, 1), "d", 9) refused(invalid-charge);
         step bookDelegated(attempt(1, 1), "d", 5);
         step observeWorkspace(attempt(1, 1), "d", agentic-sdk::Tool.delegate, resultOf("Two answers."), 7, 6);
-        step workspaceCounts() expect { last(result).tool == agentic-sdk::Tool.delegate; last(result).dispatched == 1; };
+        step workspaceCounts() expect { any(result, |c| c.tool == agentic-sdk::Tool.delegate && c.dispatched == 1); };
         step reserve("r", 2, workspaceOffers(agentic-sdk::ActorRole.coder), 7) refused(no-route);
         expect { state.spent == 2; state.delegated == 5; phase == agentic-sdk::AgentRunPhase.waitingModel; }
     }

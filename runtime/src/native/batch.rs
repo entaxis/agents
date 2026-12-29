@@ -193,6 +193,9 @@ pub struct BatchManifest {
     pub max_concurrency: Option<usize>,
     #[serde(default)]
     pub notify_peer: Option<String>,
+    /// Retry a failed or timed-out worker once when true.
+    #[serde(default)]
+    pub retry_failed: bool,
 }
 
 /// One worker of the batch: where it runs, what it asks and what it may touch.
@@ -361,7 +364,20 @@ mod tests {
             workers,
             max_concurrency: None,
             notify_peer: None,
+            retry_failed: false,
         }
+    }
+
+    #[test]
+    fn batch_manifest_retry_failed_defaults_false() {
+        let json = serde_json::json!({
+            "max_budget_cents": 100,
+            "status_dir": "/tmp/status",
+            "trace_dir": "/tmp/traces",
+            "workers": []
+        });
+        let batch: BatchManifest = serde_json::from_value(json).unwrap();
+        assert!(!batch.retry_failed);
     }
 
     #[test]

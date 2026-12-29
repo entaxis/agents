@@ -406,6 +406,30 @@ mod tests {
     }
 
     #[test]
+    fn extra_tool_approval_prompt_allows_and_denies() {
+        let (tx, rx) = mpsc::sync_channel(2);
+        let hour = Instant::now() + std::time::Duration::from_secs(3600);
+        let prompt = Prompt {
+            tx,
+            stop: Arc::default(),
+            deadline: hour,
+        };
+        std::thread::scope(|scope| {
+            for (decision, answer) in [(Decision::Allow, true), (Decision::Deny, false)] {
+                let asked = scope
+                    .spawn(|| prompt.confirm_extra("mcp__alpha__ping", r#"{"msg":"hi"}"#, None));
+                let (_, Update::Approval { text, reply, .. }) = rx.recv().unwrap() else {
+                    panic!("no question")
+                };
+                assert!(text.contains("mcp__alpha__ping"), "{text}");
+                assert!(text.contains("msg"), "{text}");
+                reply.send(decision).unwrap();
+                assert_eq!(asked.join().unwrap(), Ok(answer));
+            }
+        });
+    }
+
+    #[test]
     fn edit_preview_escapes_controls() {
         let edit = Action::EditFile {
             path: "a\u{202e}.txt".into(),

@@ -16,6 +16,7 @@ Top level:
 | --- | --- |
 | `max_budget_cents` | Shared spending cap in cents. Every worker's budget must be positive and their sum must fit this cap. |
 | `max_concurrency` | Optional bound on how many workers run simultaneously. |
+| `retry_failed` | Optional boolean, default `false`. When `true`, a failed or timed-out worker is retried once. |
 | `status_dir` | Directory for each worker's live `*.status.json`. |
 | `trace_dir` | Directory for each worker's JSON trace. |
 | `workers` | Non-empty list of worker entries. |

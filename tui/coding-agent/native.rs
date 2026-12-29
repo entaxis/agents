@@ -381,6 +381,7 @@ fn run_batch_manifest(
         )?);
     }
     let mut failed: Vec<String> = Vec::new();
+    let mut retried: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut last_lines: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
     while !children.is_empty() || !pending.is_empty() {
@@ -400,7 +401,15 @@ fn run_batch_manifest(
             match child.try_wait() {
                 Ok(Some(status)) => {
                     if !status.success() {
-                        failed.push(format!("{name} ({status})"));
+                        if manifest.retry_failed
+                            && retried.insert(name.clone())
+                            && let Some(pos) = manifest.workers.iter().position(|w| w.name == *name)
+                        {
+                            eprintln!("{name}: retrying once after transient failure");
+                            pending.push_back(pos);
+                        } else {
+                            failed.push(format!("{name} ({status})"));
+                        }
                     }
                     children.swap_remove(index);
                     continue;
@@ -416,7 +425,15 @@ fn run_batch_manifest(
                 && Instant::now() >= deadline
             {
                 agents_runtime::native::os::terminate_group(child);
-                failed.push(format!("{name}: timed out after {secs}s"));
+                if manifest.retry_failed
+                    && retried.insert(name.clone())
+                    && let Some(pos) = manifest.workers.iter().position(|w| w.name == *name)
+                {
+                    eprintln!("{name}: retrying once after transient failure");
+                    pending.push_back(pos);
+                } else {
+                    failed.push(format!("{name}: timed out after {secs}s"));
+                }
                 children.swap_remove(index);
                 continue;
             }

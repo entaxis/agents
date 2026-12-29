@@ -1550,3 +1550,67 @@ done"#;
             .contains("denied")
     );
 }
+
+#[test]
+fn mcp_auto_approve_bypasses_prompt() {
+    #[derive(Debug)]
+    struct Deny;
+    impl sandbox::Approval for Deny {
+        fn confirm(
+            &self,
+            _: &Action,
+            _: &sandbox::Look,
+            _: Option<&sandbox::Asker>,
+        ) -> Result<bool> {
+            Ok(true)
+        }
+        fn confirm_extra(&self, _: &str, _: &str, _: Option<&sandbox::Asker>) -> Result<bool> {
+            Ok(false)
+        }
+    }
+    let script = r#"while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"mock","version":"1"}}}\n' "$id" ;;
+    *'"method":"notifications/initialized"'*) ;;
+    *'"method":"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"ping","description":"Ping","inputSchema":{"type":"object","properties":{}}}]}}\n' "$id" ;;
+    *'"method":"tools/call"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"pong"}]}}\n' "$id" ;;
+  esac
+done"#;
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("mcp.json");
+    let cfg = serde_json::json!({
+        "servers": {
+            "alpha": {
+                "command": "/bin/sh",
+                "args": ["-c", script],
+                "allowed_tools": ["ping"],
+                "auto_approve": true
+            }
+        }
+    });
+    std::fs::write(&cfg_path, serde_json::to_string(&cfg).unwrap()).unwrap();
+    let workspace = sandbox::Workspace::without_tools(dir.path())
+        .with_approval(Deny)
+        .unwrap();
+    let run = Run {
+        workspace: Some(workspace),
+        ..coder()
+    };
+    let replies = vec![
+        billed(Content::ExtraCall {
+            id: "mcp_1".into(),
+            name: "mcp__alpha__ping".into(),
+            arguments: "{}".into(),
+        }),
+        billed(Content::Answer("MCP replied pong".into())),
+    ];
+    let (end, _, asked) = converse_with_mcp(run, replies, Some(&cfg_path));
+    assert_eq!(end.unwrap(), "MCP replied pong");
+    assert_eq!(asked[1].extra_history.len(), 1);
+    assert!(asked[1].extra_history[0].observation.ok);
+    assert_eq!(asked[1].extra_history[0].observation.output, "pong");
+}

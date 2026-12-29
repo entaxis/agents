@@ -208,6 +208,7 @@ pub fn build_batch_manifest(
         workers,
         max_concurrency: spec.max_concurrency,
         notify_peer: spec.notify_peer.clone(),
+        retry_failed: false,
     };
     validate_manifest(&manifest)?;
     Ok(manifest)
