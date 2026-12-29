@@ -106,6 +106,9 @@ pub(super) struct NativeOptions {
     /// Validate a batch or --from-work manifest and print its execution plan without running workers.
     #[arg(long)]
     pub(super) batch_dry_run: bool,
+    /// Retry failed or timed-out batch workers once instead of relying on the manifest flag.
+    #[arg(long)]
+    pub(super) retry_failed: bool,
     /// Optional path for an atomic mode-0600 JSON wave summary receipt (overrides --from-work spec).
     #[arg(long = "summary-json", value_name = "PATH")]
     pub(super) summary_json: Option<PathBuf>,
@@ -260,7 +263,7 @@ struct BatchWorkerSummary {
 
 /// Run the parallel workers of a batch manifest, each in its own process with
 /// its own live status, trace and log, then return the combined reports.
-pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
+pub(super) fn run_batch(manifest_path: &Path, dry_run: bool, retry_failed: bool) -> Result<String> {
     use agents_runtime::native::batch::BatchManifest;
     let bytes =
         std::fs::read(manifest_path).map_err(|e| format!("{}: {e}", manifest_path.display()))?;
@@ -271,6 +274,9 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
         )
     })?;
     manifest.apply_defaults();
+    if retry_failed {
+        manifest.retry_failed = true;
+    }
     let (report, _) = run_batch_manifest(&manifest, dry_run)?;
     Ok(report)
 }
@@ -315,6 +321,7 @@ fn batch_worker_args(
 pub(super) fn run_from_work(
     spec_path: &Path,
     dry_run: bool,
+    retry_failed: bool,
     summary_json: Option<&Path>,
 ) -> Result<String> {
     use agents_runtime::native::{batch, work_items};
@@ -330,7 +337,10 @@ pub(super) fn run_from_work(
         .map(PathBuf::from)
         .unwrap_or_else(work_items::default_work_store);
     let items = work_items::load_open_work_items(&store, &spec.repo, &spec.ids, spec.limit)?;
-    let manifest = work_items::build_batch_manifest(&spec, &items)?;
+    let mut manifest = work_items::build_batch_manifest(&spec, &items)?;
+    if retry_failed {
+        manifest.retry_failed = true;
+    }
     let (mut report, summaries) = run_batch_manifest(&manifest, dry_run)?;
     if dry_run {
         return Ok(report);
@@ -737,7 +747,7 @@ fn batch_dry_run_reports_overlaps() {
         ]
     });
     std::fs::write(&path, manifest.to_string()).unwrap();
-    let plan = run_batch(&path, true).unwrap();
+    let plan = run_batch(&path, true, false).unwrap();
     assert!(plan.contains("Batch dry run (valid)\n"));
     assert!(plan.contains("Workers: 2  Max budget: 300c  Max concurrency: unlimited\n"));
     let alpha = plan.lines().find(|l| l.starts_with("- alpha")).unwrap();
@@ -766,7 +776,7 @@ fn batch_dry_run_reports_overlaps() {
     });
     std::fs::write(&overlap, bad.to_string()).unwrap();
     assert_eq!(
-        run_batch(&overlap, true).unwrap_err(),
+        run_batch(&overlap, true, false).unwrap_err(),
         "batch-paths-overlap"
     );
     let _ = std::fs::remove_dir_all(&dir);

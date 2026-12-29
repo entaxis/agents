@@ -49,6 +49,8 @@ jobs:
         run: |
           set -euo pipefail
           git clone --depth 1 https://github.com/entaxis/systems.git /tmp/systems
+          CATALOG_REV=$(awk -F"'" '/CATALOG_REV:/{print $2; exit}' Taskfile.yml)
+          git -C /tmp/systems fetch --depth 1 origin "$CATALOG_REV"
           git clone --depth 1 https://github.com/entaxis/work.git /tmp/work
 
       - uses: go-task/setup-task@v1

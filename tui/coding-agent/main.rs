@@ -635,7 +635,11 @@ fn main() -> ExitCode {
     }
     #[cfg(feature = "native")]
     if let Some(path) = &options.native.batch {
-        return match native::run_batch(path, options.native.batch_dry_run) {
+        return match native::run_batch(
+            path,
+            options.native.batch_dry_run,
+            options.native.retry_failed,
+        ) {
             Ok(report) => {
                 print!("{report}");
                 ExitCode::SUCCESS
@@ -651,6 +655,7 @@ fn main() -> ExitCode {
         return match native::run_from_work(
             path,
             options.native.batch_dry_run,
+            options.native.retry_failed,
             options.native.summary_json.as_deref(),
         ) {
             Ok(report) => {
@@ -1007,5 +1012,11 @@ mod entry_tests {
         let parsed = Options::parse_from(from_work);
         assert_eq!(parsed.native.from_work, Some(PathBuf::from("w.json")));
         assert!(parsed.native.batch_dry_run);
+    }
+
+    #[test]
+    fn batch_retry_failed_flag_parses() {
+        let parsed = Options::parse_from(["entaxis-chat", "--batch", "b.json", "--retry-failed"]);
+        assert!(parsed.native.retry_failed);
     }
 }

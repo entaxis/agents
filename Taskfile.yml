@@ -9,7 +9,7 @@ vars:
   SPEC: 'env XDG_DATA_HOME={{.CATALOG | shellQuote}} {{.SPEC_ROOT | shellQuote}}/bin/spec'
   OWN: '(.types, .functions) |= map(select(.name | startswith("agentic-sdk::") | not))'
   ENTAXIS_UI: 'entaxis-ui'
-  UI_REV: 'dd8bfb62baa1fe984fb1eb8e144cf0805cf46a4d'
+  UI_REV: 'b508e9f215c7d781095fbebb2b07bec9e21139af'
   UI: '{{.CACHE_ROOT}}/ui-source/{{.UI_REV}}'
 
   PROFILE: 'evals examples design/preview runtime/model runtime/control runtime/authority runtime/workforce runtime/native tui/native tui/coding-agent tui/recording sdk cases'

@@ -18,7 +18,7 @@ Top level:
 | `default_write` | Optional boolean; when `true`, grants change tools to every worker in the batch. |
 | `max_budget_cents` | Shared spending cap in cents. Every worker's budget must be positive and their sum must fit this cap. |
 | `max_concurrency` | Optional bound on how many workers run simultaneously. |
-| `retry_failed` | Optional boolean, default `false`. When `true`, a failed or timed-out worker is retried once. |
+| `retry_failed` | Optional boolean, default `false`. When `true` (or when `--retry-failed` is passed on the CLI), a failed or timed-out worker is retried once. |
 | `status_dir` | Directory for each worker's live `*.status.json`. |
 | `summary_json` | Optional path for an atomic mode-`0600` JSON wave summary receipt written when the batch ends. |
 | `trace_dir` | Directory for each worker's JSON trace. |
