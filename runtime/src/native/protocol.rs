@@ -84,6 +84,7 @@ pub enum Tool {
     DeleteFolder,
     MoveFile,
     Delegate,
+    RunShell,
 }
 
 impl Tool {
@@ -92,11 +93,15 @@ impl Tool {
     pub fn needs_person(self) -> bool {
         matches!(
             self,
-            Self::DeleteFile | Self::CreateFolder | Self::DeleteFolder | Self::MoveFile
+            Self::DeleteFile
+                | Self::CreateFolder
+                | Self::DeleteFolder
+                | Self::MoveFile
+                | Self::RunShell
         )
     }
 
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::ListFiles,
         Self::ReadFile,
         Self::Search,
@@ -109,6 +114,7 @@ impl Tool {
         Self::DeleteFolder,
         Self::MoveFile,
         Self::Delegate,
+        Self::RunShell,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -124,6 +130,7 @@ impl Tool {
             Self::DeleteFolder => "delete_folder",
             Self::MoveFile => "move_file",
             Self::Delegate => "delegate",
+            Self::RunShell => "run_shell",
         }
     }
     pub(crate) fn value(self) -> Val {
@@ -264,6 +271,9 @@ pub enum Action {
     Delegate {
         tasks: Vec<DelegatedTask>,
     },
+    RunShell {
+        command: String,
+    },
 }
 
 impl Action {
@@ -281,6 +291,7 @@ impl Action {
             Self::DeleteFolder { .. } => Tool::DeleteFolder,
             Self::MoveFile { .. } => Tool::MoveFile,
             Self::Delegate { .. } => Tool::Delegate,
+            Self::RunShell { .. } => Tool::RunShell,
         }
     }
 
@@ -297,6 +308,7 @@ impl Action {
             Self::DeleteFolder { path } => path,
             Self::MoveFile { path, .. } => path,
             Self::RunCheck { task } => task.name(),
+            Self::RunShell { command } => command,
             Self::Delegate { tasks } => match tasks.len() {
                 1 => "1 sub-agent",
                 2 => "2 sub-agents",
@@ -380,6 +392,10 @@ impl Action {
                     "tasks",
                     V2_ListOf(&tasks.iter().map(DelegatedTask::value).collect()),
                 )],
+            ),
+            Self::RunShell { command } => record(
+                "agentic-sdk::RunShell",
+                &[("command", text(command))],
             ),
         };
         V2_Ctor(

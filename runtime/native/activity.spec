@@ -123,6 +123,7 @@ fn pathOf(action: agentic-sdk::WorkspaceAction) -> String? {
         agentic-sdk::WorkspaceAction.move_file(v) => v.path,
         agentic-sdk::WorkspaceAction.run_check(v) => null,
         agentic-sdk::WorkspaceAction.delegate(v) => null,
+        agentic-sdk::WorkspaceAction.run_shell(v) => null,
     }
 }
 

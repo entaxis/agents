@@ -823,6 +823,24 @@ impl Workspace {
             }
             return Ok((ToolUse::Idle, run_check(self, *task, cancel)));
         }
+        if let Action::RunShell { command } = action {
+            if !self.writes {
+                return Err("read-only".into());
+            }
+            if !self.asks() {
+                let answer = "Not done: a person has to approve this, and nobody is there to ask.";
+                return Ok((ToolUse::Idle, refused(answer)));
+            }
+            if let Some(approval) = &self.approval
+                && !approval.confirm(action, &Look::default(), self.asker.as_ref())?
+            {
+                let answer = refused("User denied this action. Do not retry it.");
+                return Ok((ToolUse::Gave, answer));
+            }
+            let (obs, _receipt) =
+                run_shell_with_receipt(&self.directory, command, self.writes, cancel);
+            return Ok((ToolUse::Gave, obs));
+        }
         let mut version = None;
         if !matches!(
             action,

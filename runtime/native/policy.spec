@@ -154,6 +154,8 @@ extend system ModelClient {
                 "move_file " + quotedPath + " → " + quotedTo + " · move "
                     + (if isFolder { "the folder with everything in it" } else { "this file" })
             }
+        } else if kind == "run_shell" {
+            "run_shell " + quotedPath + " · confined bwrap shell (secrets masked)"
         } else {
             null
         }

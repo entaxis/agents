@@ -4,7 +4,7 @@ vars:
   CACHE_ROOT: '{{.XDG_CACHE_HOME | default (joinPath .HOME ".cache")}}/entaxis/agents'
   SPEC_REV: '3bf4276c76ea41854f7e3a4f4bef437b142f8358'
   SPEC_ROOT: '{{.CACHE_ROOT}}/spec-tool/{{.SPEC_REV}}'
-  CATALOG_REV: 'd4a3fa6dbbfb4791331d6d1e3804c1391a6c7935'
+  CATALOG_REV: '688b93c9edd260442d1e0ee1fcd897ee384c5794'
   CATALOG: '{{.CACHE_ROOT}}/catalog/{{.CATALOG_REV}}'
   SPEC: 'env XDG_DATA_HOME={{.CATALOG | shellQuote}} {{.SPEC_ROOT | shellQuote}}/bin/spec'
   OWN: '(.types, .functions) |= map(select(.name | startswith("agentic-sdk::") | not))'

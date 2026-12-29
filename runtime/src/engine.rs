@@ -1,12 +1,23 @@
 //! Bind the generated two-instance world, including its deliveries and invariants.
 use crate::{Command, Error, Result, names::conversation_new};
-use agents::*;
+use agents::{V2_Val as Val, *};
 
 pub(crate) fn key(s: &str) -> Str_ {
     s.as_bytes().to_vec().into()
 }
 pub(crate) fn text(s: &str) -> Val {
-    ValText(&key(s))
+    Val {
+        kind: key("text"),
+        s: key(s),
+        ..Default::default()
+    }
+}
+pub(crate) fn boolean(b: bool) -> Val {
+    Val {
+        kind: key("bool"),
+        b,
+        ..Default::default()
+    }
 }
 
 pub(crate) fn string(bytes: Str_) -> Result<String> {
@@ -81,7 +92,7 @@ impl Command {
                     ("request", text(request)),
                     ("expected", V2_Int(*expected)),
                     ("prompt", text(prompt)),
-                    ("paused", ValBool(*paused)),
+                    ("paused", boolean(*paused)),
                 ],
             ),
             Self::Resume {
@@ -93,7 +104,7 @@ impl Command {
                 vec![
                     ("request", text(request)),
                     ("expected", V2_Int(*expected)),
-                    ("single", ValBool(*single)),
+                    ("single", boolean(*single)),
                 ],
             ),
             Self::Interrupt { request, since } => (
@@ -216,7 +227,7 @@ impl Engine {
         if &*snapshot.kind != b"record" {
             return Err(Error::Model);
         }
-        string(V2_Json(snapshot))
+        string(V2_Json(&snapshot))
     }
 
     pub fn receipt(&self, index: usize) -> Result<String> {
@@ -250,7 +261,7 @@ impl Engine {
         if &*ran.line.outcome == b"answered" {
             // A record answer expands into named outputs. Read its typed projection intact.
             if op == "snapshot" {
-                return string(V2_Json(self.field("status"))).map(Some);
+                return string(V2_Json(&self.field("status"))).map(Some);
             }
             let response = if op == "inspect" {
                 self.field("status")

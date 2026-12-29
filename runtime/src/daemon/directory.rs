@@ -2,10 +2,10 @@
 //! The generated directory projects committed Status values into public rows.
 use std::path::Path;
 
-use agents::*;
+use agents::{V2_Val as Val, *};
 use serde::{Deserialize, Serialize};
 
-use crate::engine::{key, text};
+use crate::engine::{boolean, key, text};
 use crate::{Error, Result, socket};
 
 pub(crate) const PAGE: usize = 100;
@@ -133,7 +133,7 @@ impl Browse {
         let (world, handle, facts) = (V2_World(), V2_None(), Map_::default());
         let params = [
             (key("snapshots"), V2_ListOf(&snapshots.into())),
-            (key("more"), ValBool(more)),
+            (key("more"), boolean(more)),
         ]
         .into_iter()
         .collect();

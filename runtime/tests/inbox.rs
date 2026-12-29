@@ -117,7 +117,7 @@ fn release_exhausted_thread_after_restart() {
     let old = format!(
         "d4f87bc98c66ed744c2a40a2c02e17909df135b131350d3927295d0fa6648394\n\
          cbb489c4c7928ca3cca9c0a3803ac81463101477faaf313805bc9eeccc712792\n{}",
-        former(std::str::from_utf8(&V2_Json(history)).unwrap())
+        former(std::str::from_utf8(&V2_Json(&history)).unwrap())
     );
     records.save("inbox", record.version, &old).unwrap();
     drop(records);

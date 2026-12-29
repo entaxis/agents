@@ -5,7 +5,7 @@ version = 2;
 Dependency catalog {
     name: "entaxis-agent-sdk";
     install: "task catalog";
-    digest: "sha256:4c28a14cf6c7afa1d662615c5a5b0a7e20afa1d78c50a87be5afdbe716ff5b79";
+    digest: "sha256:50e0ca094c2712c09cc9894be8ac1aa77dbb07f57fce5a697c7a31bfb9aa9891";
 }
 
 Project project {

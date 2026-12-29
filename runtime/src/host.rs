@@ -87,7 +87,7 @@ impl Run {
         Ok(format!("{:x}\n{body}", Sha256::digest(body.as_bytes())))
     }
 
-    fn snapshot(&mut self) -> Result<agents::Val> {
+    fn snapshot(&mut self) -> Result<agents::V2_Val> {
         let value = self
             .engine
             .command(&self.log.run, self.log.owner, &Command::Snapshot {})?

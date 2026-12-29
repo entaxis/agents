@@ -663,6 +663,7 @@ fn execute(action: Action, version: Option<&str>) -> Result<Observation> {
         }
         // The parent answers a check itself and starts no tool for it.
         Action::RunCheck { .. } => return Err("no-checks"),
+        Action::RunShell { .. } => return Err("no-shell"),
         Action::MoveFile { path, to } => remove::relocate(Path::new(&path), Path::new(&to))?,
         Action::DeleteFile { path } => {
             return remove::delete(Path::new(&path), false, version.ok_or(remove::CHANGED)?);

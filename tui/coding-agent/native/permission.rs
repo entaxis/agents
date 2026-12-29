@@ -113,6 +113,12 @@ fn proposal(action: &Action, look: &Look) -> Result<String> {
             let found = look.found.as_ref().ok_or("missing-facts")?;
             label("move_file", path, Some(to), found.folder)?
         }
+        Action::RunShell { command } => {
+            text.push_str(&format!(
+                "  $ {command}\n  confined: bwrap (secrets masked, 60s timeout, 64 KiB cap)\n"
+            ));
+            label("run_shell", command, None, false)?
+        }
         _ => return Err("unexpected-approval".into()),
     };
     Ok(format!("{text}{label}"))

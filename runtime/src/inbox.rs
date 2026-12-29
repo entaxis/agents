@@ -1,6 +1,6 @@
 //! Trusted, receive-only connector binding. A separate owner-only store holds one subscription.
 //! Returned acknowledgements are for the connector. Workers receive only the generated work view.
-use agents::*;
+use agents::{V2_Val as Val, *};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -294,7 +294,7 @@ impl Inbox {
         if &*snapshot.kind != b"record" {
             return Err(Error::Model);
         }
-        string(V2_Json(snapshot))
+        string(V2_Json(&snapshot))
     }
 
     fn encode(&self, model: &runtime_Inbox) -> Result<String> {

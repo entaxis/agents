@@ -56,6 +56,10 @@ fn definition(tool: Tool, request: &Request) -> (&'static str, Value) {
             "Run one named check of the project (task check, task test, task build, or spec check) in the project folder and return its status and output.",
             json!({"task":{"type":"string","enum":request.programs()}}),
         ),
+        Tool::RunShell => (
+            "Run one opt-in shell command inside the workspace Bubblewrap sandbox with home secrets masked, a 60s timeout, and a 64 KiB output cap. The user approves each call.",
+            json!({"command":string}),
+        ),
         Tool::DeleteFile => (
             "Delete one file of the project. The user approves each call and sees what goes.",
             json!({"path":path}),

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use agents::*;
+use agents::{V2_Val as Val, *};
 use agents_runtime::{Command, Error, Host, Request, Result, send};
 use clap::Parser;
 use crossterm::{
@@ -113,6 +113,14 @@ fn key(name: &str) -> Str_ {
     name.as_bytes().to_vec().into()
 }
 
+fn text_val(s: &str) -> Val {
+    Val {
+        kind: key("text"),
+        s: key(s),
+        ..Default::default()
+    }
+}
+
 struct View {
     model: coding_Terminal,
     world: V2_W,
@@ -124,7 +132,7 @@ impl View {
         let world = V2_World();
         let handle = V2_None();
         let mut params = Map_::default();
-        params.insert(key("run"), ValText(&key(run)));
+        params.insert(key("run"), text_val(run));
         let model = coding_Terminal_New(&params, &Map_::default(), &world, &handle);
         let valid = coding_Terminal_Let(&model, &key("valid"), &world, &handle);
         if &*valid.kind != b"bool" || !valid.b {
@@ -178,7 +186,7 @@ impl View {
     }
 
     fn input(&mut self, op: &str, text: &str) -> Result<Frame> {
-        self.fire(op, "text", ValText(&key(text)))?;
+        self.fire(op, "text", text_val(text))?;
         self.frame()
     }
 
