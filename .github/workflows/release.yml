@@ -68,6 +68,7 @@ jobs:
             build/native/rust
             build/work-native/rust
             build/routing/rust
+            build/*.json
           if-no-files-found: error
 
   build:
@@ -82,10 +83,10 @@ jobs:
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
           - platform: macos-aarch64
-            os: macos-14
+            os: macos-15
             target: aarch64-apple-darwin
           - platform: macos-x86_64
-            os: macos-14
+            os: macos-15
             target: x86_64-apple-darwin
     steps:
       - id: bot-token
@@ -103,7 +104,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: generated-rust
-          path: .
+          path: build
 
       - name: Install Linux GPU, Wayland and X11 build dependencies
         if: matrix.platform == 'linux-x86_64'
