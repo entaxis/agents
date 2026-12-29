@@ -241,7 +241,7 @@ fn spawn_batch_worker(
     if let Some(route) = &worker.route {
         let route = route.trim();
         if !route.is_empty() {
-            command.arg("--route").arg(route);
+            command.arg("--model").arg(route);
         }
     }
     command
