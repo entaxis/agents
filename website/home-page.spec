@@ -18,8 +18,32 @@ Element home_main_el {
     id: "main";
     kind: ElementKind.Column;
     semantics: main_s;
-    children: [hero_b, capabilities_b, architecture_b];
+    children: [hero_b, proof_b, capabilities_b, architecture_b];
 }
+
+Appearance a_masthead { variant: v_masthead; }
+TextRuns v_masthead { runs: [v_masthead_r]; }
+Run v_masthead_r { form: RunForm.Literal; literal: "kit-masthead"; }
+
+Appearance a_display { variant: v_display; }
+TextRuns v_display { runs: [v_display_r]; }
+Run v_display_r { form: RunForm.Literal; literal: "kit-display"; }
+
+Appearance a_display_accent { variant: v_display_accent; }
+TextRuns v_display_accent { runs: [v_display_accent_r]; }
+Run v_display_accent_r { form: RunForm.Literal; literal: "kit-display-accent"; }
+
+Appearance a_sec_head { variant: v_sec_head; }
+TextRuns v_sec_head { runs: [v_sec_head_r]; }
+Run v_sec_head_r { form: RunForm.Literal; literal: "kit-section-head"; }
+
+Appearance a_ruled_card { variant: v_ruled_card; }
+TextRuns v_ruled_card { runs: [v_ruled_card_r]; }
+Run v_ruled_card_r { form: RunForm.Literal; literal: "kit-ruled-card"; }
+
+Appearance a_eyebrow { variant: v_eyebrow; }
+TextRuns v_eyebrow { runs: [v_eyebrow_r]; }
+Run v_eyebrow_r { form: RunForm.Literal; literal: "kit-eyebrow"; }
 
 Appearance a_grid { variant: v_grid; }
 TextRuns v_grid { runs: [v_grid_r]; }
@@ -37,12 +61,12 @@ Element hero_el {
     children: [intro_b, install_b];
 }
 Body intro_b { form: BodyForm.Element; element: intro_el; }
-Element intro_el { id: "intro"; kind: ElementKind.Column; appearance: a_grid; children: [pitch_b, preview_b]; }
+Element intro_el { id: "intro"; kind: ElementKind.Row; appearance: a_masthead; children: [pitch_b, preview_b]; }
 Body pitch_b { form: BodyForm.Element; element: pitch_el; }
 Element pitch_el {
     id: "pitch";
     kind: ElementKind.Column;
-    children: [systems_b, headline_b, summary_b, actions_b];
+    children: [systems_b, headline_b, headline_acc_b, summary_b, actions_b];
 }
 Body systems_b { form: BodyForm.Element; element: systems_el; }
 Element systems_el { id: "systems"; kind: ElementKind.Row; children: [platforms_b]; }
@@ -52,14 +76,77 @@ Appearance a_status { variant: v_status; }
 TextRuns v_status { runs: [v_status_r]; }
 Run v_status_r { form: RunForm.Literal; literal: "kit-status"; }
 TextRuns platforms_t { runs: [platforms_r]; }
-Run platforms_r { form: RunForm.Literal; literal: "Linux & macOS"; }
+Run platforms_r { form: RunForm.Literal; literal: "Linux & macOS · v0.3.1"; }
 Body headline_b { form: BodyForm.Element; element: headline_el; }
-Element headline_el { id: "headline"; kind: ElementKind.Text; semantics: subheading_s; appearance: a_headline; text: headline_t; }
-Appearance a_headline { variant: v_headline; }
-TextRuns v_headline { runs: [v_headline_r]; }
-Run v_headline_r { form: RunForm.Literal; literal: "kit-heading kit-paragraph"; }
+Element headline_el { id: "headline"; kind: ElementKind.Text; semantics: subheading_s; appearance: a_display; text: headline_t; }
 TextRuns headline_t { runs: [headline_r]; }
-Run headline_r { form: RunForm.Literal; literal: "Coding agents for parallel work"; }
+Run headline_r { form: RunForm.Literal; literal: "Coding agents for"; }
+Body headline_acc_b { form: BodyForm.Element; element: headline_acc_el; }
+Element headline_acc_el { id: "headline-accent"; kind: ElementKind.Text; semantics: paragraph_s; appearance: a_display_accent; text: headline_acc_t; }
+TextRuns headline_acc_t { runs: [headline_acc_r]; }
+Run headline_acc_r { form: RunForm.Literal; literal: "parallel work."; }
+
+// Claims you can check — ruled editorial proof cards matching entaxis.github.io.
+Body proof_b { form: BodyForm.Element; element: proof_el; }
+Element proof_el { id: "proof"; kind: ElementKind.Column; children: [proof_head_b, proof_grid_b]; }
+Body proof_head_b { form: BodyForm.Element; element: proof_head_el; }
+Element proof_head_el { id: "proof-head"; kind: ElementKind.Row; appearance: a_sec_head; children: [proof_title_b, proof_more_b]; }
+Body proof_title_b { form: BodyForm.Element; element: proof_title_el; }
+Element proof_title_el { id: "proof-title"; kind: ElementKind.Text; semantics: subheading_s; text: proof_title_t; }
+TextRuns proof_title_t { runs: [proof_title_r]; }
+Run proof_title_r { form: RunForm.Literal; literal: "Claims you can check"; }
+Body proof_more_b { form: BodyForm.Element; element: proof_more_el; }
+Element proof_more_el { id: "proof-more"; kind: ElementKind.Link; semantics: link_s; destination: nav_developing_d; appearance: a_link; text: proof_more_t; }
+TextRuns proof_more_t { runs: [proof_more_r]; }
+Run proof_more_r { form: RunForm.Literal; literal: "Run the checks →"; }
+
+Body proof_grid_b { form: BodyForm.Element; element: proof_grid_el; }
+Element proof_grid_el { id: "proof-grid"; kind: ElementKind.Grid; appearance: a_grid; children: [pf1_b, pf2_b, pf3_b]; }
+
+Body pf1_b { form: BodyForm.Element; element: pf1_el; }
+Element pf1_el { id: "pf1"; kind: ElementKind.Column; appearance: a_ruled_card; children: [pf1_e_b, pf1_h_b, pf1_p_b]; }
+Body pf1_e_b { form: BodyForm.Element; element: pf1_e_el; }
+Element pf1_e_el { id: "pf1-e"; kind: ElementKind.Text; appearance: a_eyebrow; text: pf1_e_t; semantics: paragraph_s; }
+TextRuns pf1_e_t { runs: [pf1_e_r]; }
+Run pf1_e_r { form: RunForm.Literal; literal: "Executable Spec · 0.4.6"; }
+Body pf1_h_b { form: BodyForm.Element; element: pf1_h_el; }
+Element pf1_h_el { id: "pf1-h"; kind: ElementKind.Text; semantics: subheading_s; text: pf1_h_t; }
+TextRuns pf1_h_t { runs: [pf1_h_r]; }
+Run pf1_h_r { form: RunForm.Literal; literal: "501 / 501 scenarios pass"; }
+Body pf1_p_b { form: BodyForm.Element; element: pf1_p_el; }
+Element pf1_p_el { id: "pf1-p"; kind: ElementKind.Text; semantics: paragraph_s; appearance: a_paragraph; text: pf1_p_t; }
+TextRuns pf1_p_t { runs: [pf1_p_r]; }
+Run pf1_p_r { form: RunForm.Literal; literal: "Session, batch, confinement, MCP and REPL rules are checked and simulated before code runs."; }
+
+Body pf2_b { form: BodyForm.Element; element: pf2_el; }
+Element pf2_el { id: "pf2"; kind: ElementKind.Column; appearance: a_ruled_card; children: [pf2_e_b, pf2_h_b, pf2_p_b]; }
+Body pf2_e_b { form: BodyForm.Element; element: pf2_e_el; }
+Element pf2_e_el { id: "pf2-e"; kind: ElementKind.Text; appearance: a_eyebrow; text: pf2_e_t; semantics: paragraph_s; }
+TextRuns pf2_e_t { runs: [pf2_e_r]; }
+Run pf2_e_r { form: RunForm.Literal; literal: "Terminal & GPU clients"; }
+Body pf2_h_b { form: BodyForm.Element; element: pf2_h_el; }
+Element pf2_h_el { id: "pf2-h"; kind: ElementKind.Text; semantics: subheading_s; text: pf2_h_t; }
+TextRuns pf2_h_t { runs: [pf2_h_r]; }
+Run pf2_h_r { form: RunForm.Literal; literal: "92 / 92 drive checks"; }
+Body pf2_p_b { form: BodyForm.Element; element: pf2_p_el; }
+Element pf2_p_el { id: "pf2-p"; kind: ElementKind.Text; semantics: paragraph_s; appearance: a_paragraph; text: pf2_p_t; }
+TextRuns pf2_p_t { runs: [pf2_p_r]; }
+Run pf2_p_r { form: RunForm.Literal; literal: "46 terminal and 46 GPU window scenarios verify approvals, scrolling, search and themes."; }
+
+Body pf3_b { form: BodyForm.Element; element: pf3_el; }
+Element pf3_el { id: "pf3"; kind: ElementKind.Column; appearance: a_ruled_card; children: [pf3_e_b, pf3_h_b, pf3_p_b]; }
+Body pf3_e_b { form: BodyForm.Element; element: pf3_e_el; }
+Element pf3_e_el { id: "pf3-e"; kind: ElementKind.Text; appearance: a_eyebrow; text: pf3_e_t; semantics: paragraph_s; }
+TextRuns pf3_e_t { runs: [pf3_e_r]; }
+Run pf3_e_r { form: RunForm.Literal; literal: "Confined execution"; }
+Body pf3_h_b { form: BodyForm.Element; element: pf3_h_el; }
+Element pf3_h_el { id: "pf3-h"; kind: ElementKind.Text; semantics: subheading_s; text: pf3_h_t; }
+TextRuns pf3_h_t { runs: [pf3_h_r]; }
+Run pf3_h_r { form: RunForm.Literal; literal: "Zero leaked credentials"; }
+Body pf3_p_b { form: BodyForm.Element; element: pf3_p_el; }
+Element pf3_p_el { id: "pf3-p"; kind: ElementKind.Text; semantics: paragraph_s; appearance: a_paragraph; text: pf3_p_t; }
+TextRuns pf3_p_t { runs: [pf3_p_r]; }
+Run pf3_p_r { form: RunForm.Literal; literal: "Workspace tools run inside Bubblewrap; model keys stay in the local gateway; MCP is allowlist-only."; }
 
 Body summary_b { form: BodyForm.Element; element: summary_el; }
 Element summary_el { id: "summary"; kind: ElementKind.Text; semantics: paragraph_s; appearance: a_paragraph; text: summary_t; }

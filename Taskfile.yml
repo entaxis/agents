@@ -9,7 +9,7 @@ vars:
   SPEC: 'env XDG_DATA_HOME={{.CATALOG | shellQuote}} {{.SPEC_ROOT | shellQuote}}/bin/spec'
   OWN: '(.types, .functions) |= map(select(.name | startswith("agentic-sdk::") | not))'
   ENTAXIS_UI: 'entaxis-ui'
-  UI_REV: '6ba8ff1df95cc0565f5dc1539de9688a0f329d87'
+  UI_REV: 'a4b404863c5f461b1e224ec0b1e4468ede12b5f0'
   UI: '{{.CACHE_ROOT}}/ui-source/{{.UI_REV}}'
 
   PROFILE: 'evals examples design/preview runtime/model runtime/control runtime/authority runtime/workforce runtime/native tui/native tui/coding-agent tui/recording sdk cases'
@@ -1226,7 +1226,7 @@ tasks:
       ENTAXIS_UI_DIRTY: '0'
       SLOT_ENV: ENTAXIS_UI_COMMIT,ENTAXIS_UI_DIRTY
     cmds:
-      - cargo install --git https://github.com/entaxis/entaxis-ui --rev {{.UI_REV}} --locked --root {{.TASKFILE_DIR | shellQuote}}/target/ui-tool spec-ui
+      - cargo install --force --git https://github.com/entaxis/entaxis-ui --rev {{.UI_REV}} --locked --root {{.TASKFILE_DIR | shellQuote}}/target/ui-tool spec-ui
 
   screen:source:
     desc: Write the Entaxis UI model and kit of UI_REV below target
