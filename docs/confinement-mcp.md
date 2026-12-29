@@ -67,7 +67,10 @@ server in `mcp.json` to allow its calls without a prompt.
 
 In a chat:
 
-- `/mcp` lists the configured servers and their allowed tools.
+- `/mcp` lists the configured servers, their allowed tools, and any `auto_approve` servers.
+- `/mcp allow <server> <tool>` adds `<tool>` to `<server>`'s allowlist in `mcp.json`.
+- `/mcp auto <server> on|off` toggles `auto_approve` for `<server>` in `mcp.json`.
+- `/mcp <server> <tool> [json]` invokes one allowlisted tool directly.
 
 Headless:
 

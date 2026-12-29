@@ -75,6 +75,7 @@ fn completions(draft: String, models: List<String>, themes: List<String>) -> Lis
         else if startswith(draft, "/agent ") { ["/agent native", "/agent codex", "/agent claude"] }
         else if startswith(draft, "/sh ") { ["/sh on", "/sh off"] }
         else if startswith(draft, "/context ") { ["/context off", "/context 128"] }
+        else if startswith(draft, "/mcp ") { ["/mcp allow ", "/mcp auto "] }
         else { ["/agent", "/model", "/chats", "/new", "/activity", "/settings", "/theme", "/audio", "/usage", "/compact", "/changes", "/export", "/mcp", "/sh", "/context", "/reset", "/help", "/quit"] };
     let matches = filter(options, |item| startswith(item, draft));
     if !startswith(draft, "/") { [] }
@@ -582,5 +583,13 @@ system Repl {
         step edit(Key.clear);
         step insert("/context o");
         step menu([], []) expect { result == ["/context off"]; };
+    }
+
+    scenario mcp-command-completions {
+        step insert("/mcp ");
+        step menu([], []) expect { result == ["/mcp allow ", "/mcp auto "]; };
+        step edit(Key.clear);
+        step insert("/mcp al");
+        step menu([], []) expect { result == ["/mcp allow "]; };
     }
 }

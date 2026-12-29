@@ -64,6 +64,38 @@ pub fn load_config(path: &Path) -> Result<McpConfig, String> {
     serde_json::from_str(&text).map_err(|e| format!("invalid MCP config {}: {e}", path.display()))
 }
 
+/// Write `config` atomically to `path` with mode `0600`, creating private parent dirs.
+pub fn save_config(path: &Path, config: &McpConfig) -> Result<(), String> {
+    let mut bytes = serde_json::to_vec_pretty(config)
+        .map_err(|e| format!("cannot serialize MCP config: {e}"))?;
+    bytes.push(b'\n');
+    os::write_private_atomic(path, &bytes)
+        .map_err(|e| format!("cannot write MCP config {}: {e}", path.display()))
+}
+
+/// Allow one tool on an existing server. Returns `Ok(true)` if newly added.
+pub fn allow_tool(config: &mut McpConfig, server: &str, tool: &str) -> Result<bool, String> {
+    let entry = config
+        .servers
+        .get_mut(server)
+        .ok_or_else(|| format!("unknown MCP server: {server}"))?;
+    if entry.allowed_tools.iter().any(|t| t == tool) {
+        return Ok(false);
+    }
+    entry.allowed_tools.push(tool.to_string());
+    Ok(true)
+}
+
+/// Toggle `auto_approve` on an existing server.
+pub fn set_auto_approve(config: &mut McpConfig, server: &str, enabled: bool) -> Result<(), String> {
+    let entry = config
+        .servers
+        .get_mut(server)
+        .ok_or_else(|| format!("unknown MCP server: {server}"))?;
+    entry.auto_approve = enabled;
+    Ok(())
+}
+
 pub struct McpBroker {
     servers: BTreeMap<String, RefCell<McpClient>>,
     allowed_counts: BTreeMap<String, usize>,
@@ -230,8 +262,18 @@ impl McpBroker {
             .map(|server| server.allowed_tools.iter().collect::<BTreeSet<_>>().len())
             .collect();
         let path_text = path.map(|path| path.to_string_lossy().into_owned());
-        policy::mcp_status_summary(&names, &counts, path_text.as_deref())
-            .unwrap_or_else(|_| "MCP status unavailable.".into())
+        let mut summary = policy::mcp_status_summary(&names, &counts, path_text.as_deref())
+            .unwrap_or_else(|_| "MCP status unavailable.".into());
+        let auto_on: Vec<&str> = config
+            .servers
+            .iter()
+            .filter(|(_, s)| s.auto_approve)
+            .map(|(name, _)| name.as_str())
+            .collect();
+        if !auto_on.is_empty() {
+            summary.push_str(&format!("\nauto_approve: {}", auto_on.join(", ")));
+        }
+        summary
     }
 }
 
@@ -694,5 +736,34 @@ done"#;
         assert_eq!(policy::mcp_tool_member(&name).as_deref(), Some("ping"));
         assert_eq!(policy::mcp_tool_server("not-a-tool"), None);
         assert_eq!(policy::mcp_tool_member("not-a-tool"), None);
+    }
+
+    #[test]
+    fn mcp_config_allow_and_auto_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub").join("mcp.json");
+        let mut config = McpConfig::default();
+        config.servers.insert(
+            "demo".into(),
+            McpServerConfig {
+                command: "/bin/true".into(),
+                args: vec![],
+                env: BTreeMap::new(),
+                allowed_tools: vec![],
+                timeout_ms: None,
+                auto_approve: false,
+            },
+        );
+        assert_eq!(allow_tool(&mut config, "demo", "ping"), Ok(true));
+        assert_eq!(allow_tool(&mut config, "demo", "ping"), Ok(false));
+        assert!(allow_tool(&mut config, "missing", "ping").is_err());
+        assert_eq!(set_auto_approve(&mut config, "demo", true), Ok(()));
+        assert!(set_auto_approve(&mut config, "missing", true).is_err());
+        save_config(&path, &config).unwrap();
+        let loaded = load_config(&path).unwrap();
+        let server = loaded.servers.get("demo").unwrap();
+        assert_eq!(server.allowed_tools, vec!["ping"]);
+        assert!(server.auto_approve);
+        assert!(McpBroker::format_status(&loaded, Some(&path)).contains("auto_approve: demo"));
     }
 }

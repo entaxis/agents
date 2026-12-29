@@ -286,12 +286,13 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
     use agents_runtime::native::batch::BatchManifest;
     let bytes =
         std::fs::read(manifest_path).map_err(|e| format!("{}: {e}", manifest_path.display()))?;
-    let manifest: BatchManifest = serde_json::from_slice(&bytes).map_err(|e| {
+    let mut manifest: BatchManifest = serde_json::from_slice(&bytes).map_err(|e| {
         format!(
             "{}: invalid batch manifest JSON: {e}",
             manifest_path.display()
         )
     })?;
+    manifest.apply_defaults();
     let (report, _) = run_batch_manifest(&manifest, dry_run)?;
     Ok(report)
 }
@@ -2799,18 +2800,71 @@ impl Chat {
             }
             Intent::Mcp if !state.argument.trim().is_empty() => {
                 let argument = state.argument.trim();
-                let mut parts = argument.splitn(3, char::is_whitespace);
-                let server = parts.next().unwrap_or_default();
-                let tool = parts.next().filter(|tool| !tool.is_empty());
-                let rest = parts.next().map(str::trim).filter(|rest| !rest.is_empty());
-                match tool {
-                    None => self
-                        .log
-                        .push(Message::Error("Usage: /mcp <server> <tool> [json]".into())),
-                    Some(tool) => match mcp_call(None, server, tool, rest) {
-                        Ok(output) => self.log.push(Message::Note(output)),
-                        Err(why) => self.log.push(Message::Error(why)),
-                    },
+                let words: Vec<&str> = argument.split_whitespace().collect();
+                match words.first().copied() {
+                    Some("allow") => {
+                        let note = match words.as_slice() {
+                            ["allow", server, tool] => match mcp::default_config_path() {
+                                None => Err("No MCP configuration path for /mcp allow.".into()),
+                                Some(path) => (|| -> std::result::Result<String, String> {
+                                    let mut config = mcp::load_config(&path)?;
+                                    let added = mcp::allow_tool(&mut config, server, tool)?;
+                                    mcp::save_config(&path, &config)?;
+                                    Ok(if added {
+                                        format!("Allowed {server} tool {tool}.")
+                                    } else {
+                                        format!("{server} tool {tool} is already allowed.")
+                                    })
+                                })(),
+                            },
+                            _ => Err("Usage: /mcp allow <server> <tool>".into()),
+                        };
+                        match note {
+                            Ok(note) => self.log.push(Message::Note(note)),
+                            Err(why) => self.log.push(Message::Error(why)),
+                        }
+                    }
+                    Some("auto") => {
+                        let note = match words.as_slice() {
+                            ["auto", server, setting] => match mcp::default_config_path() {
+                                None => Err("No MCP configuration path for /mcp auto.".into()),
+                                Some(path) => (|| -> std::result::Result<String, String> {
+                                    let enabled = match *setting {
+                                        "on" => true,
+                                        "off" => false,
+                                        _ => return Err("Usage: /mcp auto <server> on|off".into()),
+                                    };
+                                    let mut config = mcp::load_config(&path)?;
+                                    mcp::set_auto_approve(&mut config, server, enabled)?;
+                                    mcp::save_config(&path, &config)?;
+                                    Ok(format!(
+                                        "MCP server {server} auto_approve={}.",
+                                        if enabled { "on" } else { "off" }
+                                    ))
+                                })(),
+                            },
+                            _ => Err("Usage: /mcp auto <server> on|off".into()),
+                        };
+                        match note {
+                            Ok(note) => self.log.push(Message::Note(note)),
+                            Err(why) => self.log.push(Message::Error(why)),
+                        }
+                    }
+                    _ => {
+                        let mut parts = argument.splitn(3, char::is_whitespace);
+                        let server = parts.next().unwrap_or_default();
+                        let tool = parts.next().filter(|tool| !tool.is_empty());
+                        let rest = parts.next().map(str::trim).filter(|rest| !rest.is_empty());
+                        match tool {
+                            None => self
+                                .log
+                                .push(Message::Error("Usage: /mcp <server> <tool> [json]".into())),
+                            Some(tool) => match mcp_call(None, server, tool, rest) {
+                                Ok(output) => self.log.push(Message::Note(output)),
+                                Err(why) => self.log.push(Message::Error(why)),
+                            },
+                        }
+                    }
                 }
             }
             Intent::Mcp => {
