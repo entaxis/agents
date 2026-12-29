@@ -72,5 +72,13 @@ an allowlisted MCP tool the same way it reaches a built-in tool. The gateway
 still holds all provider credentials; neither the clients nor the MCP servers
 see them.
 
+## Opt-in confined shell (`--shell` / `RunShell`)
+
+Model-callable confined shell execution is **OFF by default** and requires
+explicit opt-in (`--shell`). Every command runs inside Bubblewrap with home
+secrets masked, a 60 s timeout, a 64 KiB output cap, and a structured
+`ShellReceipt` recording command, exit status, byte count, truncation, and
+confinement state.
+
 See also [Clients](clients.md) for the commands listed in the chat command
 menu, and [Developing](developing.md) for the checks that cover confinement.

@@ -393,6 +393,50 @@ pub fn run_shell_confined(
     let ok = !cancelled && matches!(status, Ok(status) if status.success());
     Observation { ok, output: tail }
 }
+
+/// Maximum bytes retained by `run_shell_with_receipt` for a confined shell command.
+pub const SHELL_OUTPUT_CAP_BYTES: usize = 64 * 1024;
+
+/// Structured evidence receipt recorded for an opt-in confined shell execution.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellReceipt {
+    pub command: String,
+    pub ok: bool,
+    pub output_bytes: usize,
+    pub truncated: bool,
+    pub confined: bool,
+    pub writable: bool,
+}
+
+/// Run an opt-in confined shell command and return both the bounded `Observation`
+/// and a structured `ShellReceipt` capped at `SHELL_OUTPUT_CAP_BYTES`.
+pub fn run_shell_with_receipt(
+    workspace: &Path,
+    command: &str,
+    writable: bool,
+    cancel: &AtomicBool,
+) -> (Observation, ShellReceipt) {
+    let mut obs = run_shell_confined(workspace, command, writable, cancel);
+    let raw_bytes = obs.output.len();
+    let truncated = raw_bytes > SHELL_OUTPUT_CAP_BYTES;
+    if truncated {
+        let mut cut = SHELL_OUTPUT_CAP_BYTES;
+        while cut > 0 && !obs.output.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        obs.output.truncate(cut);
+        obs.output.push_str("\n[output truncated at 64 KiB]");
+    }
+    let receipt = ShellReceipt {
+        command: command.to_owned(),
+        ok: obs.ok,
+        output_bytes: raw_bytes,
+        truncated,
+        confined: true,
+        writable,
+    };
+    (obs, receipt)
+}
 pub const LOOK: &str = "look";
 
 /// What a change would meet in the project. The approval shows it.
@@ -1696,5 +1740,20 @@ mod tests {
         assert!(answer.output.contains("ok"), "{answer:?}");
         let empty = run_shell_confined(folder.path(), "   ", true, &cancel);
         assert!(!empty.ok, "{empty:?}");
+    }
+
+    #[test]
+    fn run_shell_with_receipt_records_confined_metadata() {
+        let folder = tempfile::tempdir_in(env::current_dir().unwrap()).unwrap();
+        let cancel = AtomicBool::new(false);
+        let (obs, receipt) = run_shell_with_receipt(folder.path(), "echo receipt-ok", false, &cancel);
+        assert!(obs.ok, "{obs:?}");
+        assert!(obs.output.contains("receipt-ok"), "{obs:?}");
+        assert!(receipt.ok);
+        assert!(receipt.confined);
+        assert!(!receipt.writable);
+        assert!(!receipt.truncated);
+        assert_eq!(receipt.command, "echo receipt-ok");
+        assert!(receipt.output_bytes >= "receipt-ok".len());
     }
 }

@@ -639,6 +639,19 @@ fn main() -> ExitCode {
         };
     }
     #[cfg(feature = "native")]
+    if let Some(path) = &options.native.from_work {
+        return match native::run_from_work(path, options.native.batch_dry_run) {
+            Ok(report) => {
+                print!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                eprintln!("{why}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    #[cfg(feature = "native")]
     if options.mcp_list {
         return match native::mcp_list(None) {
             Ok(listing) => {
@@ -947,5 +960,20 @@ mod entry_tests {
         ]);
         assert_eq!(options.native.batch, Some(PathBuf::from("b.json")));
         assert!(options.native.batch_dry_run);
+        assert!(!options.native.shell);
+
+        let from_work = strs(effective_args(vec![
+            "entaxis-chat".into(),
+            "--from-work".into(),
+            "w.json".into(),
+            "--batch-dry-run".into(),
+        ]));
+        assert_eq!(
+            from_work,
+            vec!["entaxis-chat", "--from-work", "w.json", "--batch-dry-run"]
+        );
+        let parsed = Options::parse_from(from_work);
+        assert_eq!(parsed.native.from_work, Some(PathBuf::from("w.json")));
+        assert!(parsed.native.batch_dry_run);
     }
 }

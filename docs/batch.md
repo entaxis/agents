@@ -107,3 +107,18 @@ prints a frame only when the frame changes.
 - `--trace-report <PATHS...>` prints run, exchange, tool call, refusal,
   workspace change and spend totals per model for one or more trace files or
   directories, then exits.
+
+## Running from `entaxis-work` (`--from-work`)
+
+`entaxis-chat --from-work <work-spec.json>` pulls open work items and org gaps
+directly from `entaxis-work`'s JSONL store (`~/.local/share/entaxis/work/items.jsonl`
+by default), builds a strictly disjoint `BatchManifest` validated by Spec rules,
+runs the workers, and emits structured receipts:
+
+```sh
+entaxis-chat --from-work wave.work.json --batch-dry-run
+entaxis-chat --from-work wave.work.json
+```
+
+Set `"deliver": true` in the spec JSON to hand passing receipts (`done` with
+required changes satisfied) back to `entaxis-work deliver --summary ...`.

@@ -92,10 +92,7 @@ pub fn load_open_work_items(
         }
         let item: WorkItem = serde_json::from_str(line)
             .map_err(|err| format!("work-store-invalid-line:{}:{err}", index + 1))?;
-        if item.status != "open" {
-            continue;
-        }
-        if !repo.is_empty() && item.repo != repo {
+        if !super::batch::work_item_eligible(&item.status, &item.repo, repo) {
             continue;
         }
         if !ids.is_empty() && !ids.iter().any(|id| id == &item.id) {
@@ -225,8 +222,12 @@ pub fn format_work_receipt(
     spent_cents: u64,
     verify_status: &str,
 ) -> String {
-    format!(
-        "[agents-batch] id={item_id} outcome={outcome} changes={changed_files} spent={spent_cents}c verify={verify_status}"
+    super::batch::work_receipt_summary(
+        item_id,
+        outcome,
+        changed_files,
+        spent_cents as i64,
+        verify_status,
     )
 }
 

@@ -100,9 +100,15 @@ pub(super) struct NativeOptions {
     /// Run a JSON manifest of parallel workers and print their combined reports.
     #[arg(long, value_name = "MANIFEST.json")]
     pub(super) batch: Option<PathBuf>,
-    /// Validate a batch manifest and print its execution plan without running workers.
-    #[arg(long, requires = "batch")]
+    /// Build and run a parallel batch from open entaxis-work items (JSON spec).
+    #[arg(long = "from-work", value_name = "WORK_SPEC.json")]
+    pub(super) from_work: Option<PathBuf>,
+    /// Validate a batch or --from-work manifest and print its execution plan without running workers.
+    #[arg(long)]
     pub(super) batch_dry_run: bool,
+    /// Opt-in: allow model-callable confined shell commands (OFF by default; runs behind bwrap with approval).
+    #[arg(long)]
+    pub(super) shell: bool,
     /// Spend limit for this conversation, in US cents. Defaults to the settings of the app, or 25.
     #[arg(long,requires="native",value_parser=clap::value_parser!(i64).range(1..=1000000))]
     budget_cents: Option<i64>,
@@ -226,18 +232,79 @@ fn spawn_batch_worker(
     Ok((worker.name.clone(), child, timeout))
 }
 
+/// Per-worker outcome recorded by `run_batch_manifest` for receipt generation.
+struct BatchWorkerSummary {
+    name: String,
+    ok: bool,
+    changed_files: usize,
+    spent_cents: u64,
+    verify_status: String,
+    require_changes: bool,
+}
+
 /// Run the parallel workers of a batch manifest, each in its own process with
 /// its own live status, trace and log, then return the combined reports.
 pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
-    use agents_runtime::native::batch::{BatchManifest, validate_manifest};
+    use agents_runtime::native::batch::BatchManifest;
     let bytes = std::fs::read(manifest_path)
         .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
     let manifest: BatchManifest = serde_json::from_slice(&bytes)
         .map_err(|e| format!("{}: invalid batch manifest JSON: {e}", manifest_path.display()))?;
-    validate_manifest(&manifest)?;
+    let (report, _) = run_batch_manifest(&manifest, dry_run)?;
+    Ok(report)
+}
+
+/// Load open items from `entaxis-work`'s JSONL store, build a strictly disjoint
+/// batch manifest, run it (or dry-run it), and emit structured work receipts.
+pub(super) fn run_from_work(spec_path: &Path, dry_run: bool) -> Result<String> {
+    use agents_runtime::native::{batch, work_items};
+    let bytes = std::fs::read(spec_path)
+        .map_err(|e| format!("{}: {e}", spec_path.display()))?;
+    let spec: work_items::WorkBatchSpec = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("{}: invalid work batch spec JSON: {e}", spec_path.display()))?;
+    let store = spec
+        .store
+        .as_deref()
+        .map(PathBuf::from)
+        .unwrap_or_else(work_items::default_work_store);
+    let items = work_items::load_open_work_items(&store, &spec.repo, &spec.ids, spec.limit)?;
+    let manifest = work_items::build_batch_manifest(&spec, &items)?;
+    let (mut report, summaries) = run_batch_manifest(&manifest, dry_run)?;
+    if dry_run {
+        return Ok(report);
+    }
+    report.push_str("\nWork receipts\n");
+    for item in &summaries {
+        let outcome = if item.ok { "done" } else { "failed" };
+        let receipt = work_items::format_work_receipt(
+            &item.name,
+            outcome,
+            item.changed_files,
+            item.spent_cents,
+            &item.verify_status,
+        );
+        report.push_str(&format!("{receipt}\n"));
+        if spec.deliver
+            && batch::work_deliver_allowed(outcome, item.changed_files, item.require_changes)
+        {
+            match work_items::deliver_work_item(&store, &item.name, &receipt) {
+                Ok(()) => report.push_str(&format!("delivered {}\n", item.name)),
+                Err(err) => report.push_str(&format!("deliver {} failed: {err}\n", item.name)),
+            }
+        }
+    }
+    Ok(report)
+}
+
+fn run_batch_manifest(
+    manifest: &agents_runtime::native::batch::BatchManifest,
+    dry_run: bool,
+) -> Result<(String, Vec<BatchWorkerSummary>)> {
+    use agents_runtime::native::batch::validate_manifest;
+    validate_manifest(manifest)?;
     let batch_started = Instant::now();
     if dry_run {
-        return Ok(format_batch_plan(&manifest));
+        return Ok((format_batch_plan(manifest), Vec::new()));
     }
     let status_dir = agents_runtime::native::private_dir(&manifest.status_dir, true)?;
     let trace_dir = agents_runtime::native::private_dir(&manifest.trace_dir, true)?;
@@ -252,7 +319,7 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
         let Some(index) = pending.pop_front() else {
             break;
         };
-        children.push(spawn_batch_worker(&exe, &manifest, &manifest.workers[index])?);
+        children.push(spawn_batch_worker(&exe, manifest, &manifest.workers[index])?);
     }
     let mut failed: Vec<String> = Vec::new();
     let mut last_lines: std::collections::HashMap<String, String> = std::collections::HashMap::new();
@@ -261,7 +328,7 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
             let Some(index) = pending.pop_front() else {
                 break;
             };
-            children.push(spawn_batch_worker(&exe, &manifest, &manifest.workers[index])?);
+            children.push(spawn_batch_worker(&exe, manifest, &manifest.workers[index])?);
         }
         let mut index = 0;
         while index < children.len() {
@@ -317,16 +384,24 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
         Err(reason) => out.push_str(&format!("trace report unavailable: {reason}\n")),
     }
     out.push_str("\nChanges\n");
+    let loaded_statuses = export::load_statuses(std::slice::from_ref(&status_dir)).unwrap_or_default();
+    let mut summaries: Vec<BatchWorkerSummary> = Vec::with_capacity(manifest.workers.len());
     for worker in &manifest.workers {
         let workspace = Path::new(&worker.workspace);
         let summary = git_changes(workspace).unwrap_or_else(|| "git unavailable".into());
         let changed = worker_changed_paths(workspace);
+        let mut worker_failed = failed.iter().any(|entry| {
+            entry.starts_with(&format!("{} ", worker.name))
+                || entry.starts_with(&format!("{}:", worker.name))
+        });
         if !agents_runtime::native::batch::changes_satisfied(
             worker.require_changes,
             changed.len(),
         ) {
             failed.push(format!("{} (no-changes)", worker.name));
+            worker_failed = true;
         }
+        let mut verify_status = "none".to_owned();
         if let Some(task) = worker
             .verify_check
             .as_deref()
@@ -341,9 +416,12 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
             );
             if obs.ok {
                 println!("verify {task}: ok");
+                verify_status = "passed".to_owned();
             } else {
                 println!("verify {task}: failed");
                 failed.push(format!("{} (verify-failed: {task})", worker.name));
+                verify_status = "failed".to_owned();
+                worker_failed = true;
             }
         }
         let mut line = format!("{}: {summary}", worker.name);
@@ -357,8 +435,22 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
                     worker.name,
                     outside.join(", ")
                 ));
+                worker_failed = true;
             }
         }
+        let spent_cents = loaded_statuses
+            .iter()
+            .find(|s| s.worker == worker.name)
+            .map(|s| (s.spent_micros.max(0) / 10_000) as u64)
+            .unwrap_or(0);
+        summaries.push(BatchWorkerSummary {
+            name: worker.name.clone(),
+            ok: !worker_failed,
+            changed_files: changed.len(),
+            spent_cents,
+            verify_status,
+            require_changes: worker.require_changes,
+        });
         out.push_str(&format!("{line}\n"));
     }
     let elapsed = batch_started.elapsed().as_secs();
@@ -393,7 +485,7 @@ pub(super) fn run_batch(manifest_path: &Path, dry_run: bool) -> Result<String> {
         }
     }
     if failed.is_empty() {
-        Ok(out)
+        Ok((out, summaries))
     } else {
         print!("{out}");
         Err(format!("batch-worker-failed: {}", failed.join(", ")))
