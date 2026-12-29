@@ -49,33 +49,48 @@ fn shell(title: &str, root: &str, active: &str, body: &str) -> String {
         ("Home", "index.html", "home"),
         ("Install", "docs/install.html", "install"),
         ("Docs", "docs/index.html", "docs"),
-        ("Releases", "releases.html", "releases"),
+        ("Releases", "https://github.com/entaxis/agents/releases", "releases"),
     ];
     let mut links = String::new();
     for (label, href, key) in nav {
         let class = if key == active { " class=\"active\"" } else { "" };
-        links.push_str(&format!("<a href=\"{root}{href}\"{class}>{label}</a>"));
+        if href.starts_with("https://") {
+            links.push_str(&format!(
+                "<a href=\"{href}\" rel=\"noopener\"{class}>{label}</a>"
+            ));
+        } else {
+            links.push_str(&format!("<a href=\"{root}{href}\"{class}>{label}</a>"));
+        }
     }
+    let title_tag = if title == "Entaxis Agents" {
+        format!("<title>{title}</title>")
+    } else {
+        format!("<title>{title} · Entaxis Agents</title>")
+    };
     format!(
         "<!DOCTYPE html>
 <html lang=\"en\">
 <head>
 <meta charset=\"utf-8\">
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-<title>{title} · Entaxis Agents</title>
+{title_tag}
 <link rel=\"icon\" href=\"{root}favicon.svg\">
 <link rel=\"stylesheet\" href=\"{root}styles.css\">
 </head>
 <body>
 <header class=\"site-header\">
-<a class=\"brand\" href=\"{root}index.html\">Entaxis Agents</a>
-<nav>{links}</nav>
+<div class=\"bar\">
+<a class=\"brand\" href=\"{root}index.html\"><img class=\"mark\" src=\"{root}favicon.svg\" alt=\"\">Entaxis <span class=\"project\">Agents</span></a>
+<nav class=\"site-nav\">{links}</nav>
+</div>
 </header>
 <main>
 {body}
 </main>
 <footer class=\"site-footer\">
+<div class=\"bar\">
 <p>Entaxis Agents · <a href=\"{root}docs/index.html\">Documentation</a> · <a href=\"{root}releases.html\">Releases</a></p>
+</div>
 </footer>
 </body>
 </html>

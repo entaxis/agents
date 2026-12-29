@@ -92,6 +92,7 @@ main {
   text-decoration: none;
 }
 .site-nav a:hover { color: var(--ink); }
+.site-nav a.active { color: var(--accent); }
 
 /* Landing: hero, buttons, cards, quickstart code */
 .hero {
