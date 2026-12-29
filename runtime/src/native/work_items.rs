@@ -214,6 +214,62 @@ pub fn build_batch_manifest(
     Ok(manifest)
 }
 
+/// Structured per-item telemetry receipt for `entaxis-work` and Governor observability.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct WorkReceiptTelemetry {
+    pub item_id: String,
+    pub receipt_id: String,
+    pub outcome: String,
+    pub changed_files: usize,
+    pub tokens: u64,
+    pub duration_ms: u64,
+    pub spent_cents: u64,
+    pub verify_status: String,
+}
+
+/// Deterministic short receipt identifier (`rcpt-<12 hex>`) from the item's telemetry.
+pub fn make_receipt_id(item_id: &str, outcome: &str, changed_files: usize, tokens: u64, duration_ms: u64) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(item_id.as_bytes());
+    hasher.update(b":");
+    hasher.update(outcome.as_bytes());
+    hasher.update(b":");
+    hasher.update(changed_files.to_string().as_bytes());
+    hasher.update(b":");
+    hasher.update(tokens.to_string().as_bytes());
+    hasher.update(b":");
+    hasher.update(duration_ms.to_string().as_bytes());
+    let digest = hasher.finalize();
+    let hex: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
+    format!("rcpt-{hex}")
+}
+
+/// Format a structured telemetry receipt line via the Spec `workTelemetryReceipt` rule.
+pub fn format_work_telemetry_receipt(telemetry: &WorkReceiptTelemetry) -> String {
+    super::batch::work_telemetry_receipt(
+        &telemetry.item_id,
+        &telemetry.receipt_id,
+        &telemetry.outcome,
+        telemetry.changed_files,
+        telemetry.tokens,
+        telemetry.duration_ms,
+        telemetry.spent_cents as i64,
+        &telemetry.verify_status,
+    )
+}
+
+/// Write a mode-0600 JSON receipt file for one work item under `dir`.
+pub fn write_receipt_json(dir: &Path, telemetry: &WorkReceiptTelemetry) -> Result<PathBuf, String> {
+    let path = dir.join(format!("{}.receipt.json", telemetry.item_id));
+    let mut bytes = serde_json::to_vec_pretty(telemetry)
+        .map_err(|err| format!("work-receipt-serialize:{err}"))?;
+    bytes.push(b'\n');
+    super::os::write_private_atomic(&path, &bytes)
+        .map_err(|err| format!("work-receipt-write:{err}"))?;
+    Ok(path)
+}
+
 /// The one line a finished work item's peers read.
 pub fn format_work_receipt(
     item_id: &str,
@@ -423,6 +479,35 @@ mod tests {
             format_work_receipt("a", "done", 2, 30, "test"),
             "[agents-batch] id=a outcome=done changes=2 spent=30c verify=test"
         );
+    }
+
+    #[test]
+    fn builds_and_writes_telemetry_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let receipt_id = make_receipt_id("agents-a2a", "done", 2, 4500, 1250);
+        assert!(receipt_id.starts_with("rcpt-"));
+        assert_eq!(receipt_id.len(), 17);
+        let telemetry = WorkReceiptTelemetry {
+            item_id: "agents-a2a".into(),
+            receipt_id: receipt_id.clone(),
+            outcome: "done".into(),
+            changed_files: 2,
+            tokens: 4500,
+            duration_ms: 1250,
+            spent_cents: 4,
+            verify_status: "passed".into(),
+        };
+        let line = format_work_telemetry_receipt(&telemetry);
+        assert_eq!(
+            line,
+            format!(
+                "[agents-batch] id=agents-a2a receipt={receipt_id} outcome=done changes=2 tokens=4500 duration_ms=1250 spent=4c verify=passed"
+            )
+        );
+        let path = write_receipt_json(dir.path(), &telemetry).unwrap();
+        let round_trip: WorkReceiptTelemetry =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(round_trip, telemetry);
     }
 
     #[test]

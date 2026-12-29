@@ -111,6 +111,10 @@ extend system ModelClient {
         "[agents-batch] id=" + itemId + " outcome=" + outcome + " changes=" + str(changedFiles) + " spent=" + str(spentCents) + "c verify=" + verifyStatus
     }
 
+    query workTelemetryReceipt(itemId: String, receiptId: String, outcome: String, changedFiles: Int, tokens: Int, durationMs: Int, spentCents: Int, verifyStatus: String) -> String {
+        "[agents-batch] id=" + itemId + " receipt=" + receiptId + " outcome=" + outcome + " changes=" + str(changedFiles) + " tokens=" + str(tokens) + " duration_ms=" + str(durationMs) + " spent=" + str(spentCents) + "c verify=" + verifyStatus
+    }
+
     scenario batch-work-lifecycle-policy {
         step workItemEligible("open", "repo-a", "repo-a") expect { result; };
         step workItemEligible("done", "repo-a", "repo-a") expect { !result; };
@@ -121,6 +125,7 @@ extend system ModelClient {
         step workDeliverAllowed("done", 0, false) expect { result; };
         step workDeliverAllowed("failed", 2, false) expect { !result; };
         step workReceiptSummary("item-1", "done", 3, 250, "passed") expect { result == "[agents-batch] id=item-1 outcome=done changes=3 spent=250c verify=passed"; };
+        step workTelemetryReceipt("item-1", "rcpt-1", "done", 3, 1200, 450, 250, "passed") expect { result == "[agents-batch] id=item-1 receipt=rcpt-1 outcome=done changes=3 tokens=1200 duration_ms=450 spent=250c verify=passed"; };
     }
 
     scenario batch-policy-enforces-disjoint-paths-and-budget {

@@ -237,6 +237,8 @@ struct BatchWorkerSummary {
     name: String,
     ok: bool,
     changed_files: usize,
+    tokens: u64,
+    duration_ms: u64,
     spent_cents: u64,
     verify_status: String,
     require_changes: bool,
@@ -276,14 +278,28 @@ pub(super) fn run_from_work(spec_path: &Path, dry_run: bool) -> Result<String> {
     report.push_str("\nWork receipts\n");
     for item in &summaries {
         let outcome = if item.ok { "done" } else { "failed" };
-        let receipt = work_items::format_work_receipt(
+        let receipt_id = work_items::make_receipt_id(
             &item.name,
             outcome,
             item.changed_files,
-            item.spent_cents,
-            &item.verify_status,
+            item.tokens,
+            item.duration_ms,
         );
+        let telemetry = work_items::WorkReceiptTelemetry {
+            item_id: item.name.clone(),
+            receipt_id,
+            outcome: outcome.to_owned(),
+            changed_files: item.changed_files,
+            tokens: item.tokens,
+            duration_ms: item.duration_ms,
+            spent_cents: item.spent_cents,
+            verify_status: item.verify_status.clone(),
+        };
+        let receipt = work_items::format_work_telemetry_receipt(&telemetry);
         report.push_str(&format!("{receipt}\n"));
+        if let Err(err) = work_items::write_receipt_json(&manifest.status_dir, &telemetry) {
+            eprintln!("receipt json {} failed: {err}", item.name);
+        }
         if spec.deliver
             && batch::work_deliver_allowed(outcome, item.changed_files, item.require_changes)
         {
@@ -443,10 +459,19 @@ fn run_batch_manifest(
             .find(|s| s.worker == worker.name)
             .map(|s| (s.spent_micros.max(0) / 10_000) as u64)
             .unwrap_or(0);
+        let trace_file = manifest.trace_dir.join(format!("{}.json", worker.name));
+        let tokens = export::load_traces(std::slice::from_ref(&trace_file))
+            .ok()
+            .and_then(|traces| traces.into_iter().next())
+            .map(|t| t.input_tokens.saturating_add(t.output_tokens))
+            .unwrap_or(0);
+        let duration_ms = batch_started.elapsed().as_millis() as u64;
         summaries.push(BatchWorkerSummary {
             name: worker.name.clone(),
             ok: !worker_failed,
             changed_files: changed.len(),
+            tokens,
+            duration_ms,
             spent_cents,
             verify_status,
             require_changes: worker.require_changes,

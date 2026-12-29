@@ -129,6 +129,39 @@ pub fn work_receipt_summary(
     .unwrap_or_else(|_| fallback())
 }
 
+/// One line that summarizes a work item's telemetry receipt.
+#[allow(clippy::too_many_arguments)]
+pub fn work_telemetry_receipt(
+    item_id: &str,
+    receipt_id: &str,
+    outcome: &str,
+    changed_files: usize,
+    tokens: u64,
+    duration_ms: u64,
+    spent_cents: i64,
+    verify_status: &str,
+) -> String {
+    let fallback = || {
+        format!(
+            "[agents-batch] id={item_id} receipt={receipt_id} outcome={outcome} changes={changed_files} tokens={tokens} duration_ms={duration_ms} spent={spent_cents}c verify={verify_status}"
+        )
+    };
+    query::<String>(
+        "workTelemetryReceipt",
+        &[
+            ("itemId", text(item_id)),
+            ("receiptId", text(receipt_id)),
+            ("outcome", text(outcome)),
+            ("changedFiles", V2_Int(changed_files as i64)),
+            ("tokens", V2_Int(tokens as i64)),
+            ("durationMs", V2_Int(duration_ms as i64)),
+            ("spentCents", V2_Int(spent_cents)),
+            ("verifyStatus", text(verify_status)),
+        ],
+    )
+    .unwrap_or_else(|_| fallback())
+}
+
 /// Every changed path that the owned paths of the worker do not allow.
 pub fn audit_changed_paths(changed: &[String], owned: &[String]) -> Vec<String> {
     changed
