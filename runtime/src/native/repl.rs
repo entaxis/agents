@@ -23,6 +23,7 @@ pub enum Intent {
     Mcp,
     Shell,
     Context,
+    Workspace,
     Clear,
     Quit,
     Unknown,

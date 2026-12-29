@@ -1856,7 +1856,7 @@ fn lines(
             Intent::Context => {
                 println!("{}", handle_context_command(screen.argument.trim()));
             }
-            Intent::Changes | Intent::Export | Intent::Mcp => {
+            Intent::Changes | Intent::Export | Intent::Mcp | Intent::Workspace => {
                 return Err("interactive-only".into());
             }
             Intent::Submit => {
@@ -2949,6 +2949,37 @@ impl Chat {
                         &config,
                         path.as_deref(),
                     ))),
+                    Err(why) => self.log.push(Message::Error(why)),
+                }
+            }
+            Intent::Workspace if state.argument.trim().is_empty() => {
+                let note = match self.run.workspace.as_ref() {
+                    Some(workspace) => format!("Workspace: {}", workspace.root().display()),
+                    None => "No workspace open. Use /workspace <path> to attach a git repo.".into(),
+                };
+                self.log.push(Message::Note(note));
+            }
+            Intent::Workspace => {
+                let argument = state.argument.trim();
+                let expanded = match argument.strip_prefix("~/") {
+                    Some(rest) => match std::env::var("HOME") {
+                        Ok(home) => PathBuf::from(home).join(rest),
+                        Err(_) => PathBuf::from(argument),
+                    },
+                    None => PathBuf::from(argument),
+                };
+                let writes = self
+                    .run
+                    .workspace
+                    .as_ref()
+                    .map(|w| w.can_write())
+                    .unwrap_or(false);
+                match Workspace::open(&expanded, writes) {
+                    Ok(ws) => {
+                        let path = ws.root().display().to_string();
+                        self.run.workspace = Some(ws);
+                        self.log.push(Message::Note(format!("Workspace: {path}")));
+                    }
                     Err(why) => self.log.push(Message::Error(why)),
                 }
             }
