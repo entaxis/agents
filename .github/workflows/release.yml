@@ -57,6 +57,16 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/entaxis/agents/spec-tool
+          key: release-spec-${{ hashFiles('Taskfile.yml') }}
+          restore-keys: |
+            release-spec-
+
       - name: Generate the Rust bindings
         run: task native:generate SYSTEMS_REPO=/tmp/systems WORK_REPO=/tmp/work
 
