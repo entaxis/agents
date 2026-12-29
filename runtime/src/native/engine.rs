@@ -812,7 +812,22 @@ impl Run {
         cancel: &AtomicBool,
         emit: impl FnMut(Progress) -> Result<()>,
     ) -> Result<String> {
-        self.perform_turn(prompt, prior, cancel, false, emit)
+        let path = (!cfg!(test))
+            .then(super::mcp::default_config_path)
+            .flatten();
+        self.perform_turn(prompt, prior, cancel, false, path.as_deref(), emit)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn perform_with_mcp_config(
+        &self,
+        prompt: &str,
+        prior: &[Round],
+        cancel: &AtomicBool,
+        mcp_config: Option<&std::path::Path>,
+        emit: impl FnMut(Progress) -> Result<()>,
+    ) -> Result<String> {
+        self.perform_turn(prompt, prior, cancel, false, mcp_config, emit)
     }
 
     pub fn perform_stream(
@@ -822,7 +837,10 @@ impl Run {
         cancel: &AtomicBool,
         emit: impl FnMut(Progress) -> Result<()>,
     ) -> Result<String> {
-        self.perform_turn(prompt, prior, cancel, true, emit)
+        let path = (!cfg!(test))
+            .then(super::mcp::default_config_path)
+            .flatten();
+        self.perform_turn(prompt, prior, cancel, true, path.as_deref(), emit)
     }
 
     fn perform_turn(
@@ -831,6 +849,7 @@ impl Run {
         prior: &[Round],
         cancel: &AtomicBool,
         streaming: bool,
+        mcp_config: Option<&std::path::Path>,
         mut emit: impl FnMut(Progress) -> Result<()>,
     ) -> Result<String> {
         if !(1..=128).contains(&self.max_turns) || self.budget < 0 {
@@ -867,7 +886,9 @@ impl Run {
         let mut refusal = String::new();
         // Only this prompt has them. The session does not know them.
         let mut thoughts = able(THOUGHTS).then(Vec::new);
-        let mut mcp_broker = (!self.reviewer).then(load_mcp_broker).flatten();
+        let mut mcp_broker = (!self.reviewer)
+            .then(|| mcp_config.and_then(load_mcp_broker_from))
+            .flatten();
         let extra_tools = mcp_broker
             .as_ref()
             .map_or_else(Vec::new, super::mcp::McpBroker::extra_tools);
@@ -1295,9 +1316,8 @@ impl Run {
     }
 }
 
-fn load_mcp_broker() -> Option<super::mcp::McpBroker> {
-    let path = super::mcp::default_config_path()?;
-    let config = super::mcp::load_config(&path).ok()?;
+fn load_mcp_broker_from(path: &std::path::Path) -> Option<super::mcp::McpBroker> {
+    let config = super::mcp::load_config(path).ok()?;
     if config.servers.is_empty() {
         return None;
     }

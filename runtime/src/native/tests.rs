@@ -387,7 +387,8 @@ fn prompt_reads_calls_run_out() {
     let (answer, refused, sent) = ask([cut()].into_iter().chain(smaller).collect(), 50000);
     assert_eq!(answer.unwrap(), "Done");
     assert_eq!(refused.len(), 1);
-    let why = "the reply was cut off at the output limit of 512 tokens. Send a smaller edit";
+    let why =
+        "the reply was cut off at the output limit of 512 tokens. If a file write was too large";
     assert!(refused[0].starts_with(why), "{}", refused[0]);
     assert!(sent[1].prompt.contains(why) && sent[1].history.is_empty());
     let (answer, refused, _) = ask((0..4).map(|_| cut()).collect(), 50000);
@@ -1164,6 +1165,14 @@ fn coder() -> Run {
 /// Hold one conversation with a gateway that gives these replies in order and
 /// then closes. Return its end, the units it reported and what it asked.
 fn converse(run: Run, replies: Vec<Response>) -> (Result<String>, Vec<i64>, Vec<Request>) {
+    converse_with_mcp(run, replies, None)
+}
+
+fn converse_with_mcp(
+    run: Run,
+    replies: Vec<Response>,
+    mcp_config: Option<&std::path::Path>,
+) -> (Result<String>, Vec<i64>, Vec<Request>) {
     let dir = tempfile::Builder::new()
         .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
         .tempdir_in(std::env::current_dir().unwrap())
@@ -1199,7 +1208,7 @@ fn converse(run: Run, replies: Vec<Response>) -> (Result<String>, Vec<i64>, Vec<
         ..run
     };
     let mut charged = Vec::new();
-    let end = run.perform("Greet", &[], &AtomicBool::new(false), |e| {
+    let end = run.perform_with_mcp_config("Greet", &[], &AtomicBool::new(false), mcp_config, |e| {
         if let Progress::Charged(usage) = e {
             charged.push(usage.units);
         }
@@ -1451,9 +1460,6 @@ done"#;
         }
     });
     std::fs::write(&cfg_path, serde_json::to_string(&cfg).unwrap()).unwrap();
-    unsafe {
-        std::env::set_var("AGENTS_MCP_CONFIG", &cfg_path);
-    }
     let replies = vec![
         billed(Content::ExtraCall {
             id: "mcp_1".into(),
@@ -1462,10 +1468,7 @@ done"#;
         }),
         billed(Content::Answer("MCP replied pong".into())),
     ];
-    let (end, charged, asked) = converse(coder(), replies);
-    unsafe {
-        std::env::remove_var("AGENTS_MCP_CONFIG");
-    }
+    let (end, charged, asked) = converse_with_mcp(coder(), replies, Some(&cfg_path));
     assert_eq!(end.unwrap(), "MCP replied pong");
     assert_eq!(charged, vec![60]);
     assert_eq!(asked.len(), 2);
