@@ -9,7 +9,7 @@ vars:
   SPEC: 'env XDG_DATA_HOME={{.CATALOG | shellQuote}} {{.SPEC_ROOT | shellQuote}}/bin/spec'
   OWN: '(.types, .functions) |= map(select(.name | startswith("agentic-sdk::") | not))'
   ENTAXIS_UI: 'entaxis-ui'
-  UI_REV: '3ad176163e5bb24fab4cd5d9d4f7d1569d4f56aa'
+  UI_REV: '6ba8ff1df95cc0565f5dc1539de9688a0f329d87'
   UI: '{{.CACHE_ROOT}}/ui-source/{{.UI_REV}}'
 
   PROFILE: 'evals examples design/preview runtime/model runtime/control runtime/authority runtime/workforce runtime/native tui/native tui/coding-agent tui/recording sdk cases'
@@ -1108,10 +1108,27 @@ tasks:
       - '{{.SPEC}} build --profile demo --scenario examples/lookup.json'
       - build/demo/go/agents
 
-  website:
-    desc: Build the website into build/website
+  website:ui:
+    desc: Install the pinned Entaxis UI model for the website
+    deps: [spec:tool, screen:source]
+    dir: website
     cmds:
-      - cargo run --locked --manifest-path runtime/Cargo.toml --features native --example build_website
+      - '{{.SPEC}} install {{.UI | shellQuote}}/.model'
+
+  website:
+    desc: Build the 8-page website into build/website/ui-web via pure Spec ui-web
+    deps: [website:ui]
+    cmds:
+      - |
+        set -eu
+        mkdir -p website/content
+        sed -e 's|(docs/README\.md)|(docs.html)|g' -e 's|(docs/\([a-z0-9_-]*\)\.md)|(\1.html)|g' README.md > website/content/home.md
+        sed -e 's|(\([a-z0-9_-]*\)\.md)|(\1.html)|g' docs/README.md > website/content/docs.md
+        for f in install clients batch confinement-mcp bus-and-sdk developing; do
+          sed -e 's|(README\.md)|(docs.html)|g' -e 's|(\([a-z0-9_-]*\)\.md)|(\1.html)|g' "docs/${f}.md" > "website/content/${f}.md"
+        done
+      - cd website && {{.SPEC}} check && {{.SPEC}} build --target ui-web
+      - cp website/fonts/OFL.txt build/website/ui-web/
 
   lint:names:
     desc: Enforce test and scenario naming hygiene ratchet via entaxis-work slop-names
