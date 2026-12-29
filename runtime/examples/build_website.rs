@@ -113,7 +113,7 @@ fn main() {
     .unwrap();
 
     let home = r#"<section class="hero">
-<span class="badge">v0.1.0</span>
+<span class="badge">v0.2.0</span>
 <h1>Confined Linux &amp; macOS coding agents, verified by Spec</h1>
 <p class="lead">Entaxis Agents gives you zero-flag Linux coding clients — the <code>entaxis-chat</code> terminal and the <code>entaxis-window</code> GPU window — plus parallel <code>--batch</code> orchestration, Bubblewrap confinement, a local host and a native session bus.</p>
 <div class="actions">
@@ -130,7 +130,7 @@ entaxis-window .</pre></div>
 </section>
 <ul class="cards">
 <li class="card"><h3><a href="docs/clients.html">Terminal &amp; GPU Clients</a></h3><p>Chat basics, reviewed edits, <code>@path</code> completion, search, themes, sub-agents and offline/demo mode.</p></li>
-<li class="card"><h3><a href="docs/batch.html">Parallel Batch</a></h3><p>Run <code>--batch &lt;manifest.json&gt;</code> orchestrations in parallel with the live <code>--watch</code> dashboard, ETA, spend and trace reports.</p></li>
+<li class="card"><h3><a href="docs/batch.html">Parallel Batch</a></h3><p>Run <code>--batch &lt;manifest.json&gt;</code> orchestrations in parallel with the live <code>--watch</code> dashboard, ETA, spend and trace reports. Also <code>--from-work</code> for <code>entaxis-work</code> gap/item batching with structured telemetry receipts.</p></li>
 <li class="card"><h3><a href="docs/confinement-mcp.html">Confinement &amp; MCP</a></h3><p>Bubblewrap workspace confinement, the <code>agentsd</code> local host, <code>/sh</code> secret masking and the env-isolated MCP stdio client.</p></li>
 <li class="card"><h3><a href="docs/bus-and-sdk.html">Session Bus &amp; SDK</a></h3><p>The native Unix-socket session bus and the generated Go and Rust session SDK.</p></li>
 </ul>

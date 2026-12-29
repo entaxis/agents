@@ -934,6 +934,15 @@ impl Request {
         self.version == 2 && !self.tools.is_empty() && self.fields.is_empty()
     }
 
+    pub fn with_extra_tools(mut self, extra_tools: Vec<ExtraTool>) -> Self {
+        self.extra_tools = extra_tools;
+        self
+    }
+
+    pub fn allows_extra_tool(&self, name: &str) -> bool {
+        self.extra_tools.iter().any(|t| t.name == name)
+    }
+
     pub(crate) fn project(
         request: Val,
         quote: &Quote,

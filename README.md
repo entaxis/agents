@@ -6,6 +6,15 @@ terminal and the `entaxis-window` GPU window — for
 with a live `--watch` dashboard, and Bubblewrap confinement for agent
 commands. It also ships a Spec-verified session SDK for Go and Rust.
 
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/entaxis/agents/main/scripts/install.sh | sh
+```
+
+Linux & macOS prebuilt binaries. For the multi-page documentation, see
+[docs/README.md](docs/README.md).
+
 A session tells your program which model or tool to call next; your program
 makes the call and reports the result. A result for the wrong run, turn or
 tool is refused, and the refusal has a name. The session makes no calls and

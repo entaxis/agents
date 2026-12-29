@@ -150,6 +150,43 @@ impl McpBroker {
             .collect()
     }
 
+    /// The allowlisted tools of every configured server, as protocol tools.
+    pub fn extra_tools(&self) -> Vec<super::protocol::ExtraTool> {
+        self.tool_definitions()
+            .into_iter()
+            .map(|(name, description, input_schema)| super::protocol::ExtraTool {
+                name,
+                description,
+                input_schema,
+            })
+            .collect()
+    }
+
+    /// Call a tool addressed by its namespaced name with JSON arguments text.
+    pub fn execute_call(
+        &mut self,
+        namespaced: &str,
+        arguments_json: &str,
+    ) -> super::protocol::Observation {
+        let arguments = if arguments_json.trim().is_empty() {
+            json!({})
+        } else {
+            match serde_json::from_str::<Value>(arguments_json) {
+                Ok(arguments) => arguments,
+                Err(err) => {
+                    return super::protocol::Observation {
+                        ok: false,
+                        output: format!("invalid MCP arguments JSON: {err}"),
+                    };
+                }
+            }
+        };
+        match self.call_namespaced(namespaced, arguments) {
+            Ok(output) => super::protocol::Observation { ok: true, output },
+            Err(output) => super::protocol::Observation { ok: false, output },
+        }
+    }
+
     pub fn format_status(config: &McpConfig, path: Option<&Path>) -> String {
         let names: Vec<String> = config.servers.keys().cloned().collect();
         let counts: Vec<usize> = config
@@ -462,6 +499,41 @@ done"#;
             broker.call_namespaced("mcp__alpha__hidden", json!({})).unwrap_err(),
             "tool not allowed: hidden"
         );
+    }
+
+    #[test]
+    fn mcp_broker_extra_tools_and_execute_call() {
+        let config = McpConfig {
+            servers: BTreeMap::from([("alpha".into(), mock_config())]),
+        };
+        let mut broker = McpBroker::from_config(&config).unwrap();
+
+        let extra = broker.extra_tools();
+        let names: Vec<&str> = extra.iter().map(|tool| tool.name.as_str()).collect();
+        assert_eq!(names, ["mcp__alpha__ping", "mcp__alpha__env"]);
+        assert_eq!(extra[0].description, "Ping");
+        assert_eq!(extra[0].input_schema, json!({}));
+        assert_eq!(extra[1].description, "Env");
+
+        let valid = broker.execute_call("mcp__alpha__ping", r#"{"n": 1}"#);
+        assert!(valid.ok);
+        assert_eq!(valid.output, "pong");
+
+        let empty = broker.execute_call("mcp__alpha__ping", "  ");
+        assert!(empty.ok);
+        assert_eq!(empty.output, "pong");
+
+        let bad = broker.execute_call("mcp__alpha__ping", "{not json");
+        assert!(!bad.ok);
+        assert!(
+            bad.output.starts_with("invalid MCP arguments JSON: "),
+            "unexpected output: {}",
+            bad.output
+        );
+
+        let denied = broker.execute_call("mcp__alpha__hidden", "{}");
+        assert!(!denied.ok);
+        assert_eq!(denied.output, "tool not allowed: hidden");
     }
 
     #[test]
