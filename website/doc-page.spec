@@ -48,6 +48,10 @@ Appearance a_footer { variant: v_footer; }
 TextRuns v_footer { runs: [v_footer_r]; }
 Run v_footer_r { form: RunForm.Literal; literal: "kit-footer"; }
 
+Appearance a_panel { variant: v_panel; }
+TextRuns v_panel { runs: [v_panel_r]; }
+Run v_panel_r { form: RunForm.Literal; literal: "kit-panel"; }
+
 Appearance a_paragraph { variant: v_paragraph; }
 TextRuns v_paragraph { runs: [v_paragraph_r]; }
 Run v_paragraph_r { form: RunForm.Literal; literal: "kit-paragraph"; }
@@ -59,9 +63,30 @@ Element site_el {
     kind: ElementKind.Column;
     appearance: a_site;
     semantics: site_s;
-    children: [header_b, main_b, footer_b];
+    children: [header_b, install_cta_b, main_b, footer_b];
 }
 Semantics site_s { role: Role.Group; }
+
+Body install_cta_b { form: BodyForm.Element; element: install_cta_el; }
+Element install_cta_el {
+    id: "install-cta";
+    kind: ElementKind.Column;
+    appearance: a_panel;
+    semantics: install_cta_s;
+    children: [install_cta_text_b];
+}
+Semantics install_cta_s { role: Role.Group; }
+Body install_cta_text_b { form: BodyForm.Element; element: install_cta_text_el; }
+Element install_cta_text_el {
+    id: "install-cta-text";
+    kind: ElementKind.Text;
+    appearance: a_paragraph;
+    text: install_cta_t;
+    semantics: install_cta_text_s;
+}
+Semantics install_cta_text_s { role: Role.Code; }
+TextRuns install_cta_t { runs: [install_cta_r]; }
+Run install_cta_r { form: RunForm.Literal; literal: "Quick install: curl -fsSL https://raw.githubusercontent.com/entaxis/agents/main/scripts/install.sh | sh"; }
 
 Body header_b { form: BodyForm.Element; element: header_el; }
 Element header_el {
