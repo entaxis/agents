@@ -1614,3 +1614,48 @@ done"#;
     assert!(asked[1].extra_history[0].observation.ok);
     assert_eq!(asked[1].extra_history[0].observation.output, "pong");
 }
+
+#[test]
+fn surf_extra_tool_requires_approval() {
+    #[derive(Debug)]
+    struct Deny;
+    impl sandbox::Approval for Deny {
+        fn confirm(
+            &self,
+            _: &Action,
+            _: &sandbox::Look,
+            _: Option<&sandbox::Asker>,
+        ) -> Result<bool> {
+            Ok(true)
+        }
+        fn confirm_extra(&self, _: &str, _: &str, _: Option<&sandbox::Asker>) -> Result<bool> {
+            Ok(false)
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = sandbox::Workspace::without_tools(dir.path())
+        .with_approval(Deny)
+        .unwrap();
+    let run = Run {
+        workspace: Some(workspace),
+        ..coder()
+    };
+    let replies = vec![
+        billed(Content::ExtraCall {
+            id: "s1".into(),
+            name: "surf__fetch".into(),
+            arguments: "{\"url\":\"https://example.org/\"}".into(),
+        }),
+        billed(Content::Answer("denied".into())),
+    ];
+    super::surf::set_browse_enabled(true);
+    let (end, _, asked) = converse(run, replies);
+    super::surf::set_browse_enabled(false);
+    assert_eq!(end.unwrap(), "denied");
+    assert_eq!(asked[1].extra_history.len(), 1);
+    assert!(!asked[1].extra_history[0].observation.ok);
+    assert_eq!(
+        asked[1].extra_history[0].observation.output,
+        "person denied surf browse tool call"
+    );
+}
