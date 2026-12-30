@@ -766,6 +766,26 @@ fn batch_worker_route_uses_model_flag() {
 }
 
 #[test]
+fn trace_total_tokens_sums_exchanges() {
+    let dir = std::env::temp_dir().join(format!("entaxis-trace-tokens-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("w1.trace.json");
+    let trace = serde_json::json!({
+        "input_tokens": 7,
+        "output_tokens": 11,
+        "exchanges": [
+            { "usage": { "input": 120, "output": 45 } },
+            { "usage": { "input": 30, "output": 5 } }
+        ]
+    });
+    std::fs::write(&path, trace.to_string()).unwrap();
+    assert_eq!(trace_total_tokens(&path), 200);
+    assert_eq!(trace_total_tokens(&dir.join("missing.trace.json")), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn batch_dry_run_reports_overlaps() {
     let dir = std::env::temp_dir().join(format!("entaxis-batch-dry-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
