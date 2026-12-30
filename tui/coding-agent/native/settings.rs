@@ -192,6 +192,7 @@ fn check_description(can_write: bool, reviewer: bool) -> String {
 }
 
 /// The line the settings page shows for web browsing.
+#[cfg(test)]
 pub(super) fn browse_status_line() -> String {
     if agents_runtime::native::surf::browse_enabled() {
         "Web browsing (--browse): ON · Ctrl+Y approval".into()

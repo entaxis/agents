@@ -216,6 +216,12 @@ fn handle_shell_toggle(run: &mut Run, arg: &str) -> Option<String> {
         ));
     }
     if arg.eq_ignore_ascii_case("on") {
+        if run.reviewer {
+            return Some(
+                "Session is read-only — `/sh on` requires a writable workspace (reopen without `--read-only` or outside the running checkout)."
+                    .into(),
+            );
+        }
         run.allowed = shell_allowed(true);
         return Some(
             "Model shell tool: on (run_shell requires approval; confined behind bwrap).".into(),
@@ -4423,6 +4429,7 @@ pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
             socket
         }
     };
+    let has_workspace = workspace.is_some();
     let run = Run {
         gateway,
         model: model.unwrap_or(standard.model),
@@ -4430,7 +4437,7 @@ pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
         workspace,
         #[cfg(feature = "worker")]
         task: None,
-        allowed: shell_allowed(options.shell),
+        allowed: shell_allowed(options.shell && !reviewer && has_workspace),
         reviewer,
         delegates: false,
         max_turns: options.max_turns.unwrap_or(standard.calls),
@@ -4484,6 +4491,7 @@ fn shell_flag_toggles_run_shell_grant() {
 #[test]
 fn shell_command_toggles_on_and_off() {
     let mut run = sample();
+    run.reviewer = false;
     let status = handle_shell_toggle(&mut run, "").unwrap();
     assert!(status.contains("off"));
     let on = handle_shell_toggle(&mut run, "ON").unwrap();
@@ -4493,4 +4501,13 @@ fn shell_command_toggles_on_and_off() {
     assert!(off.contains("Model shell tool: off"));
     assert!(!shell_enabled(&run));
     assert!(handle_shell_toggle(&mut run, "ls").is_none());
+}
+
+#[test]
+fn shell_toggle_refused_when_read_only() {
+    let mut run = sample();
+    run.reviewer = true;
+    let ro = handle_shell_toggle(&mut run, "on").unwrap();
+    assert!(ro.contains("read-only"));
+    assert!(!shell_enabled(&run));
 }
