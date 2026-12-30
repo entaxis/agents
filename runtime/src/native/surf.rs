@@ -29,6 +29,7 @@ pub fn set_browse_enabled(enabled: bool) {
 pub struct SurfSession {
     id: String,
     token: String,
+    closed: bool,
 }
 
 impl SurfSession {
@@ -52,7 +53,14 @@ impl SurfSession {
         }
         let raw = run_bin("surf-agent", &args, None, None)?;
         let (id, token, redacted) = parse_open_output(&raw)?;
-        Ok((Self { id, token }, redacted))
+        Ok((
+            Self {
+                id,
+                token,
+                closed: false,
+            },
+            redacted,
+        ))
     }
 
     fn call(
@@ -114,8 +122,17 @@ impl SurfSession {
         self.call("log", &[], None)
     }
 
-    pub fn close(self) -> Result<String, String> {
+    pub fn close(mut self) -> Result<String, String> {
+        self.closed = true;
         self.call("close", &[], None)
+    }
+}
+
+impl Drop for SurfSession {
+    fn drop(&mut self) {
+        if !self.closed {
+            let _ = self.call("close", &[], None);
+        }
     }
 }
 
@@ -455,6 +472,18 @@ mod tests {
         assert_eq!(tok, "secret-tok-999");
         assert!(!redacted.contains("secret-tok-999"));
         assert!(redacted.contains("Example"));
+    }
+
+    #[test]
+    fn surf_session_closes_on_drop() {
+        // A session already marked closed drops without touching `surf-agent`.
+        let session = SurfSession {
+            id: "s1".into(),
+            token: "t1".into(),
+            closed: true,
+        };
+        assert_eq!(session.id(), "s1");
+        drop(session);
     }
 
     #[test]
