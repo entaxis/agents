@@ -84,11 +84,11 @@ Run platforms_r { form: RunForm.Literal; literal: "Linux & macOS · v0.3.4"; }
 Body headline_b { form: BodyForm.Element; element: headline_el; }
 Element headline_el { id: "headline"; kind: ElementKind.Text; semantics: subheading_s; appearance: a_display; text: headline_t; }
 TextRuns headline_t { runs: [headline_r]; }
-Run headline_r { form: RunForm.Literal; literal: "Coding agents for"; }
+Run headline_r { form: RunForm.Literal; literal: "Coding agents"; }
 Body headline_acc_b { form: BodyForm.Element; element: headline_acc_el; }
 Element headline_acc_el { id: "headline-accent"; kind: ElementKind.Text; semantics: paragraph_s; appearance: a_display_accent; text: headline_acc_t; }
 TextRuns headline_acc_t { runs: [headline_acc_r]; }
-Run headline_acc_r { form: RunForm.Literal; literal: "parallel work."; }
+Run headline_acc_r { form: RunForm.Literal; literal: "for parallel work."; }
 
 // Claims you can check — ruled editorial proof cards matching entaxis.github.io.
 Body proof_b { form: BodyForm.Element; element: proof_el; }
@@ -112,11 +112,11 @@ Element pf1_el { id: "pf1"; kind: ElementKind.Column; appearance: a_ruled_card; 
 Body pf1_e_b { form: BodyForm.Element; element: pf1_e_el; }
 Element pf1_e_el { id: "pf1-e"; kind: ElementKind.Text; appearance: a_eyebrow; text: pf1_e_t; semantics: paragraph_s; }
 TextRuns pf1_e_t { runs: [pf1_e_r]; }
-Run pf1_e_r { form: RunForm.Literal; literal: "Executable Spec · 0.4.6"; }
+Run pf1_e_r { form: RunForm.Literal; literal: "Executable Spec · 0.4.9"; }
 Body pf1_h_b { form: BodyForm.Element; element: pf1_h_el; }
 Element pf1_h_el { id: "pf1-h"; kind: ElementKind.Text; semantics: subheading_s; text: pf1_h_t; }
 TextRuns pf1_h_t { runs: [pf1_h_r]; }
-Run pf1_h_r { form: RunForm.Literal; literal: "501 / 501 scenarios pass"; }
+Run pf1_h_r { form: RunForm.Literal; literal: "506 / 506 scenarios pass"; }
 Body pf1_p_b { form: BodyForm.Element; element: pf1_p_el; }
 Element pf1_p_el { id: "pf1-p"; kind: ElementKind.Text; semantics: paragraph_s; appearance: a_paragraph; text: pf1_p_t; }
 TextRuns pf1_p_t { runs: [pf1_p_r]; }
