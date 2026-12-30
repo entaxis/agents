@@ -266,6 +266,35 @@ struct BatchWorkerSummary {
     require_changes: bool,
 }
 
+/// Total tokens of one worker trace: the sum of the per-exchange `usage.input`
+/// and `usage.output` when the file carries them, else the top-level
+/// `input_tokens` and `output_tokens` that `export::Trace` writes. A missing or
+/// unreadable trace counts as zero.
+fn trace_total_tokens(trace_path: &Path) -> u64 {
+    let Ok(bytes) = std::fs::read(trace_path) else {
+        return 0;
+    };
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return 0;
+    };
+    let exchange_total: u64 = json["exchanges"]
+        .as_array()
+        .map(|exchanges| {
+            exchanges
+                .iter()
+                .map(|exchange| {
+                    let usage = &exchange["usage"];
+                    usage["input"].as_u64().unwrap_or(0) + usage["output"].as_u64().unwrap_or(0)
+                })
+                .sum()
+        })
+        .unwrap_or(0);
+    if exchange_total > 0 {
+        return exchange_total;
+    }
+    json["input_tokens"].as_u64().unwrap_or(0) + json["output_tokens"].as_u64().unwrap_or(0)
+}
+
 /// Run the parallel workers of a batch manifest, each in its own process with
 /// its own live status, trace and log, then return the combined reports.
 pub(super) fn run_batch(manifest_path: &Path, dry_run: bool, retry_failed: bool) -> Result<String> {
@@ -559,12 +588,17 @@ fn run_batch_manifest(
             .find(|s| s.worker == worker.name)
             .map(|s| (s.spent_micros.max(0) / 10_000) as u64)
             .unwrap_or(0);
-        let trace_file = manifest.trace_dir.join(format!("{}.json", worker.name));
-        let tokens = export::load_traces(std::slice::from_ref(&trace_file))
+        let trace_path = manifest
+            .trace_dir
+            .join(format!("{}.trace.json", worker.name));
+        let mut tokens = export::load_traces(std::slice::from_ref(&trace_path))
             .ok()
             .and_then(|traces| traces.into_iter().next())
             .map(|t| t.input_tokens.saturating_add(t.output_tokens))
             .unwrap_or(0);
+        if tokens == 0 {
+            tokens = trace_total_tokens(&trace_path);
+        }
         let duration_ms = batch_started.elapsed().as_millis() as u64;
         summaries.push(BatchWorkerSummary {
             name: worker.name.clone(),
