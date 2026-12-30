@@ -893,9 +893,13 @@ impl Run {
         let mut mcp_broker = (!self.reviewer)
             .then(|| mcp_config.and_then(load_mcp_broker_from))
             .flatten();
-        let extra_tools = mcp_broker
+        let mut extra_tools = mcp_broker
             .as_ref()
             .map_or_else(Vec::new, super::mcp::McpBroker::extra_tools);
+        if super::surf::browse_enabled() {
+            extra_tools.extend(super::surf::extra_tools());
+        }
+        let mut surf_session: Option<super::surf::SurfSession> = None;
         let mut extra_history: Vec<ExtraExchange> = Vec::new();
         loop {
             if cancel.load(Ordering::Acquire) {
@@ -942,6 +946,7 @@ impl Run {
                 until,
                 usage.units,
                 &mut mcp_broker,
+                &mut surf_session,
                 &mut extra_history,
                 cancel,
                 &mut emit,
@@ -1151,6 +1156,7 @@ impl Run {
         until: Instant,
         spent_so_far: i64,
         mcp_broker: &mut Option<super::mcp::McpBroker>,
+        surf_session: &mut Option<super::surf::SurfSession>,
         extra_history: &mut Vec<ExtraExchange>,
         cancel: &AtomicBool,
         emit: &mut impl FnMut(Progress) -> Result<()>,
@@ -1191,14 +1197,39 @@ impl Run {
                     if cancel.load(Ordering::Acquire) {
                         return Err("cancelled".into());
                     }
-                    let Some(broker) = mcp_broker.as_mut() else {
-                        return Ok(Response::Billed {
-                            bill: acc,
-                            content: Content::Invalid,
-                            thoughts: None,
-                        });
-                    };
-                    let observation = {
+                    let observation = if name.starts_with("surf__") {
+                        emit(Progress::ExtraTool { name: name.clone() })?;
+                        let approved = match &self.workspace {
+                            Some(ws) => ws.confirm_extra(&name, &arguments)?,
+                            None => false,
+                        };
+                        if !approved {
+                            Observation {
+                                ok: false,
+                                output: "person denied surf browse tool call".into(),
+                            }
+                        } else {
+                            match serde_json::from_str::<serde_json::Value>(&arguments) {
+                                Ok(parsed) => {
+                                    match super::surf::execute_tool(surf_session, &name, &parsed) {
+                                        Ok(output) => Observation { ok: true, output },
+                                        Err(output) => Observation { ok: false, output },
+                                    }
+                                }
+                                Err(err) => Observation {
+                                    ok: false,
+                                    output: format!("invalid surf arguments JSON: {err}"),
+                                },
+                            }
+                        }
+                    } else {
+                        let Some(broker) = mcp_broker.as_mut() else {
+                            return Ok(Response::Billed {
+                                bill: acc,
+                                content: Content::Invalid,
+                                thoughts: None,
+                            });
+                        };
                         emit(Progress::ExtraTool { name: name.clone() })?;
                         if !broker.is_auto_approved(&name)
                             && let Some(ws) = &self.workspace

@@ -198,7 +198,11 @@ extend system ModelClient {
     /// The default flags added to `entaxis-window` and `entaxis-chat` args,
     /// matching `effective_args()`. `words` is `argv[1..]`.
     query defaultCliArgs(binary: String, words: List<String>) -> List<String> {
-        if binary != "entaxis-window" && binary != "entaxis-chat" {
+        if binary != "entaxis-window"
+            && binary != "entaxis-chat"
+            && binary != "entaxis"
+            && binary != "entaxis-tui"
+        {
             words
         } else if any(
             ["-h", "--help", "-V", "--version", "--store", "--chat",
@@ -208,34 +212,36 @@ extend system ModelClient {
         ) {
             words
         } else {
-            let window = binary == "entaxis-window";
+            let force_tui = hasCliFlag(words, "--tui");
+            let clean: List<String> = filter(words, |w| w != "--tui");
+            let window = (binary == "entaxis-window" || binary == "entaxis") && !force_tui;
             let native: List<String> =
-                if hasCliFlag(words, "--native") { [] } else { ["--native"] };
+                if hasCliFlag(clean, "--native") { [] } else { ["--native"] };
             let gpu: List<String> =
                 if window
-                    && !hasCliFlag(words, "--gpu")
-                    && !hasCliFlag(words, "--print")
-                    && !hasCliFlag(words, "--write")
-                    && !hasCliFlag(words, "--prompt")
-                    && !hasCliFlag(words, "-p")
+                    && !hasCliFlag(clean, "--gpu")
+                    && !hasCliFlag(clean, "--print")
+                    && !hasCliFlag(clean, "--write")
+                    && !hasCliFlag(clean, "--prompt")
+                    && !hasCliFlag(clean, "-p")
                 {
                     ["--gpu"]
                 } else {
                     []
                 };
-            let positional: Bool = !hasCliFlag(words, "--workspace")
-                && len(words) > 0
-                && !startswith(words[0], "-");
+            let positional: Bool = !hasCliFlag(clean, "--workspace")
+                && len(clean) > 0
+                && !startswith(clean[0], "-");
             let workspace: List<String> =
-                if hasCliFlag(words, "--workspace") {
+                if hasCliFlag(clean, "--workspace") {
                     []
                 } else if positional {
-                    ["--workspace", words[0]]
+                    ["--workspace", clean[0]]
                 } else {
                     ["--workspace", "."]
                 };
             let tail: List<String> =
-                if positional { slice(words, 1, len(words)) } else { words };
+                if positional { slice(clean, 1, len(clean)) } else { clean };
             native + gpu + workspace + tail
         }
     }
@@ -859,5 +865,17 @@ extend system ModelClient {
         step surfActionAllowed("open") expect { result == true; };
         step surfActionAllowed("follow") expect { result == true; };
         step surfActionAllowed("eval") expect { result == false; };
+    }
+
+    scenario entaxis-entry-cli-defaults {
+        step defaultCliArgs("entaxis", []) expect {
+            result == ["--native", "--gpu", "--workspace", "."];
+        };
+        step defaultCliArgs("entaxis", ["--tui"]) expect {
+            result == ["--native", "--workspace", "."];
+        };
+        step defaultCliArgs("entaxis-tui", ["/tmp/p"]) expect {
+            result == ["--native", "--workspace", "/tmp/p"];
+        };
     }
 }

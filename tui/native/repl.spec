@@ -78,7 +78,7 @@ fn completions(draft: String, models: List<String>, themes: List<String>) -> Lis
         else if startswith(draft, "/sh ") { ["/sh on", "/sh off"] }
         else if startswith(draft, "/context ") { ["/context off", "/context 128"] }
         else if startswith(draft, "/mcp ") { ["/mcp allow ", "/mcp auto "] }
-        else if startswith(draft, "/browse ") { ["/browse open ", "/browse go ", "/browse look", "/browse follow ", "/browse back", "/browse close"] }
+        else if startswith(draft, "/browse ") { ["/browse on", "/browse off", "/browse open ", "/browse go ", "/browse look", "/browse follow ", "/browse back", "/browse close"] }
         else { ["/agent", "/model", "/workspace", "/browse", "/chats", "/new", "/activity", "/settings", "/theme", "/audio", "/usage", "/compact", "/changes", "/export", "/mcp", "/sh", "/context", "/reset", "/help", "/quit"] };
     let matches = filter(options, |item| startswith(item, draft));
     if !startswith(draft, "/") { [] }

@@ -131,4 +131,7 @@ for name in entaxis-chat entaxis-window agents-gateway agents-tool agents-worker
   mv -f "${dest}.installing.$$" "$dest"
 done
 
-printf 'installed %s (%s) into %s\n' "$filename" "$platform" "$bindir"
+ln -sf "entaxis-window" "${bindir}/entaxis"
+ln -sf "entaxis-chat" "${bindir}/entaxis-tui"
+
+printf 'installed %s (%s) into %s (commands: entaxis, entaxis-tui)\n' "$filename" "$platform" "$bindir"

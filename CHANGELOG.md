@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.3] - 2026-12-30
+
+- Added Spec-governed web browsing backed by **Entaxis `surf`** (`/browse <url>`,
+  stateful `/browse open|go|look|follow|fill|pick|press|back|forward|log|close`,
+  and opt-in model-callable `--browse` / `/browse on|off` with `Ctrl+Y`/`Ctrl+X` approval).
+- Added clean primary client names **`entaxis`** (GPU app, or `--tui` for terminal)
+  and **`entaxis-tui`** (backwards-compatible with `entaxis-window` / `entaxis-chat`).
+- Added shared `/workspace [path]` (alias `/cd [path]`) command and clean launch
+  from outside a git repository (walking up subdirectories or opening in chat mode).
+- Bumped **Spec `0.4.8`** (`f316ae3d`), added built-in `◐` light/dark theme toggle
+  in `entaxis-ui` (`b508e9f`), added `--retry-failed` CLI override, and cached
+  `spec-cli` in `.github/workflows/release.yml`.
+
 ## [0.3.2] - 2026-12-29
 
 - Pinned **Spec 0.4.6** (`3cbeaf50`) and **Entaxis UI** (`dd8bfb6`) with editorial

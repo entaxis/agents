@@ -115,6 +115,9 @@ pub(super) struct NativeOptions {
     /// Opt-in: allow model-callable confined shell commands (OFF by default; runs behind bwrap with approval).
     #[arg(long)]
     pub(super) shell: bool,
+    /// Opt-in: allow model-callable web browsing via Entaxis surf (OFF by default; requires Ctrl+Y approval).
+    #[arg(long)]
+    pub(super) browse: bool,
     /// Spend limit for this conversation, in US cents. Defaults to the settings of the app, or 25.
     #[arg(long,requires="native",value_parser=clap::value_parser!(i64).range(1..=1000000))]
     budget_cents: Option<i64>,
@@ -4314,6 +4317,9 @@ pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
     let window = options.gpu;
     #[cfg(not(feature = "gpu"))]
     let window = false;
+    if options.browse {
+        agents_runtime::native::surf::set_browse_enabled(true);
+    }
     let ask = print || window || terminal && options.prompt.is_none();
     let workspace = match options.workspace.as_deref() {
         Some(p) => open_startup_workspace(p, !ask && options.write, ask)?,

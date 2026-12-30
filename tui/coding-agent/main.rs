@@ -1019,4 +1019,20 @@ mod entry_tests {
         let parsed = Options::parse_from(["entaxis-chat", "--batch", "b.json", "--retry-failed"]);
         assert!(parsed.native.retry_failed);
     }
+
+    #[test]
+    fn entaxis_and_tui_entry_defaults() {
+        let app = strs(effective_args(vec!["entaxis".into()]));
+        assert_eq!(
+            app,
+            vec!["entaxis", "--native", "--gpu", "--workspace", "."]
+        );
+        let app_tui = strs(effective_args(vec!["entaxis".into(), "--tui".into()]));
+        assert_eq!(app_tui, vec!["entaxis", "--native", "--workspace", "."]);
+        let tui = strs(effective_args(vec!["entaxis-tui".into(), "/tmp/p".into()]));
+        assert_eq!(
+            tui,
+            vec!["entaxis-tui", "--native", "--workspace", "/tmp/p"]
+        );
+    }
 }

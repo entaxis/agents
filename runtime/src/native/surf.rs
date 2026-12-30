@@ -7,9 +7,22 @@ use std::{
     io::Write,
     path::PathBuf,
     process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 pub const MAX_SURF_OUTPUT_BYTES: usize = 64 * 1024;
+
+static BROWSE_ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// Whether model-callable `surf__*` browsing tools are enabled (`--browse` or `/browse on`).
+pub fn browse_enabled() -> bool {
+    BROWSE_ENABLED.load(Ordering::Acquire)
+}
+
+/// Enable or disable model-callable `surf__*` browsing tools.
+pub fn set_browse_enabled(enabled: bool) {
+    BROWSE_ENABLED.store(enabled, Ordering::Release);
+}
 
 /// A live `surf-agent` browser session whose token stays in memory only.
 #[derive(Debug)]
@@ -120,15 +133,27 @@ pub fn fetch_markdown(url: &str) -> Result<String, String> {
 /// Dispatch an interactive `/browse` or `/surf` command against an optional session.
 pub fn dispatch_command(session: &mut Option<SurfSession>, input: &str) -> Result<String, String> {
     let trimmed = input.trim();
+    if trimmed == "on" {
+        set_browse_enabled(true);
+        return Ok(
+            "Model browsing (--browse) is ON. Every surf tool call requires Ctrl+Y approval."
+                .into(),
+        );
+    }
+    if trimmed == "off" {
+        set_browse_enabled(false);
+        return Ok("Model browsing (--browse) is OFF.".into());
+    }
     if trimmed.is_empty() {
+        let model_state = if browse_enabled() { "ON" } else { "OFF" };
         return Ok(match session.as_ref() {
             Some(s) => format!(
-                "surf session {} active · commands: /browse go <url>, look, follow <h>, fill <h> <v>, press <h>, back, forward, log, close",
+                "surf session {} active · model browsing: {model_state} · commands: /browse on|off, go <url>, look, follow <h>, fill <h> <v>, press <h>, back, forward, log, close",
                 s.id()
             ),
-            None => {
-                "No surf session open · use /browse <url> (one-shot) or /browse open <url>".into()
-            }
+            None => format!(
+                "No surf session open · model browsing: {model_state} · use /browse <url>, /browse open <url>, or /browse on|off"
+            ),
         });
     }
     if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
