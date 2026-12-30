@@ -1659,3 +1659,37 @@ fn surf_extra_tool_requires_approval() {
         "person denied surf browse tool call"
     );
 }
+
+#[test]
+fn surf_extra_tool_runs_when_approved() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("fake-surf.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nprintf '# Stub Page\nhello from surf\n'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let old = std::env::var_os("SURF_BIN");
+    unsafe { std::env::set_var("SURF_BIN", &script) };
+    super::surf::set_browse_enabled(true);
+    let replies = vec![
+        billed(Content::ExtraCall {
+            id: "s2".into(),
+            name: "surf__fetch".into(),
+            arguments: "{\"url\":\"https://example.org/\"}".into(),
+        }),
+        billed(Content::Answer("Read stub".into())),
+    ];
+    let (end, _, asked) = converse(deciding(Ok(true)), replies);
+    super::surf::set_browse_enabled(false);
+    match old {
+        Some(value) => unsafe { std::env::set_var("SURF_BIN", value) },
+        None => unsafe { std::env::remove_var("SURF_BIN") },
+    }
+    assert_eq!(end.unwrap(), "Read stub");
+    assert_eq!(asked[1].extra_history.len(), 1);
+    let observation = &asked[1].extra_history[0].observation;
+    assert!(observation.ok);
+    assert!(observation.output.contains("hello from surf"));
+}
