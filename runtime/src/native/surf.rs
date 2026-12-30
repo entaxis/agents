@@ -4,13 +4,14 @@ use super::{policy, protocol::ExtraTool as McpExtraTool};
 use serde_json::{Value, json};
 use std::{
     env,
-    io::Write,
+    io::{Read, Write},
     path::PathBuf,
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
 };
 
 pub const MAX_SURF_OUTPUT_BYTES: usize = 64 * 1024;
+pub const DEFAULT_SURF_TIMEOUT_SECS: u64 = 30;
 
 static BROWSE_ENABLED: AtomicBool = AtomicBool::new(false);
 
@@ -377,6 +378,31 @@ fn find_bin(name: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+fn wait_with_timeout(
+    child: &mut std::process::Child,
+    timeout: std::time::Duration,
+) -> Result<std::process::ExitStatus, String> {
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {
+                if started.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("surf timed out after {}s", timeout.as_secs()));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("surf wait failed: {e}"));
+            }
+        }
+    }
+}
+
 fn run_bin(
     name: &str,
     args: &[&str],
@@ -404,11 +430,31 @@ fn run_bin(
     {
         let _ = stdin.write_all(data.as_bytes());
     }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("{name} failed: {e}"))?;
-    let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut child_stdout = child.stdout.take();
+    let stdout_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = child_stdout.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let mut child_stderr = child.stderr.take();
+    let stderr_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = child_stderr.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let status = wait_with_timeout(
+        &mut child,
+        std::time::Duration::from_secs(DEFAULT_SURF_TIMEOUT_SECS),
+    );
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    let status = status?;
+    let mut combined = String::from_utf8_lossy(&stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&stderr);
     if !stderr.trim().is_empty() {
         if !combined.is_empty() && !combined.ends_with('\n') {
             combined.push('\n');
@@ -419,11 +465,11 @@ fn run_bin(
         combined.truncate(MAX_SURF_OUTPUT_BYTES);
         combined.push_str("\n(output truncated at 64 KiB)");
     }
-    if output.status.success() {
+    if status.success() {
         Ok(combined.trim_end().to_string())
     } else {
         Err(if combined.trim().is_empty() {
-            format!("{name} exited with {}", output.status)
+            format!("{name} exited with {}", status)
         } else {
             combined.trim().to_string()
         })
@@ -490,6 +536,13 @@ mod tests {
     fn surf_policy_rejects_bad_urls() {
         assert!(fetch_markdown("file:///etc/passwd").is_err());
         assert!(fetch_markdown("https://example.org/bad url").is_err());
+    }
+
+    #[test]
+    fn surf_wait_times_out_cleanly() {
+        let mut child = Command::new("/bin/sleep").arg("5").spawn().unwrap();
+        let err = wait_with_timeout(&mut child, std::time::Duration::from_millis(100)).unwrap_err();
+        assert!(err.contains("timed out"), "unexpected error: {err}");
     }
 
     #[test]
