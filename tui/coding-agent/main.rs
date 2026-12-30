@@ -696,6 +696,19 @@ fn main() -> ExitCode {
         };
     }
     #[cfg(feature = "native")]
+    if let Some(url) = &options.native.browse_url {
+        return match agents_runtime::native::surf::fetch_markdown(url) {
+            Ok(output) => {
+                println!("{output}");
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                eprintln!("{why}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    #[cfg(feature = "native")]
     if options.native.native {
         return match native::run(options.native, options.print) {
             Ok(()) => ExitCode::SUCCESS,
@@ -970,6 +983,19 @@ mod entry_tests {
 
         let options = Options::parse_from(args);
         assert_eq!(options.mcp_call, vec!["alpha", "ping", "{}"]);
+    }
+
+    #[test]
+    fn browse_url_flag_parses() {
+        let options = Options::parse_from([
+            "entaxis-tui",
+            "--browse-url",
+            "https://entaxis.github.io/agents/",
+        ]);
+        assert_eq!(
+            options.native.browse_url.as_deref(),
+            Some("https://entaxis.github.io/agents/")
+        );
     }
 
     #[test]

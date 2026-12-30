@@ -118,6 +118,8 @@ pub(super) struct NativeOptions {
     /// Opt-in: allow model-callable web browsing via Entaxis surf (OFF by default; requires Ctrl+Y approval).
     #[arg(long)]
     pub(super) browse: bool,
+    #[arg(long = "browse-url", value_name = "URL")]
+    pub(super) browse_url: Option<String>,
     /// Spend limit for this conversation, in US cents. Defaults to the settings of the app, or 25.
     #[arg(long,requires="native",value_parser=clap::value_parser!(i64).range(1..=1000000))]
     budget_cents: Option<i64>,
