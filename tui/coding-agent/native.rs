@@ -802,7 +802,7 @@ fn worker_changed_paths(workspace: &Path) -> Vec<String> {
     let output = match std::process::Command::new("git")
         .arg("-C")
         .arg(workspace)
-        .args(["status", "--porcelain"])
+        .args(["status", "--porcelain", "--untracked-files=all"])
         .output()
     {
         Ok(output) if output.status.success() => output,
