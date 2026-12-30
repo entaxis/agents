@@ -403,6 +403,24 @@ fn wait_with_timeout(
     }
 }
 
+/// Copy only safe base variables into `cmd` so host secrets never reach `surf`.
+fn apply_isolated_env(cmd: &mut Command) {
+    const SAFE_KEYS: [&str; 6] = [
+        "PATH",
+        "HOME",
+        "XDG_RUNTIME_DIR",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+    ];
+    cmd.env_clear();
+    for key in SAFE_KEYS {
+        if let Some(value) = env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+}
+
 fn run_bin(
     name: &str,
     args: &[&str],
@@ -419,6 +437,7 @@ fn run_bin(
         } else {
             Stdio::null()
         });
+    apply_isolated_env(&mut cmd);
     if let Some((id, token)) = session {
         cmd.env("SURF_SESSION", id).env("SURF_TOKEN", token);
     }
@@ -551,6 +570,17 @@ mod tests {
         assert!(names.contains(&"surf__fetch".to_string()));
         assert!(names.contains(&"surf__go".to_string()));
         assert!(names.contains(&"surf__follow".to_string()));
+    }
+
+    #[test]
+    fn surf_run_bin_isolates_secret_env() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.env("OPENROUTER_API_KEY", "leak")
+            .arg("-c")
+            .arg("printf '%s' \"${OPENROUTER_API_KEY:-clean}\"");
+        apply_isolated_env(&mut cmd);
+        let out = cmd.output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "clean");
     }
 
     #[test]
