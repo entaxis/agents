@@ -4297,7 +4297,8 @@ fn settle(chats: &mut [Chat], sessions: &Sessions) -> Result<()> {
 
 fn instructions(reviewer: bool) -> String {
     let changes = if reviewer { "" } else { CHANGES };
-    format!("{INSTRUCTIONS}{OUTLINE}{changes}")
+    let visual = "\nWhen asked to draw or show an SVG, reply directly with a fenced ```svg ... ``` block (the app renders it visually). Only call surf__* tools when the user asks to browse or fetch a web URL.";
+    format!("{INSTRUCTIONS}{OUTLINE}{changes}{visual}")
 }
 
 /// Draw the live batch dashboard for the status files in `dir` until every

@@ -266,7 +266,7 @@ pub fn extra_tools() -> Vec<McpExtraTool> {
     vec![
         McpExtraTool {
             name: "surf__fetch".into(),
-            description: "Fetch an http(s) URL as Markdown via Entaxis surf.".into(),
+            description: "Fetch an http(s) web URL as Markdown via Entaxis surf. Only use when asked to browse or fetch a web URL.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": { "url": { "type": "string" } },
@@ -275,7 +275,7 @@ pub fn extra_tools() -> Vec<McpExtraTool> {
         },
         McpExtraTool {
             name: "surf__go".into(),
-            description: "Open or navigate the surf-agent session to an http(s) URL.".into(),
+            description: "Open or navigate the surf-agent browser session to an http(s) web URL. Only use when asked to browse a web URL.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": { "url": { "type": "string" } },
@@ -284,7 +284,7 @@ pub fn extra_tools() -> Vec<McpExtraTool> {
         },
         McpExtraTool {
             name: "surf__look".into(),
-            description: "Inspect the current surf-agent page and its interactive handles.".into(),
+            description: "Inspect the currently open surf-agent web page after surf__go. Only use during an active web browsing session.".into(),
             input_schema: json!({ "type": "object", "properties": {} }),
         },
         McpExtraTool {
