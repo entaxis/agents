@@ -80,8 +80,9 @@ order status.
 
 ### Install and launch
 
-Install once. This puts `entaxis-chat` and `entaxis-window` in
-`~/.local/bin`, and keeps the previous installed version as a fallback:
+Install once. This puts `entaxis` and `entaxis-tui` in `~/.local/bin`
+(`entaxis-window` and `entaxis-chat` remain aliases), and keeps the previous
+installed version as a fallback:
 
 ```sh
 task install
@@ -90,19 +91,25 @@ task install
 `task install:fast` skips the helper binaries and rebuilds just the chat and
 window clients.
 
-Open the terminal UI in the current directory, or name a project:
+Open the desktop GPU window in the current directory, or name a project:
 
 ```sh
-entaxis-chat
-entaxis-chat /path/to/project
+entaxis
+entaxis /path/to/project
 ```
 
-Open the desktop GPU window the same way:
+Open the terminal UI the same way:
 
 ```sh
-entaxis-window
-entaxis-window /path/to/project
+entaxis --tui
+entaxis --tui /path/to/project
+# or use the dedicated command
+entaxis-tui /path/to/project
 ```
+
+`entaxis-window` and `entaxis-chat` remain aliases for the GPU window and
+terminal. Inside a session, `/workspace <path>` switches to another project and
+`/browse <url>` fetches a web page as Markdown.
 
 Both start in Native mode on that folder, start the local gateway themselves
 if it is not running (see [Terminal chat](runtime/chat.md) for provider
@@ -155,8 +162,9 @@ command again to return to the same run.
 - **Session SDK** — the
   [session SDK](https://github.com/entaxis/systems/blob/d4a3fa6dbbfb4791331d6d1e3804c1391a6c7935/specs/domains/agentic-sdk/session.spec),
   generated for Go and Rust.
-- **Terminal and GPU clients** — the installed `entaxis-chat` terminal UI and
-  `entaxis-window` desktop GPU window (the [coding agent](runtime/README.md)).
+- **Terminal and GPU clients** — the installed `entaxis` GPU window and
+  `entaxis --tui` / `entaxis-tui` terminal UI (`entaxis-window` and
+  `entaxis-chat` remain aliases) (the [coding agent](runtime/README.md)).
   A run saves on disk, and a
   [local host](runtime/README.md#start-and-reattach) keeps it going while
   terminals attach and detach. `/changes` lists the workspace edits from a

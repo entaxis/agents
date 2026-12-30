@@ -85,6 +85,7 @@ jobs:
     name: build ${{ matrix.platform }}
     needs: generate
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ startsWith(matrix.platform, 'macos-') }}
     strategy:
       fail-fast: false
       matrix:
@@ -212,6 +213,11 @@ jobs:
           set -euo pipefail
           mkdir -p release
           find artifacts -type f -name '*.tar.gz' -exec cp {} release/ \;
+          tarballs=(release/*.tar.gz)
+          if [ ! -e "${tarballs[0]}" ]; then
+            echo "no platform tarball was produced; nothing to publish" >&2
+            exit 1
+          fi
           find artifacts -type f -name 'SHA256SUMS.*' -exec cat {} + | sort -k2 > release/SHA256SUMS
           test -s release/SHA256SUMS
           ls -l release

@@ -6,8 +6,9 @@ are needed. Developers who want to build from source should go to
 
 ## Supported platforms
 
-- **Linux x86_64** — `entaxis-chat` (terminal) and `entaxis-window` (GPU window,
-  needs a graphical session and a wgpu adapter).
+- **Linux x86_64** — `entaxis` (GPU window, needs a graphical session and a
+  wgpu adapter) and `entaxis --tui` / `entaxis-tui` (terminal). The
+  `entaxis-window` and `entaxis-chat` commands remain aliases.
 - **macOS Apple Silicon** — prebuilt tarball from the releases page.
 - **macOS Intel** — prebuilt tarball from the releases page.
 - **Windows with WSL2** — run the Linux x86_64 tarball inside a WSL2 Linux
@@ -28,20 +29,22 @@ are needed. Developers who want to build from source should go to
    ```
 
 4. Add the extracted folder (the one containing `entaxis-chat` and
-   `entaxis-window`) to your `PATH`, or symlink the two client binaries into a
+   `entaxis-window`) to your `PATH`, or symlink the client binaries into a
    folder that is already on your `PATH`:
 
    ```sh
    mkdir -p ~/.local/bin
-   ln -sf "$PWD/<extracted-folder>/entaxis-chat" ~/.local/bin/entaxis-chat
-   ln -sf "$PWD/<extracted-folder>/entaxis-window" ~/.local/bin/entaxis-window
+   ln -sf "$PWD/<extracted-folder>/entaxis-window" ~/.local/bin/entaxis
+   ln -sf "$PWD/<extracted-folder>/entaxis-chat" ~/.local/bin/entaxis-tui
    ```
 
-   Make sure `~/.local/bin` is on your `PATH`.
+   Make sure `~/.local/bin` is on your `PATH`. The install script also creates
+   `entaxis-window` and `entaxis-chat`, which remain aliases.
 5. Check that the client is found:
 
    ```sh
-   command -v entaxis-chat
+   command -v entaxis
+   command -v entaxis-tui
    ```
 
 ## Set a provider API key
@@ -66,15 +69,19 @@ model aliases, never keys.
 From the project folder you want to work in:
 
 ```sh
-entaxis-chat .
-entaxis-window .
+entaxis .           # GPU window
+entaxis --tui .     # terminal (same as: entaxis-tui .)
 ```
 
-Both clients start in Native mode in that folder and ask before changing files.
-If the local gateway is not running, the client starts it automatically. The
-window shows the same chat with mouse and GPU rendering; the terminal client is
-the lighter option for SSH and WSL sessions. Pass a different folder instead of
-`.` to open that project.
+`entaxis-window` and `entaxis-chat` remain aliases for the GPU window and
+terminal. Both clients start in Native mode in that folder and ask before
+changing files. If the local gateway is not running, the client starts it
+automatically. The window shows the same chat with mouse and GPU rendering; the
+terminal client is the lighter option for SSH and WSL sessions. Pass a different
+folder instead of `.` to open that project.
+
+Inside a session, `/workspace <path>` switches to another project and
+`/browse <url>` fetches a web page as Markdown.
 
 The copy installed outside a checkout opens without the repository's workspace
 tools. Pass your project folder as the path so the client works in your
