@@ -311,6 +311,19 @@ pub fn extra_tools() -> Vec<McpExtraTool> {
             }),
         },
         McpExtraTool {
+            name: "surf__pick".into(),
+            description: "Pick a select option or checkbox state (on/off) by handle in the active surf-agent session."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "handle": { "type": "string" },
+                    "option": { "type": "string" }
+                },
+                "required": ["handle", "option"]
+            }),
+        },
+        McpExtraTool {
             name: "surf__press".into(),
             description: "Press a button handle (such as b1) in the active surf-agent session."
                 .into(),
@@ -518,6 +531,10 @@ pub fn execute_tool(
             session,
             &format!("fill {} {}", field("handle")?, field("value")?),
         ),
+        "surf__pick" => dispatch_command(
+            session,
+            &format!("pick {} {}", field("handle")?, field("option")?),
+        ),
         "surf__press" => dispatch_command(session, &format!("press {}", field("handle")?)),
         "surf__back" => dispatch_command(session, "back"),
         "surf__close" => dispatch_command(session, "close"),
@@ -570,6 +587,7 @@ mod tests {
         assert!(names.contains(&"surf__fetch".to_string()));
         assert!(names.contains(&"surf__go".to_string()));
         assert!(names.contains(&"surf__follow".to_string()));
+        assert!(names.contains(&"surf__pick".to_string()));
     }
 
     #[test]
