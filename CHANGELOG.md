@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.5] - 2026-12-30
+
+- Added live **inline SVG rendering** (`resvg`) and a **20 FPS SMIL `<animate>` /
+  `<animateTransform>` frame animator** directly inside the `entaxis` GPU window.
+- Auto-enabled approval-gated `surf__*` web browsing in interactive sessions when
+  `surf` is installed, enabled workspace-free `surf` browsing when launched from `~`,
+  added `surf__pick` for dropdowns/checkboxes, and clarified SVG vs `surf__*` system guidance.
+- Guarded `/sh on` in read-only sessions (preventing `invalid-grant`) and unlocked
+  write mode when attaching a writable repo via `/workspace <path>`.
+- Populated real per-worker token totals from trace JSON in `summary_json` receipts
+  and updated `UI_REV` to `entaxis-ui@dd8d450d`.
+
 ## [0.3.4] - 2026-12-30
 
 - Hardened Entaxis `surf` browsing: env-isolated subprocesses (`apply_isolated_env`),

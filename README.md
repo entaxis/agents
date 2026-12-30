@@ -1,6 +1,6 @@
 # Entaxis Agents
 
-v0.3.4
+v0.3.5
 
 Entaxis Agents gives you zero-flag Linux coding clients — the `entaxis-chat`
 terminal and the `entaxis-window` GPU window — for
