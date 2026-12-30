@@ -96,5 +96,17 @@ masked, a 60 s timeout and a 64 KiB output cap. The result carries a
 `ShellReceipt` recording the command, exit status, byte count, truncation and
 confinement state.
 
+## Opt-in web browsing (`--browse` / `surf`)
+
+Model-callable `surf__*` browsing tools are **OFF by default**. `--browse` opts
+in for a session, and `/browse on` / `/browse off` toggle it interactively.
+Every model call always requires interactive person approval in the client:
+**Ctrl+Y** allows that one action and **Ctrl+X** denies it. Pure URL and action
+rules are enforced from the Spec (`surfUrlAllowed` / `surfActionAllowed`).
+
+Each call caps output at 64 KiB with a 30 s timeout. `SURF_TOKEN` stays in
+memory only and is never written to the transcript or model context. Abandoned
+browser sessions are closed on drop.
+
 See also [Clients](clients.md) for the commands listed in the chat command
 menu, and [Developing](developing.md) for the checks that cover confinement.

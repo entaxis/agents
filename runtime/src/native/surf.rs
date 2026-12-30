@@ -552,4 +552,23 @@ mod tests {
         assert!(names.contains(&"surf__go".to_string()));
         assert!(names.contains(&"surf__follow".to_string()));
     }
+
+    #[test]
+    fn surf_dispatch_handles_toggle_and_status() {
+        let mut session = None;
+        let status = dispatch_command(&mut session, "").unwrap();
+        assert!(status.contains("No surf session open"));
+        assert!(status.contains("model browsing: OFF"));
+        let on = dispatch_command(&mut session, "on").unwrap();
+        assert!(on.contains("is ON"));
+        assert!(browse_enabled());
+        let off = dispatch_command(&mut session, "off").unwrap();
+        assert!(off.contains("is OFF"));
+        assert!(!browse_enabled());
+        let closed = dispatch_command(&mut session, "close").unwrap();
+        assert_eq!(closed, "No surf session open.");
+        let err = dispatch_command(&mut session, "bogus").unwrap_err();
+        assert!(err.contains("Unknown /browse action 'bogus'"));
+        assert!(!browse_enabled());
+    }
 }
