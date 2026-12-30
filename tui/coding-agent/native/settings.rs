@@ -191,6 +191,15 @@ fn check_description(can_write: bool, reviewer: bool) -> String {
     policy::check_description(can_write, reviewer).unwrap_or_default()
 }
 
+/// The line the settings page shows for web browsing.
+pub(super) fn browse_status_line() -> String {
+    if agents_runtime::native::surf::browse_enabled() {
+        "Web browsing (--browse): ON · Ctrl+Y approval".into()
+    } else {
+        "Web browsing (--browse): OFF · /browse on to enable".into()
+    }
+}
+
 /// Ask the running app, not a text about it. The sandboxes are those that
 /// the next turn of this chat starts its tools in.
 fn measure(
@@ -674,5 +683,19 @@ mod tests {
         assert!(check_description(true, false).contains("600 s limit"));
         assert_eq!(check_description(false, false), "Not offered (read-only)");
         assert_eq!(check_description(true, true), "Not offered (read-only)");
+    }
+
+    #[test]
+    fn settings_reports_browse_state() {
+        agents_runtime::native::surf::set_browse_enabled(true);
+        assert_eq!(
+            browse_status_line(),
+            "Web browsing (--browse): ON · Ctrl+Y approval"
+        );
+        agents_runtime::native::surf::set_browse_enabled(false);
+        assert_eq!(
+            browse_status_line(),
+            "Web browsing (--browse): OFF · /browse on to enable"
+        );
     }
 }
