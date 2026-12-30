@@ -82,6 +82,9 @@ A footer shows `ask before changes` while the agent is in review mode.
 
 ## Paths, search and display
 
+- **`--browse-url <URL>`** fetches one `http(s)` page headlessly and prints it as
+  Markdown via `surf`, then exits (one-shot; use `/browse` in a chat for an
+  interactive session).
 - **`@path` completion:** type `@` in the prompt to complete a path from the
   workspace. `@path` adds that file to the prompt, for example
   `@README.md — explain its build steps`. Git-ignored files and secrets are

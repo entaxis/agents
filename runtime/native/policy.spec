@@ -207,7 +207,7 @@ extend system ModelClient {
         } else if any(
             ["-h", "--help", "-V", "--version", "--store", "--chat",
                 "--trace-report", "--status-report", "--mcp-list", "--mcp-call", "--batch",
-                "--from-work", "--watch", "--bus-send", "--bus-listen"],
+                "--from-work", "--watch", "--bus-send", "--bus-listen", "--browse-url"],
             |flag| hasCliFlag(words, flag),
         ) {
             words
@@ -637,6 +637,12 @@ extend system ModelClient {
         step defaultCliArgs("entaxis-chat", ["--from-work", "w.json"])
             expect { result == ["--from-work", "w.json"]; };
         step defaultCliArgs("entaxis-chat", ["-V"]) expect { result == ["-V"]; };
+    }
+
+    scenario browse-url-bypasses-defaults {
+        step defaultCliArgs("entaxis", ["--browse-url", "https://example.org/"]) expect {
+            result == ["--browse-url", "https://example.org/"];
+        };
     }
 
     scenario routes-config-candidates-keep-the-search-order {
