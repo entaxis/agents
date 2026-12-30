@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.4] - 2026-12-30
+
+- Hardened Entaxis `surf` browsing: env-isolated subprocesses (`apply_isolated_env`),
+  30s bounded timeout (`wait_with_timeout`), leak-free `SurfSession::Drop` cleanup,
+  headless `--browse-url <URL>` flag (bypassing default GPU/workspace flags), and
+  end-to-end denied + approved `surf__*` integration tests.
+- Fixed `--batch` changed-path auditing with `git status --porcelain --untracked-files=all`
+  so new files inside newly created directories are audited by exact path.
+- Bumped **Spec `0.4.9`** (`e037dfa4`), made macOS jobs non-blocking in
+  `.github/workflows/release.yml`, and updated docs to lead with `entaxis` / `entaxis-tui`.
+
 ## [0.3.3] - 2026-12-30
 
 - Added Spec-governed web browsing backed by **Entaxis `surf`** (`/browse <url>`,

@@ -80,7 +80,7 @@ Appearance a_status { variant: v_status; }
 TextRuns v_status { runs: [v_status_r]; }
 Run v_status_r { form: RunForm.Literal; literal: "kit-status"; }
 TextRuns platforms_t { runs: [platforms_r]; }
-Run platforms_r { form: RunForm.Literal; literal: "Linux & macOS · v0.3.3"; }
+Run platforms_r { form: RunForm.Literal; literal: "Linux & macOS · v0.3.4"; }
 Body headline_b { form: BodyForm.Element; element: headline_el; }
 Element headline_el { id: "headline"; kind: ElementKind.Text; semantics: subheading_s; appearance: a_display; text: headline_t; }
 TextRuns headline_t { runs: [headline_r]; }
