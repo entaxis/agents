@@ -837,7 +837,18 @@ impl Page<'_> {
     /// names the file and shows its text alternative.
     fn svg_picture(&self, x: f32, svg_source: &str, width: f32) -> Option<Section> {
         let room = (width - x).clamp(160., 560.);
-        let (rgba, pw, ph) = rasterize_svg(svg_source, room.round() as u32)?;
+        let animated = svg_is_animated(svg_source);
+        let frame_svg: std::borrow::Cow<'_, str> = if animated {
+            let t = self.p.ctx().input(|i| i.time) as f32;
+            let quantized = (t * 20.0).floor() / 20.0;
+            self.p
+                .ctx()
+                .request_repaint_after(std::time::Duration::from_millis(50));
+            std::borrow::Cow::Owned(animate_svg_at(svg_source, quantized))
+        } else {
+            std::borrow::Cow::Borrowed(svg_source)
+        };
+        let (rgba, pw, ph) = rasterize_svg(&frame_svg, room.round() as u32)?;
         let aspect = (ph as f32 / pw.max(1) as f32).clamp(0.25, 2.5);
         let w = (pw as f32).min(room);
         let h = (w * aspect).clamp(64., 420.);
@@ -855,7 +866,7 @@ impl Page<'_> {
             pieces: vec![Piece::Picture {
                 rect: area(x, 0., w, h),
                 texture: Some(texture),
-                title: "SVG".into(),
+                title: if animated { "SVG (animated)" } else { "SVG" }.into(),
                 detail: format!("{pw}×{ph}"),
             }],
         })
@@ -1164,6 +1175,177 @@ impl Piece {
     }
 }
 
+fn svg_is_animated(src: &str) -> bool {
+    src.contains("<animate")
+}
+
+fn xml_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    for quote in ['"', '\''] {
+        let needle = format!("{name}={quote}");
+        if let Some(start) = tag.find(&needle) {
+            let rest = &tag[start + needle.len()..];
+            if let Some(end) = rest.find(quote) {
+                return Some(&rest[..end]);
+            }
+        }
+    }
+    None
+}
+
+fn parse_svg_dur(raw: Option<&str>) -> f32 {
+    let Some(s) = raw.map(str::trim) else {
+        return 2.0;
+    };
+    if let Some(ms) = s.strip_suffix("ms") {
+        ms.trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| *v > 0.0)
+            .map_or(2.0, |v| v / 1000.0)
+    } else if let Some(sec) = s.strip_suffix('s') {
+        sec.trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| *v > 0.0)
+            .unwrap_or(2.0)
+    } else {
+        s.parse::<f32>().ok().filter(|v| *v > 0.0).unwrap_or(2.0)
+    }
+}
+
+fn lerp_tuple(a: &str, b: &str, frac: f32) -> String {
+    let nums = |s: &str| -> Vec<f32> {
+        s.split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|t| !t.is_empty())
+            .filter_map(|t| t.parse::<f32>().ok())
+            .collect()
+    };
+    let va = nums(a);
+    let vb = nums(b);
+    if va.is_empty() || va.len() != vb.len() {
+        return if frac < 0.5 { a.trim() } else { b.trim() }.to_string();
+    }
+    va.iter()
+        .zip(vb.iter())
+        .map(|(x, y)| {
+            let v = x + (y - x) * frac;
+            if (v - v.round()).abs() < 0.01 {
+                format!("{}", v.round() as i64)
+            } else {
+                format!("{v:.2}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn sample_keyframe(tag: &str, t_secs: f32) -> Option<String> {
+    let dur = parse_svg_dur(xml_attr(tag, "dur"));
+    let phase = (t_secs.rem_euclid(dur)) / dur;
+    let stops: Vec<&str> = if let Some(vals) = xml_attr(tag, "values") {
+        vals.split(';')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect()
+    } else if let (Some(from), Some(to)) = (xml_attr(tag, "from"), xml_attr(tag, "to")) {
+        vec![from.trim(), to.trim()]
+    } else {
+        return None;
+    };
+    if stops.len() < 2 {
+        return stops.first().map(|s| (*s).to_string());
+    }
+    let segs = (stops.len() - 1) as f32;
+    let pos = (phase * segs).min(segs - 1e-4);
+    let idx = pos.floor() as usize;
+    let frac = pos - idx as f32;
+    Some(lerp_tuple(stops[idx], stops[idx + 1], frac))
+}
+
+fn set_xml_attr(open_tag: &str, attr: &str, value: &str) -> String {
+    for quote in ['"', '\''] {
+        let needle = format!("{attr}={quote}");
+        if let Some(start) = open_tag.find(&needle) {
+            let after = start + needle.len();
+            if let Some(end) = open_tag[after..].find(quote) {
+                let mut out = String::with_capacity(open_tag.len() + value.len());
+                out.push_str(&open_tag[..after]);
+                out.push_str(value);
+                out.push_str(&open_tag[after + end..]);
+                return out;
+            }
+        }
+    }
+    if let Some(close) = open_tag.rfind('>') {
+        let mut out = String::with_capacity(open_tag.len() + attr.len() + value.len() + 4);
+        out.push_str(&open_tag[..close]);
+        out.push(' ');
+        out.push_str(attr);
+        out.push_str("=\"");
+        out.push_str(value);
+        out.push('"');
+        out.push_str(&open_tag[close..]);
+        return out;
+    }
+    open_tag.to_string()
+}
+
+/// Evaluate simple SMIL `<animate>` and `<animateTransform>` tags at `t_secs`,
+/// applying interpolated values onto their immediate parent element so `resvg`
+/// renders the frame at `t_secs`.
+fn animate_svg_at(src: &str, t_secs: f32) -> String {
+    let mut out = src.to_string();
+    let mut cursor = 0usize;
+    while let Some(rel) = out[cursor..].find("<animate") {
+        let anim_start = cursor + rel;
+        let Some(end_rel) = out[anim_start..].find('>') else {
+            break;
+        };
+        let anim_end = anim_start + end_rel + 1;
+        let anim_tag = out[anim_start..anim_end].to_string();
+        let is_transform = anim_tag.starts_with("<animateTransform");
+        let patch = if is_transform {
+            let kind = xml_attr(&anim_tag, "type").unwrap_or("rotate");
+            sample_keyframe(&anim_tag, t_secs)
+                .map(|v| ("transform".to_string(), format!("{kind}({v})")))
+        } else {
+            xml_attr(&anim_tag, "attributeName")
+                .and_then(|attr| sample_keyframe(&anim_tag, t_secs).map(|v| (attr.to_string(), v)))
+        };
+        if let Some((attr, val)) = patch {
+            // Find the nearest enclosing opening tag before `anim_start`.
+            let before = &out[..anim_start];
+            let mut search_end = before.len();
+            while let Some(lt) = before[..search_end].rfind('<') {
+                let slice = &before[lt..search_end];
+                if !slice.starts_with("</")
+                    && !slice.starts_with("<!")
+                    && !slice.starts_with("<?")
+                    && !slice.starts_with("<animate")
+                    && let Some(gt_rel) = slice.find('>')
+                    && !slice[..gt_rel].ends_with('/')
+                {
+                    let parent_end = lt + gt_rel + 1;
+                    let parent_tag = &out[lt..parent_end];
+                    let updated = set_xml_attr(parent_tag, &attr, &val);
+                    let delta = updated.len() as isize - parent_tag.len() as isize;
+                    out.replace_range(lt..parent_end, &updated);
+                    cursor = (anim_end as isize + delta).max(0) as usize;
+                    break;
+                }
+                if lt == 0 {
+                    cursor = anim_end;
+                    break;
+                }
+                search_end = lt;
+            }
+        } else {
+            cursor = anim_end;
+        }
+    }
+    out
+}
+
 fn rasterize_svg(svg_source: &str, max_width: u32) -> Option<(Vec<u8>, u32, u32)> {
     use std::{
         collections::HashMap,
@@ -1214,6 +1396,20 @@ fn rasterize_svg(svg_source: &str, max_width: u32) -> Option<(Vec<u8>, u32, u32)
         guard.insert(key, rendered.clone());
     }
     rendered
+}
+
+#[test]
+fn svg_animator_interpolates_animate_values() {
+    let svg = r##"<svg width="100" height="40"><circle cx="10" cy="20" r="5"><animate attributeName="cx" values="10;50;10" dur="2s"/></circle></svg>"##;
+    assert!(svg_is_animated(svg));
+    assert!(animate_svg_at(svg, 0.5).contains("cx=\"30\""));
+    assert!(animate_svg_at(svg, 1.0).contains("cx=\"50\""));
+}
+
+#[test]
+fn svg_animator_applies_rotate_transform() {
+    let svg = r##"<svg width="32" height="32"><g><animateTransform attributeName="transform" type="rotate" from="0 16 16" to="360 16 16" dur="4s"/><rect width="8" height="8"/></g></svg>"##;
+    assert!(animate_svg_at(svg, 1.0).contains("transform=\"rotate(90 16 16)\""));
 }
 
 #[test]
