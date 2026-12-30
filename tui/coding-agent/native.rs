@@ -3045,15 +3045,10 @@ impl Chat {
                     },
                     None => PathBuf::from(argument),
                 };
-                let writes = self
-                    .run
-                    .workspace
-                    .as_ref()
-                    .map(|w| w.can_write())
-                    .unwrap_or(false);
-                match Workspace::open(&expanded, writes) {
+                match Workspace::open(&expanded, false) {
                     Ok(ws) => {
                         let path = ws.root().display().to_string();
+                        self.run.reviewer = !ws.can_write();
                         self.run.workspace = Some(ws);
                         self.log.push(Message::Note(format!("Workspace: {path}")));
                     }

@@ -1201,7 +1201,7 @@ impl Run {
                         emit(Progress::ExtraTool { name: name.clone() })?;
                         let approved = match &self.workspace {
                             Some(ws) => ws.confirm_extra(&name, &arguments)?,
-                            None => false,
+                            None => super::surf::browse_enabled(),
                         };
                         if !approved {
                             Observation {

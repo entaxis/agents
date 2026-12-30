@@ -750,12 +750,18 @@ impl Page<'_> {
                     self.text(piece, x, if tight { 4. } else { 11. })
                 }
                 Kind::Code { language, text } => {
-                    let title = if language.is_empty() {
-                        "code"
+                    let is_svg = language.eq_ignore_ascii_case("svg")
+                        || text.trim_start().starts_with("<svg");
+                    if is_svg && let Some(rendered) = self.svg_picture(x, &text, width) {
+                        rendered
                     } else {
-                        &language
-                    };
-                    self.code(x, title, &text, highlight::lines(&text, &language), width)
+                        let title = if language.is_empty() {
+                            "code"
+                        } else {
+                            &language
+                        };
+                        self.code(x, title, &text, highlight::lines(&text, &language), width)
+                    }
                 }
                 Kind::Table { align, rows } => self.table(x, &align, &rows, width),
                 Kind::Image { src, alt } => self.picture(x, &src, &alt, width),
@@ -829,6 +835,32 @@ impl Page<'_> {
 
     /// The place of a picture. Until its pixels are read it is a box that
     /// names the file and shows its text alternative.
+    fn svg_picture(&self, x: f32, svg_source: &str, width: f32) -> Option<Section> {
+        let room = (width - x).clamp(160., 560.);
+        let (rgba, pw, ph) = rasterize_svg(svg_source, room.round() as u32)?;
+        let aspect = (ph as f32 / pw.max(1) as f32).clamp(0.25, 2.5);
+        let w = (pw as f32).min(room);
+        let h = (w * aspect).clamp(64., 420.);
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(svg_source, &mut hasher);
+        let key = format!("svg-{:016x}", std::hash::Hasher::finish(&hasher));
+        let image = egui::ColorImage::from_rgba_unmultiplied([pw as usize, ph as usize], &rgba);
+        let texture = self
+            .p
+            .ctx()
+            .load_texture(key, image, egui::TextureOptions::LINEAR);
+        Some(Section {
+            gap: 11.,
+            height: h,
+            pieces: vec![Piece::Picture {
+                rect: area(x, 0., w, h),
+                texture: Some(texture),
+                title: "SVG".into(),
+                detail: format!("{pw}×{ph}"),
+            }],
+        })
+    }
+
     fn picture(&self, x: f32, src: &str, alt: &str, width: f32) -> Section {
         let room = (width - x).max(120.);
         let w = room.min(520.);
@@ -1130,6 +1162,69 @@ impl Piece {
             Self::Task { at, .. } | Self::Mark(at) | Self::State { at, .. } => at.y += by,
         }
     }
+}
+
+fn rasterize_svg(svg_source: &str, max_width: u32) -> Option<(Vec<u8>, u32, u32)> {
+    use std::{
+        collections::HashMap,
+        hash::{Hash, Hasher},
+        sync::{Mutex, OnceLock},
+    };
+    type Raster = Option<(Vec<u8>, u32, u32)>;
+    type SvgCache = Mutex<HashMap<(u64, u32), Raster>>;
+    static CACHE: OnceLock<SvgCache> = OnceLock::new();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    svg_source.hash(&mut hasher);
+    let key = (hasher.finish(), max_width);
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(hit) = guard.get(&key)
+    {
+        return hit.clone();
+    }
+    let rendered = (|| {
+        let opt = resvg::usvg::Options::default();
+        let tree = resvg::usvg::Tree::from_str(svg_source, &opt).ok()?;
+        let size = tree.size();
+        if size.width() <= 0. || size.height() <= 0. {
+            return None;
+        }
+        let target_w = max_width.clamp(64, 1024) as f32;
+        let scale = (target_w / size.width()).min(2.0);
+        let pw = (size.width() * scale).round().clamp(16., 1024.) as u32;
+        let ph = (size.height() * scale).round().clamp(16., 1024.) as u32;
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(pw, ph)?;
+        let transform = resvg::tiny_skia::Transform::from_scale(
+            pw as f32 / size.width(),
+            ph as f32 / size.height(),
+        );
+        resvg::render(&tree, transform, &mut pixmap.as_mut());
+        // Convert premultiplied RGBA from tiny-skia to unmultiplied RGBA for egui::ColorImage.
+        let mut rgba = Vec::with_capacity((pw * ph * 4) as usize);
+        for px in pixmap.pixels() {
+            let c = px.demultiply();
+            rgba.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
+        }
+        Some((rgba, pw, ph))
+    })();
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() > 32 {
+            guard.clear();
+        }
+        guard.insert(key, rendered.clone());
+    }
+    rendered
+}
+
+#[test]
+fn svg_rasterizer_renders_valid_svg() {
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="24" fill="#165f50"/></svg>"##;
+    let (rgba, w, h) = rasterize_svg(svg, 128).expect("valid SVG should rasterize");
+    assert_eq!(w, 128);
+    assert_eq!(h, 128);
+    assert_eq!(rgba.len(), (w * h * 4) as usize);
+    assert!(rgba.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+    assert!(rasterize_svg("not an svg", 128).is_none());
 }
 
 #[test]
