@@ -24,6 +24,7 @@ pub enum Intent {
     Shell,
     Context,
     Workspace,
+    Browse,
     Clear,
     Quit,
     Unknown,

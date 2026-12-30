@@ -1859,6 +1859,16 @@ fn lines(
             Intent::Changes | Intent::Export | Intent::Mcp | Intent::Workspace => {
                 return Err("interactive-only".into());
             }
+            Intent::Browse => {
+                let mut session = None;
+                match agents_runtime::native::surf::dispatch_command(
+                    &mut session,
+                    screen.argument.trim(),
+                ) {
+                    Ok(output) => println!("{output}"),
+                    Err(why) => println!("{why}"),
+                }
+            }
             Intent::Submit => {
                 let current = screen;
                 let mut next = run.clone();
@@ -2077,6 +2087,7 @@ struct Chat {
     /// Why the last save failed.
     unsaved: Option<String>,
     quote: Option<Quote>,
+    surf: Option<agents_runtime::native::surf::SurfSession>,
     picker: Picker,
     selected: usize,
     scroll: usize,
@@ -2123,6 +2134,7 @@ impl Chat {
             used: 0,
             unsaved: None,
             quote: None,
+            surf: None,
             picker: Picker::Commands,
             selected: 0,
             scroll: 0,
@@ -2980,6 +2992,15 @@ impl Chat {
                         self.run.workspace = Some(ws);
                         self.log.push(Message::Note(format!("Workspace: {path}")));
                     }
+                    Err(why) => self.log.push(Message::Error(why)),
+                }
+            }
+            Intent::Browse => {
+                match agents_runtime::native::surf::dispatch_command(
+                    &mut self.surf,
+                    state.argument.trim(),
+                ) {
+                    Ok(output) => self.log.push(Message::Note(output)),
                     Err(why) => self.log.push(Message::Error(why)),
                 }
             }

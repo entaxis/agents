@@ -567,3 +567,13 @@ pub fn markdown_tail_unsettled(trimmed_tail: &str) -> bool {
     )
     .unwrap_or(false)
 }
+
+/// Whether a URL is allowed for surf browsing. Fails closed.
+pub fn surf_url_allowed(url: &str) -> bool {
+    query("surfUrlAllowed", &[("url", text(url))]).unwrap_or(false)
+}
+
+/// Whether a surf-agent action name is permitted. Fails closed.
+pub fn surf_action_allowed(action: &str) -> bool {
+    query("surfActionAllowed", &[("action", text(action))]).unwrap_or(false)
+}

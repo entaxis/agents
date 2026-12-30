@@ -805,6 +805,35 @@ extend system ModelClient {
         };
     }
 
+    /// Whether a URL is allowed for surf browsing: http:// or https://,
+    /// non-empty, <= 2048 chars, with no whitespace or control characters.
+    query surfUrlAllowed(url: String) -> Bool {
+        let n = len(url);
+        (startswith(url, "http://") || startswith(url, "https://"))
+            && n > 8
+            && n <= 2048
+            && !contains(url, " ")
+            && !contains(url, "\t")
+            && !contains(url, "\n")
+            && !contains(url, "\r")
+    }
+
+    /// Whether a surf-agent action name is permitted. Fails closed.
+    query surfActionAllowed(action: String) -> Bool {
+        action == "fetch"
+            || action == "open"
+            || action == "go"
+            || action == "look"
+            || action == "follow"
+            || action == "fill"
+            || action == "pick"
+            || action == "press"
+            || action == "back"
+            || action == "forward"
+            || action == "log"
+            || action == "close"
+    }
+
     scenario proposal-format-and-footer-helpers {
         step proposalFolderLine("\"a b\"") expect { result == "new folder \"a b\""; };
         step proposalLineKind("- \"a\"") expect { result == "del"; };
@@ -820,5 +849,15 @@ extend system ModelClient {
         step proposalFooterRawPath("write_file \"\"") expect { result == "\"\""; };
         step proposalFooterRawPath("write_file \"a\\\" b\"") expect { result == "\"a\\\" b\""; };
         step proposalFooterRawPath("no footer here") expect { result == null; };
+    }
+
+    scenario surf-browsing-policy {
+        step surfUrlAllowed("https://entaxis.github.io/agents/") expect { result == true; };
+        step surfUrlAllowed("http://127.0.0.1:7495/") expect { result == true; };
+        step surfUrlAllowed("file:///etc/passwd") expect { result == false; };
+        step surfUrlAllowed("https://example.org/a b") expect { result == false; };
+        step surfActionAllowed("open") expect { result == true; };
+        step surfActionAllowed("follow") expect { result == true; };
+        step surfActionAllowed("eval") expect { result == false; };
     }
 }

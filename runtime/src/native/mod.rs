@@ -18,6 +18,7 @@ pub mod repl;
 pub mod sandbox;
 pub mod settings;
 mod stream;
+pub mod surf;
 #[cfg(test)]
 mod tests;
 pub mod trace;

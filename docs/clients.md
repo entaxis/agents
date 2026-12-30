@@ -53,6 +53,8 @@ Type `/` to open the command menu and **Tab** to complete commands and paths.
 | `/sh` | Show whether the model-callable shell tool is on or off. |
 | `/sh on` / `/sh off` | Turn the model-callable `run_shell` tool on or off for this chat. Off by default; `--shell` opts in at startup. |
 | `/sh <cmd>` | Run a confined shell command yourself in the workspace (Bubblewrap), with secrets masked in the output. |
+| `/workspace [path]` | Show or attach/switch a git workspace live (alias `/cd [path]`). |
+| `/browse <url>` | Fetch an `http(s)` page as Markdown via Entaxis `surf`, or drive a stateful `surf-agent` session (`/browse open\|go\|look\|follow\|fill\|pick\|press\|back\|forward\|log\|close`; alias `/surf`). |
 | `/mcp` | Show the MCP servers and tools of this session (see [Confinement and MCP](confinement-mcp.md)). |
 | `/quit` | Leave the client. |
 

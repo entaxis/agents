@@ -3,7 +3,7 @@ systems 2
 package live;
 
 /// Prompts are inert until Enter. No slash command may reach a model.
-enum Intent { idle, submit, help, usage, clear, quit, agent, model, agents, create, stats, settings, theme, audio, compact, changes, export, mcp, shell, context, workspace, unknown }
+enum Intent { idle, submit, help, usage, clear, quit, agent, model, agents, create, stats, settings, theme, audio, compact, changes, export, mcp, shell, context, workspace, browse, unknown }
 enum Key { left, right, home, end, backspace, delete, clear, older, newer }
 enum Engine { native, codex, claude }
 
@@ -54,6 +54,7 @@ fn interpret(text: String) -> Intent {
     else if text == "/sh" || startswith(text, "/sh ") { Intent.shell }
     else if text == "/context" || startswith(text, "/context ") { Intent.context }
     else if text == "/workspace" || startswith(text, "/workspace ") || text == "/cd" || startswith(text, "/cd ") { Intent.workspace }
+    else if text == "/browse" || startswith(text, "/browse ") || text == "/surf" || startswith(text, "/surf ") { Intent.browse }
     else if text == "/chats" || text == "/agents" { Intent.agents }
     else if text == "/new" { Intent.create }
     else if text == "/activity" || text == "/stats" { Intent.stats }
@@ -77,7 +78,8 @@ fn completions(draft: String, models: List<String>, themes: List<String>) -> Lis
         else if startswith(draft, "/sh ") { ["/sh on", "/sh off"] }
         else if startswith(draft, "/context ") { ["/context off", "/context 128"] }
         else if startswith(draft, "/mcp ") { ["/mcp allow ", "/mcp auto "] }
-        else { ["/agent", "/model", "/workspace", "/chats", "/new", "/activity", "/settings", "/theme", "/audio", "/usage", "/compact", "/changes", "/export", "/mcp", "/sh", "/context", "/reset", "/help", "/quit"] };
+        else if startswith(draft, "/browse ") { ["/browse open ", "/browse go ", "/browse look", "/browse follow ", "/browse back", "/browse close"] }
+        else { ["/agent", "/model", "/workspace", "/browse", "/chats", "/new", "/activity", "/settings", "/theme", "/audio", "/usage", "/compact", "/changes", "/export", "/mcp", "/sh", "/context", "/reset", "/help", "/quit"] };
     let matches = filter(options, |item| startswith(item, draft));
     if !startswith(draft, "/") { [] }
     else if contains(matches, draft) { [draft] + filter(matches, |item| item != draft) }
@@ -295,7 +297,7 @@ system Repl {
         let command = interpret(text);
         update {
             draft: "", cursor: 0, recalled: 0, saved: null, intent: command,
-            argument: if command == Intent.mcp { trim(slice(text, 4, len(text))) } else if command == Intent.shell { trim(slice(text, 3, len(text))) } else if command == Intent.context { trim(slice(text, 8, len(text))) } else if command == Intent.workspace { if startswith(text, "/cd") { trim(slice(text, 3, len(text))) } else { trim(slice(text, 10, len(text))) } } else if command == Intent.agent || command == Intent.model || command == Intent.theme { trim(slice(text, 6, len(text))) } else { "" },
+            argument: if command == Intent.mcp { trim(slice(text, 4, len(text))) } else if command == Intent.shell { trim(slice(text, 3, len(text))) } else if command == Intent.context { trim(slice(text, 8, len(text))) } else if command == Intent.workspace { if startswith(text, "/cd") { trim(slice(text, 3, len(text))) } else { trim(slice(text, 10, len(text))) } } else if command == Intent.browse { if startswith(text, "/surf") { trim(slice(text, 5, len(text))) } else { trim(slice(text, 7, len(text))) } } else if command == Intent.agent || command == Intent.model || command == Intent.theme { trim(slice(text, 6, len(text))) } else { "" },
             details: if command == Intent.stats { !state.details } else { state.details },
             pending: if command == Intent.submit { text } else { null },
             previous: if command == Intent.clear { [] } else { state.previous },
@@ -599,5 +601,12 @@ system Repl {
         step enter() expect { state.intent == Intent.workspace; state.argument == "/tmp/p"; };
         step insert("/cd /tmp/q");
         step enter() expect { state.intent == Intent.workspace; state.argument == "/tmp/q"; };
+    }
+
+    scenario browse-command-intent {
+        step insert("/browse https://entaxis.github.io/agents/");
+        step enter() expect { state.intent == Intent.browse; state.argument == "https://entaxis.github.io/agents/"; };
+        step insert("/surf look");
+        step enter() expect { state.intent == Intent.browse; state.argument == "look"; };
     }
 }
