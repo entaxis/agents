@@ -2,7 +2,9 @@ version: '3'
 
 vars:
   CACHE_ROOT: '{{.XDG_CACHE_HOME | default (joinPath .HOME ".cache")}}/entaxis/agents'
-  SPEC_REV: '3c254b58358f42b62103783ee5042b55671db281'
+  SPEC_VERSION: '0.4.11'
+  SPEC_REV: 'd876474b9ca3f9b16c0bee4b7ae4ad899309d18f'
+  SPEC_LINUX_SHA256: 'd0b7daa388f07694e7a0fe4f4d0b93b2d759f559ef530fb6be187f159885dda0'
   SPEC_ROOT: '{{.CACHE_ROOT}}/spec-tool/{{.SPEC_REV}}'
   CATALOG_REV: '688b93c9edd260442d1e0ee1fcd897ee384c5794'
   CATALOG: '{{.CACHE_ROOT}}/catalog/{{.CATALOG_REV}}'
@@ -25,12 +27,27 @@ vars:
 
 tasks:
   spec:tool:
-    desc: Build the pinned Spec compiler
+    desc: Install the pinned Spec 0.4.11 full CLI (public Linux musl tarball with SHA-256 verification)
     run: once
     status: ['test -x {{.SPEC_ROOT | shellQuote}}/bin/spec']
     env: {SPEC_COMMIT: '{{.SPEC_REV}}', SPEC_DIRTY: '0'}
     cmds:
-      - cargo install --git https://github.com/entaxis/spec.git --rev {{.SPEC_REV}} --locked --bin spec --root {{.SPEC_ROOT | shellQuote}} spec-cli
+      - |
+        set -eu
+        if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "x86_64" ]; then
+          mkdir -p {{.SPEC_ROOT | shellQuote}}/bin
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          url="https://github.com/entaxis/entaxis/releases/download/spec-v{{.SPEC_VERSION}}/entaxis-spec-{{.SPEC_VERSION}}-x86_64-unknown-linux-musl.tar.gz"
+          curl -fsSL "$url" -o "$tmp/spec.tar.gz"
+          echo "{{.SPEC_LINUX_SHA256}}  $tmp/spec.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/spec.tar.gz" -C "$tmp"
+          spec_found=$(find "$tmp" -type f -name spec -perm -u+x | head -n 1)
+          test -n "$spec_found"
+          install -m 755 "$spec_found" {{.SPEC_ROOT | shellQuote}}/bin/spec
+        else
+          cargo install --git https://github.com/entaxis/spec.git --rev {{.SPEC_REV}} --locked --bin spec --root {{.SPEC_ROOT | shellQuote}} spec-cli
+        fi
 
   catalog:
     desc: Install the pinned package of the catalog from a Systems checkout
