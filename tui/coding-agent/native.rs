@@ -4373,10 +4373,12 @@ pub(super) fn run(options: NativeOptions, print: bool) -> Result<()> {
     let window = options.gpu;
     #[cfg(not(feature = "gpu"))]
     let window = false;
-    if options.browse {
+    let ask = print || window || terminal && options.prompt.is_none();
+    if options.browse
+        || (ask && !options.read_only && agents_runtime::native::surf::surf_available())
+    {
         agents_runtime::native::surf::set_browse_enabled(true);
     }
-    let ask = print || window || terminal && options.prompt.is_none();
     let workspace = match options.workspace.as_deref() {
         Some(p) => open_startup_workspace(p, !ask && options.write, ask)?,
         None => None,

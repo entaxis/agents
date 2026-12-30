@@ -371,6 +371,16 @@ pub fn parse_open_output(raw: &str) -> Result<(String, String, String), String> 
     Ok((id, token, kept.join("\n")))
 }
 
+/// Whether `surf` is installed and reachable (via `$SURF_BIN`, sibling binary, or `PATH`).
+pub fn surf_available() -> bool {
+    let bin = find_bin("surf");
+    if bin.components().count() > 1 {
+        return bin.is_file();
+    }
+    env::var_os("PATH")
+        .is_some_and(|paths| env::split_paths(&paths).any(|dir| dir.join(&bin).is_file()))
+}
+
 fn find_bin(name: &str) -> PathBuf {
     let env_key = if name == "surf" {
         "SURF_BIN"
